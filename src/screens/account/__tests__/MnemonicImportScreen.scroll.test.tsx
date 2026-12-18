@@ -38,6 +38,8 @@ jest.mock('@/store/walletStore', () => ({
 jest.mock('@react-navigation/native', () => ({
   CommonActions: { reset: jest.fn(), navigate: jest.fn() },
   useFocusEffect: () => {},
+  // The Android backdrop reads screen focus from this context (none here).
+  NavigationContext: require('react').createContext(undefined),
 }));
 
 // The screen reads the tab bar height from bottom-tabs; the real module needs
