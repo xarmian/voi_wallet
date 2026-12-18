@@ -9,11 +9,15 @@
 
 import { useCoverPaused } from '@/hooks/useCoverPaused';
 import React, { useState, useEffect, useCallback } from 'react';
+import { ChromeGlass } from '@/components/common/ChromeGlass';
+import { GlassSurface } from '@/components/common/GlassSurface';
+import { GlassButton } from '@/components/common/GlassButton';
 import {
   View,
   Text,
   StyleSheet,
   TouchableOpacity,
+  ScrollView,
   ActivityIndicator,
   Modal,
 } from 'react-native';
@@ -31,6 +35,9 @@ import {
 import { AnimatedQRCode } from '@/components/remoteSigner/AnimatedQRCode';
 import { AnimatedQRScanner } from '@/components/remoteSigner/AnimatedQRScanner';
 import { verifySignedTransaction } from '@/utils/signatureVerification';
+
+// A fixed white margin keeps the code scannable in both themes.
+const QR_COLORS = { background: 'white' } as const;
 
 type VerificationState =
   | 'building'
@@ -263,17 +270,17 @@ export function AirgapVerificationFlow({
     switch (state) {
       case 'building':
         return (
-          <View style={styles.centeredContent}>
+          <GlassSurface level={2} style={styles.centeredContent}>
             <ActivityIndicator size="large" color={theme.colors.primary} />
             <Text style={[styles.statusText, { color: theme.colors.text }]}>
               Building verification transaction...
             </Text>
-          </View>
+          </GlassSurface>
         );
 
       case 'displaying_qr':
         return (
-          <View style={styles.qrContent}>
+          <ScrollView contentContainerStyle={styles.qrContent}>
             <View
               style={[
                 styles.infoBox,
@@ -292,15 +299,17 @@ export function AirgapVerificationFlow({
             </View>
 
             {requestPayload && (
-              <AnimatedQRCode
-                data={requestPayload}
-                size={200}
-                showFrameCounter
-                showControls
-              />
+              <View style={styles.qrFrame}>
+                <AnimatedQRCode
+                  data={requestPayload}
+                  size={200}
+                  showFrameCounter
+                  showControls
+                />
+              </View>
             )}
 
-            <View style={styles.instructions}>
+            <GlassSurface level={2} style={styles.instructions}>
               <Text
                 style={[styles.instructionStep, { color: theme.colors.text }]}
               >
@@ -321,30 +330,15 @@ export function AirgapVerificationFlow({
               >
                 4. Tap &quot;Scan Signed Response&quot; below
               </Text>
-            </View>
+            </GlassSurface>
 
-            <TouchableOpacity
-              style={[
-                styles.primaryButton,
-                { backgroundColor: theme.colors.primary },
-              ]}
+            <GlassButton
+              label="Scan Signed Response"
+              variant="primary"
+              icon="qr-code-outline"
               onPress={handleScanResponse}
-            >
-              <Ionicons
-                name="qr-code-outline"
-                size={20}
-                color={theme.colors.buttonText}
-              />
-              <Text
-                style={[
-                  styles.primaryButtonText,
-                  { color: theme.colors.buttonText },
-                ]}
-              >
-                Scan Signed Response
-              </Text>
-            </TouchableOpacity>
-          </View>
+            />
+          </ScrollView>
         );
 
       case 'scanning_response':
@@ -375,17 +369,17 @@ export function AirgapVerificationFlow({
 
       case 'verifying':
         return (
-          <View style={styles.centeredContent}>
+          <GlassSurface level={2} style={styles.centeredContent}>
             <ActivityIndicator size="large" color={theme.colors.primary} />
             <Text style={[styles.statusText, { color: theme.colors.text }]}>
               Verifying signature...
             </Text>
-          </View>
+          </GlassSurface>
         );
 
       case 'success':
         return (
-          <View style={styles.centeredContent}>
+          <GlassSurface level={2} style={styles.centeredContent}>
             <View
               style={[
                 styles.successIcon,
@@ -427,12 +421,12 @@ export function AirgapVerificationFlow({
                 Continue
               </Text>
             </TouchableOpacity>
-          </View>
+          </GlassSurface>
         );
 
       case 'error':
         return (
-          <View style={styles.centeredContent}>
+          <GlassSurface level={2} style={styles.centeredContent}>
             <View
               style={[
                 styles.errorIcon,
@@ -458,48 +452,22 @@ export function AirgapVerificationFlow({
             </Text>
 
             <View style={styles.errorActions}>
-              <TouchableOpacity
-                style={[
-                  styles.retryButton,
-                  { backgroundColor: theme.colors.primary },
-                ]}
+              <GlassButton
+                label="Try Again"
+                variant="primary"
+                icon="refresh"
                 onPress={handleRetry}
-              >
-                <Ionicons
-                  name="refresh"
-                  size={20}
-                  color={theme.colors.buttonText}
-                />
-                <Text
-                  style={[
-                    styles.retryButtonText,
-                    { color: theme.colors.buttonText },
-                  ]}
-                >
-                  Try Again
-                </Text>
-              </TouchableOpacity>
+              />
 
-              <TouchableOpacity
-                style={[
-                  styles.cancelButton,
-                  { borderColor: theme.colors.border },
-                ]}
+              <GlassButton
+                label="Cancel"
+                variant="secondary"
                 onPress={() =>
                   onVerificationFailure(error || 'Verification failed')
                 }
-              >
-                <Text
-                  style={[
-                    styles.cancelButtonText,
-                    { color: theme.colors.textSecondary },
-                  ]}
-                >
-                  Cancel
-                </Text>
-              </TouchableOpacity>
+              />
             </View>
-          </View>
+          </GlassSurface>
         );
 
       default:
@@ -515,15 +483,24 @@ export function AirgapVerificationFlow({
       onRequestClose={onCancel}
     >
       <SafeAreaView
-        style={[styles.container, { backgroundColor: theme.colors.background }]}
+        style={[
+          styles.container,
+          { backgroundColor: theme.colors.modalBackground },
+        ]}
         edges={['top', 'bottom']}
       >
         {/* Header */}
-        <View
-          style={[styles.header, { borderBottomColor: theme.colors.border }]}
+        <ChromeGlass
+          level={3}
+          solidWithoutBlur
+          bottomBorderOnly
+          style={styles.header}
         >
           <TouchableOpacity
-            style={styles.closeButton}
+            style={[
+              styles.closeButton,
+              { backgroundColor: theme.glassLevels[1].fill },
+            ]}
             onPress={onCancel}
             disabled={state === 'verifying' || state === 'success'}
             accessibilityRole="button"
@@ -555,7 +532,7 @@ export function AirgapVerificationFlow({
           </View>
 
           <View style={styles.headerSpacer} />
-        </View>
+        </ChromeGlass>
 
         {/* Content */}
         <View style={styles.content}>{renderContent()}</View>
@@ -572,11 +549,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
+    paddingVertical: 10,
   },
   closeButton: {
-    padding: 8,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   headerTitleContainer: {
     flex: 1,
@@ -587,18 +567,20 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   headerSubtitle: {
-    fontSize: 12,
+    fontSize: 16,
     marginTop: 2,
   },
   headerSpacer: {
-    width: 40, // Match close button width for centering
+    width: 44, // Match close button width for centering
   },
   content: {
     flex: 1,
     padding: 16,
   },
   centeredContent: {
-    flex: 1,
+    marginVertical: 'auto',
+    borderRadius: 20,
+    padding: 16,
     justifyContent: 'center',
     alignItems: 'center',
     gap: 16,
@@ -607,11 +589,12 @@ const styles = StyleSheet.create({
     fontSize: 16,
     textAlign: 'center',
   },
-  qrContent: {
-    flex: 1,
-    alignItems: 'center',
-    gap: 20,
+  qrFrame: {
+    padding: 16,
+    backgroundColor: QR_COLORS.background,
+    borderRadius: 20,
   },
+  qrContent: { gap: 16, paddingBottom: 16, alignItems: 'center' },
   infoBox: {
     flexDirection: 'row',
     alignItems: 'flex-start',
@@ -621,17 +604,13 @@ const styles = StyleSheet.create({
   },
   infoText: {
     flex: 1,
-    fontSize: 14,
-    lineHeight: 20,
+    fontSize: 16,
+    lineHeight: 24,
   },
-  instructions: {
-    alignSelf: 'stretch',
-    gap: 8,
-    paddingHorizontal: 8,
-  },
+  instructions: { padding: 16, borderRadius: 18, alignSelf: 'stretch', gap: 8 },
   instructionStep: {
-    fontSize: 14,
-    lineHeight: 20,
+    fontSize: 16,
+    lineHeight: 24,
   },
   primaryButton: {
     flexDirection: 'row',
@@ -661,7 +640,7 @@ const styles = StyleSheet.create({
     marginTop: 16,
   },
   backButtonText: {
-    fontSize: 14,
+    fontSize: 16,
     fontWeight: '500',
   },
   successIcon: {
@@ -673,7 +652,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   successSubtitle: {
-    fontSize: 14,
+    fontSize: 16,
     textAlign: 'center',
   },
   errorIcon: {
@@ -685,7 +664,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   errorMessage: {
-    fontSize: 14,
+    fontSize: 16,
     textAlign: 'center',
     paddingHorizontal: 20,
   },
@@ -693,30 +672,6 @@ const styles = StyleSheet.create({
     flexDirection: 'column',
     gap: 12,
     marginTop: 16,
-  },
-  retryButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 14,
-    paddingHorizontal: 32,
-    borderRadius: 12,
-    gap: 8,
-  },
-  retryButtonText: {
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  cancelButton: {
-    paddingVertical: 12,
-    paddingHorizontal: 32,
-    borderRadius: 12,
-    borderWidth: 1,
-  },
-  cancelButtonText: {
-    fontSize: 14,
-    fontWeight: '500',
-    textAlign: 'center',
   },
 });
 

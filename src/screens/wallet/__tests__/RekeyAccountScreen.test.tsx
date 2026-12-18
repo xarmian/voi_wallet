@@ -1642,3 +1642,36 @@ describe('RekeyAccountScreen: proceed label ink', () => {
     expect(drawn()).toEqual({ fill: error, ink: onError });
   });
 });
+
+it('shows the entire formatted target and the wallet warning on glass', async () => {
+  // The formatter stub returns all 58 characters to exercise wrapping.
+  const address = algosdk.encodeAddress(new Uint8Array(32).fill(7));
+  mockWalletState.wallet.accounts = [
+    mockSourceAccount,
+    { ...mockTargetAccount, address },
+  ];
+  const view = await render(<RekeyAccountScreen />);
+  await settle();
+  await fireEvent.press(view.getByText('Target Account'));
+  await settle();
+  const target = view.getByText(address);
+  expect(target).toBeVisible();
+  expect(target.props.numberOfLines).toBeUndefined();
+  expect(view.getByText('Important Notes')).toBeVisible();
+  const warning = view.getByText(
+    '• This will transfer signing authority to the selected account\n• The account address will remain the same\n• You can reverse this operation later if needed\n• Both accounts must remain in your wallet for full functionality',
+    { normalizer: (text) => text }
+  );
+  expect(warning).toBeVisible();
+  expect(StyleSheet.flatten(warning.props.style)).toMatchObject({
+    color: lightTheme.colors.warning,
+    fontSize: lightTheme.typography.body.fontSize,
+  });
+  expect(
+    view.container.queryAll(
+      (n) =>
+        StyleSheet.flatten(n.props.style)?.backgroundColor ===
+        lightTheme.glassLevels[2].fill
+    ).length
+  ).toBeGreaterThan(0);
+});
