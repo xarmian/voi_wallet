@@ -1,4 +1,5 @@
 import { GlassSurface } from '@/components/common/GlassSurface';
+import WholeWordText from '@/components/common/WholeWordText';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import React, { useState } from 'react';
 import {
@@ -173,7 +174,7 @@ export default function CreateWalletScreen({ navigation }: Props) {
             </GlassSurface>
           ) : (
             <>
-              <Text
+              <WholeWordText
                 style={[styles.title, { color: theme.colors.text }]}
                 maxFontSizeMultiplier={
                   enlarged
@@ -186,7 +187,7 @@ export default function CreateWalletScreen({ navigation }: Props) {
                 }
               >
                 {RECOVERY_TITLE}
-              </Text>
+              </WholeWordText>
               <Text
                 style={[styles.subtitle, { color: theme.colors.textMuted }]}
               >

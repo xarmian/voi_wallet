@@ -8,6 +8,7 @@
 import React, { useEffect } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import { ThemedSwitch } from '@/components/common/ThemedSwitch';
+import WholeWordText from '@/components/common/WholeWordText';
 import { GlassBanner } from '@/components/common/GlassBanner';
 import Animated from 'react-native-reanimated';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
@@ -73,7 +74,7 @@ function SettingToggle({
         <Ionicons name={icon} size={18} color={theme.colors.primaryDark} />
       </View>
       <View style={{ flex: 1 }}>
-        <Text
+        <WholeWordText
           style={{
             ...theme.typography.body,
             fontWeight: '600',
@@ -81,9 +82,9 @@ function SettingToggle({
           }}
         >
           {label}
-        </Text>
+        </WholeWordText>
         {description && (
-          <Text
+          <WholeWordText
             style={{
               ...theme.typography.bodySmall,
               color: themeColors.textSecondary,
@@ -91,7 +92,7 @@ function SettingToggle({
             }}
           >
             {description}
-          </Text>
+          </WholeWordText>
         )}
       </View>
       <ThemedSwitch

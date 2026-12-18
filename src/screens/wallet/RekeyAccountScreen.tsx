@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { GlassButton } from '@/components/common/GlassButton';
+import WholeWordText from '@/components/common/WholeWordText';
 import { NoticeSurface } from '@/components/common/NoticeSurface';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import Animated from 'react-native-reanimated';
@@ -2001,7 +2002,7 @@ export default function RekeyAccountScreen() {
               onPress={handleProceed}
               disabled={isProceedDisabled}
             >
-              <Text
+              <WholeWordText
                 style={[
                   styles.proceedButtonText,
                   {
@@ -2012,7 +2013,7 @@ export default function RekeyAccountScreen() {
                 ]}
               >
                 {proceedLabel}
-              </Text>
+              </WholeWordText>
             </TouchableOpacity>
           </View>
         </View>

@@ -1,4 +1,5 @@
 import { GlassSurface } from '@/components/common/GlassSurface';
+import WholeWordText from '@/components/common/WholeWordText';
 import Animated from 'react-native-reanimated';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import algosdk from 'algosdk';
@@ -382,9 +383,9 @@ function Review({ group, address, ready }: GroupProps) {
               <ChangeLines view={amount} name={name} />
             ) : (
               <>
-                <Text style={styles.amount}>
+                <WholeWordText style={styles.amount}>
                   {paymentAmount(amount, balance, details.optIn)}
-                </Text>
+                </WholeWordText>
                 <Text style={[styles.center, styles.name]}>
                   To{' '}
                   {amount.kind === 'optIn' ? row?.name : name(amount.receiver)}

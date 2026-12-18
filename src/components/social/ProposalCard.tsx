@@ -1,5 +1,6 @@
 import { SocialRowButton } from './SocialListRow';
 import { GlassSurface } from '@/components/common/GlassSurface';
+import WholeWordText from '@/components/common/WholeWordText';
 import { GlassSheet } from '@/components/common/GlassSheet';
 import { Ionicons } from '@/components/common/Ionicons';
 import { proposalStatusTone } from './proposalStatusTone';
@@ -299,7 +300,9 @@ export function ProposalCard({
             <ChangeLines view={view} name={name} />
           ) : (
             <>
-              <Text style={styles.heading}>{paymentAmount(view, balance)}</Text>
+              <WholeWordText style={styles.heading}>
+                {paymentAmount(view, balance)}
+              </WholeWordText>
               {view.kind !== 'optIn' && (
                 <Text style={styles.status}>To {name(view.receiver)}</Text>
               )}

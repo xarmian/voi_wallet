@@ -1,4 +1,5 @@
 import { GlassSurface } from '@/components/common/GlassSurface';
+import WholeWordText from '@/components/common/WholeWordText';
 import { LockTile } from '@/components/common/LockTile';
 import { CoastSafeArea } from '@/components/common/CoastSafeArea';
 import { PinKeypad, pinStyles } from '@/components/common/PinKeypad';
@@ -803,14 +804,14 @@ export default function LockScreen({
                   onPress={() => handleNumberPress(item)}
                   disabled={inputDisabled}
                 >
-                  <Text
+                  <WholeWordText
                     style={styles.keypadButtonText}
                     maxFontSizeMultiplier={
                       KEYPAD_DIGIT_MAX_FONT_SIZE_MULTIPLIER
                     }
                   >
                     {item}
-                  </Text>
+                  </WholeWordText>
                 </TouchableOpacity>
               );
             })}
@@ -835,12 +836,12 @@ export default function LockScreen({
           }
         >
           <LockTile />
-          <Text style={styles.title}>Wallet Locked</Text>
-          <Text style={styles.subtitle}>
+          <WholeWordText style={styles.title}>Wallet Locked</WholeWordText>
+          <WholeWordText style={styles.subtitle}>
             {hydrated
               ? `Enter your ${secretNoun} to unlock`
               : 'Checking status…'}
-          </Text>
+          </WholeWordText>
           {summary && (
             <GlassSurface level={2} style={styles.summary}>
               <Text style={styles.summaryTitle}>{summary.title}</Text>

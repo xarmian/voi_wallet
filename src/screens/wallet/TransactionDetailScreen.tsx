@@ -4,6 +4,7 @@ import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@/components/common/Ionicons';
+import WholeWordText from '@/components/common/WholeWordText';
 import { useRoute, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { TransactionInfo } from '@/types/wallet';
@@ -214,7 +215,9 @@ export default function TransactionDetailScreen() {
                 size={24}
                 color={themeColors.success}
               />
-              <Text style={styles.statusText}>{getTransactionStatus()}</Text>
+              <WholeWordText style={styles.statusText}>
+                {getTransactionStatus()}
+              </WholeWordText>
             </View>
             <Text style={styles.roundText}>
               Round: {transaction.confirmedRound?.toString() || 'Pending'}
@@ -257,7 +260,7 @@ export default function TransactionDetailScreen() {
                 {direction}
               </Text>
             </View>
-            <Text
+            <WholeWordText
               style={[
                 styles.amount,
                 isReceived && styles.receivedAmount,
@@ -274,7 +277,7 @@ export default function TransactionDetailScreen() {
                   ? '…'
                   : formatAssetBalance(transaction.amount, decimals)}{' '}
               {assetName}
-            </Text>
+            </WholeWordText>
           </GlassSurface>
 
           {/* Transaction Details Card */}
