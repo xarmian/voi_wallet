@@ -86,6 +86,7 @@ export interface Theme {
     inputBorder: string;
     buttonBackground: string;
     buttonText: string;
+    buttonHighlight: string;
     /** Ink for text and icons drawn on a solid `success` fill. */
     onSuccess: string;
     /** Ink for text and icons drawn on a solid `error` fill. */
@@ -305,6 +306,28 @@ function glassPresets(
   };
 }
 
+// Network identity marks stay consistent across badge and list layouts.
+export const networkMarks = {
+  test: '#F59E0B',
+  unverifiedDark: '#94A3B8',
+} as const;
+
+// Wallpaper gradients keep the same stops at every user-selected opacity.
+export const wallpaper = {
+  light: {
+    overlay: (intensity: number) => `rgba(255, 255, 255, ${intensity * 0.7})`,
+    bottom: ['rgba(219, 234, 255, 0)', 'rgba(219, 234, 255, 0.85)'],
+    top: ['rgba(255, 255, 255, 0.5)', 'rgba(255, 255, 255, 0)'],
+  },
+  dark: {
+    overlay: (intensity: number) => `rgba(12, 24, 51, ${intensity * 0.8})`,
+    bottom: ['rgba(12, 24, 51, 0)', 'rgba(12, 24, 51, 0.9)'],
+    top: ['rgba(12, 24, 51, 0.7)', 'rgba(12, 24, 51, 0)'],
+  },
+  vignette: (opacity: number) => `rgba(1, 7, 29, ${opacity})`,
+  clear: 'transparent',
+} as const;
+
 const lightEdge = {
   border: '#ffffffa6',
   highlight: '#ffffffed',
@@ -367,6 +390,7 @@ export const lightTheme: Theme = {
     inputBorder: '#203f7420',
     buttonBackground: '#244bd6',
     buttonText: '#ffffff',
+    buttonHighlight: '#ffffff5c',
     onSuccess: '#ffffff',
     onWarning: '#ffffff',
     onError: '#ffffff',
@@ -455,6 +479,7 @@ export const darkTheme: Theme = {
     inputBorder: '#bddeff29',
     buttonBackground: '#315be0',
     buttonText: '#ffffff',
+    buttonHighlight: '#ffffff5c',
     onSuccess: '#062d25',
     onWarning: '#362004',
     onError: '#41051a',

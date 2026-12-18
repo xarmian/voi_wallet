@@ -4,14 +4,14 @@ import {
   CUSTOM_NETWORK_COLOR,
   getNetworkConfig,
 } from '@/services/network/config';
-import type { Theme } from '@/constants/themes';
+import { networkMarks, type Theme } from '@/constants/themes';
 import { useEnlargedText } from '@/hooks/useEnlargedText';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { useCurrentNetwork } from '@/store/networkStore';
 import type { NetworkId } from '@/types/network';
 
 /** A test network is marked amber whatever its own colour. */
-export const TEST_NETWORK_COLOR = '#F59E0B';
+export const TEST_NETWORK_COLOR = networkMarks.test;
 /** A custom network is marked slate, with UNVERIFIED. */
 export { CUSTOM_NETWORK_COLOR };
 /**
@@ -19,7 +19,7 @@ export { CUSTOM_NETWORK_COLOR };
  * reads on the dark pill and rows (about 7:1). Its dot stays
  * CUSTOM_NETWORK_COLOR, and a light theme keeps that for the tag too.
  */
-export const CUSTOM_NETWORK_TAG_COLOR_DARK = '#94A3B8';
+export const CUSTOM_NETWORK_TAG_COLOR_DARK = networkMarks.unverifiedDark;
 
 /** The colour of the UNVERIFIED tag's text and border on `theme`. */
 export function customNetworkTagColor(theme: Theme): string {
@@ -117,7 +117,7 @@ export default function NetworkBadge({
           style={[
             styles.testnet,
             small ? styles.textSmall : styles.textMedium,
-            { color },
+            { color: themeColors.warning },
             isCustom && themed.customMarkText,
           ]}
         >
@@ -140,7 +140,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     alignSelf: 'flex-start',
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     gap: 4,
   },
   // Wider than its line, the badge truncates the name; the mark stays whole.
@@ -148,12 +148,12 @@ const styles = StyleSheet.create({
   badgeSmall: {
     paddingHorizontal: 6,
     paddingVertical: 2,
-    borderRadius: 8,
+    borderRadius: 20,
   },
   badgeMedium: {
     paddingHorizontal: 8,
     paddingVertical: 4,
-    borderRadius: 12,
+    borderRadius: 24,
   },
   dot: {},
   dotSmall: { width: 6, height: 6, borderRadius: 3 },
