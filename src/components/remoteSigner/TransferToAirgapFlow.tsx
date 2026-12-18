@@ -975,7 +975,7 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     padding: 16,
     borderRadius: 18,
-    borderWidth: 1,
+    borderWidth: 2,
     gap: 12,
   },
   warningText: {
@@ -1100,7 +1100,7 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     padding: 16,
     borderRadius: 18,
-    borderWidth: 1,
+    borderWidth: 2,
     gap: 12,
     marginTop: 8,
   },

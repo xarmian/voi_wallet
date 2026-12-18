@@ -3,6 +3,7 @@
  * Displays swap quote information including rate, price impact, and route
  */
 
+import { NoticeSurface } from '@/components/common/NoticeSurface';
 import { GlassButton } from '@/components/common/GlassButton';
 import React from 'react';
 import {
@@ -283,12 +284,12 @@ export const SwapQuoteDisplay: React.FC<SwapQuoteDisplayProps> = ({
 
       {/* Warning for high price impact */}
       {quote.priceImpact !== undefined && quote.priceImpact >= 3 && (
-        <View style={styles.warningContainer}>
+        <NoticeSurface tone="warning" style={styles.warningContainer}>
           <Ionicons name="warning" size={16} color={themeColors.warning} />
           <Text style={styles.warningText}>
             High price impact. You may lose a significant portion of your funds.
           </Text>
-        </View>
+        </NoticeSurface>
       )}
     </GlassCard>
   );
@@ -409,7 +410,6 @@ const createStyles = (theme: Theme) =>
       flexDirection: 'row',
       alignItems: 'flex-start',
       gap: theme.spacing.sm,
-      backgroundColor: `${theme.colors.warning}20`,
       padding: theme.spacing.md,
       borderRadius: theme.borderRadius.lg,
       marginTop: theme.spacing.md,

@@ -1,3 +1,4 @@
+import { NoticeSurface } from '@/components/common/NoticeSurface';
 import { ErrorStateView } from '@/components/common/ErrorStateView';
 /**
  * ClaimAllConfirmationScreen - Confirmation screen for batch claiming multiple tokens
@@ -725,11 +726,11 @@ function ClaimAllConfirmation() {
           </GlassCard>
 
           {postQuantumSigner === true && (
-            <View style={styles.postQuantumNotice}>
+            <NoticeSurface tone="error" style={styles.postQuantumNotice}>
               <Text style={styles.postQuantumNoticeText}>
                 {POST_QUANTUM_CLAIM_COPY}
               </Text>
-            </View>
+            </NoticeSurface>
           )}
           {!!buildError && (
             <ErrorStateView
@@ -749,7 +750,7 @@ function ClaimAllConfirmation() {
             </View>
 
             {/* Warning */}
-            <View style={styles.warningContainer}>
+            <NoticeSurface tone="warning" style={styles.warningContainer}>
               <Ionicons
                 name="information-circle"
                 size={20}
@@ -759,7 +760,7 @@ function ClaimAllConfirmation() {
                 All tokens will be claimed in a single atomic transaction. If
                 any claim fails, the entire transaction will be reverted.
               </Text>
-            </View>
+            </NoticeSurface>
           </GlassCard>
           {/* Claim Button */}
           <GlassButton
@@ -959,10 +960,6 @@ const createStyles = (theme: Theme) =>
       marginTop: 6,
     },
     postQuantumNotice: {
-      backgroundColor: theme.glassLevels[2].fill,
-      borderWidth: 1,
-      borderColor: theme.glassLevels[2].border,
-      borderTopColor: theme.glassLevels[2].highlight,
       borderRadius: theme.borderRadius.lg,
       padding: theme.spacing.md,
       marginBottom: theme.spacing.sm,
@@ -1072,7 +1069,6 @@ const createStyles = (theme: Theme) =>
     warningContainer: {
       flexDirection: 'row',
       alignItems: 'flex-start',
-      backgroundColor: theme.colors.warningLight,
       borderRadius: theme.borderRadius.md,
       padding: theme.spacing.md,
       marginTop: theme.spacing.md,

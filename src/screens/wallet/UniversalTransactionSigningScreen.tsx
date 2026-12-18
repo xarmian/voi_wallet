@@ -1,3 +1,4 @@
+import { NoticeSurface } from '@/components/common/NoticeSurface';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { HoldToApproveButton } from '@/components/common/HoldToApproveButton';
 import RequestAgeLabel from '@/components/walletconnect/RequestAgeLabel';
@@ -1868,7 +1869,7 @@ export function TransactionReview({
     }
     if (feeState.status === 'error') {
       return (
-        <GlassSurface level={2} style={styles.accountContainer}>
+        <NoticeSurface tone="error" style={styles.accountContainer}>
           <Text style={styles.signerDeclined}>
             {POST_QUANTUM_FEE_QUOTE_FAILED_COPY}
           </Text>
@@ -1878,12 +1879,16 @@ export function TransactionReview({
           >
             <Text style={styles.retryButtonText}>Retry</Text>
           </TouchableOpacity>
-        </GlassSurface>
+        </NoticeSurface>
       );
     }
     if (feeState.status === 'belowFloor') {
       return (
-        <View testID="pq-fee-blocked-banner" style={styles.feeBlockedContainer}>
+        <NoticeSurface
+          tone="danger"
+          testID="pq-fee-blocked-banner"
+          style={styles.feeBlockedContainer}
+        >
           <View style={styles.networkHeader}>
             <Ionicons
               name="close-circle"
@@ -1897,12 +1902,13 @@ export function TransactionReview({
           <Text style={styles.feeBlockedText}>
             {WALLET_BUILT_FEE_TOO_LOW_COPY}
           </Text>
-        </View>
+        </NoticeSurface>
       );
     }
     if (feeState.plan.kind === 'adjusted') {
       return (
-        <View
+        <NoticeSurface
+          tone="warning"
           testID="pq-fee-adjusted-banner"
           style={styles.networkWarningContainer}
         >
@@ -1919,12 +1925,16 @@ export function TransactionReview({
           <Text style={styles.networkWarningText}>
             {POST_QUANTUM_FEE_ADJUSTED_COPY}
           </Text>
-        </View>
+        </NoticeSurface>
       );
     }
     if (feeState.plan.kind === 'blocked') {
       return (
-        <View testID="pq-fee-blocked-banner" style={styles.feeBlockedContainer}>
+        <NoticeSurface
+          tone="danger"
+          testID="pq-fee-blocked-banner"
+          style={styles.feeBlockedContainer}
+        >
           <View style={styles.networkHeader}>
             <Ionicons
               name="close-circle"
@@ -1938,7 +1948,7 @@ export function TransactionReview({
           <Text style={styles.feeBlockedText}>
             {postQuantumFeeBlockedCopy(feeState.plan.reason)}
           </Text>
-        </View>
+        </NoticeSurface>
       );
     }
     return null;
@@ -1955,7 +1965,7 @@ export function TransactionReview({
       )}
 
       {signersResolved && signerError && (
-        <View>
+        <NoticeSurface tone="error" style={styles.signerNotice}>
           <Text style={styles.signerDeclined}>{signerError}</Text>
           <TouchableOpacity
             style={styles.retryButton}
@@ -1963,14 +1973,16 @@ export function TransactionReview({
           >
             <Text style={styles.retryButtonText}>Retry</Text>
           </TouchableOpacity>
-        </View>
+        </NoticeSurface>
       )}
 
       {signersResolved && !signerError && signingAccounts.length === 0 && (
-        <Text style={styles.signerDeclined}>
-          No account in this request can be signed by this wallet. Every entry
-          will be returned unsigned.
-        </Text>
+        <NoticeSurface tone="warning" style={styles.signerNotice}>
+          <Text style={styles.signerDeclined}>
+            No account in this request can be signed by this wallet. Every entry
+            will be returned unsigned.
+          </Text>
+        </NoticeSurface>
       )}
 
       {signingAccounts.map(([address, resolution]) => (
@@ -2093,7 +2105,7 @@ export function TransactionReview({
             showsVerticalScrollIndicator={false}
           >
             {!!verifiedDomain && (
-              <GlassSurface level={2} style={styles.verifiedRow}>
+              <NoticeSurface tone="success" style={styles.verifiedRow}>
                 <Ionicons
                   name="checkmark-circle"
                   size={14}
@@ -2102,7 +2114,7 @@ export function TransactionReview({
                 <Text style={styles.verifiedText}>
                   {`Domain verified: ${verifiedDomain}`}
                 </Text>
-              </GlassSurface>
+              </NoticeSurface>
             )}
             {walletConnect && (
               <DappVerifyNotice
@@ -2134,7 +2146,10 @@ export function TransactionReview({
                 </Text>
               </GlassSurface>
             ) : (
-              <View style={styles.networkWarningContainer}>
+              <NoticeSurface
+                tone="warning"
+                style={styles.networkWarningContainer}
+              >
                 <View style={styles.networkHeader}>
                   <Ionicons
                     name="alert-circle"
@@ -2151,7 +2166,7 @@ export function TransactionReview({
                   shown without a currency. Do not approve unless you know
                   exactly what you are signing.
                 </Text>
-              </View>
+              </NoticeSurface>
             )}
 
             {renderTransactionSummary()}
@@ -2297,9 +2312,6 @@ const createStyles = (theme: Theme) =>
       marginBottom: 16,
     },
     networkWarningContainer: {
-      backgroundColor: theme.colors.warningLight,
-      borderWidth: 1,
-      borderColor: theme.colors.warning + '40',
       borderRadius: theme.borderRadius.lg,
       padding: 16,
       marginBottom: 16,
@@ -2324,9 +2336,6 @@ const createStyles = (theme: Theme) =>
       flex: 1,
     },
     feeBlockedContainer: {
-      backgroundColor: theme.colors.transactionAlert,
-      borderWidth: 1,
-      borderColor: theme.colors.error + '40',
       borderRadius: theme.borderRadius.lg,
       padding: 16,
       marginBottom: 16,
@@ -2435,6 +2444,10 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.text,
       marginLeft: 6,
     },
+    signerNotice: {
+      borderRadius: theme.borderRadius.md,
+      padding: theme.spacing.sm,
+    },
     signerDeclined: {
       flex: 1,
       fontSize: 12,
@@ -2500,8 +2513,8 @@ const createStyles = (theme: Theme) =>
     warningContainer: {
       flexDirection: 'row',
       backgroundColor: theme.colors.warningLight,
-      borderWidth: 1,
-      borderColor: theme.colors.warning + '40',
+      borderWidth: 2,
+      borderColor: theme.colors.warning,
       borderRadius: theme.borderRadius.lg,
       padding: 16,
       marginBottom: 16,

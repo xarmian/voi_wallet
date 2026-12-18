@@ -1,4 +1,5 @@
 import { NFTBackground } from '@/components/common/NFTBackground';
+import { NoticeSurface } from '@/components/common/NoticeSurface';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import Animated from 'react-native-reanimated';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
@@ -61,7 +62,7 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useButtonRowStyles } from '@/hooks/useButtonRowStyles';
 import { useEnlargedText, WRAPPED_ROW_ITEM } from '@/hooks/useEnlargedText';
-import { Theme, wallpaper } from '@/constants/themes';
+import { Theme } from '@/constants/themes';
 import { useAuth } from '@/contexts/AuthContext';
 import {
   reviewGrant,
@@ -746,19 +747,19 @@ export function ConnectReview({
       </View>
 
       {selectedAccountIds.size === 0 && (
-        <View style={styles.warningBanner}>
+        <NoticeSurface tone="warning" style={styles.warningBanner}>
           <Ionicons name="warning" size={16} color={theme.colors.warning} />
           <Text style={styles.warningBannerText}>
             Please select at least one account to connect
           </Text>
-        </View>
+        </NoticeSurface>
       )}
 
       {probing && (
         <ActivityIndicator accessibilityLabel="Checking signing authority" />
       )}
       {eligibility.some((entry) => entry.errorChains.length > 0) && (
-        <View>
+        <NoticeSurface tone="error" style={styles.authorityError}>
           <Text style={styles.permissionText}>
             {"Couldn't check signing authority for "}
             {
@@ -775,7 +776,7 @@ export function ConnectReview({
           >
             <Text style={styles.selectAllText}>Retry</Text>
           </TouchableOpacity>
-        </View>
+        </NoticeSurface>
       )}
       {accounts.map((account) => {
         const entry = eligibility.find((e) => e.account.id === account.id);
@@ -907,12 +908,7 @@ export function ConnectReview({
               {renderPermissions()}
               {renderAccounts()}
 
-              <GlassSurface
-                level={2}
-                edgeColor={wallpaper.clear}
-                highlight={false}
-                style={styles.warningContainer}
-              >
+              <NoticeSurface tone="warning" style={styles.warningContainer}>
                 <Ionicons
                   name="warning"
                   size={24}
@@ -923,7 +919,7 @@ export function ConnectReview({
                   to view your account addresses and request transaction
                   signatures.
                 </Text>
-              </GlassSurface>
+              </NoticeSurface>
             </Animated.ScrollView>
 
             <View style={[styles.buttonContainer, buttonRow.row]}>
@@ -1109,10 +1105,14 @@ const createStyles = (theme: Theme) =>
       fontWeight: '600',
       textAlign: 'center',
     },
+    authorityError: {
+      borderRadius: theme.borderRadius.md,
+      padding: theme.spacing.sm,
+      marginHorizontal: 16,
+    },
     warningBanner: {
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: theme.colors.warning + '20',
       paddingHorizontal: 16,
       paddingVertical: 8,
       marginHorizontal: 16,
@@ -1130,8 +1130,6 @@ const createStyles = (theme: Theme) =>
       borderRadius: theme.borderRadius.lg,
       padding: 16,
       marginBottom: 16,
-      borderColor: theme.colors.warning,
-      borderWidth: 2,
     },
     warningText: {
       flex: 1,

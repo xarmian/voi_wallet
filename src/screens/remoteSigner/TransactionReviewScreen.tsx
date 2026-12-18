@@ -8,6 +8,7 @@
 import Animated from 'react-native-reanimated';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import { NFTBackground } from '@/components/common/NFTBackground';
+import { NoticeSurface } from '@/components/common/NoticeSurface';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { SignerHeaderFrame } from '@/components/remoteSigner/SignerHeaderFrame';
 import React, { useState, useMemo, useCallback, useEffect } from 'react';
@@ -608,20 +609,20 @@ export default function TransactionReviewScreen() {
             </Text>
           </View>
           {txnNetworkLabel.unknown && (
-            <View style={styles.networkUnavailableNotice}>
+            <NoticeSurface tone="error" style={styles.networkUnavailableNotice}>
               <Text style={styles.networkUnavailableText}>
                 {
                   "This wallet can't sign for this network: its genesis hash isn't one this wallet knows. Nothing was signed."
                 }
               </Text>
-            </View>
+            </NoticeSurface>
           )}
           {unavailableNetworkName !== null && (
-            <View style={styles.networkUnavailableNotice}>
+            <NoticeSurface tone="error" style={styles.networkUnavailableNotice}>
               <Text style={styles.networkUnavailableText}>
                 {`Enable test networks to sign for ${unavailableNetworkName}`}
               </Text>
-            </View>
+            </NoticeSurface>
           )}
 
           {/* Transaction Group Summary */}
@@ -807,7 +808,6 @@ const createStyles = (theme: Theme) =>
     },
     networkUnavailableNotice: {
       marginBottom: theme.spacing.md,
-      backgroundColor: theme.glassLevels[2].fill,
       borderRadius: theme.borderRadius.lg,
       paddingHorizontal: 12,
       paddingVertical: 10,

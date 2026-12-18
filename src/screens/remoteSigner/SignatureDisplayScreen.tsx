@@ -8,6 +8,7 @@
 
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { GlassButton } from '@/components/common/GlassButton';
+import { NoticeSurface } from '@/components/common/NoticeSurface';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import Animated from 'react-native-reanimated';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
@@ -238,7 +239,7 @@ export default function SignatureDisplayScreen() {
       style={styles.displayContainer}
       contentContainerStyle={styles.displayContent}
     >
-      <GlassSurface level={2} style={styles.successHeader}>
+      <NoticeSurface tone="success" style={styles.successHeader}>
         <Ionicons
           name="checkmark-circle"
           size={48}
@@ -248,7 +249,7 @@ export default function SignatureDisplayScreen() {
         <Text style={styles.successSubtitle}>
           Scan this QR code with your wallet device to complete the transaction
         </Text>
-      </GlassSurface>
+      </NoticeSurface>
 
       {qrData && (
         <View style={styles.qrFrame}>

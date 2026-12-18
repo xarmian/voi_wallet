@@ -59,6 +59,7 @@
  * testID or accessibility label exposes which phrase position a chip came from.
  */
 
+import { NoticeSurface } from '@/components/common/NoticeSurface';
 import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -172,12 +173,7 @@ export default function MnemonicVerification({
     // escape available so the user is not stuck.
     return (
       <View testID={`${testIDPrefix}-root`}>
-        <View
-          style={[
-            styles.errorContainer,
-            { backgroundColor: theme.colors.errorLight },
-          ]}
-        >
+        <NoticeSurface tone="error" style={styles.errorContainer}>
           <Text
             testID={`${testIDPrefix}-unavailable`}
             accessibilityRole="alert"
@@ -185,7 +181,7 @@ export default function MnemonicVerification({
           >
             Your recovery phrase is not available to confirm right now.
           </Text>
-        </View>
+        </NoticeSurface>
         {renderSkip()}
       </View>
     );
@@ -306,12 +302,7 @@ export default function MnemonicVerification({
       </View>
 
       {errorMessage !== null && (
-        <View
-          style={[
-            styles.errorContainer,
-            { backgroundColor: theme.colors.errorLight },
-          ]}
-        >
+        <NoticeSurface tone="error" style={styles.errorContainer}>
           <Text
             testID={`${testIDPrefix}-error`}
             accessibilityRole="alert"
@@ -319,7 +310,7 @@ export default function MnemonicVerification({
           >
             {errorMessage}
           </Text>
-        </View>
+        </NoticeSurface>
       )}
 
       {renderSkip()}

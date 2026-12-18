@@ -7,6 +7,7 @@
 
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { GlassButton } from '@/components/common/GlassButton';
+import { NoticeSurface } from '@/components/common/NoticeSurface';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import Animated from 'react-native-reanimated';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
@@ -417,7 +418,7 @@ export default function ImportRemoteSignerScreen() {
       >
         {/* Trust status banner — the cryptographic verdict of verifyPairing. */}
         {isVerified ? (
-          <GlassSurface level={2} style={styles.verifiedBanner}>
+          <NoticeSurface tone="success" style={styles.verifiedBanner}>
             <Ionicons
               name="shield-checkmark"
               size={24}
@@ -430,9 +431,9 @@ export default function ImportRemoteSignerScreen() {
                 below.
               </Text>
             </View>
-          </GlassSurface>
+          </NoticeSurface>
         ) : (
-          <GlassSurface level={2} style={styles.warningBanner}>
+          <NoticeSurface tone="warning" style={styles.warningBanner}>
             <Ionicons name="warning" size={24} color={theme.colors.warning} />
             <View style={styles.bannerText}>
               <Text style={styles.warningTitle}>Unauthenticated pairing</Text>
@@ -442,7 +443,7 @@ export default function ImportRemoteSignerScreen() {
                 the source.
               </Text>
             </View>
-          </GlassSurface>
+          </NoticeSurface>
         )}
 
         {/* Signer Device Info — Device ID is the trust-bearing identity. */}
@@ -670,8 +671,6 @@ const createStyles = (theme: Theme) =>
       borderRadius: theme.borderRadius.xl,
       padding: theme.spacing.md,
       marginBottom: theme.spacing.lg,
-      borderWidth: 1,
-      borderColor: theme.colors.success,
     },
     warningBanner: {
       flexDirection: 'row',
@@ -680,8 +679,6 @@ const createStyles = (theme: Theme) =>
       borderRadius: theme.borderRadius.xl,
       padding: theme.spacing.md,
       marginBottom: theme.spacing.lg,
-      borderWidth: 1,
-      borderColor: theme.colors.warning,
     },
     bannerText: {
       flex: 1,

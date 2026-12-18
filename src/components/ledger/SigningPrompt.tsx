@@ -1,3 +1,4 @@
+import { NoticeSurface } from '@/components/common/NoticeSurface';
 import { useCoverPaused } from '@/hooks/useCoverPaused';
 import React from 'react';
 import { GlassButton } from '@/components/common/GlassButton';
@@ -71,9 +72,9 @@ const SigningPrompt: React.FC<SigningPromptProps> = ({
           <Text style={styles.message}>{message}</Text>
 
           {isError && errorMessage ? (
-            <View style={styles.errorContainer}>
+            <NoticeSurface tone="error" style={styles.errorContainer}>
               <Text style={styles.errorText}>{errorMessage}</Text>
-            </View>
+            </NoticeSurface>
           ) : (
             <View style={styles.statusContainer}>
               <View
@@ -199,9 +200,6 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.error,
     },
     errorContainer: {
-      borderLeftWidth: 3,
-      borderLeftColor: theme.colors.error,
-      backgroundColor: theme.colors.errorLight,
       borderRadius: theme.borderRadius.md,
       padding: theme.spacing.md,
       marginVertical: theme.spacing.sm,

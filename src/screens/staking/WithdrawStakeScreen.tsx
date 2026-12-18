@@ -3,6 +3,7 @@
  * at least the pool's minimum. The group is built from fresh reads for a
  * verified pool, summarised from its bytes, then signed and submitted.
  */
+import { NoticeSurface } from '@/components/common/NoticeSurface';
 import Animated from 'react-native-reanimated';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import React, {
@@ -479,11 +480,11 @@ function WithdrawStake() {
               </>
             )}
             {(error ?? blockText) && (
-              <View style={styles.errorContainer}>
+              <NoticeSurface tone="error" style={styles.errorContainer}>
                 <Text style={styles.error} testID="withdraw-blocked">
                   {error ?? blockText}
                 </Text>
-              </View>
+              </NoticeSurface>
             )}
             <View style={styles.actions}>
               <GlassButton
@@ -540,7 +541,6 @@ const createStyles = (theme: Theme) =>
     maxRow: { flexDirection: 'row', justifyContent: 'flex-end', marginTop: 8 },
     errorContainer: {
       padding: theme.spacing.sm,
-      backgroundColor: theme.colors.errorLight,
       borderRadius: theme.borderRadius.md,
       marginTop: 8,
     },

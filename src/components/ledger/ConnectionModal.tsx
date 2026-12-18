@@ -1,3 +1,4 @@
+import { NoticeSurface } from '@/components/common/NoticeSurface';
 import React, {
   useCallback,
   useEffect,
@@ -298,12 +299,12 @@ const LedgerConnectionModal: React.FC<LedgerConnectionModalProps> = ({
           <Text style={styles.description}>{description}</Text>
 
           {showPermissionWarning && (
-            <View style={styles.permissionBanner}>
+            <NoticeSurface tone="warning" style={styles.permissionBanner}>
               <Text style={styles.permissionBannerText}>
                 Bluetooth permissions are required to discover Ledger devices.
                 Please enable Bluetooth for Voi Wallet in your device settings.
               </Text>
-            </View>
+            </NoticeSurface>
           )}
 
           <DeviceDiscovery
@@ -318,9 +319,9 @@ const LedgerConnectionModal: React.FC<LedgerConnectionModalProps> = ({
           ) : null}
 
           {error ? (
-            <View style={styles.errorContainer}>
+            <NoticeSurface tone="error" style={styles.errorContainer}>
               <Text style={styles.errorText}>{error}</Text>
-            </View>
+            </NoticeSurface>
           ) : null}
 
           <View style={styles.buttonRow}>
@@ -424,9 +425,6 @@ const createStyles = (theme: Theme) =>
       lineHeight: theme.typography.body.lineHeight,
     },
     permissionBanner: {
-      borderLeftWidth: 3,
-      borderLeftColor: theme.colors.warning,
-      backgroundColor: theme.colors.warningLight,
       borderRadius: theme.borderRadius.md,
       padding: theme.spacing.md,
       marginBottom: theme.spacing.md,
@@ -442,12 +440,9 @@ const createStyles = (theme: Theme) =>
       fontSize: theme.typography.body.fontSize,
     },
     errorContainer: {
-      borderLeftWidth: 3,
-      borderLeftColor: theme.colors.error,
       marginTop: theme.spacing.md,
       padding: theme.spacing.md,
       borderRadius: theme.borderRadius.md,
-      backgroundColor: theme.colors.errorLight,
     },
     errorText: {
       color: theme.colors.error,

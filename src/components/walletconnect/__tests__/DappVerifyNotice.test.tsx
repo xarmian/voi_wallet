@@ -1,14 +1,13 @@
 import React from 'react';
+import { expectNoticeSurface } from '@/components/common/__tests__/expectNoticeSurface';
+import { lightTheme, darkTheme } from '@/constants/themes';
 import { render } from '@testing-library/react-native';
 import DappVerifyNotice from '../DappVerifyNotice';
 import type { VerifyVerdict } from '@/services/walletconnect/verifyContext';
 
+let mockTheme = lightTheme;
 jest.mock('@/contexts/ThemeContext', () => ({
-  useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
-}));
-jest.mock('@/hooks/useThemedStyles', () => ({
-  useThemedStyles: () =>
-    new Proxy({}, { get: () => ({}) }) as Record<string, object>,
+  useTheme: () => ({ theme: mockTheme }),
 }));
 
 const CLAIMED = 'https://claimed.example';
@@ -100,3 +99,24 @@ describe('sign copy changes only the verbs', () => {
     }
   );
 });
+
+describe.each([lightTheme, darkTheme])(
+  'verification notices in $mode mode',
+  (theme) => {
+    it.each([
+      ['scam', 'Reported as a scam', 'error', 'errorLight'],
+      ['mismatch', "Website doesn't match", 'warning', 'warningLight'],
+    ] as const)(
+      'paints the %s tint inside a matching edge',
+      async (kind, title, edge, fill) => {
+        mockTheme = theme;
+        const view = await show({ kind, origin: EVIL });
+        expectNoticeSurface(
+          view.getByText(title).parent!.parent!,
+          theme.colors[edge],
+          theme.colors[fill]
+        );
+      }
+    );
+  }
+);

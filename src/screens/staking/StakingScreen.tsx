@@ -4,6 +4,7 @@
  * and signs) and to claim a pool's pending reward token
  * (ClaimStakeRewardScreen).
  */
+import { NoticeSurface } from '@/components/common/NoticeSurface';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -181,7 +182,11 @@ function StaleBanner({
 }) {
   const styles = useThemedStyles(createStyles);
   return (
-    <View style={styles.staleBanner} accessibilityRole="alert">
+    <NoticeSurface
+      tone="warning"
+      accessibilityRole="alert"
+      style={styles.staleBanner}
+    >
       <Ionicons
         name="cloud-offline-outline"
         size={16}
@@ -198,7 +203,7 @@ function StaleBanner({
       >
         <Text style={styles.retryText}>Retry</Text>
       </TouchableOpacity>
-    </View>
+    </NoticeSurface>
   );
 }
 
@@ -742,9 +747,6 @@ const createStyles = (theme: Theme) =>
       flexDirection: 'row',
       alignItems: 'center',
       gap: 8,
-      backgroundColor: theme.colors.surfaceElevated,
-      borderWidth: 2,
-      borderColor: theme.colors.warning,
       borderRadius: theme.borderRadius.md,
       paddingVertical: 8,
       paddingHorizontal: 12,

@@ -76,6 +76,7 @@ import { RouteNetworkGate } from '@/components/network/NetworkSwitchPrompt';
 import NetworkBadge from '@/components/network/NetworkBadge';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { GlassButton } from '@/components/common/GlassButton';
+import { NoticeSurface } from '@/components/common/NoticeSurface';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import { redactError } from '@/utils/logRedaction';
@@ -1800,7 +1801,7 @@ function SendForm() {
                 {signingLoading ? (
                   <ActivityIndicator />
                 ) : signingError ? (
-                  <View>
+                  <NoticeSurface tone="error" style={styles.watchNotice}>
                     <Text style={styles.watchAccountWarningText}>
                       {"Couldn't check signing authority"}
                     </Text>
@@ -1813,7 +1814,7 @@ function SendForm() {
                     >
                       <Text style={styles.watchAccountWarningText}>Retry</Text>
                     </TouchableOpacity>
-                  </View>
+                  </NoticeSurface>
                 ) : watchSigner === 'ledger' ? (
                   <Text style={styles.watchAccountWarningText}>
                     🔐 Ledger signer detected for this account. You can send
@@ -1830,10 +1831,12 @@ function SendForm() {
                     wallet. You can send transactions with that key.
                   </Text>
                 ) : (
-                  <Text style={styles.watchAccountWarningText}>
-                    🔍 This is a watch-only account. You cannot send
-                    transactions from this account.
-                  </Text>
+                  <NoticeSurface tone="warning" style={styles.watchNotice}>
+                    <Text style={styles.watchAccountWarningText}>
+                      🔍 This is a watch-only account. You cannot send
+                      transactions from this account.
+                    </Text>
+                  </NoticeSurface>
                 )}
               </GlassSurface>
             )}
@@ -2182,6 +2185,10 @@ const createStyles = (theme: Theme) =>
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
+    },
+    watchNotice: {
+      borderRadius: theme.borderRadius.md,
+      padding: theme.spacing.sm,
     },
     watchAccountWarning: {
       borderRadius: theme.borderRadius.lg,

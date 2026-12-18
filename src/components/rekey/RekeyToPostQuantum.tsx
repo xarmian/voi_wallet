@@ -1,5 +1,6 @@
 import React from 'react';
 import { GlassSurface } from '@/components/common/GlassSurface';
+import { NoticeSurface } from '@/components/common/NoticeSurface';
 import { StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
@@ -84,20 +85,12 @@ const RekeyToPostQuantum: React.FC<RekeyToPostQuantumProps> = ({
         ))}
       </View>
 
-      <View
-        style={[
-          styles.notice,
-          {
-            backgroundColor: colors.warningLight,
-            borderColor: colors.warning,
-          },
-        ]}
-      >
+      <NoticeSurface tone="warning" style={styles.notice}>
         <Ionicons name="warning-outline" size={18} color={colors.warning} />
         <Text style={[styles.noticeText, { color: colors.warning }]}>
           {POST_QUANTUM_UPGRADE_POINTS.exposed}
         </Text>
-      </View>
+      </NoticeSurface>
     </GlassSurface>
   );
 };
@@ -140,7 +133,6 @@ const createStyles = (theme: Theme) =>
       lineHeight: theme.typography.body.lineHeight,
     },
     notice: {
-      borderWidth: 2,
       flexDirection: 'row',
       alignItems: 'flex-start',
       gap: theme.spacing.sm,

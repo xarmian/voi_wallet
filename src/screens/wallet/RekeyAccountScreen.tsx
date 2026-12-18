@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { GlassButton } from '@/components/common/GlassButton';
+import { NoticeSurface } from '@/components/common/NoticeSurface';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import Animated from 'react-native-reanimated';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
@@ -1812,14 +1813,9 @@ export default function RekeyAccountScreen() {
 
               {/* Verified success message */}
               {selectedAirgapAccount && airgapVerified && (
-                <View
-                  style={[
-                    styles.reverseRekeyInfo,
-                    {
-                      backgroundColor: theme.colors.successLight,
-                      marginTop: 12,
-                    },
-                  ]}
+                <NoticeSurface
+                  tone="success"
+                  style={[styles.reverseRekeyInfo, { marginTop: 12 }]}
                 >
                   <Ionicons
                     name="checkmark-circle"
@@ -1834,7 +1830,7 @@ export default function RekeyAccountScreen() {
                   >
                     Device verified! You can now proceed with the rekey.
                   </Text>
-                </View>
+                </NoticeSurface>
               )}
             </GlassSurface>
           )}
@@ -1897,15 +1893,7 @@ export default function RekeyAccountScreen() {
                   </Text>
                 </View>
               ) : validationErrors.length > 0 ? (
-                <View
-                  style={[
-                    styles.validationErrors,
-                    {
-                      backgroundColor: theme.colors.errorLight,
-                      borderColor: theme.colors.error,
-                    },
-                  ]}
-                >
+                <NoticeSurface tone="error" style={styles.validationErrors}>
                   {validationErrors.map((error, index) => (
                     <View key={index} style={styles.errorRow}>
                       <Ionicons
@@ -1923,14 +1911,9 @@ export default function RekeyAccountScreen() {
                       </Text>
                     </View>
                   ))}
-                </View>
+                </NoticeSurface>
               ) : (
-                <View
-                  style={[
-                    styles.validationSuccess,
-                    { backgroundColor: theme.colors.successLight },
-                  ]}
-                >
+                <NoticeSurface tone="success" style={styles.validationSuccess}>
                   <Ionicons
                     name="checkmark-circle"
                     size={16}
@@ -1948,22 +1931,12 @@ export default function RekeyAccountScreen() {
                         ? 'Ledger device ready for rekey'
                         : 'Ready to proceed with rekey'}
                   </Text>
-                </View>
+                </NoticeSurface>
               )}
             </GlassSurface>
           )}
           {/* Warning Section */}
-          <GlassSurface
-            level={2}
-            edgeColor={theme.colors.warning + '00'}
-            highlight={false}
-            style={[
-              styles.warningSection,
-              {
-                borderColor: theme.colors.warning,
-              },
-            ]}
-          >
+          <NoticeSurface tone="warning" style={styles.warningSection}>
             <View style={styles.warningHeader}>
               <Ionicons name="warning" size={20} color={theme.colors.warning} />
               <Text
@@ -1988,7 +1961,7 @@ export default function RekeyAccountScreen() {
                     ? '• This will transfer signing authority to your Ledger device\n• Keep the Ledger account available to sign future transactions\n• The account address remains the same\n• You can rekey back to a wallet account later if needed'
                     : '• This will transfer signing authority to the selected account\n• The account address will remain the same\n• You can reverse this operation later if needed\n• Both accounts must remain in your wallet for full functionality'}
             </Text>
-          </GlassSurface>
+          </NoticeSurface>
         </Animated.ScrollView>
 
         {/* Action Buttons */}
@@ -2143,7 +2116,6 @@ const styles = StyleSheet.create({
   validationErrors: {
     padding: 16,
     borderRadius: 8,
-    borderWidth: 1,
   },
   errorRow: {
     flexDirection: 'row',
@@ -2163,7 +2135,6 @@ const styles = StyleSheet.create({
   },
   successText: { flexShrink: 1, fontSize: 16, marginLeft: 8 },
   warningSection: {
-    borderWidth: 2,
     borderRadius: 20,
     padding: 16,
     marginBottom: 16,

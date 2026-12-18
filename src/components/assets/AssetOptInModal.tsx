@@ -1,4 +1,5 @@
 import { GlassButton } from '@/components/common/GlassButton';
+import { NoticeSurface } from '@/components/common/NoticeSurface';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { useMotion } from '@/hooks/useMotion';
 import React, { useState, useCallback, useEffect } from 'react';
@@ -367,9 +368,9 @@ export default function AssetOptInModal({
 
           {/* Error Message */}
           {error && (
-            <View style={styles.errorContainer}>
+            <NoticeSurface tone="error" style={styles.errorContainer}>
               <Text style={styles.errorText}>{error}</Text>
-            </View>
+            </NoticeSurface>
           )}
 
           {/* Search Results */}
@@ -470,7 +471,7 @@ export default function AssetOptInModal({
               </View>
 
               {/* MBR Cost Warning */}
-              <View style={styles.warningContainer}>
+              <NoticeSurface tone="warning" style={styles.warningContainer}>
                 <View style={styles.warningContent}>
                   <Ionicons
                     name="information-circle"
@@ -483,7 +484,7 @@ export default function AssetOptInModal({
                     locked for minimum balance
                   </Text>
                 </View>
-              </View>
+              </NoticeSurface>
             </GlassSurface>
           )}
 
@@ -605,7 +606,6 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'center',
     },
     errorContainer: {
-      backgroundColor: theme.colors.error + '20',
       borderRadius: theme.borderRadius.lg,
       padding: theme.spacing.sm,
       marginBottom: theme.spacing.md,
@@ -724,7 +724,6 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.text,
     },
     warningContainer: {
-      backgroundColor: theme.colors.warningLight,
       borderRadius: theme.borderRadius.md,
       padding: theme.spacing.sm,
       marginTop: theme.spacing.md,

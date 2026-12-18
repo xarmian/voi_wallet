@@ -5,6 +5,7 @@
  * group is built for a verified pool, summarised from its bytes, then
  * signed and submitted.
  */
+import { NoticeSurface } from '@/components/common/NoticeSurface';
 import Animated from 'react-native-reanimated';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import React, {
@@ -393,11 +394,11 @@ function ClaimStakeReward() {
               value={info ? format(info.balance) : '—'}
             />
             {(error ?? blockText) && (
-              <View style={styles.errorContainer}>
+              <NoticeSurface tone="error" style={styles.errorContainer}>
                 <Text style={styles.error} testID="claim-blocked">
                   {error ?? blockText}
                 </Text>
-              </View>
+              </NoticeSurface>
             )}
             <View style={styles.actions}>
               <GlassButton
@@ -443,7 +444,6 @@ const createStyles = (theme: Theme) =>
     },
     errorContainer: {
       padding: theme.spacing.sm,
-      backgroundColor: theme.colors.errorLight,
       borderRadius: theme.borderRadius.md,
       marginTop: 8,
     },

@@ -1,5 +1,5 @@
 import { NFTBackground } from '@/components/common/NFTBackground';
-import { GlassSurface } from '@/components/common/GlassSurface';
+import { NoticeSurface } from '@/components/common/NoticeSurface';
 import Animated from 'react-native-reanimated';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import React, { useState, useEffect, useCallback } from 'react';
@@ -8,7 +8,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRoute, RouteProp } from '@react-navigation/native';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
-import { Theme, wallpaper } from '@/constants/themes';
+import { Theme } from '@/constants/themes';
 import { GlassCard } from '@/components/common/GlassCard';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import UnifiedTransactionAuthModal from '@/components/UnifiedTransactionAuthModal';
@@ -283,12 +283,12 @@ function KeyregConfirmContent() {
               <Text style={styles.infoValue}>{networkConfig.name}</Text>
             </View>
             {!account && (
-              <View style={styles.warningBanner}>
+              <NoticeSurface tone="warning" style={styles.warningBanner}>
                 <Ionicons name="warning" size={16} color={colors.warning} />
                 <Text style={styles.warningText}>
                   This address is not in your wallet
                 </Text>
-              </View>
+              </NoticeSurface>
             )}
           </GlassCard>
 
@@ -353,15 +353,10 @@ function KeyregConfirmContent() {
           </GlassCard>
 
           {error && (
-            <GlassSurface
-              level={2}
-              edgeColor={wallpaper.clear}
-              highlight={false}
-              style={styles.errorBanner}
-            >
+            <NoticeSurface tone="error" style={styles.errorBanner}>
               <Ionicons name="alert-circle" size={20} color={colors.error} />
               <Text style={styles.errorText}>{error}</Text>
-            </GlassSurface>
+            </NoticeSurface>
           )}
         </Animated.ScrollView>
 
@@ -478,7 +473,6 @@ const createStyles = (theme: Theme) =>
     warningBanner: {
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: theme.colors.warningLight,
       padding: 12,
       borderRadius: theme.borderRadius.md,
       marginTop: 12,
@@ -496,8 +490,6 @@ const createStyles = (theme: Theme) =>
       borderRadius: theme.borderRadius.md,
       marginTop: 8,
       gap: 8,
-      borderWidth: 2,
-      borderColor: theme.colors.error,
     },
     errorText: {
       color: theme.colors.error,

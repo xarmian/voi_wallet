@@ -13,6 +13,7 @@
  */
 
 import { NFTBackground } from '@/components/common/NFTBackground';
+import { NoticeSurface } from '@/components/common/NoticeSurface';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import Animated from 'react-native-reanimated';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
@@ -325,7 +326,7 @@ export default function ImportFromOnlineWalletScreen() {
 
               <Text style={styles.title}>Import from Online Wallet</Text>
 
-              <View style={styles.warningBox}>
+              <NoticeSurface tone="warning" style={styles.warningBox}>
                 <Ionicons
                   name="shield-checkmark"
                   size={24}
@@ -335,7 +336,7 @@ export default function ImportFromOnlineWalletScreen() {
                   For maximum security, ensure this device is in airplane mode
                   with Wi-Fi and Bluetooth disabled before proceeding.
                 </Text>
-              </View>
+              </NoticeSurface>
 
               <View style={styles.infoSection}>
                 <Text style={styles.infoTitle}>What will happen:</Text>
@@ -439,7 +440,7 @@ export default function ImportFromOnlineWalletScreen() {
             scrollEventThrottle={16}
             contentContainerStyle={styles.confirmationContent}
           >
-            <GlassSurface level={2} style={styles.successBanner}>
+            <NoticeSurface tone="success" style={styles.successBanner}>
               <Ionicons
                 name="checkmark-circle"
                 size={24}
@@ -448,7 +449,7 @@ export default function ImportFromOnlineWalletScreen() {
               <Text style={styles.successBannerText}>
                 Account imported successfully!
               </Text>
-            </GlassSurface>
+            </NoticeSurface>
 
             {importedAccount && (
               <GlassSurface level={2} style={styles.accountCard}>
@@ -481,13 +482,13 @@ export default function ImportFromOnlineWalletScreen() {
               </View>
             )}
 
-            <GlassSurface level={2} style={styles.warningBanner}>
+            <NoticeSurface tone="warning" style={styles.warningBanner}>
               <Ionicons name="warning" size={20} color={theme.colors.warning} />
               <Text style={styles.warningBannerText}>
                 Do not tap Done until you have scanned this QR code with your
                 online wallet
               </Text>
-            </GlassSurface>
+            </NoticeSurface>
 
             <TouchableOpacity
               style={[
@@ -683,9 +684,6 @@ const createStyles = (theme: Theme) =>
       alignItems: 'flex-start',
       padding: 16,
       borderRadius: theme.borderRadius.lg,
-      backgroundColor: `${theme.colors.warning}15`,
-      borderWidth: 1,
-      borderColor: theme.colors.warning,
       gap: 12,
     },
     warningText: {
@@ -756,8 +754,6 @@ const createStyles = (theme: Theme) =>
       borderRadius: theme.borderRadius.md,
       gap: 8,
       alignSelf: 'stretch',
-      borderColor: theme.colors.success,
-      borderWidth: 1,
     },
     successBannerText: {
       fontSize: theme.typography.body.fontSize,
@@ -836,8 +832,6 @@ const createStyles = (theme: Theme) =>
       borderRadius: theme.borderRadius.md,
       gap: 8,
       alignSelf: 'stretch',
-      borderColor: theme.colors.warning,
-      borderWidth: 1,
     },
     warningBannerText: {
       flex: 1,

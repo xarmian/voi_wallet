@@ -3,6 +3,7 @@
  * make, then a group built from fresh reads, a summary taken from its bytes,
  * and signing and submitting it.
  */
+import { NoticeSurface } from '@/components/common/NoticeSurface';
 import Animated from 'react-native-reanimated';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import React, {
@@ -531,9 +532,9 @@ function StakeAmount() {
             : `Rewards accrue from your entry round; this epoch pays about ${pct}%.`}
         </Text>
         {r.warnings.map((w) => (
-          <View key={w} style={styles.warningContainer}>
+          <NoticeSurface tone="warning" key={w} style={styles.warningContainer}>
             <Text style={styles.warning}>{WARNING_TEXT[w]}</Text>
-          </View>
+          </NoticeSurface>
         ))}
         <TouchableOpacity
           onPress={() => navigation.navigate('StakingHelp')}
@@ -629,13 +630,13 @@ function StakeAmount() {
             )}
             {fundsFailed ? (
               <View style={styles.fundsError} testID="stake-funds-error">
-                <View style={styles.errorContainer}>
+                <NoticeSurface tone="error" style={styles.errorContainer}>
                   <Text style={styles.error}>
                     {
                       "Couldn't read this account's balance, so the amount can't be checked yet."
                     }
                   </Text>
-                </View>
+                </NoticeSurface>
                 <GlassButton
                   label="Retry"
                   size="md"
@@ -684,32 +685,36 @@ function StakeAmount() {
                   testID="stake-check-eligibility"
                 />
                 {nfd.status === 'notMet' && (
-                  <View style={styles.warningContainer}>
+                  <NoticeSurface tone="warning" style={styles.warningContainer}>
                     <Text style={styles.warning}>
                       {"This account doesn't own a segment of this NFD."}
                     </Text>
-                  </View>
+                  </NoticeSurface>
                 )}
                 {nfd.status === 'error' && (
-                  <View style={styles.warningContainer}>
+                  <NoticeSurface tone="warning" style={styles.warningContainer}>
                     <Text style={styles.warning}>
                       {"Couldn't check with NFDomains. Try again."}
                     </Text>
-                  </View>
+                  </NoticeSurface>
                 )}
               </View>
             )}
             {check?.warnings.map((w) => (
-              <View key={w} style={styles.warningContainer}>
+              <NoticeSurface
+                tone="warning"
+                key={w}
+                style={styles.warningContainer}
+              >
                 <Text style={styles.warning}>{WARNING_TEXT[w]}</Text>
-              </View>
+              </NoticeSurface>
             ))}
             {(error ?? blockText) && (
-              <View style={styles.errorContainer}>
+              <NoticeSurface tone="error" style={styles.errorContainer}>
                 <Text style={styles.error} testID="stake-blocked">
                   {error ?? blockText}
                 </Text>
-              </View>
+              </NoticeSurface>
             )}
             <View style={styles.actions}>
               <GlassButton
@@ -773,7 +778,6 @@ const createStyles = (theme: Theme) =>
     },
     warningContainer: {
       padding: theme.spacing.sm,
-      backgroundColor: theme.colors.warningLight,
       borderRadius: theme.borderRadius.md,
       marginTop: 4,
     },
@@ -783,7 +787,6 @@ const createStyles = (theme: Theme) =>
     },
     errorContainer: {
       padding: theme.spacing.sm,
-      backgroundColor: theme.colors.errorLight,
       borderRadius: theme.borderRadius.md,
       marginTop: 8,
     },

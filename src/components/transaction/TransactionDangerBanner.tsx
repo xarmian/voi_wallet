@@ -1,4 +1,4 @@
-import { GlassSurface } from '@/components/common/GlassSurface';
+import { NoticeSurface } from '@/components/common/NoticeSurface';
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Ionicons } from '@/components/common/Ionicons';
@@ -59,7 +59,7 @@ export default function TransactionDangerBanner({
   const styles = useThemedStyles(createStyles);
 
   return (
-    <GlassSurface level={2} style={styles.container}>
+    <NoticeSurface tone="danger" style={styles.container}>
       <View style={styles.header}>
         <Ionicons name="alert-circle" size={24} color={theme.colors.error} />
         <Text style={styles.headerText}>
@@ -90,15 +90,13 @@ export default function TransactionDangerBanner({
           I understand what these operations do and want to proceed.
         </Text>
       </TouchableOpacity>
-    </GlassSurface>
+    </NoticeSurface>
   );
 }
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
-      borderWidth: 2,
-      borderColor: theme.colors.error,
       borderRadius: theme.borderRadius.xl,
       padding: 16,
       marginBottom: 16,

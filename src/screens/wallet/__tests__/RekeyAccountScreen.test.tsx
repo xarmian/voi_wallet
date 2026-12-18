@@ -22,10 +22,11 @@
  */
 
 import React from 'react';
+import { expectNoticeSurface } from '@/components/common/__tests__/expectNoticeSurface';
 import { render, fireEvent, act, waitFor } from '@testing-library/react-native';
 import algosdk from 'algosdk';
 import { AccountType } from '@/types/wallet';
-import { lightTheme } from '@/constants/themes';
+import { darkTheme, lightTheme } from '@/constants/themes';
 import { FILL_INK_THEME } from '@/__tests__/fixtures/fillInkTheme';
 
 // ---------------------------------------------------------------------------
@@ -1670,4 +1671,20 @@ it('shows the entire formatted target and the wallet warning on glass', async ()
   const box = StyleSheet.flatten(warning.parent!.props.style);
   expect(box.borderColor).toBe(lightTheme.colors.warning);
   expect(box.borderWidth).toBeGreaterThanOrEqual(2);
+  expectNoticeSurface(
+    warning.parent!,
+    lightTheme.colors.warning,
+    lightTheme.colors.warningLight
+  );
+});
+
+it('paints Important Notes with the warning tint in dark mode', async () => {
+  mockTheme = darkTheme;
+  const view = await render(<RekeyAccountScreen />);
+  await settle();
+  expectNoticeSurface(
+    view.getByText('Important Notes').parent!.parent!,
+    darkTheme.colors.warning,
+    darkTheme.colors.warningLight
+  );
 });

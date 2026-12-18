@@ -365,6 +365,7 @@ const AuthAccountDiscovery: React.FC<AuthAccountDiscoveryProps> = ({
 
       {hasSearched && discoveryResult && discoveryResult.errors && (
         <View style={styles.errorContainer}>
+          <View pointerEvents="none" style={styles.warningTint} />
           <Ionicons
             name="warning-outline"
             size={16}
@@ -460,7 +461,8 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'center',
     },
     errorContainer: {
-      backgroundColor: theme.glassLevels[2].fill,
+      backgroundColor: theme.colors.surface,
+      overflow: 'hidden',
       borderWidth: 2,
       borderColor: theme.colors.warning,
       flexDirection: 'row',
@@ -468,6 +470,10 @@ const createStyles = (theme: Theme) =>
       borderRadius: theme.borderRadius.lg,
       padding: theme.spacing.md,
       gap: theme.spacing.sm,
+    },
+    warningTint: {
+      ...StyleSheet.absoluteFill,
+      backgroundColor: theme.colors.warningLight,
     },
     errorIcon: {
       marginTop: 1,

@@ -6,6 +6,7 @@ import React, {
   useState,
 } from 'react';
 import { Ionicons } from '@/components/common/Ionicons';
+import { NoticeSurface } from '@/components/common/NoticeSurface';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import {
   ActivityIndicator,
@@ -341,9 +342,9 @@ export const DeviceDiscovery: React.FC<DeviceDiscoveryProps> = ({
       )}
 
       {errorMessage && (
-        <View style={styles.errorContainer}>
+        <NoticeSurface tone="error" style={styles.errorContainer}>
           <Text style={styles.errorText}>{errorMessage}</Text>
-        </View>
+        </NoticeSurface>
       )}
     </View>
   );
@@ -461,7 +462,6 @@ const createStyles = (theme: Theme) =>
       marginTop: theme.spacing.md,
       padding: theme.spacing.md,
       borderRadius: theme.borderRadius.md,
-      backgroundColor: theme.colors.errorLight,
     },
     errorText: {
       color: theme.colors.error,

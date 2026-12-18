@@ -4,6 +4,7 @@
  * stake here, and the way in to staking with it (disabled, with the reason,
  * when a stake would be refused).
  */
+import { NoticeSurface } from '@/components/common/NoticeSurface';
 import Animated from 'react-native-reanimated';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import React, { useCallback, useEffect, useMemo } from 'react';
@@ -541,11 +542,11 @@ function Details({
             testID="validator-stake"
           />
           {stakeBlocked && (
-            <View style={styles.blockedContainer}>
+            <NoticeSurface tone="warning" style={styles.blockedContainer}>
               <Text style={styles.blocked} testID="validator-stake-blocked">
                 {stakeBlocked}
               </Text>
-            </View>
+            </NoticeSurface>
           )}
         </View>
       )}
@@ -592,10 +593,6 @@ const createStyles = (theme: Theme) =>
     },
     stake: { gap: 8, marginBottom: theme.spacing.md },
     blockedContainer: {
-      backgroundColor: theme.glassLevels[2].fill,
-      borderWidth: 1,
-      borderColor: theme.glassLevels[2].border,
-      borderTopColor: theme.glassLevels[2].highlight,
       borderRadius: theme.borderRadius.lg,
       padding: theme.spacing.md,
     },

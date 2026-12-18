@@ -1,4 +1,5 @@
 import React from 'react';
+import { expectNoticeSurface } from '@/components/common/__tests__/expectNoticeSurface';
 import { StyleSheet } from 'react-native';
 import { render } from '@testing-library/react-native';
 import { lightTheme, darkTheme } from '@/constants/themes';
@@ -60,6 +61,14 @@ it.each([lightTheme, darkTheme])(
     expect(
       screen.getByText('Dangerous operation — review carefully')
     ).toBeVisible();
+    expectNoticeSurface(
+      screen.getByText('Dangerous operation — review carefully').parent!
+        .parent!,
+      theme.colors.error,
+      theme.mode === 'dark'
+        ? theme.colors.error + '27'
+        : theme.colors.errorLight
+    );
     cases.forEach(([, copy], i) => {
       const line = screen.getByText(`Transaction ${i + 1}: ${copy}`);
       expect(line).toBeVisible();

@@ -1,3 +1,4 @@
+import { NoticeSurface } from '@/components/common/NoticeSurface';
 import { ErrorStateView } from '@/components/common/ErrorStateView';
 /**
  * ClaimTokenScreen - Screen for claiming a single approved token
@@ -717,11 +718,11 @@ function ClaimToken() {
           </GlassCard>
 
           {postQuantumSigner === true && (
-            <View style={styles.postQuantumNotice}>
+            <NoticeSurface tone="error" style={styles.postQuantumNotice}>
               <Text style={styles.postQuantumNoticeText}>
                 {POST_QUANTUM_CLAIM_COPY}
               </Text>
-            </View>
+            </NoticeSurface>
           )}
           {!!buildError && (
             <ErrorStateView
@@ -932,10 +933,6 @@ const createStyles = (theme: Theme) =>
       marginTop: 6,
     },
     postQuantumNotice: {
-      backgroundColor: theme.glassLevels[2].fill,
-      borderWidth: 1,
-      borderColor: theme.glassLevels[2].border,
-      borderTopColor: theme.glassLevels[2].highlight,
       borderRadius: theme.borderRadius.lg,
       padding: theme.spacing.md,
       marginBottom: theme.spacing.sm,

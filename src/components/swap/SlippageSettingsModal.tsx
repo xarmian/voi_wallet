@@ -3,6 +3,7 @@
  * Allows users to configure slippage tolerance for swaps
  */
 
+import { NoticeSurface } from '@/components/common/NoticeSurface';
 import { useMotion } from '@/hooks/useMotion';
 import { GlassButton } from '@/components/common/GlassButton';
 import React, { useState, useEffect } from 'react';
@@ -231,7 +232,7 @@ export const SlippageSettingsModal: React.FC<SlippageSettingsModalProps> = ({
 
                 {/* Warning Message */}
                 {getWarningMessage() && (
-                  <View style={styles.warningContainer}>
+                  <NoticeSurface tone="warning" style={styles.warningContainer}>
                     <Ionicons
                       name="warning"
                       size={16}
@@ -240,7 +241,7 @@ export const SlippageSettingsModal: React.FC<SlippageSettingsModalProps> = ({
                     <Text style={styles.warningText}>
                       {getWarningMessage()}
                     </Text>
-                  </View>
+                  </NoticeSurface>
                 )}
 
                 {/* Save Button */}
@@ -400,7 +401,6 @@ const createStyles = (theme: Theme) =>
     warningContainer: {
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: `${theme.colors.warning}20`,
       padding: theme.spacing.md,
       borderRadius: theme.borderRadius.lg,
       marginBottom: theme.spacing.lg,

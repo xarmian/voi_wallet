@@ -3,6 +3,7 @@
  * Allows users to swap tokens on Voi Network using Snowball DEX aggregator
  */
 
+import { NoticeSurface } from '@/components/common/NoticeSurface';
 import { useMotion } from '@/hooks/useMotion';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import React, { useState, useEffect, useRef } from 'react';
@@ -1109,11 +1110,11 @@ function SwapForm() {
           />
 
           {postQuantumSigner === true && (
-            <View style={styles.postQuantumNotice}>
+            <NoticeSurface tone="error" style={styles.postQuantumNotice}>
               <Text style={styles.postQuantumNoticeText}>
                 {POST_QUANTUM_SWAP_COPY}
               </Text>
-            </View>
+            </NoticeSurface>
           )}
 
           {/* Review Swap Button */}
@@ -1239,10 +1240,6 @@ const createStyles = (theme: Theme) =>
       marginBottom: theme.spacing.sm,
     },
     postQuantumNotice: {
-      backgroundColor: theme.glassLevels[2].fill,
-      borderWidth: 1,
-      borderColor: theme.glassLevels[2].border,
-      borderTopColor: theme.glassLevels[2].highlight,
       borderRadius: theme.borderRadius.lg,
       padding: theme.spacing.md,
       marginBottom: theme.spacing.sm,
