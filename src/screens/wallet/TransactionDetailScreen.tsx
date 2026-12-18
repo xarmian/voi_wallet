@@ -1,11 +1,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  TouchableOpacity,
-} from 'react-native';
+import Animated from 'react-native-reanimated';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
+import { GlassButton } from '@/components/common/GlassButton';
+import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useRoute, useNavigation } from '@react-navigation/native';
@@ -27,7 +24,7 @@ import {
   deserializeTransactionFromNavigation,
 } from '@/utils/navigationParams';
 import { NFTBackground } from '@/components/common/NFTBackground';
-import { BlurredContainer } from '@/components/common/BlurredContainer';
+import { GlassSurface } from '@/components/common/GlassSurface';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import { useTheme } from '@/contexts/ThemeContext';
 
@@ -45,6 +42,7 @@ export default function TransactionDetailScreen() {
   const currentNetwork = useCurrentNetwork();
   const currentNetworkConfig = useCurrentNetworkConfig();
   const { theme } = useTheme();
+  const { scrollY, onScroll } = useHeaderFrost();
   const {
     transaction: serializedTransaction,
     assetName,
@@ -179,6 +177,7 @@ export default function TransactionDetailScreen() {
     <NFTBackground>
       <SafeAreaView style={styles.container} edges={['top']}>
         <UniversalHeader
+          scrollY={scrollY}
           title="Transaction Details"
           showBackButton
           onBackPress={() => navigation.goBack()}
@@ -187,28 +186,28 @@ export default function TransactionDetailScreen() {
           rightAction={
             // A custom network has no explorer.
             hasExplorer(currentNetwork) ? (
-              <TouchableOpacity
+              <GlassButton
+                label=""
+                size="sm"
+                labelStyle={styles.explorerLabel}
+                icon="open-outline"
+                variant="secondary"
                 style={styles.explorerButton}
                 onPress={handleOpenExplorer}
                 accessibilityRole="button"
                 accessibilityLabel="View on block explorer"
-              >
-                <Ionicons
-                  name="open-outline"
-                  size={22}
-                  color={theme.colors.primary}
-                />
-              </TouchableOpacity>
+              />
             ) : undefined
           }
         />
 
-        <ScrollView contentContainerStyle={styles.content}>
+        <Animated.ScrollView
+          onScroll={onScroll}
+          scrollEventThrottle={16}
+          contentContainerStyle={styles.content}
+        >
           {/* Status Card */}
-          <BlurredContainer
-            style={styles.statusContainer}
-            borderRadius={theme.borderRadius.lg}
-          >
+          <GlassSurface style={styles.statusContainer} level={2}>
             <View style={styles.statusBadge}>
               <Ionicons
                 name="checkmark-circle"
@@ -220,13 +219,10 @@ export default function TransactionDetailScreen() {
             <Text style={styles.roundText}>
               Round: {transaction.confirmedRound?.toString() || 'Pending'}
             </Text>
-          </BlurredContainer>
+          </GlassSurface>
 
           {/* Amount Card */}
-          <BlurredContainer
-            style={styles.amountContainer}
-            borderRadius={theme.borderRadius.lg}
-          >
+          <GlassSurface style={styles.amountContainer} level={2}>
             <View
               style={[
                 styles.directionBadge,
@@ -279,13 +275,10 @@ export default function TransactionDetailScreen() {
                   : formatAssetBalance(transaction.amount, decimals)}{' '}
               {assetName}
             </Text>
-          </BlurredContainer>
+          </GlassSurface>
 
           {/* Transaction Details Card */}
-          <BlurredContainer
-            style={styles.detailsContainer}
-            borderRadius={theme.borderRadius.lg}
-          >
+          <GlassSurface style={styles.detailsContainer} level={2}>
             <Text style={styles.sectionTitle}>Details</Text>
 
             <View style={styles.detailRow}>
@@ -339,13 +332,10 @@ export default function TransactionDetailScreen() {
                 </View>
               </View>
             )}
-          </BlurredContainer>
+          </GlassSurface>
 
           {/* Addresses Card */}
-          <BlurredContainer
-            style={styles.addressesContainer}
-            borderRadius={theme.borderRadius.lg}
-          >
+          <GlassSurface style={styles.addressesContainer} level={2}>
             <Text style={styles.sectionTitle}>Addresses</Text>
 
             <View style={styles.addressSection}>
@@ -433,8 +423,8 @@ export default function TransactionDetailScreen() {
                 />
               </TouchableOpacity>
             </View>
-          </BlurredContainer>
-        </ScrollView>
+          </GlassSurface>
+        </Animated.ScrollView>
       </SafeAreaView>
     </NFTBackground>
   );
@@ -446,19 +436,27 @@ const createStyles = (theme: Theme) =>
       flex: 1,
     },
     explorerButton: {
-      padding: 8,
+      width: 44,
+      minHeight: 44,
+      borderRadius: theme.borderRadius.pill,
     },
+    explorerLabel: { marginLeft: -theme.spacing.sm },
     content: {
       flexGrow: 1,
-      padding: theme.spacing.sm,
+      padding: theme.spacing.md,
       paddingBottom: theme.spacing.xxl,
     },
     statusContainer: {
+      borderRadius: theme.borderRadius.xl,
       padding: theme.spacing.lg,
       marginBottom: theme.spacing.sm,
       alignItems: 'center',
     },
     statusBadge: {
+      backgroundColor: theme.colors.successLight,
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: theme.borderRadius.lg,
       flexDirection: 'row',
       alignItems: 'center',
       gap: 8,
@@ -474,6 +472,7 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.textSecondary,
     },
     amountContainer: {
+      borderRadius: theme.borderRadius.xl,
       padding: theme.spacing.xl,
       marginBottom: theme.spacing.sm,
       alignItems: 'center',
@@ -485,7 +484,7 @@ const createStyles = (theme: Theme) =>
       paddingHorizontal: 12,
       paddingVertical: 6,
       borderRadius: 20,
-      backgroundColor: theme.colors.glassBackground,
+      backgroundColor: theme.colors.surfacePressed,
       marginBottom: theme.spacing.sm,
     },
     receivedBadge: {
@@ -506,8 +505,8 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.error,
     },
     amount: {
-      fontSize: 32,
-      fontWeight: 'bold',
+      ...theme.typography.heading1,
+      fontVariant: ['tabular-nums'],
       textAlign: 'center',
       color: theme.colors.text,
     },
@@ -518,22 +517,24 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.error,
     },
     detailsContainer: {
+      borderRadius: theme.borderRadius.xl,
       padding: theme.spacing.lg,
       marginBottom: theme.spacing.sm,
     },
     sectionTitle: {
-      fontSize: 16,
-      fontWeight: '600',
+      ...theme.typography.heading3,
       color: theme.colors.text,
       marginBottom: theme.spacing.sm,
     },
     detailRow: {
+      minHeight: 48,
+      gap: 8,
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
       paddingVertical: theme.spacing.sm,
-      borderBottomWidth: 1,
-      borderBottomColor: theme.colors.glassBorder,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: theme.colors.border,
     },
     detailRowLast: {
       borderBottomWidth: 0,
@@ -543,11 +544,16 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.textSecondary,
     },
     detailValue: {
+      flexShrink: 1,
+      textAlign: 'right',
       fontSize: 14,
       color: theme.colors.text,
       fontWeight: '500',
     },
     detailValueContainer: {
+      minWidth: 44,
+      minHeight: 44,
+      flexShrink: 1,
       flexDirection: 'row',
       alignItems: 'center',
       gap: 6,
@@ -555,13 +561,13 @@ const createStyles = (theme: Theme) =>
     noteSection: {
       marginTop: theme.spacing.sm,
       paddingTop: theme.spacing.sm,
-      borderTopWidth: 1,
-      borderTopColor: theme.colors.glassBorder,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.colors.border,
     },
     noteContainer: {
       marginTop: theme.spacing.sm,
       padding: theme.spacing.sm,
-      backgroundColor: theme.colors.glassBackground,
+      backgroundColor: theme.colors.surfacePressed,
       borderRadius: theme.borderRadius.sm,
     },
     noteValue: {
@@ -570,6 +576,7 @@ const createStyles = (theme: Theme) =>
       lineHeight: 20,
     },
     addressesContainer: {
+      borderRadius: theme.borderRadius.xl,
       padding: theme.spacing.lg,
     },
     addressSection: {
@@ -590,14 +597,15 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.text,
     },
     addressContainer: {
+      minHeight: 44,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      backgroundColor: theme.colors.glassBackground,
+      backgroundColor: theme.colors.surfacePressed,
       borderRadius: theme.borderRadius.sm,
       padding: theme.spacing.sm,
       borderWidth: 1,
-      borderColor: theme.colors.glassBorder,
+      borderColor: theme.colors.border,
     },
     addressInfo: {
       flex: 1,
@@ -606,7 +614,7 @@ const createStyles = (theme: Theme) =>
     addressShort: {
       fontSize: 15,
       fontWeight: '500',
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
       marginBottom: 2,
     },
     addressFull: {

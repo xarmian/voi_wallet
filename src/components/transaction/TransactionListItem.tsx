@@ -23,7 +23,7 @@ import {
 } from '@/hooks/useEnlargedText';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
-import { BlurredContainer } from '@/components/common/BlurredContainer';
+import { GlassSurface } from '@/components/common/GlassSurface';
 import { useTheme } from '@/contexts/ThemeContext';
 
 interface TransactionListItemProps {
@@ -101,7 +101,7 @@ const TransactionListItem = React.memo(
         case 'arc200-transfer':
           return isOutgoing ? themeColors.error : themeColors.success;
         case 'application-call':
-          return '#8B5CF6'; // Purple for application calls
+          return themeColors.primaryDark;
         case 'asset-config':
           return themeColors.warning;
         default:
@@ -243,7 +243,7 @@ const TransactionListItem = React.memo(
 
       if (transaction.isArc200) {
         iconName = 'contract';
-        iconColor = '#8B5CF6'; // Purple for ARC-200
+        iconColor = themeColors.primaryDark;
       } else if (transaction.assetId && transaction.assetId !== 0) {
         iconName = 'diamond';
         iconColor = themeColors.warning; // Amber for ASA
@@ -276,15 +276,7 @@ const TransactionListItem = React.memo(
     ];
 
     return (
-      <BlurredContainer
-        style={containerStyle}
-        borderRadius={theme.borderRadius.lg}
-        opacity={0.7}
-        // Row of a virtualized list: BlurView must not be mounted inside a
-        // FlatList/VirtualizedList (Android view recycling crashes — see
-        // SafeBlurView). Falls back to the solid glass background.
-        disableBlur
-      >
+      <GlassSurface level={2} noBlur style={containerStyle}>
         <TouchableOpacity
           onPress={() => onPress(transaction)}
           style={{ flex: 1, flexDirection: 'row', alignItems: 'center' }}
@@ -387,7 +379,7 @@ const TransactionListItem = React.memo(
             color={styles.chevronIcon.color}
           />
         </TouchableOpacity>
-      </BlurredContainer>
+      </GlassSurface>
     );
   }
 );
@@ -397,12 +389,13 @@ TransactionListItem.displayName = 'TransactionListItem';
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
-      padding: theme.spacing.lg,
-      marginBottom: theme.spacing.md,
+      borderRadius: theme.borderRadius.xl,
+      paddingHorizontal: theme.spacing.lg,
+      paddingVertical: theme.spacing.md,
+      marginBottom: theme.spacing.sm,
       flexDirection: 'row',
       alignItems: 'center',
       borderLeftWidth: 3,
-      borderLeftColor: 'transparent',
     },
     outgoingContainer: {
       borderLeftColor: theme.colors.error,
@@ -426,7 +419,7 @@ const createStyles = (theme: Theme) =>
       width: 48,
       height: 48,
       borderRadius: 24,
-      backgroundColor: theme.colors.primary + '20',
+      backgroundColor: theme.colors.primaryLight,
       justifyContent: 'center',
       alignItems: 'center',
     },
@@ -471,6 +464,7 @@ const createStyles = (theme: Theme) =>
       flexShrink: 1,
     },
     transactionAmount: {
+      fontVariant: ['tabular-nums'],
       fontSize: 18,
       fontWeight: '700',
       marginTop: theme.spacing.xs,
@@ -496,26 +490,26 @@ const createStyles = (theme: Theme) =>
     transactionName: {
       fontSize: 14,
       fontWeight: '600',
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
     },
     transactionAddressText: {
       fontSize: 12,
-      color: theme.colors.textMuted,
+      color: theme.colors.textSecondary,
       fontFamily: 'monospace',
     },
     transactionDate: {
       fontSize: 12,
-      color: theme.colors.textMuted,
+      color: theme.colors.textSecondary,
       fontWeight: '500',
     },
     applicationCall: {
       fontSize: 14,
       fontWeight: '600',
-      color: '#8B5CF6', // Purple color for application calls
+      color: theme.colors.primaryDark,
       marginBottom: theme.spacing.xs,
     },
     chevronIcon: {
-      color: theme.colors.textMuted,
+      color: theme.colors.textSecondary,
       marginLeft: theme.spacing.sm,
     },
     statusBadge: {

@@ -33,7 +33,7 @@ import { useEnlargedText, wordFitMultiplier } from '@/hooks/useEnlargedText';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { serializeTransactionForNavigation } from '@/utils/navigationParams';
-import { BlurredContainer } from '@/components/common/BlurredContainer';
+import { GlassSurface } from '@/components/common/GlassSurface';
 import { ListEmptyState } from '@/components/common/ListEmptyState';
 import { ListFooterSpinner } from '@/components/common/ListFooterSpinner';
 import { ErrorStateView } from '@/components/common/ErrorStateView';
@@ -387,7 +387,9 @@ export default function TransactionHistoryScreen() {
       <NFTBackground>
         <SafeAreaView style={styles.container} edges={['top']}>
           <View style={styles.loadingContainer}>
-            <Text style={styles.loadingText}>No active account</Text>
+            <GlassSurface level={2} style={styles.stateCard}>
+              <Text style={styles.loadingText}>No active account</Text>
+            </GlassSurface>
           </View>
         </SafeAreaView>
       </NFTBackground>
@@ -397,7 +399,7 @@ export default function TransactionHistoryScreen() {
   return (
     <NFTBackground>
       <SafeAreaView style={styles.container} edges={['top']}>
-        <BlurredContainer style={styles.header} borderRadius={0} opacity={0.8}>
+        <GlassSurface level={3} style={styles.header}>
           <TouchableOpacity
             style={styles.backButton}
             onPress={() => navigation.goBack()}
@@ -405,7 +407,11 @@ export default function TransactionHistoryScreen() {
             accessibilityRole="button"
             accessibilityLabel="Go back"
           >
-            <Ionicons name="arrow-back" size={24} color={theme.colors.text} />
+            <Ionicons
+              name="arrow-back"
+              size={22}
+              color={theme.colors.primaryDark}
+            />
           </TouchableOpacity>
           <Text
             style={styles.headerTitle}
@@ -418,15 +424,17 @@ export default function TransactionHistoryScreen() {
             Transaction History
           </Text>
           <View style={styles.headerSpacer} />
-        </BlurredContainer>
+        </GlassSurface>
 
         {accountState.isTransactionsLoading && allTransactions.length === 0 ? (
           <View style={styles.loadingContainer}>
-            <ActivityIndicator
-              size="large"
-              color={styles.activityIndicator.color}
-            />
-            <Text style={styles.loadingText}>Loading transactions...</Text>
+            <GlassSurface level={2} style={styles.stateCard}>
+              <ActivityIndicator
+                size="large"
+                color={styles.activityIndicator.color}
+              />
+              <Text style={styles.loadingText}>Loading transactions...</Text>
+            </GlassSurface>
           </View>
         ) : (
           <FlatList
@@ -452,7 +460,7 @@ export default function TransactionHistoryScreen() {
             initialNumToRender={12}
             maxToRenderPerBatch={12}
             windowSize={11}
-            // Safe: rows pass `disableBlur`, so no BlurView is mounted inside
+            // Safe: rows use noBlur, so no BlurView is mounted inside
             // this VirtualizedList (see SafeBlurView's Android warning).
             removeClippedSubviews
           />
@@ -471,10 +479,15 @@ const createStyles = (theme: Theme) =>
       flexDirection: 'row',
       alignItems: 'center',
       paddingHorizontal: theme.spacing.lg,
-      paddingVertical: theme.spacing.md,
+      paddingVertical: theme.spacing.sm,
     },
     backButton: {
-      padding: theme.spacing.xs,
+      width: 44,
+      height: 44,
+      borderRadius: theme.borderRadius.lg,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: theme.colors.primaryLight,
     },
     headerTitle: {
       fontSize: 18,
@@ -482,10 +495,10 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.text,
       flex: 1,
       textAlign: 'center',
-      marginRight: 32, // Compensate for back button width
+      marginHorizontal: theme.spacing.xs,
     },
     headerSpacer: {
-      width: 32,
+      width: 44,
     },
     loadingContainer: {
       flex: 1,
@@ -493,16 +506,20 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
       paddingVertical: 60,
     },
+    stateCard: {
+      padding: theme.spacing.xl,
+      borderRadius: theme.borderRadius.xl,
+      alignItems: 'center',
+    },
     loadingText: {
       fontSize: 16,
       color: theme.colors.textSecondary,
       marginTop: theme.spacing.sm,
     },
     emptyContainer: {
-      flex: 1,
       justifyContent: 'center',
       alignItems: 'center',
-      paddingVertical: 80,
+      paddingVertical: theme.spacing.xxl,
       paddingHorizontal: theme.spacing.xl,
     },
     listContainer: {
