@@ -203,7 +203,10 @@ import { AccountSecureStorage } from '@/services/secure';
 import { FoundKeyNeedsPinError } from '@/services/secure/AccountSecureStorage';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { reconcileCrossStoreHalfState } from '@/services/wallet/crossStoreReconcile';
-import { ORPHAN_PIN_UNVERIFIABLE_MESSAGE } from '@/services/secure/orphanPin';
+import {
+  ORPHAN_PIN_UNVERIFIABLE_MESSAGE,
+  STRICT_READ_TIMEOUT_MS,
+} from '@/services/secure/orphanPin';
 import SecuritySetupScreen from '../SecuritySetupScreen';
 import {
   storeMnemonicSecret,
@@ -972,26 +975,74 @@ describe('SecuritySetupScreen — orphan PIN healing (TASK-413)', () => {
     await screen.unmount();
   });
 
+  it('completes watch account onboarding when the PIN read takes 3000 ms', async () => {
+    const { screen, navigation } = await renderScreen({
+      source: 'watch',
+      accounts: [
+        {
+          id: 'watch-account',
+          type: 'watch',
+          address: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAY5HFKQ',
+          name: 'Watch account',
+          isValid: true,
+          isDuplicate: false,
+        },
+      ],
+    });
+    await enterPin(screen);
+    jest.useFakeTimers();
+    try {
+      jest
+        .mocked(AccountSecureStorage.hasPinStrict)
+        .mockImplementationOnce(
+          () => new Promise((resolve) => setTimeout(() => resolve(false), 3000))
+        );
+      const submit = fireEvent.press(screen.getByTestId('complete-setup'));
+      await jest.advanceTimersByTimeAsync(3000);
+      await submit;
+      expect(mockAuthSetupPin).toHaveBeenCalledWith('123456', 'pin');
+      expect(MultiAccountWalletService.addWatchAccount).toHaveBeenCalledTimes(
+        1
+      );
+      expectMain(navigation, 'watch');
+      expect(Alert.alert).not.toHaveBeenCalledWith(
+        'Error',
+        expect.stringContaining(ORPHAN_PIN_UNVERIFIABLE_MESSAGE)
+      );
+    } finally {
+      jest.useRealTimers();
+      await screen.unmount();
+    }
+  });
+
   it('releases the submit when the PIN read never settles', async () => {
-    jest
-      .mocked(AccountSecureStorage.hasPinStrict)
-      .mockReturnValue(new Promise<never>(() => {}));
     const { screen, navigation } = await renderScreen({
       source: 'create',
       mnemonicSecretId: storeMnemonicSecret(FAKE_MNEMONIC),
     });
-    // Real timers: the press awaits the handler, so the 1500ms bound elapses.
-    await submitPin(screen);
-    expect(mockAuthSetupPin).not.toHaveBeenCalled();
-    expect(Alert.alert).toHaveBeenCalledWith(
-      'Error',
-      'Failed to setup wallet security: ' + ORPHAN_PIN_UNVERIFIABLE_MESSAGE,
-      expect.any(Array)
-    );
-    // The timeout settles outside act, so wait for the released header.
-    await waitFor(() => expect(screen.getByTestId('header-back')).toBeTruthy());
-    expect(navigation.emitBeforeRemove()).toBe(false);
-    await screen.unmount();
+    await enterPin(screen);
+    jest.useFakeTimers();
+    try {
+      jest
+        .mocked(AccountSecureStorage.hasPinStrict)
+        .mockReturnValue(new Promise<never>(() => {}));
+      const submit = fireEvent.press(screen.getByTestId('complete-setup'));
+      await jest.advanceTimersByTimeAsync(STRICT_READ_TIMEOUT_MS);
+      await submit;
+      expect(mockAuthSetupPin).not.toHaveBeenCalled();
+      expect(Alert.alert).toHaveBeenCalledWith(
+        'Error',
+        'Failed to setup wallet security: ' + ORPHAN_PIN_UNVERIFIABLE_MESSAGE,
+        expect.any(Array)
+      );
+      await waitFor(() =>
+        expect(screen.getByTestId('header-back')).toBeTruthy()
+      );
+      expect(navigation.emitBeforeRemove()).toBe(false);
+    } finally {
+      jest.useRealTimers();
+      await screen.unmount();
+    }
   });
 
   it('keeps first-secret setup unchanged when no PIN exists', async () => {
