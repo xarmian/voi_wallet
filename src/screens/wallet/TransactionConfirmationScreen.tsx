@@ -24,6 +24,7 @@ import { useTransactionAuthController } from '@/services/auth/transactionAuthCon
 import { UnifiedTransactionRequest } from '@/services/transactions/unifiedSigner';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import NetworkBadge from '@/components/network/NetworkBadge';
+import { RequestNetworkNotice } from '@/components/send/RequestNetworkNotice';
 import { WalletStackParamList } from '@/navigation/AppNavigator';
 import { AccountMetadata } from '@/types/wallet';
 import { NFTToken } from '@/types/nft';
@@ -71,6 +72,9 @@ interface TransactionConfirmationParams {
   fromAccount: AccountMetadata;
   nftToken?: NFTToken;
   networkId?: string;
+  requestNetworkId?: string;
+  /** The asset the payment request named, when it named one. */
+  requestAssetId?: number;
   assetImageUrl?: string;
 }
 
@@ -439,6 +443,17 @@ export default function TransactionConfirmationScreen() {
             networkName={params.networkId ? networkConfig.name : undefined}
             networkColor={params.networkId ? networkConfig.color : undefined}
             assetImageUrl={params.assetImageUrl}
+          />
+          <RequestNetworkNotice
+            confirmation
+            requestNetworkId={params.requestNetworkId}
+            networkId={selectedNetworkId}
+            assetId={
+              params.requestAssetId !== undefined &&
+              params.assetId === params.requestAssetId
+                ? params.assetId
+                : undefined
+            }
           />
         </Animated.ScrollView>
 

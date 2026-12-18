@@ -143,6 +143,28 @@ describe('ARC-0090 links follow the active network', () => {
     }
   );
 
+  it('clears a previous network choice when reopening Send for a payment', async () => {
+    expect(await service.testDeepLink(`algorand://${PAYEE}?amount=1`)).toBe(
+      true
+    );
+    await flush();
+    const opened = openedScreen();
+    expect(opened.name).toBe('Send');
+    expect(opened.params).toHaveProperty('requestNetworkId', undefined);
+    expect(opened.params.paymentRequest).toBe(true);
+  });
+
+  it('marks a legacy voi://send link as a payment request', async () => {
+    expect(await service.testDeepLink(`voi://send?to=${PAYEE}&amount=1`)).toBe(
+      true
+    );
+    await flush();
+    const opened = openedScreen();
+    expect(opened.name).toBe('Send');
+    expect(opened.params.paymentRequest).toBe(true);
+    expect(opened.params).toHaveProperty('requestNetworkId', undefined);
+  });
+
   it('a link for the active network opens its screen with that network', async () => {
     mockCurrentNetwork = ALGO;
     expect(await service.testDeepLink(`algorand://${PAYEE}?type=keyreg`)).toBe(

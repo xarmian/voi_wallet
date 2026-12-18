@@ -213,6 +213,7 @@ describe('DeepLinkService cold-start delivery (TASK-381)', () => {
         amount: '5',
         note: undefined,
         networkId: 'voi-mainnet',
+        paymentRequest: true,
       })
     );
   });
@@ -591,6 +592,7 @@ describe.each(['QRScanner', 'Main', 'WalletConnectSessions'])(
         const params = homeStackWith('Send', {
           recipient: address,
           amount: '1000',
+          paymentRequest: true,
           ...(legacy
             ? { note: undefined, networkId: 'voi-mainnet' }
             : { networkId: 'algorand-mainnet' }),

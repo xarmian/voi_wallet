@@ -1268,7 +1268,11 @@ export class DeepLinkService {
         return false;
       }
 
-      const params: Record<string, any> = { networkId };
+      const params: Record<string, any> = {
+        networkId,
+        paymentRequest: true,
+        requestNetworkId: undefined,
+      };
 
       if (parsed.address) {
         params.recipient = parsed.address;
@@ -1529,6 +1533,8 @@ export class DeepLinkService {
               // voi://send pays native VOI, whatever network is current;
               // Send offers the switch when Voi isn't active.
               networkId: resolveNetworkFromAuthority({ type: 'none' }, 'voi'),
+              paymentRequest: true,
+              requestNetworkId: undefined,
             })
           );
           return true;

@@ -174,6 +174,7 @@ describe('invalid ARC-0090 links', () => {
                 recipient: address,
                 amount: '1',
                 networkId: 'voi-mainnet',
+                paymentRequest: true,
               },
             },
           ],
