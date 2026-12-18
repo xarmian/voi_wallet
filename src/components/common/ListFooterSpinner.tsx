@@ -26,7 +26,7 @@ interface ListFooterSpinnerProps {
   /** Optional label rendered under the spinner. */
   text?: string;
   size?: 'small' | 'large';
-  /** Spinner color (defaults to the theme primary). */
+  /** Spinner color (defaults to the primary ink). */
   color?: string;
   style?: StyleProp<ViewStyle>;
   testID?: string;
@@ -49,7 +49,12 @@ export const ListFooterSpinner: React.FC<ListFooterSpinnerProps> = ({
 
   return (
     <View style={[styles.container, style]} testID={testID}>
-      <ActivityIndicator size={size} color={color ?? theme.colors.primary} />
+      <View style={styles.tile}>
+        <ActivityIndicator
+          size={size}
+          color={color ?? theme.colors.primaryDark}
+        />
+      </View>
       {!!text && <Text style={styles.text}>{text}</Text>}
     </View>
   );
@@ -61,8 +66,15 @@ const createStyles = (theme: Theme) =>
       paddingVertical: theme.spacing.md,
       alignItems: 'center',
     },
+    tile: {
+      backgroundColor: theme.glassLevels[2].fill,
+      borderColor: theme.glassLevels[2].border,
+      borderWidth: 1,
+      borderRadius: theme.borderRadius.pill,
+      padding: theme.spacing.sm,
+    },
     text: {
-      fontSize: 14,
+      ...theme.typography.bodySmall,
       color: theme.colors.textSecondary,
       marginTop: theme.spacing.xs,
     },

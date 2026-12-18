@@ -290,7 +290,7 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
             {
               borderRadius: radius,
               borderTopWidth: 1,
-              borderTopColor: '#ffffff5c',
+              borderTopColor: theme.colors.buttonHighlight,
             },
           ]}
         />

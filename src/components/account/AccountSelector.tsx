@@ -93,8 +93,11 @@ const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
       width: ACCOUNT_SELECTOR_WIDTH,
-      backgroundColor: 'transparent',
-      borderRadius: theme.borderRadius.md,
+      backgroundColor: theme.glassLevels[1].fill,
+      borderTopWidth: 1,
+      borderTopColor: theme.glassLevels[1].highlight,
+      borderRadius: theme.borderRadius.pill,
+      ...theme.shadows.sm,
       paddingHorizontal: theme.spacing.sm,
       paddingVertical: theme.spacing.xs,
       minHeight: 36,

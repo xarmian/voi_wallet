@@ -7,14 +7,10 @@
  */
 
 import React, { useMemo, useRef } from 'react';
-import {
-  View,
-  Text,
-  TouchableOpacity,
-  StyleSheet,
-  FlatList,
-  Alert,
-} from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, Alert } from 'react-native';
+import Animated from 'react-native-reanimated';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
+import { GlassSurface } from '@/components/common/GlassSurface';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useNavigation } from '@react-navigation/native';
 import { Theme } from '@/constants/themes';
@@ -95,7 +91,7 @@ const LocaleItem: React.FC<LocaleItemProps> = ({
           <Ionicons
             name={getLocaleIcon(localeValue) as any}
             size={20}
-            color={theme.colors.text}
+            color={theme.colors.primaryDark}
           />
         </View>
 
@@ -114,7 +110,7 @@ const LocaleItem: React.FC<LocaleItemProps> = ({
           <Ionicons
             name="checkmark-circle"
             size={24}
-            color={theme.colors.primary}
+            color={theme.colors.primaryDark}
             style={styles.selectedIcon}
           />
         )}
@@ -127,6 +123,7 @@ export default function NumberFormatSettingsScreen() {
   const navigation = useNavigation();
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
+  const { scrollY, onScroll } = useHeaderFrost();
   const styles = useMemo(() => createStyles(theme, insets), [theme, insets]);
   const updateWalletSettings = useWalletStore(
     (state) => state.updateWalletSettings
@@ -157,6 +154,7 @@ export default function NumberFormatSettingsScreen() {
     <NFTBackground>
       <SafeAreaView style={styles.container} edges={['top']}>
         <UniversalHeader
+          scrollY={scrollY}
           title="Number Format"
           showBackButton
           onBackPress={() => navigation.goBack()}
@@ -164,22 +162,25 @@ export default function NumberFormatSettingsScreen() {
         />
 
         {/* Locale List */}
-        <FlatList
-          data={LOCALE_OPTIONS}
-          keyExtractor={(item) => item.value ?? 'system'}
-          renderItem={({ item }) => (
-            <LocaleItem
-              localeValue={item.value}
-              label={item.label}
-              example={item.example}
-              isSelected={item.value === currentLocale}
-              onSelect={handleLocaleSelect}
-              theme={theme}
-              styles={styles}
-            />
-          )}
-          contentContainerStyle={styles.listContainer}
-        />
+        <GlassSurface level={2} style={styles.group}>
+          <Animated.FlatList
+            onScroll={onScroll}
+            scrollEventThrottle={16}
+            data={LOCALE_OPTIONS}
+            keyExtractor={(item) => item.value ?? 'system'}
+            renderItem={({ item }) => (
+              <LocaleItem
+                localeValue={item.value}
+                label={item.label}
+                example={item.example}
+                isSelected={item.value === currentLocale}
+                onSelect={handleLocaleSelect}
+                theme={theme}
+                styles={styles}
+              />
+            )}
+          />
+        </GlassSurface>
       </SafeAreaView>
     </NFTBackground>
   );
@@ -190,51 +191,48 @@ const createStyles = (theme: Theme, insets: EdgeInsets) =>
     container: {
       flex: 1,
     },
-    listContainer: {
-      paddingTop: 16,
-      paddingBottom: 16 + insets.bottom,
+    group: {
+      flexShrink: 1,
+      marginHorizontal: theme.spacing.md,
+      marginTop: theme.spacing.md,
+      borderRadius: theme.borderRadius.xl,
+      marginBottom: theme.spacing.md + insets.bottom,
     },
     localeItem: {
-      backgroundColor: theme.colors.surface,
-      marginHorizontal: 16,
-      marginVertical: 4,
-      borderRadius: 12,
-      padding: 16,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: theme.colors.border,
+      paddingHorizontal: theme.spacing.md,
+      paddingVertical: 12,
     },
-    selectedLocaleItem: {
-      borderColor: theme.colors.primary,
-      backgroundColor: theme.colors.surface,
-    },
+    selectedLocaleItem: { backgroundColor: theme.colors.surfacePressed },
     localeItemContent: {
       flexDirection: 'row',
       alignItems: 'center',
     },
     localeIcon: {
-      width: 40,
-      height: 40,
-      borderRadius: 20,
-      backgroundColor: theme.colors.background,
-      justifyContent: 'center',
+      width: 36,
+      height: 36,
+      borderRadius: theme.borderRadius.md,
       alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: theme.colors.primaryLight,
       marginRight: 12,
     },
     localeInfo: {
       flex: 1,
     },
     localeName: {
-      fontSize: 16,
+      ...theme.typography.body,
       fontWeight: '600',
       color: theme.colors.text,
-      marginBottom: 2,
     },
     localeExample: {
-      fontSize: 14,
-      color: theme.colors.textMuted,
+      ...theme.typography.bodySmall,
+      color: theme.colors.textSecondary,
+      fontVariant: ['tabular-nums'],
     },
     selectedLocaleText: {
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
     },
     selectedIcon: {
       marginTop: 4,

@@ -370,7 +370,11 @@ export const FABRadialMenu: React.FC = () => {
       {/* Dark backdrop overlay. Hidden from screen readers, which close the
           menu with the labelled centre button instead. */}
       <Animated.View
-        style={[styles.backdrop, backdropAnimatedStyle]}
+        style={[
+          styles.backdrop,
+          { backgroundColor: theme.colors.scrim },
+          backdropAnimatedStyle,
+        ]}
         accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants"
         testID="fab-backdrop"
@@ -497,7 +501,6 @@ export const FABRadialMenu: React.FC = () => {
 const styles = StyleSheet.create({
   backdrop: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: 'rgba(0, 0, 0, 1)',
     zIndex: 999,
   },
   menuContainer: {

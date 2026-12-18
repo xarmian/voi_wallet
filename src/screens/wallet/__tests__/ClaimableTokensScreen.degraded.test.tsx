@@ -32,6 +32,7 @@ const mockFetchApprovals = jest.fn(async () => {});
 let mockItems: ClaimableItem[] = [];
 let mockItemsAccountAddress: string | null = null;
 let mockHasPartialFailure = false;
+let mockLoading = false;
 let mockActiveAddress: string | null = ACCOUNT_A;
 let mockRouteParams: Record<string, unknown> = {};
 let mockHiddenApprovals = new Set<string>();
@@ -80,7 +81,7 @@ jest.mock('@/store/claimableStore', () => ({
   useClaimablePartialFailure: (address: string | null | undefined) =>
     mockHasPartialFailure && !!address && mockItemsAccountAddress === address,
   useShowHiddenApprovals: () => mockHiddenApprovals.size > 0,
-  useClaimableLoading: () => false,
+  useClaimableLoading: () => mockLoading,
 }));
 
 jest.mock('@/store/walletStore', () => ({
@@ -117,7 +118,8 @@ jest.mock('react-native-reanimated', () => {
   const { View } = require('react-native');
   return {
     __esModule: true,
-    default: { View },
+    default: { View, FlatList: require('react-native').FlatList },
+    useAnimatedScrollHandler: () => jest.fn(),
     View,
     useSharedValue: (initial: unknown) =>
       ReactLib.useRef({ value: initial }).current,
@@ -209,6 +211,7 @@ beforeEach(() => {
   mockItems = [makeItem('1_OWNER')];
   mockItemsAccountAddress = ACCOUNT_A;
   mockHasPartialFailure = false;
+  mockLoading = false;
   mockActiveAddress = ACCOUNT_A;
   mockRouteParams = {};
   mockHiddenApprovals = new Set();
@@ -402,4 +405,37 @@ describe('ClaimableTokensScreen swipe action ink', () => {
       expect(StyleSheet.flatten(label.props.style).color).toBe(ink);
     }
   );
+});
+
+it('keeps loading, retry and empty copy, with the empty message on glass', async () => {
+  mockItems = [];
+  mockLoading = true;
+  const view = await render(<ClaimableTokensScreen />);
+  expect(view.getByText('Loading claimable tokens...')).toBeTruthy();
+  mockLoading = false;
+  mockHasPartialFailure = true;
+  await view.rerender(<ClaimableTokensScreen />);
+  expect(
+    view.getByText("Some claim statuses couldn't be checked.")
+  ).toBeTruthy();
+  mockFetchApprovals.mockClear();
+  await fireEvent.press(
+    view.getByRole('button', { name: 'Retry loading claim statuses' })
+  );
+  expect(mockFetchApprovals).toHaveBeenCalledWith(ACCOUNT_A, { force: true });
+  mockHasPartialFailure = false;
+  await view.rerender(<ClaimableTokensScreen />);
+  expect(view.getByText('No Claimable Tokens')).toBeTruthy();
+  expect(
+    view.getByText(
+      'When someone approves tokens for you to claim, they will appear here.'
+    )
+  ).toBeTruthy();
+  expect(
+    view.container.queryAll(
+      (node) =>
+        StyleSheet.flatten(node.props.style)?.backgroundColor ===
+        lightTheme.glassLevels[2].fill
+    )
+  ).toHaveLength(1);
 });

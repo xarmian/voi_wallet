@@ -68,6 +68,9 @@ jest.mock('@/components/UnifiedTransactionAuthModal', () => ({
 jest.mock('@/utils/address', () => ({
   formatAddress: (address: string) => address,
 }));
+jest.mock('@/contexts/ThemeContext', () => ({
+  useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
+}));
 jest.mock('@/hooks/useThemedStyles', () => ({
   useThemedStyles: (create: (theme: unknown) => unknown) =>
     create(require('@/constants/themes').lightTheme),

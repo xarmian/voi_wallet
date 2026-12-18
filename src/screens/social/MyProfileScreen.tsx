@@ -1,10 +1,11 @@
+import Animated from 'react-native-reanimated';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import { getBlockExplorerUrl } from '@/utils/blockExplorer';
 import React, { useCallback, useState } from 'react';
 import {
   Alert,
   Linking,
   RefreshControl,
-  ScrollView,
   Share,
   StyleSheet,
   Text,
@@ -23,7 +24,7 @@ import EnvoiProfileCard from '@/components/envoi/EnvoiProfileCard';
 import { useActiveAccount, useAccountEnvoiName } from '@/store/walletStore';
 import { useCurrentNetworkConfig } from '@/store/networkStore';
 import { NFTBackground } from '@/components/common/NFTBackground';
-import { BlurredContainer } from '@/components/common/BlurredContainer';
+import { GlassSurface } from '@/components/common/GlassSurface';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import { useTheme } from '@/contexts/ThemeContext';
 import { GlassButton } from '@/components/common/GlassButton';
@@ -39,6 +40,7 @@ export default function MyProfileScreen() {
   const styles = useThemedStyles(createStyles);
   const buttonRow = useButtonRowStyles();
   const { theme } = useTheme();
+  const { scrollY, onScroll } = useHeaderFrost();
   const navigation = useNavigation();
   const activeAccount = useActiveAccount();
   const networkConfig = useCurrentNetworkConfig();
@@ -147,17 +149,19 @@ export default function MyProfileScreen() {
             onAccountSelectorPress={() => {}}
           />
 
-          <View style={styles.emptyState}>
-            <Ionicons
-              name="wallet-outline"
-              size={48}
-              color={theme.colors.textMuted}
-            />
+          <GlassSurface level={2} style={styles.emptyState}>
+            <View style={styles.iconTile}>
+              <Ionicons
+                name="wallet-outline"
+                size={48}
+                color={theme.colors.textMuted}
+              />
+            </View>
             <Text style={styles.emptyTitle}>No active account</Text>
             <Text style={styles.emptySubtitle}>
               Add or select an account to view your profile.
             </Text>
-          </View>
+          </GlassSurface>
         </SafeAreaView>
       </NFTBackground>
     );
@@ -169,6 +173,7 @@ export default function MyProfileScreen() {
     <NFTBackground>
       <SafeAreaView style={styles.container} edges={['top']}>
         <UniversalHeader
+          scrollY={scrollY}
           title="My Profile"
           showBackButton
           onBackPress={() => navigation.goBack()}
@@ -176,7 +181,9 @@ export default function MyProfileScreen() {
           onAccountSelectorPress={() => {}}
         />
 
-        <ScrollView
+        <Animated.ScrollView
+          onScroll={onScroll}
+          scrollEventThrottle={16}
           style={styles.scrollView}
           contentContainerStyle={styles.content}
           refreshControl={
@@ -201,15 +208,12 @@ export default function MyProfileScreen() {
           />
 
           {/* Quick Actions */}
-          <BlurredContainer
-            style={styles.card}
-            borderRadius={theme.borderRadius.lg}
-          >
+          <GlassSurface style={styles.card} level={2}>
             <Text style={styles.cardTitle}>Quick Actions</Text>
             <View style={[styles.actionRow, buttonRow.row]}>
               <GlassButton
                 variant="secondary"
-                size="sm"
+                size="md"
                 label="Explorer"
                 icon="open-outline"
                 onPress={handleOpenExplorer}
@@ -217,7 +221,7 @@ export default function MyProfileScreen() {
               />
               <GlassButton
                 variant="secondary"
-                size="sm"
+                size="md"
                 label="Copy"
                 icon="copy"
                 onPress={handleCopyAddress}
@@ -225,20 +229,17 @@ export default function MyProfileScreen() {
               />
               <GlassButton
                 variant="secondary"
-                size="sm"
+                size="md"
                 label="Share"
                 icon="share-social"
                 onPress={handleShareProfile}
                 style={buttonRow.button}
               />
             </View>
-          </BlurredContainer>
+          </GlassSurface>
 
           {/* Envoi Identity */}
-          <BlurredContainer
-            style={styles.card}
-            borderRadius={theme.borderRadius.lg}
-          >
+          <GlassSurface style={styles.card} level={2}>
             <Text style={styles.cardTitle}>Envoi Identity</Text>
             {hasEnvoiName ? (
               <>
@@ -262,13 +263,10 @@ export default function MyProfileScreen() {
                 />
               </>
             )}
-          </BlurredContainer>
+          </GlassSurface>
 
           {/* Wallet Address */}
-          <BlurredContainer
-            style={styles.card}
-            borderRadius={theme.borderRadius.lg}
-          >
+          <GlassSurface style={styles.card} level={2}>
             <Text style={styles.cardTitle}>Wallet Address</Text>
             <TouchableOpacity
               style={styles.addressContainer}
@@ -277,8 +275,8 @@ export default function MyProfileScreen() {
               <Text style={styles.address}>{activeAccount.address}</Text>
               <Ionicons name="copy" size={20} color={theme.colors.primary} />
             </TouchableOpacity>
-          </BlurredContainer>
-        </ScrollView>
+          </GlassSurface>
+        </Animated.ScrollView>
       </SafeAreaView>
     </NFTBackground>
   );
@@ -293,18 +291,18 @@ const createStyles = (theme: Theme) =>
       flex: 1,
     },
     content: {
-      padding: theme.spacing.sm,
+      padding: theme.spacing.md,
       paddingBottom: theme.spacing.xxl,
     },
     card: {
-      padding: theme.spacing.lg,
-      marginBottom: theme.spacing.sm,
+      padding: theme.spacing.md,
+      marginBottom: theme.spacing.md,
+      borderRadius: theme.borderRadius.xl,
     },
     cardTitle: {
-      fontSize: 16,
-      fontWeight: '600',
+      ...theme.typography.heading3,
       color: theme.colors.text,
-      marginBottom: theme.spacing.sm,
+      marginBottom: theme.spacing.md,
     },
     actionRow: {
       flexDirection: 'row',
@@ -313,7 +311,7 @@ const createStyles = (theme: Theme) =>
     },
     identityLabel: {
       fontSize: 14,
-      color: theme.colors.textMuted,
+      color: theme.colors.textSecondary,
       marginBottom: theme.spacing.xs,
     },
     identityValue: {
@@ -323,16 +321,17 @@ const createStyles = (theme: Theme) =>
       marginBottom: theme.spacing.sm,
     },
     helperText: {
-      fontSize: 12,
-      color: theme.colors.textMuted,
+      ...theme.typography.bodySmall,
+      color: theme.colors.textSecondary,
     },
     addressContainer: {
+      minHeight: 48,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
       padding: theme.spacing.sm,
-      backgroundColor: theme.colors.glassBackground,
-      borderRadius: theme.borderRadius.sm,
+      backgroundColor: theme.colors.surfacePressed,
+      borderRadius: theme.borderRadius.md,
     },
     address: {
       flex: 1,
@@ -341,7 +340,14 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.text,
       fontSize: 13,
     },
+    iconTile: {
+      backgroundColor: theme.colors.primaryLight,
+      padding: theme.spacing.md,
+      borderRadius: theme.borderRadius.lg,
+    },
     emptyState: {
+      margin: theme.spacing.md,
+      borderRadius: theme.borderRadius.xl,
       flex: 1,
       alignItems: 'center',
       justifyContent: 'center',
@@ -355,7 +361,7 @@ const createStyles = (theme: Theme) =>
     },
     emptySubtitle: {
       fontSize: 14,
-      color: theme.colors.textMuted,
+      color: theme.colors.textSecondary,
       textAlign: 'center',
       marginTop: theme.spacing.sm,
     },

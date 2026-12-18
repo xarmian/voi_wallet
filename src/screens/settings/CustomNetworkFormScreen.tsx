@@ -9,7 +9,6 @@ import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  ScrollView,
   StyleSheet,
   Switch,
   Text,
@@ -17,6 +16,10 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { GlassBanner } from '@/components/common/GlassBanner';
+import { GlassSurface } from '@/components/common/GlassSurface';
+import Animated from 'react-native-reanimated';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { BottomTabBarHeightContext } from '@react-navigation/bottom-tabs';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -98,6 +101,7 @@ export default function CustomNetworkFormScreen() {
   // Check and save (and any form error) is pinned below the scroll view, so
   // it's reachable without scrolling a form taller than the screen.
   const showFooter = !isActive || !!formError;
+  const { scrollY, onScroll } = useHeaderFrost();
   const styles = useMemo(
     () => createStyles(theme, bottomInset, showFooter),
     [theme, bottomInset, showFooter]
@@ -236,6 +240,7 @@ export default function CustomNetworkFormScreen() {
         <View style={styles.switchRow}>
           <Text style={styles.switchLabel}>Remove saved token</Text>
           <Switch
+            hitSlop={{ top: 7, bottom: 7, left: 4, right: 4 }}
             value={!!input[remove]}
             onValueChange={(value) => set(remove, value)}
             disabled={locked}
@@ -250,17 +255,20 @@ export default function CustomNetworkFormScreen() {
     <NFTBackground>
       <SafeAreaView style={styles.container} edges={['top']}>
         <UniversalHeader
+          scrollY={scrollY}
           title={isEdit ? 'Edit network' : 'Add network'}
           showBackButton
           onBackPress={() => navigation.goBack()}
           showAccountSelector={false}
         />
-        <ScrollView
+        <Animated.ScrollView
+          onScroll={onScroll}
+          scrollEventThrottle={16}
           contentContainerStyle={styles.content}
           keyboardShouldPersistTaps="handled"
         >
           {isActive && config && (
-            <View style={styles.notice}>
+            <GlassBanner style={styles.notice}>
               <Text style={styles.noticeText}>
                 {`Switch to another network to edit ${config.name}.`}
               </Text>
@@ -282,52 +290,58 @@ export default function CustomNetworkFormScreen() {
                   {`Switch to ${defaultName}`}
                 </Text>
               </TouchableOpacity>
-            </View>
+            </GlassBanner>
           )}
 
-          <Text style={styles.privacy}>{PRIVACY_LINE}</Text>
+          <GlassSurface level={2} style={styles.group}>
+            <Text style={styles.privacy}>{PRIVACY_LINE}</Text>
 
-          {field('name', 'Name')}
-          {field('nativeToken', 'Token symbol', { upperCase: true })}
-          {field('algodUrl', 'Algod URL', {
-            placeholder: 'https://',
-          })}
-          {tokenField(
-            'algodToken',
-            'Algod token',
-            'removeAlgodToken',
-            !!saved?.algodTokenSet
-          )}
-          {field('indexerUrl', 'Indexer URL', {
-            placeholder: 'https://',
-          })}
-          {tokenField(
-            'indexerToken',
-            'Indexer token',
-            'removeIndexerToken',
-            !!saved?.indexerTokenSet
-          )}
-          {field('genesisId', 'Genesis ID', { editable: !isEdit })}
-          {field('genesisHash', 'Genesis hash', { editable: !isEdit })}
-          {isEdit && (
-            <Text style={styles.note}>
-              To change these, delete the network and add it again.
-            </Text>
-          )}
+            {field('name', 'Name')}
+            {field('nativeToken', 'Token symbol', { upperCase: true })}
+            {field('algodUrl', 'Algod URL', {
+              placeholder: 'https://',
+            })}
+            {tokenField(
+              'algodToken',
+              'Algod token',
+              'removeAlgodToken',
+              !!saved?.algodTokenSet
+            )}
+            {field('indexerUrl', 'Indexer URL', {
+              placeholder: 'https://',
+            })}
+            {tokenField(
+              'indexerToken',
+              'Indexer token',
+              'removeIndexerToken',
+              !!saved?.indexerTokenSet
+            )}
+            {field('genesisId', 'Genesis ID', { editable: !isEdit })}
+            {field('genesisHash', 'Genesis hash', { editable: !isEdit })}
+            {isEdit && (
+              <Text style={styles.note}>
+                To change these, delete the network and add it again.
+              </Text>
+            )}
 
-          {isEdit && (
-            <TouchableOpacity
-              style={styles.deleteButton}
-              onPress={handleDelete}
-              disabled={checking}
-              accessibilityRole="button"
-            >
-              <Text style={styles.deleteButtonText}>Delete network</Text>
-            </TouchableOpacity>
-          )}
-        </ScrollView>
+            {isEdit && (
+              <TouchableOpacity
+                style={styles.deleteButton}
+                onPress={handleDelete}
+                disabled={checking}
+                accessibilityRole="button"
+              >
+                <Text style={styles.deleteButtonText}>Delete network</Text>
+              </TouchableOpacity>
+            )}
+          </GlassSurface>
+        </Animated.ScrollView>
         {showFooter && (
-          <View style={styles.footer} testID="custom-network-footer">
+          <GlassSurface
+            level={3}
+            style={styles.footer}
+            testID="custom-network-footer"
+          >
             {formError && <Text style={styles.formError}>{formError}</Text>}
 
             {!isActive && (
@@ -349,7 +363,7 @@ export default function CustomNetworkFormScreen() {
                 </Text>
               </TouchableOpacity>
             )}
-          </View>
+          </GlassSurface>
         )}
       </SafeAreaView>
     </NFTBackground>
@@ -376,10 +390,11 @@ const createStyles = (
       borderTopColor: theme.colors.border,
     },
     privacy: {
-      fontSize: 13,
+      ...theme.typography.bodySmall,
       color: theme.colors.textMuted,
       marginBottom: 16,
     },
+    group: { padding: theme.spacing.md, borderRadius: theme.borderRadius.xl },
     field: { marginBottom: 14 },
     label: {
       fontSize: 14,
@@ -388,10 +403,11 @@ const createStyles = (
       marginBottom: 6,
     },
     input: {
-      backgroundColor: theme.colors.surface,
+      backgroundColor: theme.colors.inputBackground,
+      minHeight: 48,
       borderWidth: 1,
       borderColor: theme.colors.border,
-      borderRadius: 10,
+      borderRadius: theme.borderRadius.md,
       paddingHorizontal: 12,
       paddingVertical: 10,
       fontSize: 15,
@@ -399,7 +415,7 @@ const createStyles = (
     },
     inputLocked: { opacity: 0.6 },
     fieldError: {
-      fontSize: 13,
+      ...theme.typography.bodySmall,
       color: theme.colors.error,
       marginTop: 4,
     },
@@ -412,20 +428,12 @@ const createStyles = (
     },
     switchLabel: { fontSize: 14, color: theme.colors.text },
     note: {
-      fontSize: 13,
+      ...theme.typography.bodySmall,
       color: theme.colors.textMuted,
       marginTop: -6,
       marginBottom: 16,
     },
-    notice: {
-      backgroundColor: theme.colors.surface,
-      borderRadius: 12,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
-      padding: 16,
-      marginBottom: 16,
-      gap: 12,
-    },
+    notice: { marginBottom: theme.spacing.md, gap: 12 },
     noticeText: { fontSize: 15, color: theme.colors.text },
     formError: {
       fontSize: 14,
@@ -434,36 +442,45 @@ const createStyles = (
       marginBottom: 12,
     },
     primaryButton: {
-      flexDirection: 'row',
+      ...theme.glowShadows.md,
+      backgroundColor: theme.colors.primary,
+      borderTopWidth: 1,
+      borderTopColor: theme.colors.buttonHighlight,
+      borderRadius: theme.borderRadius.lg,
+      minHeight: 48,
       alignItems: 'center',
       justifyContent: 'center',
-      gap: 8,
-      backgroundColor: theme.colors.primary,
-      borderRadius: 12,
+      flexDirection: 'row',
+      gap: theme.spacing.sm,
       paddingVertical: 14,
     },
     buttonBusy: { opacity: 0.8 },
     primaryButtonText: {
       fontSize: 16,
       fontWeight: '600',
-      color: theme.colors.background,
+      color: theme.colors.buttonText,
     },
     secondaryButton: {
+      minHeight: 44,
+      minWidth: 44,
+      justifyContent: 'center',
       alignItems: 'center',
-      borderRadius: 10,
-      borderWidth: 1,
-      borderColor: theme.colors.primary,
-      paddingVertical: 10,
+      borderRadius: theme.borderRadius.lg,
+      backgroundColor: theme.colors.primaryLight,
+      padding: theme.spacing.sm,
     },
     secondaryButtonText: {
       fontSize: 15,
       fontWeight: '600',
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
     },
     deleteButton: {
+      minHeight: 44,
+      minWidth: 44,
+      justifyContent: 'center',
       alignItems: 'center',
-      paddingVertical: 14,
-      marginTop: 24,
+      borderRadius: theme.borderRadius.lg,
+      backgroundColor: theme.colors.errorLight,
     },
     deleteButtonText: {
       fontSize: 16,

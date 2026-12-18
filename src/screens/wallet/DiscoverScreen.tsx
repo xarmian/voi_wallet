@@ -1,3 +1,4 @@
+import { NFTBackground } from '@/components/common/NFTBackground';
 import { NETWORK_REGISTRY } from '@/services/network/config';
 import React, { useRef, useEffect } from 'react';
 import { StyleSheet, Platform } from 'react-native';
@@ -51,27 +52,26 @@ function Discover() {
   }, [route.params?.reload, theme.mode]);
 
   return (
-    <SafeAreaView
-      style={[styles.container, { backgroundColor: theme.colors.background }]}
-      edges={['top']}
-    >
-      <ThemedWebView
-        ref={webViewRef}
-        source={{ uri: getDiscoverUrl() }}
-        style={styles.webview}
-        loadingText="Loading Discover..."
-        onLoadError={(errorDescription) => {
-          console.error(
-            'Discover page loading error:',
-            redactSensitiveForLog(errorDescription)
-          );
-        }}
-        javaScriptEnabled={true}
-        domStorageEnabled={true}
-        allowsInlineMediaPlayback={true}
-        mediaPlaybackRequiresUserAction={false}
-      />
-    </SafeAreaView>
+    <NFTBackground>
+      <SafeAreaView style={styles.container} edges={['top']}>
+        <ThemedWebView
+          ref={webViewRef}
+          source={{ uri: getDiscoverUrl() }}
+          style={styles.webview}
+          loadingText="Loading Discover..."
+          onLoadError={(errorDescription) => {
+            console.error(
+              'Discover page loading error:',
+              redactSensitiveForLog(errorDescription)
+            );
+          }}
+          javaScriptEnabled={true}
+          domStorageEnabled={true}
+          allowsInlineMediaPlayback={true}
+          mediaPlaybackRequiresUserAction={false}
+        />
+      </SafeAreaView>
+    </NFTBackground>
   );
 }
 

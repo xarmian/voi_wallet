@@ -77,6 +77,8 @@ export interface Theme {
     success: string;
     warning: string;
     error: string;
+    danger: string;
+    scrim: string;
     info: string;
     statusBar: 'light-content' | 'dark-content';
     tabIconActive: string;
@@ -86,6 +88,11 @@ export interface Theme {
     inputBorder: string;
     buttonBackground: string;
     buttonText: string;
+    buttonHighlight: string;
+    /** Gold of a favorite star; the same in both modes. */
+    favorite: string;
+    /** Purple marking application calls in transaction lists. */
+    appCall: string;
     /** Ink for text and icons drawn on a solid `success` fill. */
     onSuccess: string;
     /** Ink for text and icons drawn on a solid `error` fill. */
@@ -305,6 +312,28 @@ function glassPresets(
   };
 }
 
+// Network identity marks stay consistent across badge and list layouts.
+export const networkMarks = {
+  test: '#F59E0B',
+  unverifiedDark: '#94A3B8',
+} as const;
+
+// Wallpaper gradients keep the same stops at every user-selected opacity.
+export const wallpaper = {
+  light: {
+    overlay: (intensity: number) => `rgba(255, 255, 255, ${intensity * 0.7})`,
+    bottom: ['rgba(219, 234, 255, 0)', 'rgba(219, 234, 255, 0.85)'],
+    top: ['rgba(255, 255, 255, 0.5)', 'rgba(255, 255, 255, 0)'],
+  },
+  dark: {
+    overlay: (intensity: number) => `rgba(12, 24, 51, ${intensity * 0.8})`,
+    bottom: ['rgba(12, 24, 51, 0)', 'rgba(12, 24, 51, 0.9)'],
+    top: ['rgba(12, 24, 51, 0.7)', 'rgba(12, 24, 51, 0)'],
+  },
+  vignette: (opacity: number) => `rgba(1, 7, 29, ${opacity})`,
+  clear: 'transparent',
+} as const;
+
 const lightEdge = {
   border: '#ffffffa6',
   highlight: '#ffffffed',
@@ -361,12 +390,17 @@ export const lightTheme: Theme = {
     success: '#05684f',
     warning: '#803901',
     error: '#a91b38',
+    danger: '#DC2626',
+    scrim: '#000000',
     info: '#2047c2',
     tabIconActive: '#244bd6',
     tabIconInactive: '#425876',
     inputBorder: '#203f7420',
     buttonBackground: '#244bd6',
     buttonText: '#ffffff',
+    buttonHighlight: '#ffffff5c',
+    favorite: '#FFA500',
+    appCall: '#8B5CF6',
     onSuccess: '#ffffff',
     onWarning: '#ffffff',
     onError: '#ffffff',
@@ -449,12 +483,17 @@ export const darkTheme: Theme = {
     success: '#69ecc1',
     warning: '#ffbf77',
     error: '#ffadbc',
+    danger: '#EF4444',
+    scrim: '#000000',
     info: '#a1c4ff',
     tabIconActive: '#a1c4ff',
     tabIconInactive: '#b6c7e6',
     inputBorder: '#bddeff29',
     buttonBackground: '#315be0',
     buttonText: '#ffffff',
+    buttonHighlight: '#ffffff5c',
+    favorite: '#FFA500',
+    appCall: '#8B5CF6',
     onSuccess: '#062d25',
     onWarning: '#362004',
     onError: '#41051a',

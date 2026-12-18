@@ -1,4 +1,5 @@
 import React from 'react';
+import { GlassSurface } from '@/components/common/GlassSurface';
 import {
   View,
   Text,
@@ -73,70 +74,96 @@ export default function NFTGridView({
 
     return (
       <TouchableOpacity
-        style={[styles.nftItem, { backgroundColor: theme.colors.card }]}
+        style={styles.nftItem}
         onPress={() => onNFTPress(item)}
         onLongPress={onNFTLongPress ? () => onNFTLongPress(item) : undefined}
         activeOpacity={0.8}
         disabled={isProcessing}
       >
-        <View style={styles.nftImageContainer}>
-          {isProcessing && (
-            <View style={styles.processingOverlay}>
-              <ActivityIndicator size="small" color={theme.colors.primary} />
-            </View>
-          )}
-          {showImage ? (
-            <Image
-              source={{ uri: item.imageUrl! }}
-              style={styles.nftImage}
-              contentFit="cover"
-              cachePolicy="memory-disk"
-              recyclingKey={item.imageUrl}
-              onError={() => onImageError?.(item.contractId, item.tokenId)}
-            />
-          ) : (
-            <View
-              style={[
-                styles.placeholderImage,
-                { backgroundColor: theme.colors.background },
-              ]}
-            >
-              <Ionicons
-                name="image-outline"
-                size={32}
-                color={theme.colors.textSecondary}
-              />
-            </View>
-          )}
-          {owned && (
-            <View
-              style={[
-                styles.ownedBadge,
-                { backgroundColor: theme.colors.background },
-              ]}
-            >
-              <Ionicons
-                name="checkmark-circle"
-                size={16}
-                color={theme.colors.success}
-              />
-            </View>
-          )}
-        </View>
-        <View style={styles.nftInfo}>
-          <Text
-            style={[styles.nftName, { color: theme.colors.text }]}
-            numberOfLines={2}
+        <GlassSurface
+          level={2}
+          noBlur
+          style={{ borderRadius: theme.borderRadius.xl, padding: 4 }}
+        >
+          <View
+            style={[
+              styles.nftImageContainer,
+              { borderRadius: theme.borderRadius.lg },
+            ]}
           >
-            {NFTService.getDisplayName(item)}
-          </Text>
-          <Text
-            style={[styles.nftContract, { color: theme.colors.textSecondary }]}
-            numberOfLines={1}
-          >
-            #{item.tokenId}
-          </Text>
-        </View>
+            {isProcessing && (
+              <View
+                style={[
+                  styles.processingOverlay,
+                  { backgroundColor: theme.colors.scrim + '80' },
+                ]}
+              >
+                <ActivityIndicator
+                  size="small"
+                  color={theme.colors.buttonText}
+                />
+              </View>
+            )}
+            {showImage ? (
+              <Image
+                source={{ uri: item.imageUrl! }}
+                style={styles.nftImage}
+                contentFit="cover"
+                cachePolicy="memory-disk"
+                recyclingKey={item.imageUrl}
+                onError={() => onImageError?.(item.contractId, item.tokenId)}
+              />
+            ) : (
+              <View
+                style={[
+                  styles.placeholderImage,
+                  { backgroundColor: theme.colors.primaryLight },
+                ]}
+              >
+                <Ionicons
+                  name="image-outline"
+                  size={32}
+                  color={theme.colors.textSecondary}
+                />
+              </View>
+            )}
+            {owned && (
+              <View
+                style={[
+                  styles.ownedBadge,
+                  { backgroundColor: theme.colors.surfaceElevated },
+                ]}
+              >
+                <Ionicons
+                  name="checkmark-circle"
+                  size={16}
+                  color={theme.colors.success}
+                />
+              </View>
+            )}
+          </View>
+          <View style={styles.nftInfo}>
+            <Text
+              style={[
+                theme.typography.bodySmall,
+                styles.nftName,
+                { color: theme.colors.text },
+              ]}
+              numberOfLines={2}
+            >
+              {NFTService.getDisplayName(item)}
+            </Text>
+            <Text
+              style={[
+                styles.nftContract,
+                { color: theme.colors.textSecondary },
+              ]}
+              numberOfLines={1}
+            >
+              #{item.tokenId}
+            </Text>
+          </View>
+        </GlassSurface>
       </TouchableOpacity>
     );
   };
@@ -182,21 +209,10 @@ const styles = StyleSheet.create({
   row: {
     justifyContent: 'space-between',
   },
-  nftItem: {
-    borderRadius: 12,
-    marginBottom: 20,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 3,
-    width: itemSize,
-  },
+  nftItem: { marginBottom: 16, width: itemSize },
   nftImageContainer: {
     width: '100%',
-    height: itemSize,
-    borderTopLeftRadius: 12,
-    borderTopRightRadius: 12,
+    aspectRatio: 1,
     overflow: 'hidden',
     position: 'relative',
   },
@@ -216,7 +232,6 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
     justifyContent: 'center',
     alignItems: 'center',
     zIndex: 1,
@@ -232,10 +247,8 @@ const styles = StyleSheet.create({
     padding: 12,
   },
   nftName: {
-    fontSize: 14,
     fontWeight: '600',
     marginBottom: 4,
-    lineHeight: 18,
   },
   nftContract: {
     fontSize: 12,

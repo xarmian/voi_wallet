@@ -8,6 +8,7 @@ import {
   StyleSheet,
   ActivityIndicator,
 } from 'react-native';
+import { GlassSurface } from '@/components/common/GlassSurface';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useTheme } from '@/contexts/ThemeContext';
 import { Theme } from '@/constants/themes';
@@ -78,7 +79,7 @@ export default function RenameAccountModal({
           contentContainerStyle={styles.keyboardScrollContainer}
           extraScrollHeight={50}
         >
-          <View style={styles.modal}>
+          <GlassSurface level={3} style={styles.modal}>
             <Text style={styles.title}>Rename Account</Text>
             <Text style={styles.message}>
               Choose a new name for this account.
@@ -145,7 +146,7 @@ export default function RenameAccountModal({
                 )}
               </TouchableOpacity>
             </View>
-          </View>
+          </GlassSurface>
         </KeyboardAwareScrollView>
       </View>
     </Modal>
@@ -159,7 +160,6 @@ const createStyles = (theme: Theme) =>
       backgroundColor: theme.colors.overlay,
       justifyContent: 'center',
       alignItems: 'center',
-      paddingHorizontal: theme.spacing.lg,
     },
     keyboardScrollContainer: {
       flex: 1,
@@ -170,15 +170,13 @@ const createStyles = (theme: Theme) =>
     modal: {
       width: '100%',
       maxWidth: 420,
-      backgroundColor: theme.colors.modalBackground,
       borderRadius: theme.borderRadius.xl,
       paddingHorizontal: theme.spacing.lg,
       paddingVertical: 28,
       ...theme.shadows.lg,
     },
     title: {
-      fontSize: 20,
-      fontWeight: '600',
+      ...theme.typography.heading2,
       color: theme.colors.text,
       textAlign: 'center',
     },
@@ -201,7 +199,8 @@ const createStyles = (theme: Theme) =>
       borderWidth: 1,
       borderColor: theme.colors.inputBorder,
       paddingHorizontal: theme.spacing.md,
-      paddingVertical: theme.spacing.lg,
+      paddingVertical: 12,
+      minHeight: 48,
       fontSize: 16,
       color: theme.colors.text,
     },
@@ -215,20 +214,22 @@ const createStyles = (theme: Theme) =>
     },
     buttons: {
       flexDirection: 'row',
-      justifyContent: 'flex-end',
       marginTop: theme.spacing.lg,
+      gap: theme.spacing.sm,
     },
     button: {
-      minWidth: 96,
-      paddingVertical: theme.spacing.lg,
-      paddingHorizontal: theme.spacing.lg,
-      borderRadius: theme.borderRadius.lg,
-      alignItems: 'center',
+      minHeight: 44,
+      minWidth: 44,
       justifyContent: 'center',
+      alignItems: 'center',
+      flex: 1,
+      paddingVertical: 12,
+      borderRadius: theme.borderRadius.lg,
     },
     cancelButton: {
-      backgroundColor: theme.colors.surface,
-      marginRight: theme.spacing.lg,
+      backgroundColor: theme.glassLevels[1].fill,
+      borderWidth: 1,
+      borderColor: theme.colors.border,
     },
     cancelButtonText: {
       color: theme.colors.textSecondary,
@@ -236,7 +237,14 @@ const createStyles = (theme: Theme) =>
       fontWeight: '500',
     },
     confirmButton: {
+      ...theme.glowShadows.md,
       backgroundColor: theme.colors.primary,
+      borderTopWidth: 1,
+      borderTopColor: theme.colors.buttonHighlight,
+      borderRadius: theme.borderRadius.lg,
+      minHeight: 48,
+      alignItems: 'center',
+      justifyContent: 'center',
     },
     confirmButtonText: {
       color: theme.colors.buttonText,

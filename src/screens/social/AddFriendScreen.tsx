@@ -1,3 +1,5 @@
+import Animated from 'react-native-reanimated';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import { networkWithCapability } from '@/services/network/config';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
@@ -6,7 +8,6 @@ import {
   StyleSheet,
   TextInput,
   TouchableOpacity,
-  ScrollView,
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
@@ -27,7 +28,7 @@ import { formatAddress } from '@/utils/address';
 import AccountAvatar from '@/components/account/AccountAvatar';
 import type { FriendsStackParamList } from '@/navigation/AppNavigator';
 import { NFTBackground } from '@/components/common/NFTBackground';
-import { BlurredContainer } from '@/components/common/BlurredContainer';
+import { GlassSurface } from '@/components/common/GlassSurface';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import { useTheme } from '@/contexts/ThemeContext';
 import { GlassButton } from '@/components/common/GlassButton';
@@ -40,6 +41,7 @@ interface SearchResultWithStatus extends EnvoiSearchResult {
 export default function AddFriendScreen() {
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
+  const { scrollY, onScroll } = useHeaderFrost();
   const navigation =
     useNavigation<
       NativeStackNavigationProp<FriendsStackParamList, 'AddFriend'>
@@ -191,10 +193,11 @@ export default function AddFriendScreen() {
   }, [route.params?.initialQuery]);
 
   const renderSearchResult = (item: SearchResultWithStatus) => (
-    <BlurredContainer
+    <GlassSurface
       key={item.name || item.address}
       style={styles.resultItem}
-      borderRadius={theme.borderRadius.lg}
+      level={2}
+      noBlur
     >
       <View style={styles.resultContent}>
         {item.avatar ? (
@@ -236,12 +239,13 @@ export default function AddFriendScreen() {
         <GlassButton
           variant="primary"
           size="sm"
+          style={styles.addButton}
           label="Add"
           icon="person-add"
           onPress={() => handleAddFriend(item)}
         />
       )}
-    </BlurredContainer>
+    </GlassSurface>
   );
 
   const renderEmptyState = () => {
@@ -257,30 +261,34 @@ export default function AddFriendScreen() {
 
     if (!hasSearched) {
       return (
-        <View style={styles.emptyState}>
-          <Ionicons name="search" size={64} color={theme.colors.textMuted} />
+        <GlassSurface level={2} noBlur style={styles.emptyState}>
+          <View style={styles.iconTile}>
+            <Ionicons name="search" size={40} color={theme.colors.textMuted} />
+          </View>
           <Text style={styles.emptyTitle}>Search for Friends</Text>
           <Text style={styles.emptyText}>
             Enter an Envoi name to find users and add them as friends
           </Text>
-        </View>
+        </GlassSurface>
       );
     }
 
     if (searchResults.length === 0) {
       return (
-        <View style={styles.emptyState}>
-          <Ionicons
-            name="alert-circle-outline"
-            size={64}
-            color={theme.colors.textMuted}
-          />
+        <GlassSurface level={2} noBlur style={styles.emptyState}>
+          <View style={styles.iconTile}>
+            <Ionicons
+              name="alert-circle-outline"
+              size={40}
+              color={theme.colors.textMuted}
+            />
+          </View>
           <Text style={styles.emptyTitle}>No Results Found</Text>
           <Text style={styles.emptyText}>
             No Envoi names match your search. Make sure the name is spelled
             correctly.
           </Text>
-        </View>
+        </GlassSurface>
       );
     }
 
@@ -295,6 +303,7 @@ export default function AddFriendScreen() {
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
           <UniversalHeader
+            scrollY={scrollY}
             title="Add Friend"
             showBackButton
             onBackPress={() => navigation.goBack()}
@@ -303,7 +312,7 @@ export default function AddFriendScreen() {
           />
 
           {/* Search Input */}
-          <BlurredContainer style={styles.searchContainer} borderRadius={0}>
+          <GlassSurface level={2} style={styles.searchContainer}>
             <View style={styles.searchInputContainer}>
               <Ionicons
                 name="search"
@@ -328,6 +337,7 @@ export default function AddFriendScreen() {
                     setHasSearched(false);
                   }}
                   accessibilityRole="button"
+                  style={styles.clearButton}
                   accessibilityLabel="Clear search"
                 >
                   <Ionicons
@@ -338,23 +348,25 @@ export default function AddFriendScreen() {
                 </TouchableOpacity>
               )}
             </View>
-          </BlurredContainer>
+          </GlassSurface>
 
           {/* Results */}
           {isLoading ? (
-            <View style={styles.loadingContainer}>
+            <GlassSurface level={2} noBlur style={styles.loadingContainer}>
               <ActivityIndicator size="large" color={theme.colors.primary} />
               <Text style={styles.loadingText}>Searching...</Text>
-            </View>
+            </GlassSurface>
           ) : (
-            <ScrollView
+            <Animated.ScrollView
+              onScroll={onScroll}
+              scrollEventThrottle={16}
               contentContainerStyle={styles.resultsList}
               keyboardShouldPersistTaps="handled"
             >
               {searchResults.length === 0
                 ? renderEmptyState()
                 : searchResults.map(renderSearchResult)}
-            </ScrollView>
+            </Animated.ScrollView>
           )}
         </KeyboardAvoidingView>
       </SafeAreaView>
@@ -371,24 +383,32 @@ const createStyles = (theme: Theme) =>
       flex: 1,
     },
     searchContainer: {
-      paddingHorizontal: theme.spacing.sm,
-      paddingVertical: theme.spacing.sm,
+      marginHorizontal: theme.spacing.md,
+      marginVertical: theme.spacing.sm,
+      paddingHorizontal: theme.spacing.md,
+      paddingVertical: 4,
+      borderRadius: theme.borderRadius.lg,
     },
     searchInputContainer: {
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: theme.colors.glassBackground,
-      borderRadius: theme.borderRadius.sm,
-      paddingHorizontal: theme.spacing.sm,
       gap: theme.spacing.sm,
+    },
+    clearButton: {
+      minHeight: 44,
+      minWidth: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
     },
     searchInput: {
       flex: 1,
-      height: 44,
-      fontSize: 16,
+      minHeight: 44,
+      ...theme.typography.body,
       color: theme.colors.text,
     },
     loadingContainer: {
+      margin: theme.spacing.md,
+      borderRadius: theme.borderRadius.xl,
       flex: 1,
       justifyContent: 'center',
       alignItems: 'center',
@@ -396,17 +416,20 @@ const createStyles = (theme: Theme) =>
     },
     loadingText: {
       fontSize: 16,
-      color: theme.colors.textMuted,
+      color: theme.colors.textSecondary,
     },
     resultsList: {
       flexGrow: 1,
-      padding: theme.spacing.sm,
+      padding: theme.spacing.md,
     },
+    addButton: { minHeight: 44 },
     resultItem: {
+      borderRadius: theme.borderRadius.xl,
+      gap: theme.spacing.sm,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      padding: theme.spacing.sm,
+      padding: theme.spacing.md,
       marginBottom: theme.spacing.sm,
     },
     resultContent: {
@@ -432,10 +455,12 @@ const createStyles = (theme: Theme) =>
     },
     resultAddress: {
       fontSize: 14,
-      color: theme.colors.textMuted,
+      color: theme.colors.textSecondary,
       fontFamily: 'monospace',
     },
     alreadyFriendBadge: {
+      backgroundColor: theme.colors.successLight,
+      borderRadius: theme.borderRadius.pill,
       flexDirection: 'row',
       alignItems: 'center',
       gap: theme.spacing.xs,
@@ -447,7 +472,13 @@ const createStyles = (theme: Theme) =>
       fontWeight: '600',
       color: theme.colors.success,
     },
+    iconTile: {
+      backgroundColor: theme.colors.primaryLight,
+      padding: theme.spacing.md,
+      borderRadius: theme.borderRadius.lg,
+    },
     emptyState: {
+      borderRadius: theme.borderRadius.xl,
       flex: 1,
       justifyContent: 'center',
       alignItems: 'center',
@@ -455,8 +486,7 @@ const createStyles = (theme: Theme) =>
       paddingVertical: theme.spacing.xxl,
     },
     emptyTitle: {
-      fontSize: 20,
-      fontWeight: '600',
+      ...theme.typography.heading2,
       color: theme.colors.text,
       marginTop: theme.spacing.lg,
       marginBottom: theme.spacing.sm,
@@ -464,7 +494,7 @@ const createStyles = (theme: Theme) =>
     },
     emptyText: {
       fontSize: 14,
-      color: theme.colors.textMuted,
+      color: theme.colors.textSecondary,
       textAlign: 'center',
       lineHeight: 20,
     },

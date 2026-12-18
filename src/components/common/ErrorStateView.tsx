@@ -22,6 +22,7 @@ import {
   View,
   ViewStyle,
 } from 'react-native';
+import { GlassSurface } from '@/components/common/GlassSurface';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
@@ -82,16 +83,20 @@ export const ErrorStateView: React.FC<ErrorStateViewProps> = ({
   const isInline = variant === 'inline';
 
   return (
-    <View
+    <GlassSurface
+      level={2}
+      noBlur
       style={[isInline ? styles.inlineContainer : styles.container, style]}
       accessibilityRole="alert"
       testID={testID}
     >
-      <Ionicons
-        name={iconName}
-        size={isInline ? 18 : 44}
-        color={theme.colors.error}
-      />
+      <View style={styles.iconTile}>
+        <Ionicons
+          name={iconName}
+          size={isInline ? 18 : 44}
+          color={theme.colors.error}
+        />
+      </View>
       <View style={isInline ? styles.inlineTextGroup : styles.textGroup}>
         <Text style={isInline ? styles.inlineMessage : styles.message}>
           {mapped.message}
@@ -111,17 +116,25 @@ export const ErrorStateView: React.FC<ErrorStateViewProps> = ({
           accessibilityLabel={retryLabel}
           testID={testID ? `${testID}-retry` : undefined}
         >
-          <Ionicons name="refresh" size={16} color={theme.colors.primary} />
+          <Ionicons name="refresh" size={16} color={theme.colors.primaryDark} />
           <Text style={styles.retryText}>{retryLabel}</Text>
         </Pressable>
       )}
-    </View>
+    </GlassSurface>
   );
 };
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
+    iconTile: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: theme.spacing.sm,
+      borderRadius: theme.borderRadius.lg,
+      backgroundColor: theme.colors.errorLight,
+    },
     container: {
+      borderRadius: theme.borderRadius.xl,
       alignItems: 'center',
       justifyContent: 'center',
       paddingVertical: theme.spacing.xl,
@@ -134,7 +147,8 @@ const createStyles = (theme: Theme) =>
       paddingVertical: theme.spacing.sm,
       paddingHorizontal: theme.spacing.sm,
       borderRadius: theme.borderRadius.md,
-      backgroundColor: theme.colors.errorLight,
+      borderColor: theme.colors.errorLight,
+      borderWidth: 1,
       gap: theme.spacing.sm,
     },
     textGroup: {
@@ -145,22 +159,26 @@ const createStyles = (theme: Theme) =>
       flex: 1,
     },
     message: {
-      fontSize: 16,
+      ...theme.typography.body,
       fontWeight: '600',
       color: theme.colors.text,
       textAlign: 'center',
     },
     inlineMessage: {
-      fontSize: 13,
+      ...theme.typography.bodySmall,
       color: theme.colors.text,
     },
     action: {
       fontSize: 14,
-      color: theme.colors.textMuted,
+      color: theme.colors.textSecondary,
       textAlign: 'center',
       lineHeight: 20,
     },
     retryButton: {
+      minHeight: 44,
+      minWidth: 44,
+      justifyContent: 'center',
+      backgroundColor: theme.colors.primaryLight,
       flexDirection: 'row',
       alignItems: 'center',
       gap: theme.spacing.xs,
@@ -169,9 +187,13 @@ const createStyles = (theme: Theme) =>
       paddingHorizontal: theme.spacing.lg,
       borderRadius: theme.borderRadius.md,
       borderWidth: 1,
-      borderColor: theme.colors.primary,
+      borderColor: theme.glassLevels[1].border,
     },
     inlineRetryButton: {
+      minHeight: 44,
+      minWidth: 44,
+      justifyContent: 'center',
+      backgroundColor: theme.colors.primaryLight,
       flexDirection: 'row',
       alignItems: 'center',
       gap: theme.spacing.xs,
@@ -179,7 +201,7 @@ const createStyles = (theme: Theme) =>
       paddingHorizontal: theme.spacing.sm,
       borderRadius: theme.borderRadius.sm,
       borderWidth: 1,
-      borderColor: theme.colors.primary,
+      borderColor: theme.glassLevels[1].border,
     },
     retryButtonPressed: {
       opacity: 0.6,
@@ -187,7 +209,7 @@ const createStyles = (theme: Theme) =>
     retryText: {
       fontSize: 14,
       fontWeight: '600',
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
     },
   });
 

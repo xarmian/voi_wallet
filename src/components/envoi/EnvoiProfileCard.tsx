@@ -45,6 +45,18 @@ interface EnvoiProfileCardProps {
   embedded?: boolean;
 }
 
+// Social network logos keep their brand colors in both themes.
+const SOCIAL_BRAND_COLORS = {
+  twitter: '#1DA1F2',
+  discord: '#5865F2',
+  telegram: '#0088CC',
+  linkedin: '#0A66C2',
+  instagram: '#E4405F',
+  youtube: '#FF0000',
+  reddit: '#FF4500',
+  facebook: '#1877F2',
+} as const;
+
 interface SocialLinkProps {
   platform: string;
   url: string;
@@ -181,31 +193,31 @@ const SocialLinkButton: React.FC<SocialLinkProps> = ({ platform, url }) => {
       normalizedPlatform.includes('twitter') ||
       normalizedPlatform.includes('x.com')
     ) {
-      return '#1DA1F2';
+      return SOCIAL_BRAND_COLORS.twitter;
     }
     if (normalizedPlatform.includes('discord')) {
-      return '#5865F2';
+      return SOCIAL_BRAND_COLORS.discord;
     }
     if (normalizedPlatform.includes('telegram')) {
-      return '#0088CC';
+      return SOCIAL_BRAND_COLORS.telegram;
     }
     if (normalizedPlatform.includes('github')) {
       return themeColors.text; // Use theme text color for better visibility
     }
     if (normalizedPlatform.includes('linkedin')) {
-      return '#0A66C2';
+      return SOCIAL_BRAND_COLORS.linkedin;
     }
     if (normalizedPlatform.includes('instagram')) {
-      return '#E4405F';
+      return SOCIAL_BRAND_COLORS.instagram;
     }
     if (normalizedPlatform.includes('youtube')) {
-      return '#FF0000';
+      return SOCIAL_BRAND_COLORS.youtube;
     }
     if (normalizedPlatform.includes('reddit')) {
-      return '#FF4500';
+      return SOCIAL_BRAND_COLORS.reddit;
     }
     if (normalizedPlatform.includes('facebook')) {
-      return '#1877F2';
+      return SOCIAL_BRAND_COLORS.facebook;
     }
 
     return themeColors.primary;
@@ -427,7 +439,6 @@ export default function EnvoiProfileCard({
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
-      padding: theme.spacing.lg,
       marginBottom: theme.spacing.sm,
     },
     embedded: {
@@ -435,8 +446,7 @@ const createStyles = (theme: Theme) =>
       paddingHorizontal: theme.spacing.md,
     },
     title: {
-      fontSize: 16,
-      fontWeight: '600',
+      ...theme.typography.heading3,
       color: theme.colors.textSecondary,
       marginBottom: theme.spacing.sm,
     },
@@ -458,7 +468,7 @@ const createStyles = (theme: Theme) =>
       width: 64,
       height: 64,
       borderRadius: 32,
-      backgroundColor: theme.colors.glassBackground,
+      backgroundColor: theme.colors.surfaceElevated,
     },
     profileName: {
       fontSize: 20,
@@ -483,6 +493,9 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.buttonText,
     },
     caution: {
+      padding: theme.spacing.sm,
+      backgroundColor: theme.colors.warningLight,
+      borderRadius: theme.borderRadius.md,
       flexDirection: 'row',
       gap: theme.spacing.xs,
       marginTop: theme.spacing.sm,
@@ -493,6 +506,7 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.warning,
     },
     profileAddress: {
+      flexShrink: 1,
       fontSize: 14,
       color: theme.colors.textSecondary,
       fontFamily: 'monospace',
@@ -509,6 +523,7 @@ const createStyles = (theme: Theme) =>
       fontWeight: '500',
     },
     addressContainer: {
+      minHeight: 44,
       flexDirection: 'row',
       alignItems: 'center',
       gap: theme.spacing.xs,
@@ -516,8 +531,8 @@ const createStyles = (theme: Theme) =>
     socialLinksContainer: {
       marginTop: theme.spacing.sm,
       paddingTop: theme.spacing.sm,
-      borderTopWidth: 1,
-      borderTopColor: theme.colors.glassBorder,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.colors.border,
     },
     socialLinksTitle: {
       fontSize: 14,
@@ -526,23 +541,24 @@ const createStyles = (theme: Theme) =>
       marginBottom: theme.spacing.sm,
     },
     socialLinksRow: {
+      flexWrap: 'wrap',
       flexDirection: 'row',
       gap: theme.spacing.sm,
     },
     socialButton: {
-      width: 36,
-      height: 36,
-      borderRadius: 18,
+      width: 44,
+      height: 44,
+      borderRadius: theme.borderRadius.lg,
       borderWidth: 1.5,
       justifyContent: 'center',
       alignItems: 'center',
-      backgroundColor: theme.colors.glassBackground,
+      backgroundColor: theme.colors.surfaceElevated,
     },
     bioContainer: {
       marginTop: theme.spacing.sm,
       paddingTop: theme.spacing.sm,
-      borderTopWidth: 1,
-      borderTopColor: theme.colors.glassBorder,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.colors.border,
     },
     bioText: {
       fontSize: 14,
@@ -553,6 +569,6 @@ const createStyles = (theme: Theme) =>
       width: 64,
       height: 64,
       borderRadius: 32,
-      backgroundColor: theme.colors.glassBackground,
+      backgroundColor: theme.colors.surfaceElevated,
     },
   });

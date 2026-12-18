@@ -9,6 +9,7 @@
  */
 
 import React from 'react';
+import { StyleSheet } from 'react-native';
 import { render, fireEvent, act } from '@testing-library/react-native';
 
 import TransactionHistoryScreen from '../TransactionHistoryScreen';
@@ -292,3 +293,33 @@ it.each([1, 3.1])(
     mockFontScale = 1;
   }
 );
+
+it('keeps loading, retry and empty history copy, with the glass header on empty', async () => {
+  mockAccountState = { ...baseState, isTransactionsLoading: true };
+  const view = await render(<TransactionHistoryScreen />);
+  expect(view.getByText('Loading transactions...')).toBeTruthy();
+  mockAccountState = {
+    ...baseState,
+    transactionsError: { scope: 'all', message: 'Network request failed' },
+  };
+  await view.rerender(<TransactionHistoryScreen />);
+  expect(view.getByText("Couldn't reach the network.")).toBeTruthy();
+  mockLoadAllTransactions.mockClear();
+  await fireEvent.press(view.getByRole('button', { name: 'Retry' }));
+  expect(mockLoadAllTransactions).toHaveBeenCalledWith('acct-1');
+  mockAccountState = { ...baseState };
+  await view.rerender(<TransactionHistoryScreen />);
+  expect(view.getByText('No Transactions')).toBeTruthy();
+  expect(
+    view.getByText(
+      'Your transaction history will appear here when you start using your wallet.'
+    )
+  ).toBeTruthy();
+  expect(
+    view.container.queryAll(
+      (node) =>
+        StyleSheet.flatten(node.props.style)?.backgroundColor ===
+        lightTheme.glassLevels[3].fill
+    )
+  ).toHaveLength(1);
+});

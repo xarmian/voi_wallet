@@ -99,7 +99,7 @@ function SettingsRow({
   }));
 
   // Use a more visible red for danger actions - darker in light mode for contrast
-  const dangerColor = theme.mode === 'light' ? '#DC2626' : '#EF4444';
+  const dangerColor = theme.colors.danger;
   const textColor = disabled
     ? themeColors.textMuted
     : danger

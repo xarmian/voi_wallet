@@ -1,5 +1,6 @@
 import React, { useCallback, useMemo, useRef } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import { GlassSurface } from '@/components/common/GlassSurface';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
@@ -164,7 +165,7 @@ export default function AddAccountModal({
         </View>
 
         {/* Account Options */}
-        <View style={styles.optionsContainer}>
+        <GlassSurface level={2} style={styles.optionsContainer}>
           {accountOptions.map((option) => (
             <TouchableOpacity
               key={option.id}
@@ -173,7 +174,11 @@ export default function AddAccountModal({
               activeOpacity={0.7}
             >
               <View style={styles.optionIcon}>
-                <Ionicons name={option.icon} size={24} color={colors.primary} />
+                <Ionicons
+                  name={option.icon}
+                  size={24}
+                  color={colors.primaryDark}
+                />
               </View>
               <View style={styles.optionContent}>
                 <Text style={styles.optionTitle}>{option.title}</Text>
@@ -186,7 +191,7 @@ export default function AddAccountModal({
               />
             </TouchableOpacity>
           ))}
-        </View>
+        </GlassSurface>
       </BottomSheetView>
     </BottomSheetModal>
   );
@@ -194,18 +199,20 @@ export default function AddAccountModal({
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
-    container: {
-      flex: 1,
-      backgroundColor: theme.colors.modalBackground,
-    },
+    container: { flex: 1, paddingBottom: theme.spacing.lg },
+    // Opaque: a bottom sheet mounts no blur view, so a translucent fill
+    // would let the screen behind show through.
     bottomSheetBackground: {
       backgroundColor: theme.colors.modalBackground,
-      borderTopLeftRadius: theme.borderRadius.xl + 4,
-      borderTopRightRadius: theme.borderRadius.xl + 4,
+      borderTopLeftRadius: theme.borderRadius.xxl,
+      borderTopRightRadius: theme.borderRadius.xxl,
+      borderWidth: 1,
+      borderColor: theme.glassLevels[3].border,
+      borderTopColor: theme.glassLevels[3].highlight,
     },
     indicator: {
-      backgroundColor: theme.colors.borderLight,
-      width: 32,
+      backgroundColor: theme.colors.textMuted,
+      width: 36,
       height: 4,
     },
     header: {
@@ -214,49 +221,52 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
       paddingHorizontal: theme.spacing.lg,
       paddingVertical: theme.spacing.md,
-      borderBottomWidth: 1,
-      borderBottomColor: theme.colors.borderLight,
     },
     title: {
-      fontSize: 18,
-      fontWeight: '600',
+      ...theme.typography.heading2,
       color: theme.colors.text,
+      flexShrink: 1,
     },
     closeButton: {
-      padding: theme.spacing.xs,
-    },
-    optionsContainer: {
-      paddingVertical: theme.spacing.sm,
-    },
-    optionItem: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      paddingHorizontal: theme.spacing.lg,
-      paddingVertical: theme.spacing.md,
-      borderBottomWidth: 1,
-      borderBottomColor: theme.colors.borderLight,
-    },
-    optionIcon: {
-      width: 40,
-      height: 40,
-      borderRadius: 20,
-      backgroundColor: theme.colors.primaryLight,
+      minHeight: 44,
+      minWidth: 44,
       justifyContent: 'center',
       alignItems: 'center',
-      marginRight: theme.spacing.md,
+      backgroundColor: theme.colors.surfacePressed,
+      borderRadius: theme.borderRadius.pill,
+    },
+    optionsContainer: {
+      borderRadius: theme.borderRadius.xl,
+      marginHorizontal: theme.spacing.md,
+    },
+    optionItem: {
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: theme.colors.border,
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: theme.spacing.md,
+      paddingVertical: 12,
+    },
+    optionIcon: {
+      width: 36,
+      height: 36,
+      borderRadius: theme.borderRadius.md,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: theme.colors.primaryLight,
+      marginRight: 12,
     },
     optionContent: {
       flex: 1,
     },
     optionTitle: {
-      fontSize: 16,
+      ...theme.typography.body,
       fontWeight: '600',
       color: theme.colors.text,
-      marginBottom: theme.spacing.xs,
+      marginBottom: 2,
     },
     optionSubtitle: {
-      fontSize: 14,
-      color: theme.colors.textMuted,
-      lineHeight: 20,
+      ...theme.typography.bodySmall,
+      color: theme.colors.textSecondary,
     },
   });

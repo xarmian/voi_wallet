@@ -8,6 +8,7 @@ import {
   ListRenderItem,
   useWindowDimensions,
 } from 'react-native';
+import { GlassSurface } from '@/components/common/GlassSurface';
 import { Image } from 'expo-image';
 import { Ionicons } from '@/components/common/Ionicons';
 import {
@@ -493,7 +494,7 @@ export default function AccountRecipientModal({
                       size={TAB_ICON_SIZE}
                       color={
                         selected
-                          ? themeColors.primary
+                          ? themeColors.primaryDark
                           : themeColors.textSecondary
                       }
                       style={showGroups ? undefined : styles.tabIcon}
@@ -558,7 +559,7 @@ export default function AccountRecipientModal({
           </View>
         }
         ListEmptyComponent={
-          <View style={styles.emptyState}>
+          <GlassSurface level={2} style={styles.emptyState}>
             <Ionicons
               name={activeTab.icon}
               size={48}
@@ -579,7 +580,7 @@ export default function AccountRecipientModal({
                   : activeTab.emptyMessage}
               </Text>
             )}
-          </View>
+          </GlassSurface>
         }
         stickyHeaderIndices={[0]}
         style={styles.list}
@@ -590,12 +591,17 @@ export default function AccountRecipientModal({
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
+    // Opaque: a bottom sheet mounts no blur view, so a translucent fill
+    // would let the screen behind show through.
     bottomSheetBackground: {
-      backgroundColor: theme.colors.card,
+      backgroundColor: theme.colors.modalBackground,
+      borderTopLeftRadius: theme.borderRadius.xxl,
+      borderTopRightRadius: theme.borderRadius.xxl,
+      borderWidth: 1,
+      borderColor: theme.glassLevels[3].border,
+      borderTopColor: theme.glassLevels[3].highlight,
     },
-    bottomSheetIndicator: {
-      backgroundColor: theme.colors.border,
-    },
+    bottomSheetIndicator: { backgroundColor: theme.colors.textMuted },
     list: {
       flex: 1,
     },
@@ -604,10 +610,10 @@ const createStyles = (theme: Theme) =>
       paddingBottom: theme.spacing.lg,
     },
     listHeader: {
-      backgroundColor: theme.colors.card,
+      backgroundColor: theme.glassLevels[3].fill,
       paddingTop: theme.spacing.md,
       paddingBottom: theme.spacing.sm,
-      borderBottomWidth: 1,
+      borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: theme.colors.border,
       marginBottom: theme.spacing.sm,
     },
@@ -619,12 +625,17 @@ const createStyles = (theme: Theme) =>
       paddingBottom: theme.spacing.md,
     },
     title: {
-      fontSize: 18,
-      fontWeight: '600',
+      ...theme.typography.heading2,
       color: theme.colors.text,
+      flexShrink: 1,
     },
     closeButton: {
-      padding: theme.spacing.xs,
+      minHeight: 44,
+      minWidth: 44,
+      justifyContent: 'center',
+      alignItems: 'center',
+      backgroundColor: theme.colors.surfacePressed,
+      borderRadius: theme.borderRadius.pill,
     },
     searchContainer: {
       paddingHorizontal: theme.spacing.lg,
@@ -633,23 +644,27 @@ const createStyles = (theme: Theme) =>
     searchInputContainer: {
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: theme.colors.surface,
+      backgroundColor: theme.colors.inputBackground,
       borderRadius: theme.borderRadius.md,
       borderWidth: 1,
       borderColor: theme.colors.border,
       paddingHorizontal: theme.spacing.md,
-      paddingVertical: theme.spacing.sm,
     },
     searchIcon: {
       marginRight: theme.spacing.sm,
     },
     searchInput: {
+      minHeight: 44,
       flex: 1,
       fontSize: 16,
       color: theme.colors.text,
       paddingVertical: 0,
     },
     clearButton: {
+      minHeight: 44,
+      minWidth: 44,
+      justifyContent: 'center',
+      alignItems: 'center',
       marginLeft: theme.spacing.sm,
     },
     accountItem: {
@@ -657,9 +672,9 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
       paddingVertical: theme.spacing.md,
       paddingHorizontal: theme.spacing.sm,
-      borderRadius: theme.borderRadius.md,
-      marginBottom: theme.spacing.xs,
-      backgroundColor: theme.colors.surface,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: theme.colors.border,
+      backgroundColor: theme.glassLevels[2].fill,
       marginHorizontal: theme.spacing.lg,
     },
     accountInfo: {
@@ -667,8 +682,8 @@ const createStyles = (theme: Theme) =>
       marginLeft: theme.spacing.md,
     },
     accountLabel: {
-      fontSize: 16,
-      fontWeight: '500',
+      ...theme.typography.body,
+      fontWeight: '600',
       color: theme.colors.text,
       marginBottom: 2,
     },
@@ -685,6 +700,8 @@ const createStyles = (theme: Theme) =>
       fontFamily: 'monospace',
     },
     emptyState: {
+      margin: theme.spacing.md,
+      borderRadius: theme.borderRadius.xl,
       flex: 1,
       justifyContent: 'center',
       alignItems: 'center',
@@ -692,6 +709,10 @@ const createStyles = (theme: Theme) =>
       paddingHorizontal: theme.spacing.lg,
     },
     emptyIcon: {
+      padding: theme.spacing.sm,
+      backgroundColor: theme.colors.primaryLight,
+      borderRadius: theme.borderRadius.lg,
+      overflow: 'hidden',
       marginBottom: theme.spacing.md,
     },
     emptyTitle: {
@@ -710,8 +731,10 @@ const createStyles = (theme: Theme) =>
     },
     tabContainer: {
       flexDirection: 'row',
-      paddingHorizontal: theme.spacing.lg,
+      marginHorizontal: theme.spacing.lg,
       marginBottom: theme.spacing.md,
+      borderRadius: theme.borderRadius.lg,
+      backgroundColor: theme.colors.surfacePressed,
     },
     tab: {
       flex: 1,
@@ -719,8 +742,8 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
       justifyContent: 'center',
       paddingVertical: theme.spacing.md,
-      borderBottomWidth: 2,
-      borderBottomColor: 'transparent',
+      borderRadius: theme.borderRadius.lg,
+      minHeight: 44,
     },
     stackedTab: {
       flexDirection: 'column',
@@ -731,9 +754,7 @@ const createStyles = (theme: Theme) =>
       maxWidth: '100%',
       textAlign: 'center',
     },
-    tabActive: {
-      borderBottomColor: theme.colors.primary,
-    },
+    tabActive: { backgroundColor: theme.colors.primaryLight },
     tabIcon: {
       marginRight: theme.spacing.xs,
     },
@@ -743,7 +764,7 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.textSecondary,
     },
     tabTextActive: {
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
       fontWeight: '600',
     },
     friendAvatar: {

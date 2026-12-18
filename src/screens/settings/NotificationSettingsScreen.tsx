@@ -9,7 +9,6 @@ import {
   View,
   Text,
   StyleSheet,
-  ScrollView,
   Switch,
   Alert,
   ActivityIndicator,
@@ -18,6 +17,10 @@ import {
   Linking,
   TouchableOpacity,
 } from 'react-native';
+import { GlassSurface } from '@/components/common/GlassSurface';
+import { GlassBanner } from '@/components/common/GlassBanner';
+import Animated from 'react-native-reanimated';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { Ionicons } from '@/components/common/Ionicons';
@@ -71,8 +74,8 @@ function SettingToggle({
         alignItems: 'center',
         paddingVertical: theme.spacing.md,
         paddingHorizontal: theme.spacing.md,
-        borderBottomWidth: 1,
-        borderBottomColor: theme.colors.glassBorder,
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: theme.colors.border,
         opacity: disabled ? 0.5 : 1,
       }}
     >
@@ -81,18 +84,18 @@ function SettingToggle({
           width: 32,
           height: 32,
           borderRadius: theme.borderRadius.sm,
-          backgroundColor: `${theme.colors.primary}15`,
+          backgroundColor: theme.colors.primaryLight,
           alignItems: 'center',
           justifyContent: 'center',
           marginRight: theme.spacing.md,
         }}
       >
-        <Ionicons name={icon} size={18} color={theme.colors.primary} />
+        <Ionicons name={icon} size={18} color={theme.colors.primaryDark} />
       </View>
       <View style={{ flex: 1 }}>
         <Text
           style={{
-            fontSize: theme.typography.body.fontSize,
+            ...theme.typography.body,
             fontWeight: '600',
             color: themeColors.text,
           }}
@@ -102,8 +105,8 @@ function SettingToggle({
         {description && (
           <Text
             style={{
-              fontSize: theme.typography.caption.fontSize,
-              color: themeColors.textMuted,
+              ...theme.typography.bodySmall,
+              color: themeColors.textSecondary,
               marginTop: 2,
             }}
           >
@@ -119,7 +122,8 @@ function SettingToggle({
           false: theme.colors.glassBorder,
           true: theme.colors.primary,
         }}
-        thumbColor={value ? '#FFFFFF' : '#F4F3F4'}
+        hitSlop={{ top: 7, bottom: 7, left: 4, right: 4 }}
+        thumbColor={theme.colors.buttonText}
         ios_backgroundColor={theme.colors.glassBorder}
       />
     </View>
@@ -180,8 +184,8 @@ function NumberInputSetting({
         alignItems: 'center',
         paddingVertical: theme.spacing.md,
         paddingHorizontal: theme.spacing.md,
-        borderBottomWidth: 1,
-        borderBottomColor: theme.colors.glassBorder,
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: theme.colors.border,
         opacity: disabled ? 0.5 : 1,
       }}
     >
@@ -190,18 +194,18 @@ function NumberInputSetting({
           width: 32,
           height: 32,
           borderRadius: theme.borderRadius.sm,
-          backgroundColor: `${theme.colors.primary}15`,
+          backgroundColor: theme.colors.primaryLight,
           alignItems: 'center',
           justifyContent: 'center',
           marginRight: theme.spacing.md,
         }}
       >
-        <Ionicons name={icon} size={18} color={theme.colors.primary} />
+        <Ionicons name={icon} size={18} color={theme.colors.primaryDark} />
       </View>
       <View style={{ flex: 1 }}>
         <Text
           style={{
-            fontSize: theme.typography.body.fontSize,
+            ...theme.typography.body,
             fontWeight: '600',
             color: themeColors.text,
           }}
@@ -211,8 +215,8 @@ function NumberInputSetting({
         {description && (
           <Text
             style={{
-              fontSize: theme.typography.caption.fontSize,
-              color: themeColors.textMuted,
+              ...theme.typography.bodySmall,
+              color: themeColors.textSecondary,
               marginTop: 2,
             }}
           >
@@ -224,6 +228,7 @@ function NumberInputSetting({
         <TextInput
           style={{
             minWidth: 60,
+            minHeight: 44,
             paddingHorizontal: theme.spacing.sm,
             paddingVertical: theme.spacing.xs,
             borderRadius: theme.borderRadius.sm,
@@ -247,7 +252,7 @@ function NumberInputSetting({
             style={{
               marginLeft: theme.spacing.xs,
               fontSize: theme.typography.body.fontSize,
-              color: themeColors.textMuted,
+              color: themeColors.textSecondary,
             }}
           >
             {suffix}
@@ -275,22 +280,22 @@ function SectionHeader({
         alignItems: 'center',
         paddingHorizontal: theme.spacing.md,
         paddingVertical: theme.spacing.sm,
-        backgroundColor: theme.colors.glassBackground,
-        borderBottomWidth: 1,
-        borderBottomColor: theme.colors.glassBorder,
+        backgroundColor: theme.colors.surfacePressed,
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: theme.colors.border,
       }}
     >
       <Ionicons
         name={icon}
         size={16}
-        color={theme.colors.primary}
+        color={theme.colors.primaryDark}
         style={{ marginRight: theme.spacing.sm }}
       />
       <Text
         style={{
           fontSize: theme.typography.caption.fontSize,
           fontWeight: '600',
-          color: themeColors.textMuted,
+          color: themeColors.textSecondary,
           textTransform: 'uppercase',
           letterSpacing: 0.5,
         }}
@@ -305,6 +310,7 @@ export default function NotificationSettingsScreen() {
   const navigation = useNavigation();
   const { theme } = useTheme();
   const themeColors = useThemeColors();
+  const { scrollY, onScroll } = useHeaderFrost();
   const styles = useThemedStyles(createStyles);
   const activeAccount = useActiveAccount();
   const accounts = useAccounts();
@@ -667,12 +673,14 @@ export default function NotificationSettingsScreen() {
             onBackPress={() => navigation.goBack()}
             onAccountSelectorPress={() => setIsAccountModalVisible(true)}
           />
-          <View style={styles.centerContent}>
-            <Ionicons
-              name="notifications-off-outline"
-              size={64}
-              color={themeColors.textMuted}
-            />
+          <GlassSurface level={2} style={styles.centerContent}>
+            <View style={styles.tile}>
+              <Ionicons
+                name="notifications-off-outline"
+                size={36}
+                color={themeColors.primaryDark}
+              />
+            </View>
             <Text style={styles.unavailableTitle}>
               Notifications Unavailable
             </Text>
@@ -680,7 +688,7 @@ export default function NotificationSettingsScreen() {
               Push notifications are not configured for this app. Please contact
               support if you believe this is an error.
             </Text>
-          </View>
+          </GlassSurface>
         </SafeAreaView>
       </NFTBackground>
     );
@@ -696,10 +704,10 @@ export default function NotificationSettingsScreen() {
             onBackPress={() => navigation.goBack()}
             onAccountSelectorPress={() => setIsAccountModalVisible(true)}
           />
-          <View style={styles.centerContent}>
-            <ActivityIndicator size="large" color={theme.colors.primary} />
+          <GlassSurface level={2} style={styles.centerContent}>
+            <ActivityIndicator size="large" color={theme.colors.primaryDark} />
             <Text style={styles.loadingText}>Loading preferences...</Text>
-          </View>
+          </GlassSurface>
         </SafeAreaView>
       </NFTBackground>
     );
@@ -709,12 +717,15 @@ export default function NotificationSettingsScreen() {
     <NFTBackground>
       <SafeAreaView style={styles.container} edges={['top']}>
         <UniversalHeader
+          scrollY={scrollY}
           title="Notifications"
           showBackButton
           onBackPress={() => navigation.goBack()}
           onAccountSelectorPress={() => setIsAccountModalVisible(true)}
         />
-        <ScrollView
+        <Animated.ScrollView
+          onScroll={onScroll}
+          scrollEventThrottle={16}
           contentContainerStyle={styles.content}
           showsVerticalScrollIndicator={false}
         >
@@ -868,21 +879,23 @@ export default function NotificationSettingsScreen() {
           </GlassCard>
 
           {/* Info Card */}
-          <GlassCard variant="light" style={styles.infoCard}>
+          <GlassBanner style={styles.infoCard}>
             <View style={styles.infoContent}>
               <Ionicons
                 name="information-circle-outline"
                 size={24}
-                color={theme.colors.primary}
+                color={theme.colors.primaryDark}
                 style={{ marginRight: theme.spacing.sm }}
               />
-              <Text style={[styles.infoText, { color: themeColors.textMuted }]}>
+              <Text
+                style={[styles.infoText, { color: themeColors.textSecondary }]}
+              >
                 Push notifications are sent via secure servers. Message content
                 is never shared - only notification that a message was received.
               </Text>
             </View>
-          </GlassCard>
-        </ScrollView>
+          </GlassBanner>
+        </Animated.ScrollView>
 
         {/* Account Selection Modal */}
         <AccountListModal
@@ -911,7 +924,11 @@ const createStyles = (theme: Theme) =>
       paddingBottom: theme.spacing.xxl,
     },
     centerContent: {
-      flex: 1,
+      marginHorizontal: theme.spacing.md,
+      marginVertical: 'auto',
+      borderRadius: theme.borderRadius.xl,
+      flexShrink: 1,
+      paddingVertical: theme.spacing.xl,
       justifyContent: 'center',
       alignItems: 'center',
       paddingHorizontal: theme.spacing.xl,
@@ -925,6 +942,11 @@ const createStyles = (theme: Theme) =>
       marginTop: theme.spacing.md,
       fontSize: theme.typography.body.fontSize,
       color: theme.colors.textMuted,
+    },
+    tile: {
+      padding: theme.spacing.md,
+      backgroundColor: theme.colors.primaryLight,
+      borderRadius: theme.borderRadius.lg,
     },
     unavailableTitle: {
       marginTop: theme.spacing.lg,
@@ -960,8 +982,8 @@ const createStyles = (theme: Theme) =>
       paddingVertical: theme.spacing.sm,
       paddingHorizontal: theme.spacing.md,
       backgroundColor: `${theme.colors.warning}15`,
-      borderBottomWidth: 1,
-      borderBottomColor: theme.colors.glassBorder,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: theme.colors.border,
     },
     watchWarningText: {
       flex: 1,
@@ -991,6 +1013,6 @@ const createStyles = (theme: Theme) =>
     openSettingsButtonText: {
       fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
     },
   });

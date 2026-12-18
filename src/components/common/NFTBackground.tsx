@@ -3,6 +3,7 @@ import { BlurTargetView } from 'expo-blur';
 import { BackdropTarget, isBlurViewAvailable } from './SafeBlurView';
 import { CoastBackdrop } from './CoastBackdrop';
 import { Platform, View, StyleSheet } from 'react-native';
+import { wallpaper } from '@/constants/themes';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -39,37 +40,33 @@ export const NFTBackground: React.FC<NFTBackgroundProps> = ({
 
   // Overlay color based on theme mode and user-configured intensity
   const overlayColor = useMemo(() => {
-    if (!showOverlay) return 'transparent';
+    if (!showOverlay) return wallpaper.clear;
     const intensity = overlayOpacity ?? nftOverlayIntensity;
     return isDark
-      ? `rgba(12, 24, 51, ${intensity * 0.8})`
-      : `rgba(255, 255, 255, ${intensity * 0.7})`;
+      ? wallpaper.dark.overlay(intensity)
+      : wallpaper.light.overlay(intensity);
   }, [showOverlay, isDark, nftOverlayIntensity, overlayOpacity]);
 
   // Vignette gradient colors (radial effect simulated with linear gradients)
   const vignetteColors = useMemo((): [string, string, string] => {
-    if (!showVignette) return ['transparent', 'transparent', 'transparent'];
-    const baseColor = '1, 7, 29';
+    if (!showVignette)
+      return [wallpaper.clear, wallpaper.clear, wallpaper.clear];
     return [
-      `rgba(${baseColor}, 0)`,
-      `rgba(${baseColor}, ${vignetteIntensity * 0.3})`,
-      `rgba(${baseColor}, ${vignetteIntensity})`,
+      wallpaper.vignette(0),
+      wallpaper.vignette(vignetteIntensity * 0.3),
+      wallpaper.vignette(vignetteIntensity),
     ];
   }, [showVignette, vignetteIntensity]);
 
   // Bottom fade gradient colors for navigation area
-  const bottomFadeColors = useMemo((): [string, string] => {
-    if (!showBottomFade) return ['transparent', 'transparent'];
-    return isDark
-      ? ['rgba(12, 24, 51, 0)', 'rgba(12, 24, 51, 0.9)']
-      : ['rgba(219, 234, 255, 0)', 'rgba(219, 234, 255, 0.85)'];
+  const bottomFadeColors = useMemo((): readonly [string, string] => {
+    if (!showBottomFade) return [wallpaper.clear, wallpaper.clear];
+    return isDark ? wallpaper.dark.bottom : wallpaper.light.bottom;
   }, [showBottomFade, isDark]);
 
   // Top fade gradient for header area
-  const topFadeColors = useMemo((): [string, string] => {
-    return isDark
-      ? ['rgba(12, 24, 51, 0.7)', 'rgba(12, 24, 51, 0)']
-      : ['rgba(255, 255, 255, 0.5)', 'rgba(255, 255, 255, 0)'];
+  const topFadeColors = useMemo((): readonly [string, string] => {
+    return isDark ? wallpaper.dark.top : wallpaper.light.top;
   }, [isDark]);
 
   return (
@@ -152,28 +149,28 @@ export const NFTBackground: React.FC<NFTBackgroundProps> = ({
               {showVignette && (
                 <>
                   <LinearGradient
-                    colors={[vignetteColors[2], 'transparent']}
+                    colors={[vignetteColors[2], wallpaper.clear]}
                     style={styles.topLeftCorner}
                     start={{ x: 0, y: 0 }}
                     end={{ x: 1, y: 1 }}
                     pointerEvents="none"
                   />
                   <LinearGradient
-                    colors={[vignetteColors[2], 'transparent']}
+                    colors={[vignetteColors[2], wallpaper.clear]}
                     style={styles.topRightCorner}
                     start={{ x: 1, y: 0 }}
                     end={{ x: 0, y: 1 }}
                     pointerEvents="none"
                   />
                   <LinearGradient
-                    colors={['transparent', vignetteColors[2]]}
+                    colors={[wallpaper.clear, vignetteColors[2]]}
                     style={styles.bottomLeftCorner}
                     start={{ x: 1, y: 0 }}
                     end={{ x: 0, y: 1 }}
                     pointerEvents="none"
                   />
                   <LinearGradient
-                    colors={['transparent', vignetteColors[2]]}
+                    colors={[wallpaper.clear, vignetteColors[2]]}
                     style={styles.bottomRightCorner}
                     start={{ x: 0, y: 0 }}
                     end={{ x: 1, y: 1 }}

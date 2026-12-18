@@ -103,6 +103,9 @@ const createStyles = (theme: Theme) =>
     // Opaque: the screen behind must not show through the sheet.
     background: {
       backgroundColor: theme.colors.surfaceElevated,
+      borderWidth: 1,
+      borderColor: theme.glassLevels[3].border,
+      borderTopColor: theme.glassLevels[3].highlight,
       borderTopLeftRadius: theme.borderRadius.xxl,
       borderTopRightRadius: theme.borderRadius.xxl,
     },
@@ -118,8 +121,8 @@ const createStyles = (theme: Theme) =>
       gap: 12,
     },
     title: {
-      fontSize: 18,
-      fontWeight: '600',
+      ...theme.typography.heading2,
       color: theme.colors.text,
+      marginLeft: theme.spacing.sm,
     },
   });

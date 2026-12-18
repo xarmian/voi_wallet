@@ -7,14 +7,10 @@
  */
 
 import React, { useMemo } from 'react';
-import {
-  View,
-  Text,
-  TouchableOpacity,
-  StyleSheet,
-  Switch,
-  ScrollView,
-} from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, Switch } from 'react-native';
+import Animated from 'react-native-reanimated';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
+import { GlassSurface } from '@/components/common/GlassSurface';
 import { Image } from 'expo-image';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useNavigation } from '@react-navigation/native';
@@ -74,7 +70,7 @@ const ThemeItem: React.FC<ThemeItemProps> = ({
                   : 'phone-portrait'
             }
             size={20}
-            color={theme.colors.text}
+            color={theme.colors.primaryDark}
           />
         </View>
 
@@ -92,7 +88,7 @@ const ThemeItem: React.FC<ThemeItemProps> = ({
           <Ionicons
             name="checkmark-circle"
             size={24}
-            color={theme.colors.primary}
+            color={theme.colors.primaryDark}
             style={styles.selectedIcon}
           />
         )}
@@ -115,6 +111,7 @@ export default function ThemeSettingsScreen() {
     nftBackgroundEnabled,
     setNFTBackgroundEnabled,
   } = useTheme();
+  const { scrollY, onScroll } = useHeaderFrost();
   const styles = useMemo(() => createStyles(theme, insets), [theme, insets]);
 
   const handleNFTToggle = async (enabled: boolean) => {
@@ -137,30 +134,35 @@ export default function ThemeSettingsScreen() {
     <NFTBackground>
       <SafeAreaView style={styles.container} edges={['top']}>
         <UniversalHeader
+          scrollY={scrollY}
           title="Theme"
           showBackButton
           onBackPress={() => navigation.goBack()}
           showAccountSelector={false}
         />
 
-        <ScrollView
+        <Animated.ScrollView
+          onScroll={onScroll}
+          scrollEventThrottle={16}
           style={styles.scrollView}
           contentContainerStyle={styles.listContainer}
         >
           {/* Base Theme Options */}
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>Base Theme</Text>
-            {THEME_OPTIONS.map((option) => (
-              <ThemeItem
-                key={option.value}
-                themeValue={option.value}
-                label={option.label}
-                isSelected={option.value === themeMode}
-                onSelect={setThemeMode}
-                theme={theme}
-                styles={styles}
-              />
-            ))}
+            <GlassSurface level={2} style={styles.group}>
+              {THEME_OPTIONS.map((option) => (
+                <ThemeItem
+                  key={option.value}
+                  themeValue={option.value}
+                  label={option.label}
+                  isSelected={option.value === themeMode}
+                  onSelect={setThemeMode}
+                  theme={theme}
+                  styles={styles}
+                />
+              ))}
+            </GlassSurface>
           </View>
 
           {/* NFT Theme Section */}
@@ -168,7 +170,7 @@ export default function ThemeSettingsScreen() {
             <Text style={styles.sectionTitle}>NFT Theme</Text>
 
             {/* NFT Toggle with integrated content */}
-            <View style={styles.nftCard}>
+            <GlassSurface level={2} style={styles.group}>
               {/* Main toggle row */}
               <View style={styles.nftToggleContainer}>
                 <View style={styles.nftToggleContent}>
@@ -193,13 +195,14 @@ export default function ThemeSettingsScreen() {
                   </View>
                 </View>
                 <Switch
+                  hitSlop={{ top: 7, bottom: 7, left: 4, right: 4 }}
                   value={nftThemeEnabled}
                   onValueChange={handleNFTToggle}
                   trackColor={{
                     false: theme.colors.border,
                     true: theme.colors.primary,
                   }}
-                  thumbColor={theme.colors.card}
+                  thumbColor={theme.colors.buttonText}
                 />
               </View>
 
@@ -214,7 +217,7 @@ export default function ThemeSettingsScreen() {
                     <Ionicons
                       name="images-outline"
                       size={18}
-                      color={theme.colors.primary}
+                      color={theme.colors.primaryDark}
                     />
                     <Text style={styles.changeNFTButtonText}>
                       {nftThemeData ? 'Change NFT' : 'Select NFT'}
@@ -245,22 +248,23 @@ export default function ThemeSettingsScreen() {
                           </Text>
                         </View>
                         <Switch
+                          hitSlop={{ top: 7, bottom: 7, left: 4, right: 4 }}
                           value={nftBackgroundEnabled}
                           onValueChange={handleBackgroundToggle}
                           trackColor={{
                             false: theme.colors.border,
                             true: theme.colors.primary,
                           }}
-                          thumbColor={theme.colors.card}
+                          thumbColor={theme.colors.buttonText}
                         />
                       </View>
                     </>
                   )}
                 </View>
               )}
-            </View>
+            </GlassSurface>
           </View>
-        </ScrollView>
+        </Animated.ScrollView>
       </SafeAreaView>
     </NFTBackground>
   );
@@ -278,65 +282,50 @@ const createStyles = (theme: Theme, insets: EdgeInsets) =>
       paddingTop: 16,
       paddingBottom: 16 + insets.bottom,
     },
-    section: {
-      marginBottom: 24,
-    },
+    section: { marginBottom: theme.spacing.lg },
     sectionTitle: {
-      fontSize: 14,
-      fontWeight: '600',
-      color: theme.colors.textSecondary,
-      textTransform: 'uppercase',
-      letterSpacing: 0.5,
-      marginHorizontal: 16,
-      marginBottom: 12,
+      ...theme.typography.heading3,
+      color: theme.colors.text,
+      marginBottom: theme.spacing.sm,
+      marginHorizontal: theme.spacing.lg,
     },
     themeItem: {
-      backgroundColor: theme.colors.surface,
-      marginHorizontal: 16,
-      marginVertical: 4,
-      borderRadius: 12,
-      padding: 16,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: theme.colors.border,
+      paddingHorizontal: theme.spacing.md,
+      paddingVertical: 12,
     },
-    selectedThemeItem: {
-      borderColor: theme.colors.primary,
-      backgroundColor: theme.colors.surface,
-    },
+    selectedThemeItem: { backgroundColor: theme.colors.surfacePressed },
     themeItemContent: {
       flexDirection: 'row',
       alignItems: 'center',
     },
     themeIcon: {
-      width: 40,
-      height: 40,
-      borderRadius: 20,
-      backgroundColor: theme.colors.background,
-      justifyContent: 'center',
+      width: 36,
+      height: 36,
+      borderRadius: theme.borderRadius.md,
       alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: theme.colors.primaryLight,
       marginRight: 12,
     },
     themeInfo: {
       flex: 1,
     },
     themeName: {
-      fontSize: 16,
+      ...theme.typography.body,
       fontWeight: '600',
       color: theme.colors.text,
     },
     selectedThemeText: {
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
     },
     selectedIcon: {
       marginTop: 4,
     },
-    nftCard: {
-      backgroundColor: theme.colors.surface,
-      marginHorizontal: 16,
-      borderRadius: 12,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
-      overflow: 'hidden',
+    group: {
+      marginHorizontal: theme.spacing.md,
+      borderRadius: theme.borderRadius.xl,
     },
     nftToggleContainer: {
       padding: 16,
@@ -369,7 +358,7 @@ const createStyles = (theme: Theme, insets: EdgeInsets) =>
       marginTop: 2,
     },
     nftExpandedContent: {
-      borderTopWidth: 1,
+      borderTopWidth: StyleSheet.hairlineWidth,
       borderTopColor: theme.colors.borderLight,
       paddingHorizontal: 16,
       paddingTop: 12,
@@ -377,12 +366,13 @@ const createStyles = (theme: Theme, insets: EdgeInsets) =>
       gap: 12,
     },
     changeNFTButton: {
+      minHeight: 44,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
       paddingVertical: 12,
       paddingHorizontal: 12,
-      backgroundColor: theme.colors.background,
+      backgroundColor: theme.colors.primaryLight,
       borderRadius: 8,
       borderWidth: 1,
       borderColor: theme.colors.border,
@@ -391,11 +381,11 @@ const createStyles = (theme: Theme, insets: EdgeInsets) =>
       flex: 1,
       fontSize: 15,
       fontWeight: '500',
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
       marginLeft: 8,
     },
     divider: {
-      height: 1,
+      height: StyleSheet.hairlineWidth,
       backgroundColor: theme.colors.borderLight,
       marginVertical: 4,
     },
@@ -406,12 +396,10 @@ const createStyles = (theme: Theme, insets: EdgeInsets) =>
       paddingVertical: 8,
     },
     optionLabel: {
+      flex: 1,
       flexDirection: 'row',
       alignItems: 'center',
       gap: 8,
     },
-    optionText: {
-      fontSize: 15,
-      color: theme.colors.text,
-    },
+    optionText: { flexShrink: 1, fontSize: 15, color: theme.colors.text },
   });

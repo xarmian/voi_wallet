@@ -7,12 +7,9 @@ import type { Theme } from '../constants/themes';
 /**
  * Build the react-native-toast-message config for the active theme.
  *
- * Previously this was a static object with hardcoded light-mode colors
- * (#FFFFFF backgrounds, #1F2937/#4B5563 text, #EFF6FF badge), so every toast
- * rendered as a bright white card in dark mode. It is now a factory of the
- * current Theme; App.tsx memoizes it on `theme`, so toasts shown after a theme
- * change pick up the correct palette (react-native-toast-message reads the
- * config when a toast is displayed).
+ * It is a factory of the current Theme; App.tsx memoizes it on `theme`, so
+ * toasts shown after a theme change pick up the correct palette
+ * (react-native-toast-message reads the config when a toast is displayed).
  */
 export const createToastConfig = (theme: Theme) => {
   const { colors } = theme;
@@ -79,52 +76,26 @@ export const createToastConfig = (theme: Theme) => {
 const createStyles = (theme: Theme) => {
   const { colors } = theme;
 
+  const glass = theme.glassLevels[3];
+  const card = {
+    ...theme.shadows.lg,
+    // Opaque: toasts mount no blur view and sit over any screen.
+    backgroundColor: colors.card,
+    borderColor: glass.border,
+    borderTopColor: glass.highlight,
+    borderWidth: 1,
+    borderLeftWidth: 4,
+    height: 'auto' as const,
+    minHeight: 76,
+    width: '90%' as const,
+    paddingVertical: theme.spacing.sm,
+    borderRadius: theme.borderRadius.xl,
+  };
+
   return StyleSheet.create({
-    successToast: {
-      backgroundColor: colors.card,
-      borderLeftColor: colors.success,
-      borderLeftWidth: 6,
-      height: 'auto',
-      minHeight: 80,
-      width: '90%',
-      paddingVertical: 16,
-      borderRadius: 12,
-      shadowColor: '#000',
-      shadowOffset: { width: 0, height: 4 },
-      shadowOpacity: 0.15,
-      shadowRadius: 8,
-      elevation: 6,
-    },
-    errorToast: {
-      backgroundColor: colors.card,
-      borderLeftColor: colors.error,
-      borderLeftWidth: 6,
-      height: 'auto',
-      minHeight: 80,
-      width: '90%',
-      paddingVertical: 16,
-      borderRadius: 12,
-      shadowColor: '#000',
-      shadowOffset: { width: 0, height: 4 },
-      shadowOpacity: 0.15,
-      shadowRadius: 8,
-      elevation: 6,
-    },
-    infoToast: {
-      backgroundColor: colors.card,
-      borderLeftColor: colors.info,
-      borderLeftWidth: 6,
-      height: 'auto',
-      minHeight: 80,
-      width: '90%',
-      paddingVertical: 16,
-      borderRadius: 12,
-      shadowColor: '#000',
-      shadowOffset: { width: 0, height: 4 },
-      shadowOpacity: 0.15,
-      shadowRadius: 8,
-      elevation: 6,
-    },
+    successToast: { ...card, borderLeftColor: colors.success },
+    errorToast: { ...card, borderLeftColor: colors.error },
+    infoToast: { ...card, borderLeftColor: colors.info },
     contentContainer: {
       paddingHorizontal: 16,
       paddingVertical: 4,
@@ -135,16 +106,13 @@ const createStyles = (theme: Theme) => {
       paddingLeft: 16,
     },
     text1: {
-      fontSize: 18,
-      fontWeight: '700',
+      ...theme.typography.heading3,
       color: colors.text,
       marginBottom: 4,
     },
     text2: {
-      fontSize: 15,
-      fontWeight: '500',
+      ...theme.typography.bodySmall,
       color: colors.textSecondary,
-      lineHeight: 20,
     },
   });
 };

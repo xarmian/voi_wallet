@@ -12,7 +12,7 @@ export function BalanceRefreshIndicator() {
     <View style={styles.container}>
       <ActivityIndicator
         size="small"
-        color={colors.textMuted}
+        color={colors.primaryDark}
         accessible
         accessibilityLabel="Updating balance"
       />

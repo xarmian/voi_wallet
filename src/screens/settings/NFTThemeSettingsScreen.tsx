@@ -13,6 +13,7 @@ import {
   Alert,
   ActivityIndicator,
 } from 'react-native';
+import { GlassSurface } from '@/components/common/GlassSurface';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useNavigation } from '@react-navigation/native';
 import { Theme } from '@/constants/themes';
@@ -235,27 +236,16 @@ export default function NFTThemeSettingsScreen() {
   };
 
   const renderTabs = () => (
-    <View
-      style={[styles.tabContainer, { borderBottomColor: theme.colors.border }]}
-    >
+    <GlassSurface level={2} style={styles.tabContainer}>
       <TouchableOpacity
-        style={[
-          styles.tab,
-          activeTab === 'my-nfts' && [
-            styles.activeTab,
-            { borderBottomColor: theme.colors.primary },
-          ],
-        ]}
+        style={[styles.tab, activeTab === 'my-nfts' && styles.activeTab]}
         onPress={() => setActiveTab('my-nfts')}
       >
         <Text
           style={[
             styles.tabText,
             { color: theme.colors.text },
-            activeTab === 'my-nfts' && [
-              styles.activeTabText,
-              { color: theme.colors.primary },
-            ],
+            activeTab === 'my-nfts' && styles.activeTabText,
           ]}
         >
           My NFTs
@@ -264,10 +254,7 @@ export default function NFTThemeSettingsScreen() {
       <TouchableOpacity
         style={[
           styles.tab,
-          activeTab === 'browse-collections' && [
-            styles.activeTab,
-            { borderBottomColor: theme.colors.primary },
-          ],
+          activeTab === 'browse-collections' && styles.activeTab,
         ]}
         onPress={() => setActiveTab('browse-collections')}
       >
@@ -275,28 +262,20 @@ export default function NFTThemeSettingsScreen() {
           style={[
             styles.tabText,
             { color: theme.colors.text },
-            activeTab === 'browse-collections' && [
-              styles.activeTabText,
-              { color: theme.colors.primary },
-            ],
+            activeTab === 'browse-collections' && styles.activeTabText,
           ]}
         >
           Browse Collections
         </Text>
       </TouchableOpacity>
-    </View>
+    </GlassSurface>
   );
 
   const renderCollectionHeader = () => {
     if (viewMode !== 'collection-tokens' || !selectedCollection) return null;
 
     return (
-      <View
-        style={[
-          styles.collectionHeader,
-          { backgroundColor: theme.colors.surface },
-        ]}
-      >
+      <GlassSurface level={2} style={styles.collectionHeader}>
         <TouchableOpacity
           style={styles.backButton}
           onPress={handleBackToCollections}
@@ -322,7 +301,7 @@ export default function NFTThemeSettingsScreen() {
             {selectedCollection.totalSupply.toLocaleString()} items
           </Text>
         </View>
-      </View>
+      </GlassSurface>
     );
   };
 
@@ -330,8 +309,8 @@ export default function NFTThemeSettingsScreen() {
     if (viewMode === 'my-nfts') {
       if (isLoadingMyNFTs) {
         return (
-          <View style={styles.loadingContainer}>
-            <ActivityIndicator size="large" color={theme.colors.primary} />
+          <GlassSurface level={2} style={styles.loadingContainer}>
+            <ActivityIndicator size="large" color={theme.colors.primaryDark} />
             <Text
               style={[
                 styles.loadingText,
@@ -340,7 +319,7 @@ export default function NFTThemeSettingsScreen() {
             >
               Loading NFTs...
             </Text>
-          </View>
+          </GlassSurface>
         );
       }
 
@@ -352,12 +331,14 @@ export default function NFTThemeSettingsScreen() {
           theme={theme}
           processingNFTKey={processingNFT}
           ListEmptyComponent={
-            <View style={styles.emptyState}>
-              <Ionicons
-                name="images-outline"
-                size={64}
-                color={theme.colors.textMuted}
-              />
+            <GlassSurface level={2} style={styles.emptyState}>
+              <View style={styles.tile}>
+                <Ionicons
+                  name="images-outline"
+                  size={36}
+                  color={theme.colors.primaryDark}
+                />
+              </View>
               <Text
                 style={[
                   styles.emptyStateText,
@@ -366,7 +347,7 @@ export default function NFTThemeSettingsScreen() {
               >
                 No NFTs with images found
               </Text>
-            </View>
+            </GlassSurface>
           }
         />
       );
@@ -382,8 +363,8 @@ export default function NFTThemeSettingsScreen() {
     } else if (viewMode === 'collection-tokens') {
       if (isLoadingCollectionTokens) {
         return (
-          <View style={styles.loadingContainer}>
-            <ActivityIndicator size="large" color={theme.colors.primary} />
+          <GlassSurface level={2} style={styles.loadingContainer}>
+            <ActivityIndicator size="large" color={theme.colors.primaryDark} />
             <Text
               style={[
                 styles.loadingText,
@@ -392,7 +373,7 @@ export default function NFTThemeSettingsScreen() {
             >
               Loading tokens...
             </Text>
-          </View>
+          </GlassSurface>
         );
       }
 
@@ -408,7 +389,10 @@ export default function NFTThemeSettingsScreen() {
           ListFooterComponent={
             loadingMore ? (
               <View style={styles.loadingMoreContainer}>
-                <ActivityIndicator size="small" color={theme.colors.primary} />
+                <ActivityIndicator
+                  size="small"
+                  color={theme.colors.primaryDark}
+                />
               </View>
             ) : undefined
           }
@@ -449,37 +433,36 @@ const createStyles = (theme: Theme) =>
     },
     tabContainer: {
       flexDirection: 'row',
-      marginTop: 12,
-      marginHorizontal: 16,
-      borderBottomWidth: 1,
+      margin: theme.spacing.md,
+      borderRadius: theme.borderRadius.lg,
+      padding: theme.spacing.xs,
     },
     tab: {
       flex: 1,
-      paddingVertical: 12,
+      minHeight: 44,
       alignItems: 'center',
-      borderBottomWidth: 2,
-      borderBottomColor: 'transparent',
+      justifyContent: 'center',
+      borderRadius: theme.borderRadius.md,
+      paddingVertical: theme.spacing.sm,
     },
-    activeTab: {
-      borderBottomWidth: 2,
-    },
-    tabText: {
-      fontSize: 16,
-      fontWeight: '500',
-    },
-    activeTabText: {
-      fontWeight: '600',
-    },
+    activeTab: { backgroundColor: theme.colors.primaryLight },
+    tabText: { ...theme.typography.bodySmall, textAlign: 'center' },
+    activeTabText: { fontWeight: '700', color: theme.colors.primaryDark },
     collectionHeader: {
       flexDirection: 'row',
       alignItems: 'center',
-      paddingHorizontal: 16,
-      paddingVertical: 12,
-      borderBottomWidth: 1,
-      borderBottomColor: theme.colors.border,
-      marginTop: 12,
+      marginHorizontal: theme.spacing.md,
+      marginBottom: theme.spacing.sm,
+      padding: theme.spacing.sm,
+      borderRadius: theme.borderRadius.lg,
     },
     backButton: {
+      minHeight: 44,
+      minWidth: 44,
+      justifyContent: 'center',
+      alignItems: 'center',
+      backgroundColor: theme.colors.primaryLight,
+      borderRadius: theme.borderRadius.md,
       marginRight: 12,
     },
     collectionHeaderInfo: {
@@ -494,7 +477,11 @@ const createStyles = (theme: Theme) =>
       fontSize: 13,
     },
     loadingContainer: {
-      flex: 1,
+      marginHorizontal: theme.spacing.md,
+      marginVertical: 'auto',
+      borderRadius: theme.borderRadius.xl,
+      flexShrink: 1,
+      paddingVertical: theme.spacing.xl,
       justifyContent: 'center',
       alignItems: 'center',
     },
@@ -507,10 +494,19 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
     },
     emptyState: {
-      flex: 1,
+      marginHorizontal: theme.spacing.md,
+      marginVertical: 'auto',
+      borderRadius: theme.borderRadius.xl,
+      flexShrink: 1,
+      paddingVertical: theme.spacing.xl,
       justifyContent: 'center',
       alignItems: 'center',
       paddingHorizontal: 40,
+    },
+    tile: {
+      padding: theme.spacing.md,
+      backgroundColor: theme.colors.primaryLight,
+      borderRadius: theme.borderRadius.lg,
     },
     emptyStateText: {
       fontSize: 18,

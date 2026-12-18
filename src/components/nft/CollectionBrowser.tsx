@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { GlassSurface } from '@/components/common/GlassSurface';
 import {
   View,
   Text,
@@ -121,9 +122,7 @@ export default function CollectionBrowser({
     if (!showSearch) return null;
 
     return (
-      <View
-        style={[styles.searchContainer, { backgroundColor: theme.colors.card }]}
-      >
+      <GlassSurface level={2} style={styles.searchContainer}>
         <Ionicons name="search" size={20} color={theme.colors.textMuted} />
         <TextInput
           style={[styles.searchInput, { color: theme.colors.text }]}
@@ -134,18 +133,32 @@ export default function CollectionBrowser({
           clearButtonMode="while-editing"
           returnKeyType="search"
         />
-      </View>
+      </GlassSurface>
     );
   };
 
   const renderEmptyState = () => (
-    <View style={styles.emptyContainer}>
-      <Ionicons
-        name={searchQuery ? 'search-outline' : 'images-outline'}
-        size={64}
-        color={theme.colors.textSecondary}
-      />
-      <Text style={[styles.emptyTitle, { color: theme.colors.text }]}>
+    <GlassSurface level={2} noBlur style={styles.emptyContainer}>
+      <View
+        style={{
+          backgroundColor: theme.colors.primaryLight,
+          padding: 12,
+          borderRadius: theme.borderRadius.lg,
+        }}
+      >
+        <Ionicons
+          name={searchQuery ? 'search-outline' : 'images-outline'}
+          size={44}
+          color={theme.colors.textSecondary}
+        />
+      </View>
+      <Text
+        style={[
+          theme.typography.heading3,
+          styles.emptyTitle,
+          { color: theme.colors.text },
+        ]}
+      >
         {searchQuery ? 'No collections found' : 'Search Collections'}
       </Text>
       <Text
@@ -155,21 +168,21 @@ export default function CollectionBrowser({
           ? 'Try a different search term'
           : 'Search to discover verified NFT collections on Voi Network'}
       </Text>
-    </View>
+    </GlassSurface>
   );
 
   if (isLoading) {
     return (
       <>
         {renderSearchBar()}
-        <View style={styles.loadingContainer}>
+        <GlassSurface level={2} noBlur style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={theme.colors.primary} />
           <Text
             style={[styles.loadingText, { color: theme.colors.textSecondary }]}
           >
             Loading collections...
           </Text>
-        </View>
+        </GlassSurface>
       </>
     );
   }
@@ -212,17 +225,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     marginHorizontal: 16,
-    marginTop: 16,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 10,
+    marginTop: 4,
+    paddingHorizontal: 16,
+    paddingVertical: 4,
+    borderRadius: 18,
     gap: 8,
   },
-  searchInput: {
-    flex: 1,
-    fontSize: 16,
-    padding: 0,
-  },
+  searchInput: { minHeight: 44, flex: 1, fontSize: 16, padding: 0 },
   listContainer: {
     paddingTop: 8,
     paddingBottom: 20,
@@ -234,8 +243,9 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    paddingHorizontal: 40,
-    paddingTop: 60,
+    padding: 24,
+    margin: 16,
+    borderRadius: 24,
   },
   emptyTitle: {
     fontSize: 18,
@@ -249,6 +259,8 @@ const styles = StyleSheet.create({
     lineHeight: 20,
   },
   loadingContainer: {
+    margin: 16,
+    borderRadius: 24,
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',

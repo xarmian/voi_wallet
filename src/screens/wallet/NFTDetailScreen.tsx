@@ -1,11 +1,14 @@
 import React, { useState } from 'react';
+import Animated from 'react-native-reanimated';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
+import { NFTBackground } from '@/components/common/NFTBackground';
+import { GlassSurface } from '@/components/common/GlassSurface';
+import UniversalHeader from '@/components/common/UniversalHeader';
 import {
   View,
   Text,
   StyleSheet,
-  ScrollView,
   TouchableOpacity,
-  Dimensions,
   Alert,
   Share,
   ActivityIndicator,
@@ -23,9 +26,6 @@ import { NFTService } from '@/services/nft';
 import { useTheme } from '@/contexts/ThemeContext';
 import { stripDappText } from '@/utils/dappText';
 
-const { width } = Dimensions.get('window');
-const imageSize = width - 40;
-
 interface NFTDetailRouteParams {
   nft: NFTToken;
 }
@@ -38,6 +38,7 @@ export default function NFTDetailScreen() {
     useNavigation<NativeStackNavigationProp<NFTStackParamList>>();
   const { nft } = route.params as NFTDetailRouteParams;
   const { theme, setNFTTheme } = useTheme();
+  const { scrollY, onScroll } = useHeaderFrost();
 
   const handleBackPress = () => {
     navigation.goBack();
@@ -124,7 +125,13 @@ export default function NFTDetailScreen() {
 
     return (
       <View style={styles.section}>
-        <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
+        <Text
+          style={[
+            theme.typography.heading3,
+            styles.sectionTitle,
+            { color: theme.colors.text },
+          ]}
+        >
           Properties
         </Text>
         <View style={styles.propertiesContainer}>
@@ -133,7 +140,10 @@ export default function NFTDetailScreen() {
               key={index}
               style={[
                 styles.propertyItem,
-                { backgroundColor: theme.colors.surface },
+                {
+                  backgroundColor: theme.colors.primaryLight,
+                  borderRadius: theme.borderRadius.md,
+                },
               ]}
             >
               <Text
@@ -160,243 +170,287 @@ export default function NFTDetailScreen() {
   const description = stripDappText(nft.metadata.description);
 
   return (
-    <SafeAreaView
-      style={[styles.container, { backgroundColor: theme.colors.background }]}
-      edges={['top']}
-    >
-      <View
-        style={[
-          styles.header,
-          {
-            backgroundColor: theme.colors.card,
-            borderBottomColor: theme.colors.border,
-          },
-        ]}
-      >
-        <TouchableOpacity
-          style={styles.backButton}
-          onPress={handleBackPress}
-          accessibilityRole="button"
-          accessibilityLabel="Go back"
-        >
-          <Ionicons name="arrow-back" size={24} color={theme.colors.primary} />
-        </TouchableOpacity>
-        <Text style={[styles.headerTitle, { color: theme.colors.text }]}>
-          NFT Details
-        </Text>
-        <View style={styles.headerActions}>
-          {NFTService.hasValidImage(nft) && (
-            <TouchableOpacity
-              style={styles.actionButton}
-              onPress={handleSetAsTheme}
-              disabled={isSettingTheme}
-              accessibilityRole="button"
-              accessibilityLabel="Set this NFT as app theme"
-              accessibilityState={{
-                disabled: isSettingTheme,
-                busy: isSettingTheme,
-              }}
-            >
-              {isSettingTheme ? (
-                <ActivityIndicator size="small" color={theme.colors.primary} />
-              ) : (
+    <NFTBackground>
+      <SafeAreaView style={styles.container} edges={['top']}>
+        <UniversalHeader
+          scrollY={scrollY}
+          title="NFT Details"
+          showBackButton
+          backAccessibilityLabel="Go back"
+          onBackPress={handleBackPress}
+          showAccountSelector={false}
+          rightAction={
+            <View style={styles.headerActions}>
+              {NFTService.hasValidImage(nft) && (
+                <TouchableOpacity
+                  style={styles.actionButton}
+                  onPress={handleSetAsTheme}
+                  disabled={isSettingTheme}
+                  accessibilityRole="button"
+                  accessibilityLabel="Set this NFT as app theme"
+                  accessibilityState={{
+                    disabled: isSettingTheme,
+                    busy: isSettingTheme,
+                  }}
+                >
+                  {isSettingTheme ? (
+                    <ActivityIndicator
+                      size="small"
+                      color={theme.colors.primary}
+                    />
+                  ) : (
+                    <Ionicons
+                      name="color-palette-outline"
+                      size={22}
+                      color={theme.colors.primary}
+                    />
+                  )}
+                </TouchableOpacity>
+              )}
+              <TouchableOpacity
+                style={styles.actionButton}
+                onPress={handleSend}
+                accessibilityRole="button"
+                accessibilityLabel="Send this NFT"
+              >
                 <Ionicons
-                  name="color-palette-outline"
+                  name="send-outline"
                   size={22}
                   color={theme.colors.primary}
                 />
-              )}
-            </TouchableOpacity>
-          )}
-          <TouchableOpacity
-            style={styles.actionButton}
-            onPress={handleSend}
-            accessibilityRole="button"
-            accessibilityLabel="Send this NFT"
-          >
-            <Ionicons
-              name="send-outline"
-              size={22}
-              color={theme.colors.primary}
-            />
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.actionButton}
-            onPress={handleShareNFT}
-            accessibilityRole="button"
-            accessibilityLabel="Share this NFT"
-          >
-            <Ionicons
-              name="share-outline"
-              size={22}
-              color={theme.colors.primary}
-            />
-          </TouchableOpacity>
-        </View>
-      </View>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.actionButton}
+                onPress={handleShareNFT}
+                accessibilityRole="button"
+                accessibilityLabel="Share this NFT"
+              >
+                <Ionicons
+                  name="share-outline"
+                  size={22}
+                  color={theme.colors.primary}
+                />
+              </TouchableOpacity>
+            </View>
+          }
+        />
 
-      <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
-        <View
-          style={[
-            styles.imageContainer,
-            { backgroundColor: theme.colors.card },
-          ]}
+        <Animated.ScrollView
+          onScroll={onScroll}
+          scrollEventThrottle={16}
+          style={styles.content}
+          showsVerticalScrollIndicator={false}
         >
-          {showImage ? (
-            <Image
-              source={{ uri: nft.imageUrl! }}
-              style={styles.nftImage}
-              contentFit="cover"
-              cachePolicy="memory-disk"
-              recyclingKey={nft.imageUrl}
-              onError={() => setImageError(true)}
-            />
-          ) : (
-            <View
-              style={[
-                styles.placeholderImage,
-                { backgroundColor: theme.colors.surface },
-              ]}
-            >
-              <Ionicons
-                name="image-outline"
-                size={64}
-                color={theme.colors.textSecondary}
+          <GlassSurface level={2} style={styles.imageContainer}>
+            {showImage ? (
+              <Image
+                source={{ uri: nft.imageUrl! }}
+                style={styles.nftImage}
+                contentFit="cover"
+                cachePolicy="memory-disk"
+                recyclingKey={nft.imageUrl}
+                onError={() => setImageError(true)}
               />
-              <Text
+            ) : (
+              <View
                 style={[
-                  styles.placeholderText,
-                  { color: theme.colors.textSecondary },
+                  styles.placeholderImage,
+                  { backgroundColor: theme.colors.surface },
                 ]}
               >
-                No Image Available
-              </Text>
-            </View>
-          )}
-        </View>
+                <Ionicons
+                  name="image-outline"
+                  size={64}
+                  color={theme.colors.textSecondary}
+                />
+                <Text
+                  style={[
+                    styles.placeholderText,
+                    { color: theme.colors.textSecondary },
+                  ]}
+                >
+                  No Image Available
+                </Text>
+              </View>
+            )}
+          </GlassSurface>
 
-        <View
-          style={[styles.infoContainer, { backgroundColor: theme.colors.card }]}
-        >
-          <Text style={[styles.nftName, { color: theme.colors.text }]}>
-            {NFTService.getDisplayName(nft)}
-          </Text>
-
-          {description ? (
+          <GlassSurface level={2} style={styles.infoContainer}>
             <Text
               style={[
-                styles.nftDescription,
-                { color: theme.colors.textSecondary },
+                theme.typography.heading2,
+                styles.nftName,
+                { color: theme.colors.text },
               ]}
             >
-              {description}
-            </Text>
-          ) : null}
-
-          <View style={styles.section}>
-            <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
-              Token Information
+              {NFTService.getDisplayName(nft)}
             </Text>
 
-            <View style={styles.infoItem}>
+            {description ? (
               <Text
                 style={[
-                  styles.infoLabel,
+                  styles.nftDescription,
                   { color: theme.colors.textSecondary },
                 ]}
               >
-                Contract ID:
+                {description}
               </Text>
-              <TouchableOpacity
-                onPress={handleCopyContractId}
-                accessibilityRole="button"
-                accessibilityLabel={`Copy contract ID ${nft.contractId}`}
-              >
-                <Text
-                  style={[styles.infoValue, { color: theme.colors.primary }]}
-                >
-                  {nft.contractId}
-                </Text>
-              </TouchableOpacity>
-            </View>
+            ) : null}
 
-            <View style={styles.infoItem}>
+            <View style={styles.section}>
               <Text
                 style={[
-                  styles.infoLabel,
-                  { color: theme.colors.textSecondary },
+                  theme.typography.heading3,
+                  styles.sectionTitle,
+                  { color: theme.colors.text },
                 ]}
               >
-                Token ID:
+                Token Information
               </Text>
-              <TouchableOpacity
-                onPress={handleCopyTokenId}
-                accessibilityRole="button"
-                accessibilityLabel={`Copy token ID ${nft.tokenId}`}
-              >
-                <Text
-                  style={[styles.infoValue, { color: theme.colors.primary }]}
-                >
-                  {nft.tokenId}
-                </Text>
-              </TouchableOpacity>
-            </View>
 
-            <View style={styles.infoItem}>
-              <Text
+              <View
                 style={[
-                  styles.infoLabel,
-                  { color: theme.colors.textSecondary },
+                  styles.infoItem,
+                  { borderBottomColor: theme.colors.border },
                 ]}
               >
-                Mint Round:
-              </Text>
-              <Text style={[styles.infoValue, { color: theme.colors.text }]}>
-                {formatDate(nft.mintRound)}
-              </Text>
-            </View>
-
-            <View style={styles.infoItem}>
-              <Text
-                style={[
-                  styles.infoLabel,
-                  { color: theme.colors.textSecondary },
-                ]}
-              >
-                Owner:
-              </Text>
-              <Text
-                style={[styles.infoValueMono, { color: theme.colors.text }]}
-                numberOfLines={1}
-              >
-                {nft.owner}
-              </Text>
-            </View>
-
-            {nft.metadataURI && (
-              <View style={styles.infoItem}>
                 <Text
                   style={[
                     styles.infoLabel,
                     { color: theme.colors.textSecondary },
                   ]}
                 >
-                  Metadata URI:
+                  Contract ID:
+                </Text>
+                <TouchableOpacity
+                  style={styles.copyButton}
+                  onPress={handleCopyContractId}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Copy contract ID ${nft.contractId}`}
+                >
+                  <Text
+                    style={[
+                      styles.infoValue,
+                      { color: theme.colors.primaryDark },
+                    ]}
+                  >
+                    {nft.contractId}
+                  </Text>
+                  <Ionicons
+                    name="copy-outline"
+                    size={16}
+                    color={theme.colors.primaryDark}
+                  />
+                </TouchableOpacity>
+              </View>
+
+              <View
+                style={[
+                  styles.infoItem,
+                  { borderBottomColor: theme.colors.border },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.infoLabel,
+                    { color: theme.colors.textSecondary },
+                  ]}
+                >
+                  Token ID:
+                </Text>
+                <TouchableOpacity
+                  style={styles.copyButton}
+                  onPress={handleCopyTokenId}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Copy token ID ${nft.tokenId}`}
+                >
+                  <Text
+                    style={[
+                      styles.infoValue,
+                      { color: theme.colors.primaryDark },
+                    ]}
+                  >
+                    {nft.tokenId}
+                  </Text>
+                  <Ionicons
+                    name="copy-outline"
+                    size={16}
+                    color={theme.colors.primaryDark}
+                  />
+                </TouchableOpacity>
+              </View>
+
+              <View
+                style={[
+                  styles.infoItem,
+                  { borderBottomColor: theme.colors.border },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.infoLabel,
+                    { color: theme.colors.textSecondary },
+                  ]}
+                >
+                  Mint Round:
+                </Text>
+                <Text style={[styles.infoValue, { color: theme.colors.text }]}>
+                  {formatDate(nft.mintRound)}
+                </Text>
+              </View>
+
+              <View
+                style={[
+                  styles.infoItem,
+                  { borderBottomColor: theme.colors.border },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.infoLabel,
+                    { color: theme.colors.textSecondary },
+                  ]}
+                >
+                  Owner:
                 </Text>
                 <Text
                   style={[styles.infoValueMono, { color: theme.colors.text }]}
-                  numberOfLines={2}
+                  numberOfLines={1}
                 >
-                  {nft.metadataURI}
+                  {nft.owner}
                 </Text>
               </View>
-            )}
-          </View>
 
-          {renderProperties()}
-        </View>
-      </ScrollView>
-    </SafeAreaView>
+              {nft.metadataURI && (
+                <View
+                  style={[
+                    styles.infoItem,
+                    { borderBottomColor: theme.colors.border },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.infoLabel,
+                      { color: theme.colors.textSecondary },
+                    ]}
+                  >
+                    Metadata URI:
+                  </Text>
+                  <Text
+                    style={[styles.infoValueMono, { color: theme.colors.text }]}
+                    numberOfLines={2}
+                  >
+                    {nft.metadataURI}
+                  </Text>
+                </View>
+              )}
+            </View>
+
+            {renderProperties()}
+          </GlassSurface>
+        </Animated.ScrollView>
+      </SafeAreaView>
+    </NFTBackground>
   );
 }
 
@@ -404,48 +458,29 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    paddingVertical: 15,
-  },
-  backButton: {
-    padding: 5,
-  },
-  headerTitle: {
-    fontSize: 18,
-    fontWeight: '600',
-  },
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
   },
   actionButton: {
-    padding: 5,
-    marginLeft: 8,
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   content: {
     flex: 1,
   },
-  imageContainer: {
-    margin: 20,
-    borderRadius: 15,
-    overflow: 'hidden',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 3,
-  },
+  imageContainer: { margin: 20, borderRadius: 24, padding: 6 },
   nftImage: {
-    width: imageSize,
-    height: imageSize,
+    width: '100%',
+    aspectRatio: 1,
+    borderRadius: 18,
   },
   placeholderImage: {
-    width: imageSize,
-    height: imageSize,
+    width: '100%',
+    aspectRatio: 1,
+    borderRadius: 18,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -456,12 +491,10 @@ const styles = StyleSheet.create({
   infoContainer: {
     marginHorizontal: 20,
     marginBottom: 20,
-    borderRadius: 15,
+    borderRadius: 24,
     padding: 20,
   },
   nftName: {
-    fontSize: 24,
-    fontWeight: 'bold',
     marginBottom: 8,
   },
   nftDescription: {
@@ -479,13 +512,23 @@ const styles = StyleSheet.create({
   },
   infoItem: {
     flexDirection: 'row',
-    marginBottom: 8,
-    alignItems: 'flex-start',
+    minHeight: 48,
+    paddingVertical: 4,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
   },
   infoLabel: {
     fontSize: 14,
     width: 100,
     fontWeight: '500',
+  },
+  copyButton: {
+    flex: 1,
+    minHeight: 44,
+    minWidth: 44,
+    flexDirection: 'row',
+    gap: 6,
+    alignItems: 'center',
   },
   infoValue: {
     fontSize: 14,
@@ -505,7 +548,7 @@ const styles = StyleSheet.create({
   propertyItem: {
     paddingHorizontal: 12,
     paddingVertical: 8,
-    borderRadius: 8,
+    maxWidth: '100%',
     minWidth: 80,
   },
   propertyKey: {

@@ -4,11 +4,14 @@ import {
   Text,
   StyleSheet,
   TouchableOpacity,
-  ScrollView,
   Linking,
   Alert,
   ActivityIndicator,
 } from 'react-native';
+import { GlassSurface } from '@/components/common/GlassSurface';
+import Animated from 'react-native-reanimated';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
+import { NFTBackground } from '@/components/common/NFTBackground';
 import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
@@ -21,6 +24,8 @@ import { Theme } from '@/constants/themes';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import { useUpdateStore } from '@/store/updateStore';
 
+// The social logo uses its brand color in both modes.
+const BRAND_COLORS = { twitter: '#1DA1F2' };
 const getUpdateInfo = () => {
   if (Updates.updateId && !Updates.isEmbeddedLaunch) {
     const shortId = Updates.updateId.substring(0, 8);
@@ -37,6 +42,7 @@ const getUpdateInfo = () => {
 
 export default function AboutScreen() {
   const navigation = useNavigation();
+  const { scrollY, onScroll } = useHeaderFrost();
   const styles = useThemedStyles(createStyles);
   const colors = useThemeColors();
   const updateInfo = getUpdateInfo();
@@ -79,127 +85,145 @@ export default function AboutScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
-      <UniversalHeader
-        title="About"
-        showBackButton
-        onBackPress={() => navigation.goBack()}
-        onAccountSelectorPress={() => {}}
-        showAccountSelector={false}
-      />
+    <NFTBackground>
+      <SafeAreaView style={styles.container} edges={['top']}>
+        <UniversalHeader
+          scrollY={scrollY}
+          title="About"
+          showBackButton
+          onBackPress={() => navigation.goBack()}
+          onAccountSelectorPress={() => {}}
+          showAccountSelector={false}
+        />
 
-      <ScrollView contentContainerStyle={styles.content}>
-        <View style={styles.logoContainer}>
-          <Image
-            source={require('../../../assets/voi_wallet_logo.png')}
-            style={styles.logo}
-            contentFit="contain"
-          />
-        </View>
-
-        <View style={styles.appInfoSection}>
-          <Text style={styles.appName}>Voi Wallet</Text>
-          <Text style={styles.version}>
-            Version {Constants.expoConfig?.version || '1.0.0'}
-          </Text>
-          <Text style={styles.buildInfo}>
-            {updateInfo.type === 'ota'
-              ? `${updateInfo.id}${updateInfo.date ? ` • ${updateInfo.date}` : ''}`
-              : `Build ${updateInfo.buildNumber || ''}`}
-          </Text>
-          <Text style={styles.description}>
-            A secure, decentralized wallet for the Voi Network
-          </Text>
-
-          <TouchableOpacity
-            style={styles.checkUpdateButton}
-            onPress={handleCheckForUpdates}
-            disabled={isChecking}
-          >
-            {isChecking ? (
-              <ActivityIndicator
-                size="small"
-                color={styles.checkUpdateText.color}
+        <Animated.ScrollView
+          onScroll={onScroll}
+          scrollEventThrottle={16}
+          contentContainerStyle={styles.content}
+        >
+          <GlassSurface level={2} style={styles.appInfoSection}>
+            <View style={styles.logoContainer}>
+              <Image
+                source={require('../../../assets/voi_wallet_logo.png')}
+                style={styles.logo}
+                contentFit="contain"
               />
-            ) : (
-              <Ionicons
-                name="refresh"
-                size={18}
-                color={styles.checkUpdateText.color}
-              />
-            )}
-            <Text style={styles.checkUpdateText}>
-              {isChecking ? 'Checking...' : 'Check for Updates'}
+            </View>
+
+            <Text style={styles.appName}>Voi Wallet</Text>
+            <Text style={styles.version}>
+              Version {Constants.expoConfig?.version || '1.0.0'}
             </Text>
-          </TouchableOpacity>
-        </View>
+            <Text style={styles.buildInfo}>
+              {updateInfo.type === 'ota'
+                ? `${updateInfo.id}${updateInfo.date ? ` • ${updateInfo.date}` : ''}`
+                : `Build ${updateInfo.buildNumber || ''}`}
+            </Text>
+            <Text style={styles.description}>
+              A secure, decentralized wallet for the Voi Network
+            </Text>
 
-        <View style={styles.linksSection}>
+            <TouchableOpacity
+              style={styles.checkUpdateButton}
+              onPress={handleCheckForUpdates}
+              disabled={isChecking}
+            >
+              {isChecking ? (
+                <ActivityIndicator
+                  size="small"
+                  color={styles.checkUpdateText.color}
+                />
+              ) : (
+                <Ionicons
+                  name="refresh"
+                  size={18}
+                  color={styles.checkUpdateText.color}
+                />
+              )}
+              <Text style={styles.checkUpdateText}>
+                {isChecking ? 'Checking...' : 'Check for Updates'}
+              </Text>
+            </TouchableOpacity>
+          </GlassSurface>
+
           <Text style={styles.sectionTitle}>Connect With Us</Text>
+          <GlassSurface level={2} style={styles.group}>
+            <TouchableOpacity
+              style={styles.linkItem}
+              onPress={handleTwitterPress}
+            >
+              <View style={styles.tile}>
+                <Ionicons
+                  name="logo-twitter"
+                  size={24}
+                  color={BRAND_COLORS.twitter}
+                />
+              </View>
+              <View style={styles.linkTextContainer}>
+                <Text style={styles.linkTitle}>Follow us on Twitter</Text>
+                <Text style={styles.linkSubtitle}>@Voi_Wallet</Text>
+              </View>
+              <Ionicons
+                name="chevron-forward"
+                size={20}
+                color={styles.arrow.color}
+              />
+            </TouchableOpacity>
 
-          <TouchableOpacity
-            style={styles.linkItem}
-            onPress={handleTwitterPress}
-          >
-            {/* Brand colour, deliberately not theme-derived. */}
-            <Ionicons name="logo-twitter" size={24} color="#1DA1F2" />
-            <View style={styles.linkTextContainer}>
-              <Text style={styles.linkTitle}>Follow us on Twitter</Text>
-              <Text style={styles.linkSubtitle}>@Voi_Wallet</Text>
-            </View>
-            <Ionicons
-              name="chevron-forward"
-              size={20}
-              color={styles.arrow.color}
-            />
-          </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.linkItem}
+              onPress={handleWebsitePress}
+            >
+              <View style={styles.tile}>
+                <Ionicons
+                  name="globe-outline"
+                  size={24}
+                  color={colors.primaryDark}
+                />
+              </View>
+              <View style={styles.linkTextContainer}>
+                <Text style={styles.linkTitle}>Visit our website</Text>
+                <Text style={styles.linkSubtitle}>getvoi.app</Text>
+              </View>
+              <Ionicons
+                name="chevron-forward"
+                size={20}
+                color={styles.arrow.color}
+              />
+            </TouchableOpacity>
+          </GlassSurface>
 
-          <TouchableOpacity
-            style={styles.linkItem}
-            onPress={handleWebsitePress}
-          >
-            <Ionicons name="globe-outline" size={24} color={colors.primary} />
-            <View style={styles.linkTextContainer}>
-              <Text style={styles.linkTitle}>Visit our website</Text>
-              <Text style={styles.linkSubtitle}>getvoi.app</Text>
-            </View>
-            <Ionicons
-              name="chevron-forward"
-              size={20}
-              color={styles.arrow.color}
-            />
-          </TouchableOpacity>
-        </View>
-
-        <View style={styles.companySection}>
           <Text style={styles.sectionTitle}>Developer</Text>
+          <GlassSurface level={2} style={styles.group}>
+            <TouchableOpacity
+              style={styles.linkItem}
+              onPress={handleCompanyPress}
+            >
+              <View style={styles.tile}>
+                <Ionicons
+                  name="business-outline"
+                  size={24}
+                  color={colors.textSecondary}
+                />
+              </View>
+              <View style={styles.linkTextContainer}>
+                <Text style={styles.linkTitle}>Perpetual Software, LLC</Text>
+                <Text style={styles.linkSubtitle}>perpetualsoftware.org</Text>
+              </View>
+              <Ionicons
+                name="chevron-forward"
+                size={20}
+                color={styles.arrow.color}
+              />
+            </TouchableOpacity>
+          </GlassSurface>
 
-          <TouchableOpacity
-            style={styles.linkItem}
-            onPress={handleCompanyPress}
-          >
-            <Ionicons
-              name="business-outline"
-              size={24}
-              color={colors.textSecondary}
-            />
-            <View style={styles.linkTextContainer}>
-              <Text style={styles.linkTitle}>Perpetual Software, LLC</Text>
-              <Text style={styles.linkSubtitle}>perpetualsoftware.org</Text>
-            </View>
-            <Ionicons
-              name="chevron-forward"
-              size={20}
-              color={styles.arrow.color}
-            />
-          </TouchableOpacity>
-        </View>
-
-        <View style={styles.footerSection}>
-          <Text style={styles.footerText}>Built for Voi Network with ❤️</Text>
-        </View>
-      </ScrollView>
-    </SafeAreaView>
+          <View style={styles.footerSection}>
+            <Text style={styles.footerText}>Built for Voi Network with ❤️</Text>
+          </View>
+        </Animated.ScrollView>
+      </SafeAreaView>
+    </NFTBackground>
   );
 }
 
@@ -207,32 +231,17 @@ const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
       flex: 1,
-      backgroundColor: theme.colors.background,
     },
-    content: {
-      flexGrow: 1,
-      paddingHorizontal: 20,
-      paddingVertical: 20,
-    },
-    logoContainer: {
-      alignItems: 'center',
-      marginBottom: 30,
-      paddingVertical: 20,
-    },
-    logo: {
-      width: 120,
-      height: 120,
-    },
+    content: { padding: theme.spacing.md, paddingBottom: theme.spacing.xxl },
+    logoContainer: { alignItems: 'center', marginBottom: theme.spacing.sm },
+    logo: { width: 88, height: 88 },
     appInfoSection: {
       alignItems: 'center',
-      marginBottom: 40,
+      padding: theme.spacing.lg,
+      borderRadius: theme.borderRadius.xl,
+      marginBottom: theme.spacing.lg,
     },
-    appName: {
-      fontSize: 28,
-      fontWeight: 'bold',
-      color: theme.colors.text,
-      marginBottom: 8,
-    },
+    appName: { ...theme.typography.heading1, color: theme.colors.text },
     version: {
       fontSize: 16,
       color: theme.colors.textSecondary,
@@ -251,63 +260,61 @@ const createStyles = (theme: Theme) =>
       paddingHorizontal: 20,
     },
     checkUpdateButton: {
-      flexDirection: 'row',
+      ...theme.glowShadows.md,
+      backgroundColor: theme.colors.primary,
+      borderTopWidth: 1,
+      borderTopColor: theme.colors.buttonHighlight,
+      borderRadius: theme.borderRadius.lg,
+      minHeight: 48,
       alignItems: 'center',
       justifyContent: 'center',
-      marginTop: 20,
-      paddingVertical: 12,
-      paddingHorizontal: 20,
-      backgroundColor: theme.colors.primary + '15',
-      borderRadius: 12,
-      borderWidth: 1,
-      borderColor: theme.colors.primary + '30',
+      flexDirection: 'row',
+      paddingHorizontal: theme.spacing.md,
+      marginTop: theme.spacing.md,
     },
     checkUpdateText: {
-      fontSize: 15,
-      fontWeight: '500',
-      color: theme.colors.primary,
-      marginLeft: 8,
+      ...theme.typography.body,
+      fontWeight: '600',
+      color: theme.colors.buttonText,
+      marginLeft: theme.spacing.sm,
     },
-    linksSection: {
-      backgroundColor: theme.colors.card,
-      borderRadius: 15,
-      marginBottom: 20,
-      overflow: 'hidden',
+    group: {
+      borderRadius: theme.borderRadius.xl,
+      marginBottom: theme.spacing.lg,
     },
-    companySection: {
-      backgroundColor: theme.colors.card,
-      borderRadius: 15,
-      marginBottom: 30,
-      overflow: 'hidden',
+    tile: {
+      width: 36,
+      height: 36,
+      borderRadius: theme.borderRadius.md,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: theme.colors.primaryLight,
     },
     sectionTitle: {
-      fontSize: 16,
-      fontWeight: '600',
-      color: theme.colors.textMuted,
-      paddingHorizontal: 20,
-      paddingVertical: 15,
-      backgroundColor: theme.colors.surface,
+      ...theme.typography.heading3,
+      color: theme.colors.text,
+      marginBottom: theme.spacing.sm,
+      marginLeft: theme.spacing.sm,
     },
     linkItem: {
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: theme.colors.border,
       flexDirection: 'row',
       alignItems: 'center',
-      paddingHorizontal: 20,
-      paddingVertical: 16,
-      borderBottomWidth: 1,
-      borderBottomColor: theme.colors.borderLight,
+      paddingHorizontal: theme.spacing.md,
+      paddingVertical: 12,
     },
     linkTextContainer: {
       flex: 1,
       marginLeft: 16,
     },
     linkTitle: {
-      fontSize: 16,
-      fontWeight: '500',
+      ...theme.typography.body,
+      fontWeight: '600',
       color: theme.colors.text,
-      marginBottom: 2,
     },
     linkSubtitle: {
-      fontSize: 14,
+      ...theme.typography.bodySmall,
       color: theme.colors.textSecondary,
     },
     arrow: {
@@ -318,8 +325,8 @@ const createStyles = (theme: Theme) =>
       paddingVertical: 20,
     },
     footerText: {
-      fontSize: 14,
-      color: theme.colors.textMuted,
+      ...theme.typography.bodySmall,
+      color: theme.colors.text,
       textAlign: 'center',
     },
   });

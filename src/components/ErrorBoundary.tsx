@@ -1,5 +1,8 @@
 import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
+import { Ionicons } from '@/components/common/Ionicons';
+import { GlassSurface } from '@/components/common/GlassSurface';
+import { NFTBackground } from '@/components/common/NFTBackground';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { hideSplashScreen } from '@/utils/splashController';
@@ -18,11 +21,22 @@ function ErrorBoundaryContent({ error }: { error: Error | null }) {
   const styles = useThemedStyles(createStyles);
 
   return (
-    <View style={styles.container}>
-      <Text style={styles.title}>Something went wrong</Text>
-      <Text style={styles.error}>{error?.message || 'Unknown error'}</Text>
-      <Text style={styles.stack}>{error?.stack}</Text>
-    </View>
+    <NFTBackground>
+      <View style={styles.container}>
+        <GlassSurface level={2} style={styles.card}>
+          <View style={styles.tile}>
+            <Ionicons
+              name="alert-circle-outline"
+              size={36}
+              color={styles.error.color}
+            />
+          </View>
+          <Text style={styles.title}>Something went wrong</Text>
+          <Text style={styles.error}>{error?.message || 'Unknown error'}</Text>
+          <Text style={styles.stack}>{error?.stack}</Text>
+        </GlassSurface>
+      </View>
+    </NFTBackground>
   );
 }
 
@@ -65,11 +79,21 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'center',
       alignItems: 'center',
       padding: theme.spacing.lg,
-      backgroundColor: theme.colors.background,
+    },
+    card: {
+      alignItems: 'center',
+      maxHeight: '100%',
+      padding: theme.spacing.md,
+      borderRadius: theme.borderRadius.xl,
+    },
+    tile: {
+      backgroundColor: theme.colors.errorLight,
+      borderRadius: theme.borderRadius.lg,
+      padding: theme.spacing.sm,
+      marginBottom: theme.spacing.md,
     },
     title: {
-      fontSize: 20,
-      fontWeight: 'bold',
+      ...theme.typography.heading2,
       marginBottom: theme.spacing.sm,
       color: theme.colors.text,
     },
@@ -80,6 +104,7 @@ const createStyles = (theme: Theme) =>
       marginBottom: theme.spacing.sm,
     },
     stack: {
+      flexShrink: 1,
       fontSize: 12,
       color: theme.colors.textMuted,
       fontFamily: 'monospace',

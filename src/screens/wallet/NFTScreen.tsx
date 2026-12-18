@@ -301,13 +301,13 @@ export default function NFTScreen() {
 
   const renderTabs = () => (
     <View style={styles.tabContainer}>
-      <GlassCard variant="light" style={styles.tabCard} padding="none">
+      <GlassCard variant="medium" style={styles.tabCard} padding="none">
         <View style={styles.tabInner}>
           <Pressable
             style={[
               styles.tab,
               activeTab === 'my-nfts' && {
-                backgroundColor: `${theme.colors.primary}80`,
+                backgroundColor: theme.colors.primaryLight,
               },
             ]}
             onPress={() => setActiveTab('my-nfts')}
@@ -315,14 +315,17 @@ export default function NFTScreen() {
             <Ionicons
               name="wallet-outline"
               size={18}
-              color={theme.colors.textMuted}
+              color={theme.colors.primaryDark}
               style={{ marginRight: 6 }}
             />
             <Text
               style={[
                 styles.tabText,
                 { color: theme.colors.text },
-                activeTab === 'my-nfts' && styles.activeTabText,
+                activeTab === 'my-nfts' && [
+                  styles.activeTabText,
+                  { color: theme.colors.primaryDark },
+                ],
               ]}
             >
               My NFTs
@@ -332,7 +335,7 @@ export default function NFTScreen() {
             style={[
               styles.tab,
               activeTab === 'browse-collections' && {
-                backgroundColor: `${theme.colors.primary}80`,
+                backgroundColor: theme.colors.primaryLight,
               },
             ]}
             onPress={() => setActiveTab('browse-collections')}
@@ -340,14 +343,17 @@ export default function NFTScreen() {
             <Ionicons
               name="grid-outline"
               size={18}
-              color={theme.colors.textMuted}
+              color={theme.colors.primaryDark}
               style={{ marginRight: 6 }}
             />
             <Text
               style={[
                 styles.tabText,
                 { color: theme.colors.text },
-                activeTab === 'browse-collections' && styles.activeTabText,
+                activeTab === 'browse-collections' && [
+                  styles.activeTabText,
+                  { color: theme.colors.primaryDark },
+                ],
               ]}
             >
               Collections
@@ -372,7 +378,7 @@ export default function NFTScreen() {
             <Pressable
               style={[
                 styles.backButton,
-                { backgroundColor: theme.colors.glassBackground },
+                { backgroundColor: theme.colors.primaryLight },
               ]}
               onPress={handleBackToCollections}
               accessibilityRole="button"
@@ -414,7 +420,7 @@ export default function NFTScreen() {
   const renderEmptyState = useCallback(
     () => (
       <View style={styles.emptyContainer}>
-        <GlassCard variant="light" style={styles.emptyCard}>
+        <GlassCard variant="medium" noBlur style={styles.emptyCard}>
           <View
             style={[
               styles.emptyIconContainer,
@@ -449,15 +455,17 @@ export default function NFTScreen() {
       if (isLoadingMyNFTs) {
         return (
           <View style={styles.loadingContainer}>
-            <ActivityIndicator size="large" color={theme.colors.primary} />
-            <Text
-              style={[
-                styles.loadingText,
-                { color: theme.colors.textSecondary },
-              ]}
-            >
-              Loading your NFTs...
-            </Text>
+            <GlassCard variant="medium" style={styles.loadingCard}>
+              <ActivityIndicator size="large" color={theme.colors.primary} />
+              <Text
+                style={[
+                  styles.loadingText,
+                  { color: theme.colors.textSecondary },
+                ]}
+              >
+                Loading your NFTs...
+              </Text>
+            </GlassCard>
           </View>
         );
       }
@@ -489,15 +497,17 @@ export default function NFTScreen() {
       if (isLoadingCollectionTokens) {
         return (
           <View style={styles.loadingContainer}>
-            <ActivityIndicator size="large" color={theme.colors.primary} />
-            <Text
-              style={[
-                styles.loadingText,
-                { color: theme.colors.textSecondary },
-              ]}
-            >
-              Loading tokens...
-            </Text>
+            <GlassCard variant="medium" style={styles.loadingCard}>
+              <ActivityIndicator size="large" color={theme.colors.primary} />
+              <Text
+                style={[
+                  styles.loadingText,
+                  { color: theme.colors.textSecondary },
+                ]}
+              >
+                Loading tokens...
+              </Text>
+            </GlassCard>
           </View>
         );
       }
@@ -618,6 +628,7 @@ const styles = StyleSheet.create({
   tab: {
     flex: 1,
     flexDirection: 'row',
+    minHeight: 44,
     paddingVertical: 10,
     paddingHorizontal: 12,
     alignItems: 'center',
@@ -625,6 +636,8 @@ const styles = StyleSheet.create({
     borderRadius: 12,
   },
   tabText: {
+    flexShrink: 1,
+    textAlign: 'center',
     fontSize: 14,
     fontWeight: '500',
   },
@@ -645,8 +658,8 @@ const styles = StyleSheet.create({
     padding: 12,
   },
   backButton: {
-    width: 36,
-    height: 36,
+    width: 44,
+    height: 44,
     borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
@@ -674,7 +687,7 @@ const styles = StyleSheet.create({
   },
   emptyCard: {
     alignItems: 'center',
-    padding: 32,
+    padding: 8,
     borderRadius: 24,
   },
   emptyIconContainer: {
@@ -700,6 +713,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
+  loadingCard: { alignItems: 'center', padding: 16 },
   loadingText: {
     fontSize: 16,
     marginTop: 16,

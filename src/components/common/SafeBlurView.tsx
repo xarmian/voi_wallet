@@ -37,15 +37,17 @@ export const SafeBlurView = forwardRef<
     const android = Platform.OS === 'android';
     return (
       <View ref={ref} {...props}>
-        {!disabled && isBlurViewAvailable() && (!android || blur) && (
-          <BlurView
-            style={StyleSheet.absoluteFill}
-            intensity={intensity}
-            tint={tint}
-            blurMethod={android ? 'dimezisBlurViewSdk31Plus' : undefined}
-            blurTarget={android ? target : undefined}
-          />
-        )}
+        {!disabled &&
+          isBlurViewAvailable() &&
+          (!android || (blur && target !== undefined)) && (
+            <BlurView
+              style={StyleSheet.absoluteFill}
+              intensity={intensity}
+              tint={tint}
+              blurMethod={android ? 'dimezisBlurViewSdk31Plus' : undefined}
+              blurTarget={android ? target : undefined}
+            />
+          )}
         {children}
       </View>
     );

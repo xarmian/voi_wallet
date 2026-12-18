@@ -121,9 +121,8 @@ const generatePattern = (safeAddress: string, size: number) => {
   return patterns;
 };
 
-// Not theme-derived on purpose: picks a contrasting ink for the deterministic
-// identicon background generated from the address, which is independent of the
-// active theme palette.
+// The initials contrast with the address-based colors in both modes.
+const ACCOUNT_INK = { dark: '#111827', light: '#FFFFFF' };
 const getReadableTextColor = (color: string): string => {
   const hslMatch = color.match(
     /hsl\(\s*(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)%,\s*(-?\d+(?:\.\d+)?)%\s*\)/i
@@ -132,11 +131,11 @@ const getReadableTextColor = (color: string): string => {
   if (hslMatch) {
     const lightness = parseFloat(hslMatch[3]);
     if (!Number.isNaN(lightness)) {
-      return lightness >= 58 ? '#111827' : '#FFFFFF';
+      return lightness >= 58 ? ACCOUNT_INK.dark : ACCOUNT_INK.light;
     }
   }
 
-  return '#FFFFFF';
+  return ACCOUNT_INK.light;
 };
 
 export default function AccountAvatar({
@@ -457,7 +456,7 @@ export default function AccountAvatar({
           <Ionicons
             name={rekeyIndicator.iconName as any}
             size={size * 0.2}
-            color={rekeyIndicator.ink ?? '#FFFFFF'}
+            color={rekeyIndicator.ink ?? themeColors.buttonText}
           />
         </View>
       )}
@@ -482,13 +481,12 @@ const createStyles = (theme: Theme) =>
       bottom: 0,
       justifyContent: 'center',
       alignItems: 'center',
-      backgroundColor: 'transparent',
       pointerEvents: 'none',
     },
     initials: {
       fontWeight: '600',
       textAlign: 'center',
-      textShadowColor: 'rgba(0, 0, 0, 0.35)',
+      textShadowColor: theme.colors.shadow + '59',
       textShadowOffset: { width: 0, height: 1 },
       textShadowRadius: 2,
     },

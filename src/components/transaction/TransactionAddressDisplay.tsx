@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Text } from 'react-native';
+import { Text, StyleSheet } from 'react-native';
 import { getEnvoi, EnvoiNameInfo } from '@/services/envoi';
 import { formatAddressSync, formatAddress } from '@/utils/address';
 
@@ -61,18 +61,28 @@ export default function TransactionAddressDisplay({
   const direction = showDirection ? (isOutgoing ? 'To: ' : 'From: ') : '';
 
   return (
-    <Text style={style}>
+    <Text style={[styles.line, style]}>
       {direction}
       {nameInfo?.name ? (
         <>
           <Text style={nameStyle}>{nameInfo.name}</Text>
           {addressStyle && (
-            <Text style={addressStyle}> ({formatAddress(address)})</Text>
+            <Text style={[styles.address, addressStyle]}>
+              {' '}
+              ({formatAddress(address)})
+            </Text>
           )}
         </>
       ) : (
-        <Text style={addressStyle}>{formatted.displayText}</Text>
+        <Text style={[styles.address, addressStyle]}>
+          {formatted.displayText}
+        </Text>
       )}
     </Text>
   );
 }
+
+const styles = StyleSheet.create({
+  line: { flexShrink: 1 },
+  address: { fontVariant: ['tabular-nums'] },
+});

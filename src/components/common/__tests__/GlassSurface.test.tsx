@@ -6,7 +6,8 @@ import { join } from 'path';
 import { lightTheme } from '@/constants/themes';
 import { NFTBackground } from '../NFTBackground';
 import { GlassSurface } from '../GlassSurface';
-import { SafeBlurView } from '../SafeBlurView';
+import { GlassCard } from '../GlassCard';
+import { BackdropTarget, SafeBlurView } from '../SafeBlurView';
 import { BlurredContainer } from '../BlurredContainer';
 
 jest.mock('expo-blur', () => ({
@@ -36,13 +37,15 @@ describe.each(['GlassSurface', 'SafeBlurView'])('blur rules for %s', (name) => {
     jest.spyOn(Platform, 'Version', 'get').mockReturnValue(version);
     const content = <Text>Content</Text>;
     const view = await render(
-      name === 'GlassSurface' ? (
-        <GlassSurface level={2} blur={blur}>
-          {content}
-        </GlassSurface>
-      ) : (
-        <SafeBlurView blur={blur}>{content}</SafeBlurView>
-      )
+      <BackdropTarget.Provider value={{ current: null }}>
+        {name === 'GlassSurface' ? (
+          <GlassSurface level={2} blur={blur}>
+            {content}
+          </GlassSurface>
+        ) : (
+          <SafeBlurView blur={blur}>{content}</SafeBlurView>
+        )}
+      </BackdropTarget.Provider>
     );
     expect(view.getByText('Content')).toBeTruthy();
     const layer = view.queryByTestId('blur', { includeHiddenElements: true });
@@ -127,4 +130,48 @@ it.each([
   expect(
     view.queryAllByTestId('blur', { includeHiddenElements: true })
   ).toHaveLength(0);
+});
+
+it.each([
+  ['android', false, false, 0],
+  ['android', true, false, 1],
+  ['android', true, true, 0],
+  ['ios', false, false, 1],
+  ['ios', false, true, 0],
+] as const)(
+  'SafeBlurView on %s with target=%s disabled=%s',
+  async (os, attached, disabled, count) => {
+    jest.replaceProperty(Platform, 'OS', os);
+    jest.spyOn(Platform, 'Version', 'get').mockReturnValue(31);
+    const target = attached ? { current: null } : undefined;
+    const view = await render(
+      <BackdropTarget.Provider value={target}>
+        <SafeBlurView blur disabled={disabled}>
+          <Text>Panel</Text>
+        </SafeBlurView>
+      </BackdropTarget.Provider>
+    );
+    expect(view.getByText('Panel')).toBeTruthy();
+    const layers = view.queryAllByTestId('blur', {
+      includeHiddenElements: true,
+    });
+    expect(layers).toHaveLength(count);
+    if (count) expect(layers[0].props.blurTarget).toBe(target);
+  }
+);
+
+it.each([
+  [true, 0],
+  [undefined, 1],
+] as const)('GlassCard on iOS with noBlur=%s', async (noBlur, count) => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const view = await render(
+    <GlassCard noBlur={noBlur}>
+      <Text>Balance</Text>
+    </GlassCard>
+  );
+  expect(view.getByText('Balance')).toBeTruthy();
+  expect(
+    view.queryAllByTestId('blur', { includeHiddenElements: true })
+  ).toHaveLength(count);
 });

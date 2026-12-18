@@ -1,5 +1,6 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { GlassSurface } from '@/components/common/GlassSurface';
 import { GlassButton } from '@/components/common/GlassButton';
 import { Ionicons } from '@/components/common/Ionicons';
 import { Theme } from '@/constants/themes';
@@ -14,12 +15,14 @@ export function NameSearchFailed({ onRetry }: NameSearchFailedProps) {
   const styles = useThemedStyles(createStyles);
 
   return (
-    <View style={styles.container}>
-      <Ionicons
-        name="cloud-offline-outline"
-        size={64}
-        color={styles.icon.color}
-      />
+    <GlassSurface level={2} noBlur style={styles.container}>
+      <View style={styles.iconTile}>
+        <Ionicons
+          name="cloud-offline-outline"
+          size={40}
+          color={styles.icon.color}
+        />
+      </View>
       <View
         accessible
         accessibilityRole="alert"
@@ -35,13 +38,21 @@ export function NameSearchFailed({ onRetry }: NameSearchFailedProps) {
         onPress={onRetry}
         style={styles.button}
       />
-    </View>
+    </GlassSurface>
   );
 }
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
+    iconTile: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: theme.spacing.sm,
+      borderRadius: theme.borderRadius.lg,
+      backgroundColor: theme.colors.primaryLight,
+    },
     container: {
+      borderRadius: theme.borderRadius.xl,
       flexGrow: 1,
       justifyContent: 'center',
       alignItems: 'center',
@@ -49,11 +60,10 @@ const createStyles = (theme: Theme) =>
       paddingVertical: theme.spacing.xxl,
     },
     icon: {
-      color: theme.colors.textMuted,
+      color: theme.colors.primaryDark,
     },
     title: {
-      fontSize: 20,
-      fontWeight: '600',
+      ...theme.typography.heading2,
       color: theme.colors.text,
       marginTop: theme.spacing.lg,
       marginBottom: theme.spacing.sm,
@@ -61,7 +71,7 @@ const createStyles = (theme: Theme) =>
     },
     text: {
       fontSize: 14,
-      color: theme.colors.textMuted,
+      color: theme.colors.textSecondary,
       textAlign: 'center',
       lineHeight: 20,
     },

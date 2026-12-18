@@ -6,7 +6,10 @@
  */
 
 import React, { useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, Switch } from 'react-native';
+import { View, Text, StyleSheet, Switch } from 'react-native';
+import { GlassBanner } from '@/components/common/GlassBanner';
+import Animated from 'react-native-reanimated';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { Ionicons } from '@/components/common/Ionicons';
@@ -51,8 +54,8 @@ function SettingToggle({
         alignItems: 'center',
         paddingVertical: theme.spacing.md,
         paddingHorizontal: theme.spacing.md,
-        borderBottomWidth: 1,
-        borderBottomColor: theme.colors.glassBorder,
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: theme.colors.border,
       }}
     >
       <View
@@ -60,18 +63,18 @@ function SettingToggle({
           width: 32,
           height: 32,
           borderRadius: theme.borderRadius.sm,
-          backgroundColor: `${theme.colors.primary}15`,
+          backgroundColor: theme.colors.primaryLight,
           alignItems: 'center',
           justifyContent: 'center',
           marginRight: theme.spacing.md,
         }}
       >
-        <Ionicons name={icon} size={18} color={theme.colors.primary} />
+        <Ionicons name={icon} size={18} color={theme.colors.primaryDark} />
       </View>
       <View style={{ flex: 1 }}>
         <Text
           style={{
-            fontSize: theme.typography.body.fontSize,
+            ...theme.typography.body,
             fontWeight: '600',
             color: themeColors.text,
           }}
@@ -81,8 +84,8 @@ function SettingToggle({
         {description && (
           <Text
             style={{
-              fontSize: theme.typography.caption.fontSize,
-              color: themeColors.textMuted,
+              ...theme.typography.bodySmall,
+              color: themeColors.textSecondary,
               marginTop: 2,
             }}
           >
@@ -97,7 +100,8 @@ function SettingToggle({
           false: theme.colors.glassBorder,
           true: theme.colors.primary,
         }}
-        thumbColor={value ? '#FFFFFF' : '#F4F3F4'}
+        hitSlop={{ top: 7, bottom: 7, left: 4, right: 4 }}
+        thumbColor={theme.colors.buttonText}
         ios_backgroundColor={theme.colors.glassBorder}
       />
     </View>
@@ -136,8 +140,8 @@ function FalconSelfTestRow() {
         alignItems: 'center',
         paddingVertical: theme.spacing.md,
         paddingHorizontal: theme.spacing.md,
-        borderBottomWidth: 1,
-        borderBottomColor: theme.colors.glassBorder,
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: theme.colors.border,
       }}
     >
       <View
@@ -145,7 +149,7 @@ function FalconSelfTestRow() {
           width: 32,
           height: 32,
           borderRadius: theme.borderRadius.sm,
-          backgroundColor: `${theme.colors.primary}15`,
+          backgroundColor: theme.colors.primaryLight,
           alignItems: 'center',
           justifyContent: 'center',
           marginRight: theme.spacing.md,
@@ -154,13 +158,13 @@ function FalconSelfTestRow() {
         <Ionicons
           name="shield-checkmark-outline"
           size={18}
-          color={theme.colors.primary}
+          color={theme.colors.primaryDark}
         />
       </View>
       <View style={{ flex: 1 }}>
         <Text
           style={{
-            fontSize: theme.typography.body.fontSize,
+            ...theme.typography.body,
             fontWeight: '600',
             color: themeColors.text,
           }}
@@ -169,8 +173,8 @@ function FalconSelfTestRow() {
         </Text>
         <Text
           style={{
-            fontSize: theme.typography.caption.fontSize,
-            color: themeColors.textMuted,
+            ...theme.typography.bodySmall,
+            color: themeColors.textSecondary,
             marginTop: 2,
           }}
         >
@@ -198,22 +202,22 @@ function SectionHeader({
         alignItems: 'center',
         paddingHorizontal: theme.spacing.md,
         paddingVertical: theme.spacing.sm,
-        backgroundColor: theme.colors.glassBackground,
-        borderBottomWidth: 1,
-        borderBottomColor: theme.colors.glassBorder,
+        backgroundColor: theme.colors.surfacePressed,
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: theme.colors.border,
       }}
     >
       <Ionicons
         name={icon}
         size={16}
-        color={theme.colors.primary}
+        color={theme.colors.primaryDark}
         style={{ marginRight: theme.spacing.sm }}
       />
       <Text
         style={{
           fontSize: theme.typography.caption.fontSize,
           fontWeight: '600',
-          color: themeColors.textMuted,
+          color: themeColors.textSecondary,
           textTransform: 'uppercase',
           letterSpacing: 0.5,
         }}
@@ -228,6 +232,7 @@ export default function ExperimentalFeaturesScreen() {
   const navigation = useNavigation();
   const { theme } = useTheme();
   const themeColors = useThemeColors();
+  const { scrollY, onScroll } = useHeaderFrost();
   const styles = useThemedStyles(createStyles);
 
   const swapEnabled = useExperimentalStore((state) => state.swapEnabled);
@@ -256,16 +261,19 @@ export default function ExperimentalFeaturesScreen() {
     <NFTBackground>
       <SafeAreaView style={styles.container} edges={['top']}>
         <UniversalHeader
+          scrollY={scrollY}
           title="Experimental Features"
           showBackButton
           onBackPress={() => navigation.goBack()}
         />
-        <ScrollView
+        <Animated.ScrollView
+          onScroll={onScroll}
+          scrollEventThrottle={16}
           contentContainerStyle={styles.content}
           showsVerticalScrollIndicator={false}
         >
           {/* Warning Banner */}
-          <GlassCard variant="light" style={styles.warningCard}>
+          <GlassBanner style={styles.warningCard}>
             <View style={styles.warningContent}>
               <Ionicons
                 name="warning-outline"
@@ -278,7 +286,7 @@ export default function ExperimentalFeaturesScreen() {
                 expected. Enable at your own discretion.
               </Text>
             </View>
-          </GlassCard>
+          </GlassBanner>
 
           {/* Experimental Features */}
           <GlassCard variant="medium" style={styles.section} padding="none">
@@ -315,21 +323,23 @@ export default function ExperimentalFeaturesScreen() {
           </GlassCard>
 
           {/* Info Card */}
-          <GlassCard variant="light" style={styles.infoCard}>
+          <GlassBanner style={styles.infoCard}>
             <View style={styles.infoContent}>
               <Ionicons
                 name="information-circle-outline"
                 size={24}
-                color={theme.colors.primary}
+                color={theme.colors.primaryDark}
                 style={{ marginRight: theme.spacing.sm }}
               />
-              <Text style={[styles.infoText, { color: themeColors.textMuted }]}>
+              <Text
+                style={[styles.infoText, { color: themeColors.textSecondary }]}
+              >
                 Experimental features will graduate to full features once they
                 are stable and thoroughly tested. Feedback is welcome!
               </Text>
             </View>
-          </GlassCard>
-        </ScrollView>
+          </GlassBanner>
+        </Animated.ScrollView>
       </SafeAreaView>
     </NFTBackground>
   );

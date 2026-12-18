@@ -1,4 +1,5 @@
 import React from 'react';
+import { GlassSurface } from '@/components/common/GlassSurface';
 import {
   View,
   Text,
@@ -51,127 +52,134 @@ export default function CollectionListItem({
   }
 
   return (
-    <TouchableOpacity
-      style={[styles.container, { backgroundColor: theme.colors.card }]}
-      onPress={() => onPress(collection)}
-      activeOpacity={0.7}
+    <GlassSurface
+      level={2}
+      noBlur
+      style={[styles.card, { borderRadius: theme.borderRadius.xl }]}
     >
-      <View style={styles.imageContainer}>
-        {showImage ? (
-          <>
-            <Image
-              source={{ uri: imageUrl }}
-              style={styles.image}
-              contentFit="cover"
-              cachePolicy="memory-disk"
-              recyclingKey={imageUrl}
-              onError={() => {
-                setImageError(true);
-                setImageLoading(false);
-              }}
-              onLoad={() => setImageLoading(false)}
-            />
-            {imageLoading && (
-              <View style={styles.imageLoadingOverlay}>
-                <ActivityIndicator size="small" color={theme.colors.primary} />
-              </View>
-            )}
-          </>
-        ) : (
-          <View
-            style={[
-              styles.placeholderImage,
-              { backgroundColor: theme.colors.background },
-            ]}
-          >
-            <Ionicons
-              name="images-outline"
-              size={24}
-              color={theme.colors.textSecondary}
-            />
-          </View>
-        )}
-      </View>
-
-      <View style={styles.info}>
-        <View style={styles.headerRow}>
-          <Text
-            style={[styles.name, { color: theme.colors.text }]}
-            numberOfLines={1}
-          >
-            {safeDappText(collection.name)}
-          </Text>
-          {collection.verified === 1 && (
-            <Ionicons
-              name="checkmark-circle"
-              size={16}
-              color={theme.colors.primary}
-              style={styles.verifiedBadge}
-            />
-          )}
-        </View>
-        <Text
-          style={[styles.contractId, { color: theme.colors.textSecondary }]}
-          numberOfLines={1}
-        >
-          Contract: {collection.contractId}
-        </Text>
-        <View style={styles.statsRow}>
-          <Text
-            style={[styles.stats, { color: theme.colors.textSecondary }]}
-            numberOfLines={1}
-          >
-            {collection.totalSupply.toLocaleString()} items
-          </Text>
-          {collection.uniqueOwners > 0 && (
+      <TouchableOpacity
+        style={styles.container}
+        onPress={() => onPress(collection)}
+        activeOpacity={0.7}
+      >
+        <View style={styles.imageContainer}>
+          {showImage ? (
             <>
-              <Text
-                style={[
-                  styles.statsSeparator,
-                  { color: theme.colors.textSecondary },
-                ]}
-              >
-                •
-              </Text>
-              <Text
-                style={[styles.stats, { color: theme.colors.textSecondary }]}
-                numberOfLines={1}
-              >
-                {collection.uniqueOwners.toLocaleString()} owners
-              </Text>
+              <Image
+                source={{ uri: imageUrl }}
+                style={styles.image}
+                contentFit="cover"
+                cachePolicy="memory-disk"
+                recyclingKey={imageUrl}
+                onError={() => {
+                  setImageError(true);
+                  setImageLoading(false);
+                }}
+                onLoad={() => setImageLoading(false)}
+              />
+              {imageLoading && (
+                <View
+                  style={[
+                    styles.imageLoadingOverlay,
+                    { backgroundColor: theme.colors.surfacePressed },
+                  ]}
+                >
+                  <ActivityIndicator
+                    size="small"
+                    color={theme.colors.primary}
+                  />
+                </View>
+              )}
             </>
+          ) : (
+            <View
+              style={[
+                styles.placeholderImage,
+                { backgroundColor: theme.colors.primaryLight },
+              ]}
+            >
+              <Ionicons
+                name="images-outline"
+                size={24}
+                color={theme.colors.textSecondary}
+              />
+            </View>
           )}
         </View>
-      </View>
 
-      <Ionicons
-        name="chevron-forward"
-        size={20}
-        color={theme.colors.textSecondary}
-        style={styles.chevron}
-      />
-    </TouchableOpacity>
+        <View style={styles.info}>
+          <View style={styles.headerRow}>
+            <Text
+              style={[
+                theme.typography.body,
+                styles.name,
+                { color: theme.colors.text },
+              ]}
+              numberOfLines={1}
+            >
+              {safeDappText(collection.name)}
+            </Text>
+            {collection.verified === 1 && (
+              <Ionicons
+                name="checkmark-circle"
+                size={16}
+                color={theme.colors.primary}
+                style={styles.verifiedBadge}
+              />
+            )}
+          </View>
+          <Text
+            style={[styles.contractId, { color: theme.colors.textSecondary }]}
+            numberOfLines={1}
+          >
+            Contract: {collection.contractId}
+          </Text>
+          <View style={styles.statsRow}>
+            <Text
+              style={[styles.stats, { color: theme.colors.textSecondary }]}
+              numberOfLines={1}
+            >
+              {collection.totalSupply.toLocaleString()} items
+            </Text>
+            {collection.uniqueOwners > 0 && (
+              <>
+                <Text
+                  style={[
+                    styles.statsSeparator,
+                    { color: theme.colors.textSecondary },
+                  ]}
+                >
+                  •
+                </Text>
+                <Text
+                  style={[styles.stats, { color: theme.colors.textSecondary }]}
+                  numberOfLines={1}
+                >
+                  {collection.uniqueOwners.toLocaleString()} owners
+                </Text>
+              </>
+            )}
+          </View>
+        </View>
+
+        <Ionicons
+          name="chevron-forward"
+          size={20}
+          color={theme.colors.textSecondary}
+          style={styles.chevron}
+        />
+      </TouchableOpacity>
+    </GlassSurface>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flexDirection: 'row',
-    padding: 12,
-    borderRadius: 12,
-    marginHorizontal: 16,
-    marginVertical: 6,
-    alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.1,
-    shadowRadius: 2,
-    elevation: 2,
-  },
+  card: { marginHorizontal: 16, marginVertical: 4 },
+  container: { flexDirection: 'row', padding: 16, alignItems: 'center' },
   imageContainer: {
     width: 60,
     height: 60,
-    borderRadius: 8,
+    borderRadius: 16,
     overflow: 'hidden',
     marginRight: 12,
   },
@@ -183,7 +191,6 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFill,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: 'rgba(0, 0, 0, 0.05)',
   },
   placeholderImage: {
     width: '100%',
@@ -201,7 +208,6 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   name: {
-    fontSize: 16,
     fontWeight: '600',
     flex: 1,
   },
