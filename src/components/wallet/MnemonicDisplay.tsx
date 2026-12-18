@@ -107,6 +107,9 @@ export default function MnemonicDisplay({
         <View
           testID={layout === 'grid' ? 'mnemonic-grid' : undefined}
           onLayout={layout === 'grid' ? measureGrid : undefined}
+          // Hidden words stay out of the accessibility tree until revealed.
+          accessibilityElementsHidden={isBlurred}
+          importantForAccessibility={isBlurred ? 'no-hide-descendants' : 'auto'}
           style={[
             layout === 'grid'
               ? styles.mnemonicGridLayout
@@ -286,10 +289,8 @@ const createStyles = (theme: Theme) =>
       left: 0,
       right: 0,
       bottom: 0,
-      backgroundColor:
-        theme.mode === 'dark'
-          ? 'rgba(44, 44, 46, 0.95)'
-          : 'rgba(255, 255, 255, 0.9)',
+      // Opaque: a translucent cover lets the words show through.
+      backgroundColor: theme.colors.card,
       justifyContent: 'center',
       alignItems: 'center',
       borderRadius: theme.borderRadius.xl,
