@@ -141,18 +141,20 @@ export default function AccountImportItem({
           </View>
         </View>
 
-        {/* Selection toggle */}
-        <ThemedSwitch
-          value={isSelected}
-          onValueChange={() => onToggleSelection(account.id)}
-          disabled={!canBeSelected}
-          trackColor={{
-            true: canBeSelected
-              ? `${theme.colors.primary}80`
-              : theme.colors.border,
-          }}
-          style={{ minHeight: 44 }}
-        />
+        {/* Selection toggle. The row height lives on the wrapper: the iOS
+            Switch paints its background over its whole frame. */}
+        <View style={styles.toggleFrame}>
+          <ThemedSwitch
+            value={isSelected}
+            onValueChange={() => onToggleSelection(account.id)}
+            disabled={!canBeSelected}
+            trackColor={{
+              true: canBeSelected
+                ? `${theme.colors.primary}80`
+                : theme.colors.border,
+            }}
+          />
+        </View>
       </View>
 
       {/* Name input (only show if selected and valid) */}
@@ -181,6 +183,7 @@ const createStyles = (theme: Theme) =>
       padding: theme.spacing.md,
     },
     disabledContainer: { borderWidth: 1, borderColor: theme.colors.border },
+    toggleFrame: { minHeight: 44, justifyContent: 'center' },
     mainRow: {
       flexDirection: 'row',
       alignItems: 'center',
