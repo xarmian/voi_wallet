@@ -14,15 +14,16 @@ export function rasterKey(backdrop: Theme['backdrop']): string {
   );
 }
 
-function rasterFile(key: string): File {
+function rasterName(key: string): string {
   let hash = 5381;
   for (let i = 0; i < key.length; i++) {
     hash = (hash * 33) ^ key.charCodeAt(i);
   }
-  return new File(
-    Paths.cache,
-    `coast-v${CAPTURE_VERSION}-${(hash >>> 0).toString(36)}.png`
-  );
+  return `coast-v${CAPTURE_VERSION}-${(hash >>> 0).toString(36)}.png`;
+}
+
+function rasterFile(key: string): File {
+  return new File(Paths.cache, rasterName(key));
 }
 
 export function getRasterUri(key: string): string | undefined {
@@ -48,20 +49,21 @@ export function captureRaster(key: string, svg: Svg) {
   attempted.add(key);
 
   svg.toDataURL(async (base64) => {
-    let created: File | undefined;
+    // Write beside the cached PNG and move it into place once complete, so an
+    // interrupted write never leaves a partial PNG under the name later launches read.
+    const temp = new File(Paths.cache, `${rasterName(key)}.tmp`);
     try {
+      if (temp.exists) temp.delete();
+      temp.create();
+      await temp.write(base64, { encoding: 'base64' });
       const file = rasterFile(key);
-      if (!file.exists) {
-        file.create();
-        created = file;
-      }
-      await file.write(base64, { encoding: 'base64' });
+      await temp.move(file, { overwrite: true });
       uris.set(key, file.uri);
     } catch {
       try {
-        created?.delete();
+        temp.delete();
       } catch {
-        // Best effort: don't leave an empty PNG for the next launch.
+        // Best effort: the temporary file is never read.
       }
       console.warn('Failed to cache coast backdrop');
       return;

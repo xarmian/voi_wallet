@@ -11,8 +11,18 @@ import {
 const mockExists = jest.fn(() => false);
 const mockSize = jest.fn(() => 1024);
 const mockCreate = jest.fn();
-const mockWrite = jest.fn(async () => {});
+const mockWrittenUris: string[] = [];
+const mockWrite = jest.fn(async function (this: { uri: string }) {
+  mockWrittenUris.push(this.uri);
+});
 const mockDelete = jest.fn();
+const mockMove = jest.fn(async function (
+  this: { uri: string },
+  destination: { uri: string },
+  _options?: { overwrite?: boolean }
+) {
+  this.uri = destination.uri;
+});
 
 jest.mock('expo-file-system', () => ({
   Paths: { cache: 'file:///cache' },
@@ -30,6 +40,7 @@ jest.mock('expo-file-system', () => ({
     create = mockCreate;
     write = mockWrite;
     delete = mockDelete;
+    move = mockMove;
   },
 }));
 
@@ -110,6 +121,21 @@ it('shares one capture, publishing only after the base64 write completes', async
   __resetCoastRasterForTests();
   mockExists.mockReturnValueOnce(true);
   expect(getRasterUri(key)).toBe(uri);
+});
+
+it('writes a temporary file and moves it over the cached PNG only when complete', async () => {
+  captureRaster(key, svg);
+  await toDataURL.mock.calls[0][0]('cG5n');
+  expect(mockWrittenUris.at(-1)).toMatch(
+    /^file:\/\/\/cache\/coast-v1-[a-z0-9]+\.png\.tmp$/
+  );
+  expect(mockMove).toHaveBeenCalledTimes(1);
+  const [destination, options] = mockMove.mock.calls[0];
+  expect(destination.uri).toMatch(
+    /^file:\/\/\/cache\/coast-v1-[a-z0-9]+\.png$/
+  );
+  expect(options).toEqual({ overwrite: true });
+  expect(getRasterUri(key)).toBe(destination.uri);
 });
 
 it.each(['throw', 'reject'])(
