@@ -651,6 +651,87 @@ function seedOldAccount() {
   );
 }
 
+it('drops stale push membership after another account saves a removal and the session clears', async () => {
+  await setupRemoval();
+  expect((await readAccountGroups(c.addr)).groups[group].member).toBe(true);
+  await sync();
+  clearGroupSession();
+  expect((await readJoinedGroups([c.addr], true))?.get(c.addr)).toEqual([]);
+  expect((await readJoinedGroups([b.addr], true))?.get(b.addr)).toEqual([
+    { address: group, muted: false },
+  ]);
+});
+
+it('saves the number of changes checked even when membership stays true', async () => {
+  await setup();
+  const local = async () => (await readAccountGroups(b.addr)).groups[group];
+  await sync();
+  expect((await local()).memberChanges).toBe(0);
+  install();
+  await sync();
+  expect(await local()).toMatchObject({ member: true, memberChanges: 1 });
+});
+
+it('saves the removal when the removed account syncs against the shared history', async () => {
+  const syncRemoved = await setupRemoval();
+  await sync();
+  clearGroupSession();
+  await syncRemoved();
+  expect((await readAccountGroups(c.addr)).groups[group]).toMatchObject({
+    member: false,
+    memberChanges: 1,
+  });
+  clearGroupSession();
+  expect((await readJoinedGroups([c.addr], true))?.get(c.addr)).toEqual([]);
+});
+
+it('trusts an unstamped member flag only until the first saved change', async () => {
+  const syncRemoved = await setupRemoval();
+  await updateAccountGroups(b.addr, ({ groups }) => {
+    groups[group].member = true;
+    delete groups[group].memberChanges;
+  });
+  clearGroupSession();
+  expect((await readJoinedGroups([b.addr], true))?.get(b.addr)).toHaveLength(1);
+  await syncRemoved();
+  clearGroupSession();
+  expect((await readJoinedGroups([b.addr], true))?.get(b.addr)).toEqual([]);
+});
+
+it.each([true, false])(
+  'uses member=%s when the flag was checked ahead of the saved history',
+  async (member) => {
+    await setup();
+    const check = async () => {
+      await updateAccountGroups(b.addr, ({ groups }) => {
+        groups[group] = { ...groups[group], member, memberChanges: 2 };
+      });
+      clearGroupSession();
+      expect(
+        (await readJoinedGroups([b.addr], true))?.get(b.addr)
+      ).toHaveLength(member ? 1 : 0);
+    };
+    await check();
+    install();
+    await sync();
+    await check();
+  }
+);
+
+it('refreshes push when only the membership change count changes', async () => {
+  await setup();
+  const refreshed = jest.fn();
+  const stop = onJoinedGroupsChanged(refreshed);
+  try {
+    await updateAccountGroups(b.addr, ({ groups }) => {
+      groups[group].memberChanges = 1;
+    });
+    expect(refreshed).toHaveBeenCalledTimes(1);
+  } finally {
+    stop();
+  }
+});
+
 it('keeps push for an older account until a saved change requires a membership sync', async () => {
   const syncRemoved = await setupRemoval();
   clearGroupSession();
