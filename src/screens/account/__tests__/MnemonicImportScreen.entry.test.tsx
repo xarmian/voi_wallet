@@ -402,7 +402,8 @@ describe('MnemonicImportScreen — adding to a wallet with no PIN (TASK-522)', (
       phraseTyped: true,
       mnemonicSecretId: expect.any(String),
     });
-    expect(JSON.stringify(params)).not.toContain(WORDS[0]);
+    // Three consecutive words: a single random word can collide with a param name.
+    expect(JSON.stringify(params)).not.toContain(WORDS.slice(0, 3).join(' '));
     expect(getAccountSecret(params.mnemonicSecretId as string)?.mnemonic).toBe(
       MNEMONIC
     );
