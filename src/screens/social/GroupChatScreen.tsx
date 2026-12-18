@@ -1,4 +1,7 @@
-import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
+import {
+  TabBarKeyboardSpacer,
+  useTabBarLayout,
+} from '@/components/navigation/TabBarInsets';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { EncryptedMessages } from '@/components/social/EncryptedMessages';
 import { GroupAvatar } from '@/components/social/GroupAvatar';
@@ -318,6 +321,7 @@ function GroupChat({ group, address, ready }: GroupProps) {
             </ScrollView>
           )}
           <KeyboardAvoidingView
+            enabled={!tabBar.inTabs}
             style={styles.fill}
             behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
             // Measured from its parent, which starts below the top inset; the
@@ -392,7 +396,7 @@ function GroupChat({ group, address, ready }: GroupProps) {
                 />
               )
             )}
-            <View style={{ height: tabBar.inset }} />
+            <TabBarKeyboardSpacer />
           </KeyboardAvoidingView>
           <MessagingInfoModal
             group

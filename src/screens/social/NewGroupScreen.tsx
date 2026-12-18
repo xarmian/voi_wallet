@@ -1,4 +1,7 @@
-import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
+import {
+  TabBarKeyboardSpacer,
+  useTabBarLayout,
+} from '@/components/navigation/TabBarInsets';
 import { ApprovalStepper } from './GroupProposalFields';
 import React, { useEffect, useRef, useState } from 'react';
 import {
@@ -101,6 +104,7 @@ function Draft({
         showAccountSelector={false}
       />
       <KeyboardAvoidingView
+        enabled={details || !tabBar.inTabs}
         style={styles.expand}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         keyboardVerticalOffset={safeTop}
@@ -257,7 +261,6 @@ function Picker({
   next: () => void;
   remove: (address: string) => void;
 }) {
-  const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
   const navigation = useNavigation<GroupNavigation>();
@@ -370,7 +373,7 @@ function Picker({
         )}
         {!query && results}
       </ScrollView>
-      <View style={[styles.footer, tabBar.aboveBar]}>
+      <View style={styles.footer}>
         {problem && (
           <ScrollView
             style={styles.notice}
@@ -416,6 +419,7 @@ function Picker({
           </View>
         </View>
       </View>
+      <TabBarKeyboardSpacer />
     </>
   );
 }

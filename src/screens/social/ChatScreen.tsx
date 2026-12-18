@@ -1,4 +1,7 @@
-import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
+import {
+  TabBarKeyboardSpacer,
+  useTabBarLayout,
+} from '@/components/navigation/TabBarInsets';
 import React, {
   useState,
   useEffect,
@@ -567,6 +570,7 @@ function Chat() {
       )}
 
       <KeyboardAvoidingView
+        enabled={!tabBar.inTabs}
         style={styles.content}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         // The parent includes the top inset and header in the child's layout.
@@ -624,7 +628,7 @@ function Chat() {
           disabled={!canSend}
           onInfoPress={() => setShowInfoModal(true)}
         />
-        <View style={{ height: tabBar.inset }} />
+        <TabBarKeyboardSpacer />
       </KeyboardAvoidingView>
 
       {/* Info Modal */}

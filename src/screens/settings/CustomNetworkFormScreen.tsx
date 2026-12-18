@@ -21,7 +21,10 @@ import { GlassSurface } from '@/components/common/GlassSurface';
 import Animated from 'react-native-reanimated';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import { useNavigation, useRoute } from '@react-navigation/native';
-import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
+import {
+  TabBarKeyboardSpacer,
+  useTabBarLayout,
+} from '@/components/navigation/TabBarInsets';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RouteProp } from '@react-navigation/native';
 import {
@@ -67,7 +70,7 @@ export default function CustomNetworkFormScreen() {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const tabBar = useTabBarLayout();
-  const bottomInset = tabBar.inset || insets.bottom;
+  const bottomInset = tabBar.inTabs ? 0 : insets.bottom;
   const currentNetwork = useCurrentNetwork();
 
   // Read once: the form edits a snapshot of the saved entry.
@@ -101,13 +104,8 @@ export default function CustomNetworkFormScreen() {
   const showFooter = !isActive || !!formError;
   const { scrollY, onScroll } = useHeaderFrost();
   const styles = useMemo(
-    () =>
-      createStyles(
-        theme,
-        showFooter && tabBar.inset ? 0 : bottomInset,
-        showFooter
-      ),
-    [theme, bottomInset, showFooter, tabBar.inset]
+    () => createStyles(theme, bottomInset, showFooter),
+    [theme, bottomInset, showFooter]
   );
 
   const locked = checking || isActive;
@@ -267,7 +265,9 @@ export default function CustomNetworkFormScreen() {
         <Animated.ScrollView
           onScroll={onScroll}
           scrollEventThrottle={16}
-          contentContainerStyle={styles.content}
+          contentContainerStyle={
+            showFooter ? styles.content : tabBar.content(styles.content)
+          }
           keyboardShouldPersistTaps="handled"
         >
           {isActive && config && (
@@ -342,7 +342,7 @@ export default function CustomNetworkFormScreen() {
         {showFooter && (
           <GlassSurface
             level={3}
-            style={[styles.footer, tabBar.aboveBar]}
+            style={styles.footer}
             testID="custom-network-footer"
           >
             {formError && <Text style={styles.formError}>{formError}</Text>}
@@ -368,6 +368,7 @@ export default function CustomNetworkFormScreen() {
             )}
           </GlassSurface>
         )}
+        {showFooter && <TabBarKeyboardSpacer />}
       </SafeAreaView>
     </NFTBackground>
   );

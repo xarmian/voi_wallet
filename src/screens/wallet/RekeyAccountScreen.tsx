@@ -1,4 +1,7 @@
-import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
+import {
+  TabBarKeyboardSpacer,
+  useTabBarLayout,
+} from '@/components/navigation/TabBarInsets';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { GlassButton } from '@/components/common/GlassButton';
 import WholeWordText from '@/components/common/WholeWordText';
@@ -1970,7 +1973,6 @@ export default function RekeyAccountScreen() {
         <View
           style={[
             styles.buttonContainer,
-            tabBar.aboveBar,
             {
               backgroundColor: theme.colors.modalBackground,
               borderWidth: 1,
@@ -2019,6 +2021,8 @@ export default function RekeyAccountScreen() {
             </TouchableOpacity>
           </View>
         </View>
+
+        <TabBarKeyboardSpacer />
 
         {/* Auth Modal */}
         <UnifiedTransactionAuthModal

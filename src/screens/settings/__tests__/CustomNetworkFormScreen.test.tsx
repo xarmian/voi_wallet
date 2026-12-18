@@ -5,8 +5,14 @@
  * network can't be edited at all.
  */
 import React from 'react';
-import { Alert, StyleSheet } from 'react-native';
+import { Alert, DeviceEventEmitter, Platform, StyleSheet } from 'react-native';
 import { act, fireEvent, render, within } from '@testing-library/react-native';
+
+let mockKeyboardHeight = 0;
+jest.mock('react-native-reanimated', () => ({
+  ...require('react-native-reanimated/mock'),
+  useAnimatedKeyboard: () => ({ height: { value: mockKeyboardHeight } }),
+}));
 
 let mockParams: { networkId?: string } | undefined;
 const mockNavigation = {
@@ -63,6 +69,7 @@ const PRIVACY =
   "This node will see this wallet's addresses and balances on this network.";
 
 beforeEach(() => {
+  mockKeyboardHeight = 0;
   mockParams = undefined;
   mockCurrentNetwork = 'voi-mainnet';
   mockInsets = { top: 0, bottom: 0, left: 0, right: 0 };
@@ -305,6 +312,66 @@ describe('primary action stays on screen', () => {
     );
     expect(footerPaddingBottom(view)).toBe(12);
   });
+
+  it('keeps the home-indicator inset out of the footer while typing', async () => {
+    mockInsets.bottom = 34;
+    const view = await render(
+      <TabBarInsets bottom={34}>
+        <CustomNetworkFormScreen />
+      </TabBarInsets>
+    );
+    await act(async () => {
+      DeviceEventEmitter.emit(
+        Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow',
+        {}
+      );
+    });
+    expect(footerPaddingBottom(view)).toBe(12);
+  });
+
+  it.each(['android', 'ios'] as const)(
+    'keeps the footer flush with the keyboard in a tab on %s',
+    async (os) => {
+      jest.replaceProperty(Platform, 'OS', os);
+      mockInsets.bottom = 34;
+      const form = () => (
+        <TabBarInsets bottom={34}>
+          <CustomNetworkFormScreen />
+        </TabBarInsets>
+      );
+      const view = await render(form());
+      const event = async (name: string) => {
+        await act(async () => {
+          DeviceEventEmitter.emit(name, {
+            endCoordinates: { height: mockKeyboardHeight },
+          });
+        });
+      };
+      const checkFrame = async (height: number, clearance: number) => {
+        mockKeyboardHeight = height;
+        await view.rerender(form());
+        expect(view.getByTestId('tab-keyboard-spacer')).toHaveStyle({
+          height: clearance,
+        });
+        const footer = view.getByTestId('custom-network-footer');
+        expect(StyleSheet.flatten(footer.props.style).marginBottom ?? 0).toBe(
+          0
+        );
+        expect(footerPaddingBottom(view)).toBe(12);
+      };
+      if (os === 'ios') await event('keyboardWillShow');
+      await checkFrame(40, 110);
+      await checkFrame(180, 180);
+      await checkFrame(320, 320);
+      await event('keyboardDidShow');
+      await checkFrame(320, 320);
+      if (os === 'ios') await event('keyboardWillHide');
+      await checkFrame(180, 180);
+      await checkFrame(0, 110);
+      await event('keyboardDidHide');
+      await checkFrame(0, 110);
+    }
+  );
 
   it('outside a tab, the footer keeps the home-indicator inset', async () => {
     mockInsets = { top: 0, bottom: 34, left: 0, right: 0 };
