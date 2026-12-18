@@ -1,30 +1,36 @@
 import React from 'react';
-import { StyleSheet } from 'react-native';
+import { StyleSheet, useWindowDimensions } from 'react-native';
 import { useTheme } from '@/contexts/ThemeContext';
 import type { Theme } from '@/constants/themes';
 import { GlassSurface } from './GlassSurface';
 
 export function PinKeypad({ children }: React.PropsWithChildren) {
   const { theme } = useTheme();
+  const { height } = useWindowDimensions();
+  // Grow from a compact four-row panel at 640 dp to full size at 840 dp.
+  const side = Math.max(46, Math.min(66, 46 + Math.floor((height - 640) / 10)));
   return (
     <GlassSurface
       level={1}
       noBlur
       testID="pin-keypad"
-      style={[styles.panel, { borderRadius: theme.borderRadius.xl }]}
+      style={[
+        styles.panel,
+        { maxWidth: 3 * side + 4 * gap, borderRadius: theme.borderRadius.xl },
+      ]}
     >
       {children}
     </GlassSurface>
   );
 }
 
+const gap = 10;
 const styles = StyleSheet.create({
   panel: {
     width: '100%',
-    maxWidth: 400,
+    gap,
     alignSelf: 'center',
-    paddingVertical: 5,
-    paddingHorizontal: 8,
+    padding: gap,
   },
 });
 
@@ -41,17 +47,23 @@ export const pinStyles = (theme: Theme) =>
       borderColor: theme.colors.primaryDark,
       backgroundColor: theme.colors.primaryDark,
     },
-    keypadRow: { flexDirection: 'row' },
+    keypadRow: { flexDirection: 'row', gap, alignItems: 'center' },
+    keypadSpace: { flex: 1, minWidth: 44 },
     keypadButton: {
       flex: 1,
       minWidth: 44,
-      minHeight: 54,
+      aspectRatio: 1,
+      backgroundColor: theme.glassLevels[2].fill,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: theme.glassLevels[2].border,
       justifyContent: 'center',
       alignItems: 'center',
-      borderRadius: theme.borderRadius.lg,
+      borderRadius: theme.borderRadius.md,
     },
     keypadButtonText: {
-      ...theme.typography.heading1,
+      fontSize: 26,
+      lineHeight: 30,
+      includeFontPadding: false,
       fontWeight: '500',
       fontVariant: ['tabular-nums'],
       color: theme.colors.text,

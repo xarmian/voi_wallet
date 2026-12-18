@@ -455,7 +455,7 @@ export default function UnifiedTransactionAuthModal({
             {row.map((key) => {
               if (key === 'bio') {
                 if (!authState.biometricAvailable) {
-                  return <View key={key} style={styles.keypadButton} />;
+                  return <View key={key} style={styles.keypadSpace} />;
                 }
                 return (
                   <TouchableOpacity
@@ -1272,8 +1272,8 @@ const createStyles = (theme: Theme) =>
     },
     bottomSheetContainer: {
       backgroundColor: theme.glassLevels[3].fill,
-      borderTopColor: theme.glassLevels[3].highlight,
-      borderTopWidth: 1,
+      borderColor: theme.glassLevels[3].border,
+      borderWidth: 1,
       borderTopLeftRadius: theme.borderRadius.xxl,
       borderTopRightRadius: theme.borderRadius.xxl,
       ...theme.shadows.lg,
@@ -1309,30 +1309,30 @@ const createStyles = (theme: Theme) =>
     },
     bottomSheetContent: {
       alignItems: 'center',
-      paddingTop: 24,
+      paddingTop: 12,
       paddingHorizontal: 20,
     },
     bottomSheetIconContainer: {
-      width: 80,
-      height: 80,
+      width: 60,
+      height: 60,
       borderRadius: theme.borderRadius.xl,
       backgroundColor: theme.glassLevels[2].fill,
       justifyContent: 'center',
       alignItems: 'center',
-      marginBottom: 16,
+      marginBottom: 10,
     },
     bottomSheetMessage: {
       fontSize: 18,
       fontWeight: '600',
       color: theme.colors.text,
-      marginBottom: 24,
+      marginBottom: 12,
       textAlign: 'center',
     },
     bottomSheetError: {
       fontSize: 14,
       color: theme.colors.error,
       textAlign: 'center',
-      marginBottom: 16,
+      marginBottom: 10,
     },
     verifying: {
       marginBottom: 8,
@@ -1342,7 +1342,7 @@ const createStyles = (theme: Theme) =>
     pinDots: {
       flexDirection: 'row',
       gap: 20,
-      marginBottom: 24,
+      marginBottom: 12,
     },
 
     numberTextDisabled: {

@@ -445,7 +445,7 @@ export default function UnifiedAuthModal({
         <View key={rowIndex} style={styles.keypadRow}>
           {row.map((item, itemIndex) => {
             if (item === '') {
-              return <View key={itemIndex} style={styles.keypadButton} />;
+              return <View key={itemIndex} style={styles.keypadSpace} />;
             }
 
             if (item === 'backspace') {
@@ -708,7 +708,8 @@ const createStyles = (theme: Theme) =>
       padding: theme.spacing.lg,
       width: '100%',
       maxWidth: 400,
-      maxHeight: '80%',
+      maxHeight: '92%',
+      paddingVertical: theme.spacing.md,
       ...theme.shadows.lg,
     },
     // Sizes to its content when it fits; shrinks to the card's max height
@@ -719,14 +720,14 @@ const createStyles = (theme: Theme) =>
     },
     header: {
       alignItems: 'center',
-      marginBottom: theme.spacing.xxl,
+      marginBottom: theme.spacing.sm,
     },
     title: {
       fontSize: 18,
       fontWeight: '600',
       color: theme.colors.text,
-      marginTop: theme.spacing.md,
-      marginBottom: theme.spacing.sm,
+      marginTop: theme.spacing.xs,
+      marginBottom: theme.spacing.xs,
       textAlign: 'center',
     },
     message: {
@@ -749,7 +750,7 @@ const createStyles = (theme: Theme) =>
       flexDirection: 'row',
       justifyContent: 'center',
       alignItems: 'center',
-      marginBottom: theme.spacing.lg,
+      marginBottom: theme.spacing.sm,
       gap: theme.spacing.md,
     },
     passphraseContainer: {
@@ -785,8 +786,8 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'center',
       alignItems: 'center',
       gap: theme.spacing.sm,
-      minHeight: 56,
-      marginBottom: theme.spacing.md,
+      minHeight: 44,
+      marginBottom: theme.spacing.sm,
       backgroundColor: theme.glassLevels[2].fill,
       borderRadius: theme.borderRadius.lg,
       borderWidth: 1,
@@ -860,7 +861,9 @@ const createStyles = (theme: Theme) =>
     },
     button: {
       flex: 1,
-      paddingVertical: theme.spacing.lg,
+      paddingVertical: theme.spacing.sm,
+      minHeight: 44,
+      justifyContent: 'center',
       borderRadius: theme.borderRadius.lg,
       alignItems: 'center',
     },
