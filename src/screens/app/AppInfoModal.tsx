@@ -515,8 +515,8 @@ const createStyles = (theme: Theme) =>
     retryButton: {
       ...theme.glowShadows.md,
       backgroundColor: theme.colors.primary,
-      borderTopWidth: 1,
-      borderTopColor: theme.colors.buttonHighlight,
+      borderWidth: 1,
+      borderColor: theme.colors.glassBorder,
       borderRadius: theme.borderRadius.lg,
       minHeight: 48,
       alignItems: 'center',
@@ -650,8 +650,8 @@ const createStyles = (theme: Theme) =>
     closeButton: {
       ...theme.glowShadows.md,
       backgroundColor: theme.colors.primary,
-      borderTopWidth: 1,
-      borderTopColor: theme.colors.buttonHighlight,
+      borderWidth: 1,
+      borderColor: theme.colors.glassBorder,
       borderRadius: theme.borderRadius.lg,
       minHeight: 48,
       alignItems: 'center',

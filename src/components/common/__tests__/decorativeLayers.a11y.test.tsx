@@ -134,9 +134,9 @@ describe('NFTBackground decorative layers', () => {
 });
 
 describe('BlurredContainer decorative layers', () => {
-  it('hides the highlight and inner-border chrome but not the content', async () => {
+  it('hides the inner border and keeps the content accessible', async () => {
     const { container, getByText } = await render(
-      <BlurredContainer showHighlight showInnerBorder>
+      <BlurredContainer showInnerBorder>
         <View>
           <Text>Recipient</Text>
         </View>

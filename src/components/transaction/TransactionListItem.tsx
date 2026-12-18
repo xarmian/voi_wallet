@@ -53,7 +53,7 @@ const TransactionListItem = React.memo(
     const enlarged = useEnlargedText();
     const { width: windowWidth } = useWindowDimensions();
     // The type's line: the window less the list's padding (spacing.md) and the
-    // row's (spacing.lg) on each side, the row's border (3), the asset icon and
+    // row's (spacing.lg) on each side, the status stripe (3), the asset icon and
     // its margin (48 + spacing.md), the type's icon (20) and the chevron (20).
     const typeWidth =
       windowWidth - 3 * theme.spacing.md - 2 * theme.spacing.lg - 91;
@@ -262,8 +262,8 @@ const TransactionListItem = React.memo(
 
     const status = getTransactionStatus();
 
-    const containerStyle = [
-      styles.container,
+    const rowStyle = [
+      styles.row,
       isOutgoing ? styles.outgoingContainer : styles.incomingContainer,
       status === 'pending' && styles.pendingContainer,
     ];
@@ -276,11 +276,8 @@ const TransactionListItem = React.memo(
     ];
 
     return (
-      <GlassSurface level={2} noBlur style={containerStyle}>
-        <TouchableOpacity
-          onPress={() => onPress(transaction)}
-          style={{ flex: 1, flexDirection: 'row', alignItems: 'center' }}
-        >
+      <GlassSurface level={2} noBlur style={styles.container}>
+        <TouchableOpacity onPress={() => onPress(transaction)} style={rowStyle}>
           <View style={styles.iconContainer}>
             {renderAssetIcon()}
             {status === 'pending' && (
@@ -390,9 +387,16 @@ const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
       borderRadius: theme.borderRadius.xl,
-      paddingHorizontal: theme.spacing.lg,
+      paddingLeft: theme.spacing.sm,
+      paddingRight: theme.spacing.lg,
       paddingVertical: theme.spacing.md,
       marginBottom: theme.spacing.sm,
+      flexDirection: 'row',
+    },
+    // Keep the status stripe inside the rounded glass edge.
+    row: {
+      flex: 1,
+      paddingLeft: theme.spacing.lg - theme.spacing.sm,
       flexDirection: 'row',
       alignItems: 'center',
       borderLeftWidth: 3,

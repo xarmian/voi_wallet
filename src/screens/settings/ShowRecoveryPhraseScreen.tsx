@@ -470,8 +470,8 @@ const createStyles = (theme: Theme) =>
       padding: theme.spacing.md,
       borderRadius: theme.borderRadius.lg,
       marginBottom: theme.spacing.lg,
-      borderLeftWidth: 4,
-      borderLeftColor: theme.colors.warning,
+      borderWidth: 1,
+      borderColor: theme.colors.warning,
     },
     warningText: {
       flex: 1,

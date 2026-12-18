@@ -520,7 +520,7 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.text,
       marginBottom: theme.spacing.md,
     },
-    noticeCard: { borderLeftWidth: 3, borderLeftColor: theme.colors.warning },
+    noticeCard: { borderWidth: 1, borderColor: theme.colors.warning },
     noticeHeading: {
       flexDirection: 'row',
       gap: theme.spacing.sm,

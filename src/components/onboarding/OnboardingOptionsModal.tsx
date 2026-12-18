@@ -93,8 +93,8 @@ export default function OnboardingOptionsModal({
             styles.modalContainer,
             {
               backgroundColor: theme.glassLevels[3].fill,
-              borderTopWidth: 1,
-              borderTopColor: theme.glassLevels[3].highlight,
+              borderWidth: 1,
+              borderColor: theme.glassLevels[3].border,
               borderTopLeftRadius: theme.borderRadius.xxl,
               borderTopRightRadius: theme.borderRadius.xxl,
             },

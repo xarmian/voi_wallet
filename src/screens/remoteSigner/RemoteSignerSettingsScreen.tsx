@@ -1029,7 +1029,6 @@ const createStyles = (theme: Theme) =>
       maxWidth: 400,
       borderWidth: 1,
       borderColor: theme.glassLevels[3].border,
-      borderTopColor: theme.glassLevels[3].highlight,
       overflow: 'hidden',
     },
     modalHeader: {
@@ -1085,8 +1084,8 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
       backgroundColor: theme.colors.primary,
       minHeight: 48,
-      borderTopWidth: 1,
-      borderTopColor: theme.colors.buttonHighlight,
+      borderWidth: 1,
+      borderColor: theme.colors.glassBorder,
     },
     modalConfirmButtonDisabled: {
       opacity: 0.5,

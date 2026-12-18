@@ -1422,8 +1422,7 @@ export default function RekeyAccountScreen() {
                     styles.rekeyTypeOption,
                     { borderColor: theme.colors.border, borderTopWidth: 0 },
                     rekeyFlow === 'standard' && {
-                      borderTopWidth: 0,
-                      borderLeftWidth: 3,
+                      borderWidth: 1,
                       borderRadius: theme.borderRadius.md,
                       borderColor: theme.colors.primary,
                       backgroundColor: theme.colors.primaryLight,
@@ -1461,8 +1460,7 @@ export default function RekeyAccountScreen() {
                     styles.rekeyTypeOption,
                     { borderColor: theme.colors.border },
                     rekeyFlow === 'ledger' && {
-                      borderTopWidth: 0,
-                      borderLeftWidth: 3,
+                      borderWidth: 1,
                       borderRadius: theme.borderRadius.md,
                       borderColor: theme.colors.primary,
                       backgroundColor: theme.colors.primaryLight,
@@ -1501,8 +1499,7 @@ export default function RekeyAccountScreen() {
                       styles.rekeyTypeOption,
                       { borderColor: theme.colors.border },
                       rekeyFlow === 'airgap' && {
-                        borderTopWidth: 0,
-                        borderLeftWidth: 3,
+                        borderWidth: 1,
                         borderRadius: theme.borderRadius.md,
                         borderColor: theme.colors.primary,
                         backgroundColor: theme.colors.primaryLight,
@@ -1542,8 +1539,7 @@ export default function RekeyAccountScreen() {
                       styles.rekeyTypeOption,
                       { borderColor: theme.colors.border },
                       rekeyFlow === 'postquantum' && {
-                        borderTopWidth: 0,
-                        borderLeftWidth: 3,
+                        borderWidth: 1,
                         borderRadius: theme.borderRadius.md,
                         borderColor: theme.colors.primary,
                         backgroundColor: theme.colors.primaryLight,
@@ -1583,8 +1579,7 @@ export default function RekeyAccountScreen() {
                       styles.rekeyTypeOption,
                       { borderColor: theme.colors.border },
                       rekeyFlow === 'reverse' && {
-                        borderTopWidth: 0,
-                        borderLeftWidth: 3,
+                        borderWidth: 1,
                         borderRadius: theme.borderRadius.md,
                         borderColor: theme.colors.primary,
                         backgroundColor: theme.colors.primaryLight,
@@ -1662,8 +1657,7 @@ export default function RekeyAccountScreen() {
                       styles.targetAccountCard,
                       { borderColor: theme.colors.border },
                       selectedStandardAccount?.id === account.id && {
-                        borderTopWidth: 0,
-                        borderLeftWidth: 3,
+                        borderWidth: 1,
                         borderRadius: theme.borderRadius.md,
                         borderColor: theme.colors.success,
                         backgroundColor: theme.colors.successLight,
@@ -1766,8 +1760,7 @@ export default function RekeyAccountScreen() {
                       styles.targetAccountCard,
                       { borderColor: theme.colors.border },
                       selectedAirgapAccount?.id === account.id && {
-                        borderTopWidth: 0,
-                        borderLeftWidth: 3,
+                        borderWidth: 1,
                         borderRadius: theme.borderRadius.md,
                         borderColor: airgapVerified
                           ? theme.colors.success

@@ -280,7 +280,7 @@ const createStyles = (theme: Theme) =>
       borderRadius: theme.borderRadius.xl,
       padding: theme.spacing.md,
       borderWidth: 1,
-      borderColor: theme.glassLevels[2].highlight,
+      borderColor: theme.glassLevels[2].border,
     },
     text: {
       fontSize: 15,

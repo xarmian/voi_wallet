@@ -336,7 +336,7 @@ const createStyles = (theme: Theme) =>
       padding: 6,
       backgroundColor: theme.glassLevels[1].fill,
       borderWidth: 1,
-      borderColor: theme.glassLevels[1].highlight,
+      borderColor: theme.glassLevels[1].border,
       borderRadius: theme.borderRadius.pill,
     },
     statusIconContainer: {

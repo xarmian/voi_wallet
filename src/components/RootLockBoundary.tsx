@@ -54,8 +54,8 @@ function FinishSetupControl({ onPress }: { onPress: () => void }) {
           styles.finishSetupButton,
           {
             backgroundColor: theme.colors.primary,
-            borderTopWidth: 1,
-            borderTopColor: theme.colors.buttonHighlight,
+            borderWidth: 1,
+            borderColor: theme.colors.glassBorder,
             borderRadius: theme.borderRadius.lg,
             ...theme.glowShadows.md,
           },

@@ -609,8 +609,8 @@ const createStyles = (theme: Theme) =>
     degradedBanner: {
       flexDirection: 'row',
       alignItems: 'center',
-      borderLeftWidth: 3,
-      borderLeftColor: theme.colors.warning,
+      borderWidth: 1,
+      borderColor: theme.colors.warning,
       borderRadius: theme.borderRadius.md,
       marginHorizontal: 16,
       marginTop: 8,

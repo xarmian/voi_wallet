@@ -289,7 +289,6 @@ export default function MnemonicVerification({
               {
                 backgroundColor: theme.glassLevels[1].fill,
                 borderColor: theme.glassLevels[2].border,
-                borderTopColor: theme.glassLevels[2].highlight,
               },
             ]}
             onPress={() => handlePick(attempt, word)}

@@ -361,8 +361,8 @@ export default function QRAccountImportScreen({ navigation, route }: Props) {
             backgroundColor: theme.glassLevels[3].fill,
             borderTopLeftRadius: theme.borderRadius.xl,
             borderTopRightRadius: theme.borderRadius.xl,
-            borderTopColor: theme.glassLevels[3].highlight,
-            borderTopWidth: 1,
+            borderColor: theme.glassLevels[3].border,
+            borderWidth: 1,
           },
         ]}
       >

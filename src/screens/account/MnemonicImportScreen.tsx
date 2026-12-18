@@ -1108,7 +1108,7 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
                   backgroundColor: theme.glassLevels[2].fill,
                   borderRadius: theme.borderRadius.xl,
                   borderWidth: 1,
-                  borderColor: theme.glassLevels[2].highlight,
+                  borderColor: theme.glassLevels[2].border,
                   marginHorizontal: theme.spacing.sm,
                 }}
                 data={Array.from({ length: 25 }, (_, i) => i)}
@@ -1147,7 +1147,7 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
                   {
                     color: theme.colors.text,
                     backgroundColor: theme.glassLevels[2].fill,
-                    borderColor: theme.glassLevels[2].highlight,
+                    borderColor: theme.glassLevels[2].border,
                   },
                 ]}
                 value={accountLabel}

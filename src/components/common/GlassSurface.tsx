@@ -22,7 +22,24 @@ interface GlassSurfaceProps extends ViewProps {
   tint?: 'light' | 'dark' | 'default';
   fill?: string;
   edgeColor?: string;
-  highlight?: boolean;
+}
+
+/** Copy just the shape to absolute paint layers, never layout or padding. */
+export function glassCorners(style: ViewProps['style']) {
+  const {
+    borderRadius,
+    borderTopLeftRadius,
+    borderTopRightRadius,
+    borderBottomLeftRadius,
+    borderBottomRightRadius,
+  } = StyleSheet.flatten(style) ?? {};
+  return {
+    borderRadius,
+    borderTopLeftRadius,
+    borderTopRightRadius,
+    borderBottomLeftRadius,
+    borderBottomRightRadius,
+  };
 }
 
 export function GlassSurface({
@@ -33,7 +50,6 @@ export function GlassSurface({
   tint,
   fill,
   edgeColor,
-  highlight = true,
   style,
   children,
   ...props
@@ -45,7 +61,10 @@ export function GlassSurface({
     Platform.OS === 'android' && !blurMounted
       ? material.solidFill
       : material.fill;
-  const edge = edgeColor ?? material.border;
+  const layout = StyleSheet.flatten(style);
+  // A semantic outline supplied by the caller already surrounds the fill.
+  const edge =
+    edgeColor ?? (layout?.borderWidth ? 'transparent' : material.border);
   return (
     <View {...props} style={[styles.surface, style]}>
       <SafeBlurView
@@ -72,10 +91,9 @@ export function GlassSurface({
             StyleSheet.absoluteFill,
             {
               backgroundColor: fill ?? defaultFill,
-              borderRadius: StyleSheet.flatten(style)?.borderRadius,
+              ...glassCorners(layout),
               borderWidth: 1,
               borderColor: edge,
-              borderTopColor: highlight ? material.highlight : edge,
             },
           ]}
         />

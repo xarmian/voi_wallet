@@ -314,7 +314,7 @@ export default function AccountImportPreviewScreen({
         {
           backgroundColor: theme.glassLevels[2].fill,
           borderWidth: 1,
-          borderColor: theme.glassLevels[2].highlight,
+          borderColor: theme.glassLevels[2].border,
         },
       ]}
     >

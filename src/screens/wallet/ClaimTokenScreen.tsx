@@ -960,7 +960,6 @@ const createStyles = (theme: Theme) =>
       backgroundColor: theme.colors.surfaceElevated,
       borderWidth: 1,
       borderColor: theme.glassLevels[2].border,
-      borderTopColor: theme.glassLevels[2].highlight,
       borderRadius: theme.borderRadius.lg,
       overflow: 'hidden',
     },

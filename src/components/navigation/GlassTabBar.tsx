@@ -62,7 +62,7 @@ function Highlight({ slot }: { slot?: Slot }) {
         styles.highlight,
         {
           backgroundColor: theme.colors.primaryLight,
-          borderTopColor: theme.glassLevels[3].highlight,
+          borderColor: theme.glassLevels[3].border,
         },
         slot ? position : { right: 0 },
       ]}
@@ -237,6 +237,6 @@ const styles = StyleSheet.create({
     bottom: 1,
     left: 0,
     borderRadius: TAB_BAR_CONTENT_HEIGHT / 2,
-    borderTopWidth: 1,
+    borderWidth: 1,
   },
 });

@@ -419,7 +419,6 @@ const createStyles = (theme: Theme) =>
       backgroundColor: theme.glassLevels[2].fill,
       borderWidth: 1,
       borderColor: theme.glassLevels[2].border,
-      borderTopColor: theme.glassLevels[2].highlight,
       padding: theme.spacing.md,
       borderRadius: theme.borderRadius.xl,
       flexDirection: 'row',

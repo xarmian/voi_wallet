@@ -813,8 +813,8 @@ const createStyles = (theme: Theme) =>
       gap: 8,
       alignSelf: 'stretch',
       minHeight: 48,
-      borderTopWidth: 1,
-      borderTopColor: theme.colors.buttonHighlight,
+      borderWidth: 1,
+      borderColor: theme.colors.glassBorder,
     },
     primaryButtonText: {
       fontSize: theme.typography.body.fontSize,
@@ -903,8 +903,8 @@ const createStyles = (theme: Theme) =>
       backgroundColor: theme.colors.primary,
       gap: 8,
       minHeight: 48,
-      borderTopWidth: 1,
-      borderTopColor: theme.colors.buttonHighlight,
+      borderWidth: 1,
+      borderColor: theme.colors.glassBorder,
     },
     retryButtonText: {
       fontSize: theme.typography.body.fontSize,

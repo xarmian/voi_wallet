@@ -674,8 +674,8 @@ const createStyles = (theme: Theme) =>
       borderRadius: theme.borderRadius.lg,
       marginTop: theme.spacing.sm,
       minHeight: 48,
-      borderTopWidth: 1,
-      borderTopColor: theme.colors.buttonHighlight,
+      borderWidth: 1,
+      borderColor: theme.colors.glassBorder,
     },
     generateButtonDisabled: {
       opacity: 0.6,

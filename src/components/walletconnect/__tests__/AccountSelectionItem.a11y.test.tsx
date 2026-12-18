@@ -126,8 +126,8 @@ it('renders a glass account row without native blur on iOS', async () => {
     expect(
       view.container.queryAll(
         (node) =>
-          StyleSheet.flatten(node.props.style)?.borderTopColor ===
-          lightTheme.glassLevels[2].highlight
+          StyleSheet.flatten(node.props.style)?.borderColor ===
+          lightTheme.glassLevels[2].border
       )
     ).toHaveLength(1);
   } finally {

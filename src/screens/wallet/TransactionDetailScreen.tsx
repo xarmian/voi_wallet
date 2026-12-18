@@ -445,8 +445,8 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'center',
       borderRadius: theme.borderRadius.pill,
       backgroundColor: theme.glassLevels[1].fill,
-      borderTopWidth: 1,
-      borderTopColor: theme.glassLevels[1].highlight,
+      borderWidth: 1,
+      borderColor: theme.glassLevels[1].border,
     },
     content: {
       flexGrow: 1,

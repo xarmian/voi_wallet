@@ -1382,7 +1382,6 @@ const createStyles = (theme: Theme) =>
     },
     swapButton: {
       ...theme.shadows.sm,
-      borderTopColor: theme.glassLevels[3].highlight,
       width: 44,
       height: 44,
       borderRadius: 22,
@@ -1396,7 +1395,6 @@ const createStyles = (theme: Theme) =>
       backgroundColor: theme.glassLevels[2].fill,
       borderWidth: 1,
       borderColor: theme.glassLevels[2].border,
-      borderTopColor: theme.glassLevels[2].highlight,
       borderRadius: theme.borderRadius.lg,
       padding: theme.spacing.md,
       flexWrap: 'wrap',

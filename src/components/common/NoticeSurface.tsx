@@ -20,7 +20,6 @@ export function NoticeSurface({ tone, style, ...props }: NoticeSurfaceProps) {
       noBlur
       fill={colors[`${tone}Light`]}
       edgeColor={wallpaper.clear}
-      highlight={false}
       style={[
         style,
         {

@@ -1,7 +1,11 @@
 import React from 'react';
 import { View, StyleSheet, ViewStyle } from 'react-native';
 import { useTheme } from '@/contexts/ThemeContext';
-import { GlassSurface, glassLevelByVariant } from './GlassSurface';
+import {
+  glassCorners,
+  GlassSurface,
+  glassLevelByVariant,
+} from './GlassSurface';
 
 export type BlurVariant = 'light' | 'medium' | 'heavy' | 'chromatic';
 
@@ -16,8 +20,6 @@ interface BlurredContainerProps {
   /** Deprecated - use variant instead */
   opacity?: number;
   tint?: 'light' | 'dark' | 'default';
-  /** Show top highlight gradient for glass depth effect */
-  showHighlight?: boolean;
   /** Show inner border for glass edge effect */
   showInnerBorder?: boolean;
   /** Custom background color (overrides glass effect) */
@@ -33,7 +35,6 @@ export const BlurredContainer: React.FC<BlurredContainerProps> = ({
   style,
   borderRadius,
   tint = 'default',
-  showHighlight = true,
   showInnerBorder = false,
   backgroundColor,
   disableBlur = false,
@@ -50,7 +51,6 @@ export const BlurredContainer: React.FC<BlurredContainerProps> = ({
       intensity={intensity}
       tint={tint}
       fill={backgroundColor}
-      highlight={showHighlight}
       style={[style, { borderRadius: radius, backgroundColor: 'transparent' }]}
     >
       {showInnerBorder && (
@@ -61,8 +61,9 @@ export const BlurredContainer: React.FC<BlurredContainerProps> = ({
           style={[
             StyleSheet.absoluteFill,
             {
+              ...glassCorners(style),
               borderRadius: radius,
-              borderColor: theme.glassLevels[level].highlight,
+              borderColor: theme.glassLevels[level].border,
               borderWidth: 1,
             },
           ]}

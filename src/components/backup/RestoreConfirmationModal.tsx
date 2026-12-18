@@ -292,8 +292,8 @@ const createStyles = (theme: Theme) =>
       padding: theme.spacing.md,
       borderRadius: theme.borderRadius.lg,
       marginBottom: theme.spacing.md,
-      borderLeftWidth: 3,
-      borderLeftColor: theme.colors.error,
+      borderWidth: 1,
+      borderColor: theme.colors.error,
     },
     warningText: {
       flex: 1,
@@ -309,8 +309,8 @@ const createStyles = (theme: Theme) =>
       padding: theme.spacing.md,
       borderRadius: theme.borderRadius.lg,
       marginBottom: theme.spacing.lg,
-      borderLeftWidth: 3,
-      borderLeftColor: theme.colors.warning,
+      borderWidth: 1,
+      borderColor: theme.colors.warning,
     },
     ledgerWarningText: {
       flex: 1,

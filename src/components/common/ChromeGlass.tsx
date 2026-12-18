@@ -56,7 +56,6 @@ export function ChromeGlass({
           : undefined
       }
       edgeColor={bottomBorderOnly ? 'transparent' : undefined}
-      highlight={!bottomBorderOnly}
     />
   );
 }

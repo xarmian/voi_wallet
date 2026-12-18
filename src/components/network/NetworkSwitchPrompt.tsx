@@ -362,8 +362,8 @@ const createStyles = (theme: Theme) => {
     switchButton: {
       ...theme.glowShadows.md,
       backgroundColor: theme.colors.primary,
-      borderTopColor: theme.colors.buttonHighlight,
-      borderTopWidth: 1,
+      borderColor: theme.colors.glassBorder,
+      borderWidth: 1,
     },
     switchButtonText: {
       fontSize: 16,

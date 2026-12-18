@@ -82,9 +82,10 @@ const createStyles = (theme: Theme) => {
     // Opaque: toasts mount no blur view and sit over any screen.
     backgroundColor: colors.card,
     borderColor: glass.border,
-    borderTopColor: glass.highlight,
     borderWidth: 1,
-    borderLeftWidth: 4,
+    // Override the toast library’s leading stripe with the same continuous edge.
+    borderLeftWidth: 1,
+    borderLeftColor: glass.border,
     height: 'auto' as const,
     minHeight: 76,
     width: '90%' as const,
@@ -93,9 +94,9 @@ const createStyles = (theme: Theme) => {
   };
 
   return StyleSheet.create({
-    successToast: { ...card, borderLeftColor: colors.success },
-    errorToast: { ...card, borderLeftColor: colors.error },
-    infoToast: { ...card, borderLeftColor: colors.info },
+    successToast: card,
+    errorToast: card,
+    infoToast: card,
     contentContainer: {
       paddingHorizontal: 16,
       paddingVertical: 4,

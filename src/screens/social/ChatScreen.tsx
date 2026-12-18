@@ -645,7 +645,6 @@ function Chat() {
           level={1}
           fill="transparent"
           edgeColor="transparent"
-          highlight={false}
           intensity={80}
           tint={theme.mode === 'dark' ? 'dark' : 'light'}
           style={StyleSheet.absoluteFill}

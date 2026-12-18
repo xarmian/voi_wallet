@@ -732,8 +732,8 @@ const createStyles = (theme: Theme) =>
       backgroundColor: theme.glassLevels[2].fill,
       padding: 15,
       borderRadius: theme.borderRadius.md,
-      borderLeftWidth: 4,
-      borderLeftColor: theme.colors.warning,
+      borderWidth: 1,
+      borderColor: theme.colors.warning,
     },
     warningText: {
       flex: 1,

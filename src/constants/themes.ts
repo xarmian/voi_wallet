@@ -352,8 +352,8 @@ export const scrims = {
 } as const;
 
 const lightEdge = {
-  border: '#ffffffa6',
-  highlight: '#ffffffed',
+  border: '#5077a657',
+  highlight: '#719ac66b',
   specular: '#ffffff54',
 };
 const lightGlass = {
@@ -362,8 +362,8 @@ const lightGlass = {
   3: { ...lightEdge, fill: '#f3f8ffed', solidFill: '#f3f8fff7', blur: 28 },
 };
 const darkEdge = {
-  border: '#bddeff36',
-  highlight: '#d7e9ff57',
+  border: '#699ee36b',
+  highlight: '#82b5f47a',
   specular: '#b2d6ff12',
 };
 const darkGlass = {

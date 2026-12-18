@@ -320,8 +320,8 @@ const createStyles = (theme: Theme) =>
     actionsRow: { flexDirection: 'column', gap: theme.spacing.sm },
     primaryButton: {
       minHeight: 48,
-      borderTopColor: theme.colors.buttonHighlight,
-      borderTopWidth: 1,
+      borderColor: theme.colors.glassBorder,
+      borderWidth: 1,
       ...theme.glowShadows.md,
       borderRadius: theme.borderRadius.lg,
       backgroundColor: theme.colors.primary,

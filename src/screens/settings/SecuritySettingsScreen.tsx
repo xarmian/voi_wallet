@@ -525,7 +525,7 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.textSecondary,
       marginTop: 8,
     },
-    noticeContainer: { borderLeftWidth: 4, borderLeftColor: theme.colors.info },
+    noticeContainer: { borderWidth: 1, borderColor: theme.colors.info },
     noticeTitle: {
       fontSize: 16,
       fontWeight: '600',

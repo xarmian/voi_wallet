@@ -269,8 +269,8 @@ const createStyles = (theme: Theme) =>
       marginHorizontal: theme.spacing.md,
       paddingHorizontal: theme.spacing.md,
       paddingVertical: theme.spacing.sm,
-      borderBottomWidth: 1,
-      borderBottomColor: theme.colors.border,
+      borderWidth: 1,
+      borderColor: theme.colors.border,
     },
     addressActionTouchable: {
       minHeight: 44,

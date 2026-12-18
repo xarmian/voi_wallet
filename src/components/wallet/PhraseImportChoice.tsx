@@ -59,7 +59,7 @@ export default function PhraseImportChoice({
             styles.card,
             {
               backgroundColor: theme.glassLevels[3].fill,
-              borderColor: theme.glassLevels[3].highlight,
+              borderColor: theme.glassLevels[3].border,
               borderRadius: theme.borderRadius.xxl,
               padding: theme.spacing.lg,
             },

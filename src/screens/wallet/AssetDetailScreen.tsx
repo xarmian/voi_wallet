@@ -1230,14 +1230,14 @@ const createStyles = (theme: Theme) =>
     transactionItem: {
       padding: theme.spacing.md,
       marginBottom: theme.spacing.sm,
-      borderLeftWidth: 4,
+      borderWidth: 1,
       borderRadius: theme.borderRadius.lg,
     },
     outgoingTransaction: {
-      borderLeftColor: theme.colors.error,
+      borderColor: theme.colors.error,
     },
     incomingTransaction: {
-      borderLeftColor: theme.colors.success,
+      borderColor: theme.colors.success,
     },
     transactionButton: { minHeight: 44 },
     transactionHeader: {

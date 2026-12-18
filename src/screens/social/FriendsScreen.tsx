@@ -394,6 +394,5 @@ const createStyles = (theme: Theme) =>
       ...theme.glowShadows.lg,
       borderWidth: 1,
       borderColor: theme.glassLevels[2].border,
-      borderTopColor: theme.glassLevels[2].highlight,
     },
   });

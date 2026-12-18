@@ -698,7 +698,6 @@ const createStyles = (theme: Theme) =>
       borderRadius: theme.borderRadius.md,
       backgroundColor: theme.glassLevels[2].fill,
       borderColor: theme.glassLevels[2].border,
-      borderTopColor: theme.glassLevels[2].highlight,
       borderWidth: 1,
       padding: 4,
     },

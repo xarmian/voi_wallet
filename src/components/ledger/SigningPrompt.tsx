@@ -138,7 +138,6 @@ const createStyles = (theme: Theme) =>
       flexGrow: 0,
       borderWidth: 1,
       borderColor: theme.glassLevels[3].border,
-      borderTopColor: theme.glassLevels[3].highlight,
       width: '100%',
       maxWidth: 420,
       backgroundColor: theme.colors.modalBackground,

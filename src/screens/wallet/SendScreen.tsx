@@ -2412,8 +2412,8 @@ const createStyles = (theme: Theme) =>
       paddingHorizontal: theme.spacing.md,
       marginVertical: theme.spacing.xs,
       borderRadius: theme.borderRadius.md,
-      borderBottomWidth: StyleSheet.hairlineWidth,
-      borderBottomColor: theme.colors.border,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: theme.colors.border,
     },
     assetOptionSelected: {
       backgroundColor: theme.colors.primaryLight,

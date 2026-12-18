@@ -250,8 +250,8 @@ const createStyles = (theme: Theme) =>
       paddingVertical: 14,
       alignItems: 'center',
       minHeight: 48,
-      borderTopWidth: 1,
-      borderTopColor: theme.colors.buttonHighlight,
+      borderWidth: 1,
+      borderColor: theme.colors.glassBorder,
     },
     buttonText: {
       color: theme.colors.buttonText,

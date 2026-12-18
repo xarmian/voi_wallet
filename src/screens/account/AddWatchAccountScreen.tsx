@@ -426,7 +426,7 @@ const createStyles = (theme: Theme) =>
     addressInput: {
       backgroundColor: theme.glassLevels[2].fill,
       borderWidth: 1,
-      borderColor: theme.glassLevels[2].highlight,
+      borderColor: theme.glassLevels[2].border,
       borderRadius: theme.borderRadius.lg,
       paddingHorizontal: theme.spacing.md,
       paddingVertical: theme.spacing.lg,
@@ -466,7 +466,7 @@ const createStyles = (theme: Theme) =>
       minHeight: 48,
       backgroundColor: theme.glassLevels[2].fill,
       borderWidth: 1,
-      borderColor: theme.glassLevels[2].highlight,
+      borderColor: theme.glassLevels[2].border,
       borderRadius: theme.borderRadius.lg,
       paddingHorizontal: theme.spacing.md,
       paddingVertical: theme.spacing.lg,

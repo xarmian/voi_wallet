@@ -1143,8 +1143,8 @@ const createStyles = (theme: Theme) =>
       rowGap: 8,
       paddingTop: 8,
       backgroundColor: theme.glassLevels[3].fill,
-      borderTopWidth: 1,
-      borderTopColor: theme.glassLevels[3].highlight,
+      borderWidth: 1,
+      borderColor: theme.glassLevels[3].border,
       paddingHorizontal: 8,
       paddingBottom: 12,
     },
@@ -1163,7 +1163,6 @@ const createStyles = (theme: Theme) =>
       backgroundColor: theme.glassLevels[1].fill,
       borderWidth: 1,
       borderColor: theme.glassLevels[2].border,
-      borderTopColor: theme.glassLevels[2].highlight,
     },
     rejectButtonText: {
       fontSize: theme.typography.body.fontSize,
@@ -1173,8 +1172,8 @@ const createStyles = (theme: Theme) =>
     },
     approveButton: {
       backgroundColor: theme.colors.primary,
-      borderTopWidth: 1,
-      borderTopColor: theme.colors.buttonHighlight,
+      borderWidth: 1,
+      borderColor: theme.colors.glassBorder,
     },
     approveButtonDisabled: {
       opacity: 0.5,
