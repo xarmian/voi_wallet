@@ -100,8 +100,9 @@ export default function NetworkSwitcherSheet({
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
+    // Opaque: the screen behind must not show through the sheet.
     background: {
-      backgroundColor: theme.glassLevels[3].fill,
+      backgroundColor: theme.colors.surfaceElevated,
       borderWidth: 1,
       borderColor: theme.glassLevels[3].border,
       borderTopColor: theme.glassLevels[3].highlight,

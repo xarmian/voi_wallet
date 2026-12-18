@@ -200,8 +200,10 @@ export default function AddAccountModal({
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: { flex: 1, paddingBottom: theme.spacing.lg },
+    // Opaque: a bottom sheet mounts no blur view, so a translucent fill
+    // would let the screen behind show through.
     bottomSheetBackground: {
-      backgroundColor: theme.glassLevels[3].fill,
+      backgroundColor: theme.colors.modalBackground,
       borderTopLeftRadius: theme.borderRadius.xxl,
       borderTopRightRadius: theme.borderRadius.xxl,
       borderWidth: 1,

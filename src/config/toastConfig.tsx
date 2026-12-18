@@ -4,6 +4,13 @@ import { BaseToast, ErrorToast, InfoToast } from 'react-native-toast-message';
 import { Ionicons } from '@/components/common/Ionicons';
 import type { Theme } from '../constants/themes';
 
+/**
+ * Build the react-native-toast-message config for the active theme.
+ *
+ * It is a factory of the current Theme; App.tsx memoizes it on `theme`, so
+ * toasts shown after a theme change pick up the correct palette
+ * (react-native-toast-message reads the config when a toast is displayed).
+ */
 export const createToastConfig = (theme: Theme) => {
   const { colors } = theme;
   const styles = createStyles(theme);
@@ -72,7 +79,8 @@ const createStyles = (theme: Theme) => {
   const glass = theme.glassLevels[3];
   const card = {
     ...theme.shadows.lg,
-    backgroundColor: glass.fill,
+    // Opaque: toasts mount no blur view and sit over any screen.
+    backgroundColor: colors.card,
     borderColor: glass.border,
     borderTopColor: glass.highlight,
     borderWidth: 1,
