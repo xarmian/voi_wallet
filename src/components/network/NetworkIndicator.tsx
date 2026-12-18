@@ -22,7 +22,11 @@ export default function NetworkIndicator({
   );
   if (!onPress) return <View>{badge}</View>;
   return (
-    <TouchableOpacity onPress={onPress} accessibilityRole="button">
+    <TouchableOpacity
+      style={{ minWidth: 44, minHeight: 44, justifyContent: 'center' }}
+      onPress={onPress}
+      accessibilityRole="button"
+    >
       {badge}
     </TouchableOpacity>
   );

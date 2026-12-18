@@ -1,5 +1,6 @@
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { GlassSurface } from '@/components/common/GlassSurface';
 import { Ionicons } from '@/components/common/Ionicons';
 import { Theme } from '@/constants/themes';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
@@ -35,7 +36,7 @@ export default function NetworkList({
   const status = useNetworkStore((state) => state.status);
 
   return (
-    <View style={styles.list}>
+    <GlassSurface level={2} style={styles.list}>
       {selectableNetworks.map((networkId) => {
         const config = getNetworkConfig(networkId);
         const isSelected = networkId === currentNetwork;
@@ -109,34 +110,28 @@ export default function NetworkList({
                 <Ionicons
                   name="checkmark-circle"
                   size={24}
-                  color={themeColors.primary}
+                  color={themeColors.primaryDark}
                 />
               )}
             </View>
           </TouchableOpacity>
         );
       })}
-    </View>
+    </GlassSurface>
   );
 }
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
-    list: {
-      gap: 8,
-    },
+    list: { borderRadius: theme.borderRadius.xl },
     row: {
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: theme.colors.border,
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: theme.colors.surface,
-      borderRadius: 12,
-      padding: 16,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
+      padding: theme.spacing.md,
     },
-    selectedRow: {
-      borderColor: theme.colors.primary,
-    },
+    selectedRow: { backgroundColor: theme.colors.surfacePressed },
     colorDot: {
       width: 12,
       height: 12,
@@ -159,7 +154,7 @@ const createStyles = (theme: Theme) =>
       flexShrink: 1,
     },
     selectedName: {
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
     },
     testnetTag: {
       fontSize: 10,
@@ -189,13 +184,13 @@ const createStyles = (theme: Theme) =>
       gap: 6,
     },
     feature: {
-      fontSize: 10,
-      color: theme.colors.success,
-      backgroundColor: theme.colors.surface,
-      paddingHorizontal: 6,
+      ...theme.typography.caption,
+      color: theme.colors.textSecondary,
+      backgroundColor: theme.colors.surfaceVariant,
+      paddingHorizontal: theme.spacing.sm,
       paddingVertical: 2,
-      borderRadius: 4,
-      fontWeight: '500',
+      borderRadius: theme.borderRadius.pill,
+      overflow: 'hidden',
     },
     status: {
       alignItems: 'center',

@@ -1,5 +1,6 @@
 import React from 'react';
 import { StyleSheet } from 'react-native';
+import { NFTBackground } from '@/components/common/NFTBackground';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import { ListEmptyState } from '@/components/common/ListEmptyState';
@@ -43,27 +44,30 @@ function CapabilityUnavailable({
   const styles = useThemedStyles(createStyles);
   const leave = useLeaveRoute();
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
-      <UniversalHeader
-        title={title}
-        showBackButton
-        onBackPress={leave}
-        showAccountSelector={false}
-        onAccountSelectorPress={() => {}}
-      />
-      <ListEmptyState
-        icon="alert-circle-outline"
-        title={`${title} isn't available on ${networkName}`}
-        testID="capability-unavailable"
-      />
-    </SafeAreaView>
+    <NFTBackground>
+      <SafeAreaView style={styles.container} edges={['top']}>
+        <UniversalHeader
+          title={title}
+          showBackButton
+          onBackPress={leave}
+          showAccountSelector={false}
+          onAccountSelectorPress={() => {}}
+        />
+        <ListEmptyState
+          style={styles.notice}
+          icon="alert-circle-outline"
+          title={`${title} isn't available on ${networkName}`}
+          testID="capability-unavailable"
+        />
+      </SafeAreaView>
+    </NFTBackground>
   );
 }
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
+    notice: { margin: theme.spacing.md },
     container: {
       flex: 1,
-      backgroundColor: theme.colors.background,
     },
   });

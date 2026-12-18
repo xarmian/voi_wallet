@@ -1,5 +1,5 @@
 import React from 'react';
-import { StyleSheet, StyleProp, Text, TextStyle, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { NetworkId } from '@/types/network';
 import { getNetworkConfig } from '@/services/network/config';
 import { Theme } from '@/constants/themes';
@@ -31,15 +31,15 @@ const NetworkTokenChip: React.FC<NetworkTokenChipProps> = ({
   };
 
   const variantStyles = {
-    filled: [styles.variantFilled, { backgroundColor: networkConfig.color }],
+    filled: [
+      styles.variantFilled,
+      {
+        backgroundColor: networkConfig.color + '20',
+        borderColor: networkConfig.color + '55',
+      },
+    ],
     outlined: [styles.variantOutlined, { borderColor: networkConfig.color }],
     minimal: styles.variantMinimal,
-  };
-
-  const textStyles: Record<string, StyleProp<TextStyle>> = {
-    filled: styles.textFilled,
-    outlined: { color: networkConfig.color, fontWeight: '600' },
-    minimal: { color: networkConfig.color, fontWeight: '600' },
   };
 
   const sizeTextStyles = {
@@ -50,10 +50,7 @@ const NetworkTokenChip: React.FC<NetworkTokenChipProps> = ({
 
   return (
     <View style={[styles.badge, sizeStyles[size], variantStyles[variant]]}>
-      <Text
-        style={[textStyles[variant], sizeTextStyles[size]]}
-        numberOfLines={1}
-      >
+      <Text style={[styles.tokenText, sizeTextStyles[size]]} numberOfLines={1}>
         {networkConfig.nativeToken}
       </Text>
     </View>
@@ -65,41 +62,34 @@ const createStyles = (theme: Theme) =>
     badge: {
       alignItems: 'center',
       justifyContent: 'center',
-      borderRadius: 12,
+      borderRadius: theme.borderRadius.pill,
     },
 
     // Size variants
     sizeSmall: {
       paddingHorizontal: 6,
       paddingVertical: 2,
-      borderRadius: 8,
     },
     sizeMedium: {
       paddingHorizontal: 8,
       paddingVertical: 4,
-      borderRadius: 10,
     },
     sizeLarge: {
       paddingHorizontal: 12,
       paddingVertical: 6,
-      borderRadius: 12,
     },
 
     // Style variants
-    variantFilled: {},
+    variantFilled: {
+      borderWidth: 1,
+    },
     variantOutlined: {
       borderWidth: 1,
-      backgroundColor: 'transparent',
     },
-    variantMinimal: {
-      backgroundColor: 'transparent',
-    },
+    variantMinimal: { paddingHorizontal: theme.spacing.xs },
 
-    // Text styles by variant.
-    // Fixed white ink: the filled variant is painted with the network's brand
-    // colour (networkConfig.color), not a theme surface.
-    textFilled: {
-      color: '#FFFFFF',
+    tokenText: {
+      color: theme.colors.text,
       fontWeight: '600',
     },
 

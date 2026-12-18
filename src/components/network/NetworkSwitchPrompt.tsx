@@ -6,6 +6,8 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { GlassBanner } from '@/components/common/GlassBanner';
+import { NFTBackground } from '@/components/common/NFTBackground';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLeaveRoute } from '@/navigation/leaveRoute';
 import { Ionicons } from '@/components/common/Ionicons';
@@ -76,7 +78,7 @@ export function NetworkSwitchPrompt({
         style={styles.scrollView}
         contentContainerStyle={styles.scrollContent}
       >
-        <View style={styles.warningContainer}>
+        <GlassBanner style={styles.warningContainer}>
           <View style={styles.header}>
             <Ionicons name="alert-circle" size={20} color={colors.warning} />
             <Text style={styles.warningTitle}>
@@ -93,7 +95,7 @@ export function NetworkSwitchPrompt({
               {gate.error}
             </Text>
           )}
-        </View>
+        </GlassBanner>
       </ScrollView>
       <View
         style={[
@@ -223,24 +225,26 @@ export function RouteNetworkGate({
   if (!gate) return <>{children}</>;
   const leave = onCancel ?? leaveScreen;
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
-      <UniversalHeader
-        title={title}
-        showBackButton
-        onBackPress={leave}
-        showAccountSelector={false}
-        onAccountSelectorPress={() => {}}
-      />
-      <NetworkSwitchPrompt
-        gate={gate}
-        switchLabel="Switch"
-        cancelLabel={cancelLabel}
-        onSwitch={() => void switchNow()}
-        onCancel={leave}
-        switching={switching}
-        padBottom={padBottom}
-      />
-    </SafeAreaView>
+    <NFTBackground>
+      <SafeAreaView style={styles.container} edges={['top']}>
+        <UniversalHeader
+          title={title}
+          showBackButton
+          onBackPress={leave}
+          showAccountSelector={false}
+          onAccountSelectorPress={() => {}}
+        />
+        <NetworkSwitchPrompt
+          gate={gate}
+          switchLabel="Switch"
+          cancelLabel={cancelLabel}
+          onSwitch={() => void switchNow()}
+          onCancel={leave}
+          switching={switching}
+          padBottom={padBottom}
+        />
+      </SafeAreaView>
+    </NFTBackground>
   );
 }
 
@@ -248,7 +252,6 @@ const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
       flex: 1,
-      backgroundColor: theme.colors.background,
     },
     scrollView: {
       flex: 1,
@@ -258,15 +261,9 @@ const createStyles = (theme: Theme) =>
       paddingBottom: theme.spacing.xl + 96,
     },
     warningContainer: {
-      backgroundColor:
-        theme.mode === 'light'
-          ? 'rgba(255,149,0,0.1)'
-          : 'rgba(255,159,10,0.15)',
       borderWidth: 1,
       borderColor: theme.colors.warning + '40',
-      borderRadius: 12,
-      padding: 16,
-      marginBottom: 16,
+      marginBottom: theme.spacing.md,
     },
     header: {
       flexDirection: 'row',
@@ -280,20 +277,14 @@ const createStyles = (theme: Theme) =>
       marginLeft: 8,
       flexShrink: 1,
     },
-    warningText: {
-      fontSize: 14,
-      color: theme.colors.warning,
-      lineHeight: 20,
-    },
-    errorText: {
-      marginTop: 8,
-    },
+    warningText: { ...theme.typography.bodySmall, color: theme.colors.text },
+    errorText: { color: theme.colors.error, marginTop: 8 },
     buttonContainer: {
       flexDirection: 'row',
       rowGap: 8,
       padding: 16,
       paddingTop: 8,
-      backgroundColor: theme.colors.surface,
+      backgroundColor: theme.glassLevels[3].fill,
       borderTopWidth: 1,
       borderTopColor: theme.colors.border,
     },
@@ -304,7 +295,7 @@ const createStyles = (theme: Theme) =>
     },
     button: {
       minHeight: 48,
-      borderRadius: 12,
+      borderRadius: theme.borderRadius.lg,
       justifyContent: 'center',
       alignItems: 'center',
       marginHorizontal: 8,
@@ -314,9 +305,9 @@ const createStyles = (theme: Theme) =>
       paddingHorizontal: 8,
     },
     cancelButton: {
-      backgroundColor: theme.colors.card,
-      borderWidth: 1,
+      backgroundColor: theme.glassLevels[1].fill,
       borderColor: theme.colors.border,
+      borderWidth: 1,
     },
     cancelButtonText: {
       fontSize: 16,
@@ -325,7 +316,10 @@ const createStyles = (theme: Theme) =>
       textAlign: 'center',
     },
     switchButton: {
+      ...theme.glowShadows.md,
       backgroundColor: theme.colors.primary,
+      borderTopColor: theme.colors.buttonHighlight,
+      borderTopWidth: 1,
     },
     switchButtonText: {
       fontSize: 16,

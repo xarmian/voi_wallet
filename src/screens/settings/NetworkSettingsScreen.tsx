@@ -20,11 +20,13 @@ import {
   Text,
   TouchableOpacity,
   StyleSheet,
-  ScrollView,
   Alert,
   ActivityIndicator,
   Switch,
 } from 'react-native';
+import { GlassSurface } from '@/components/common/GlassSurface';
+import Animated from 'react-native-reanimated';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -102,6 +104,7 @@ export default function NetworkSettingsScreen() {
     (state) => state.setEnabled
   );
   const insets = useSafeAreaInsets();
+  const { scrollY, onScroll } = useHeaderFrost();
   const styles = useMemo(() => createStyles(theme, insets), [theme, insets]);
 
   const [refreshing, setRefreshing] = useState(false);
@@ -201,6 +204,7 @@ export default function NetworkSettingsScreen() {
     <NFTBackground>
       <SafeAreaView style={styles.container} edges={['top']}>
         <UniversalHeader
+          scrollY={scrollY}
           title="Networks"
           showBackButton
           onBackPress={() => navigation.goBack()}
@@ -214,12 +218,15 @@ export default function NetworkSettingsScreen() {
               accessibilityLabel="Refresh network status"
             >
               {refreshing ? (
-                <ActivityIndicator size="small" color={theme.colors.primary} />
+                <ActivityIndicator
+                  size="small"
+                  color={theme.colors.primaryDark}
+                />
               ) : (
                 <Ionicons
                   name="refresh"
                   size={24}
-                  color={theme.colors.primary}
+                  color={theme.colors.primaryDark}
                 />
               )}
             </TouchableOpacity>
@@ -227,101 +234,119 @@ export default function NetworkSettingsScreen() {
         />
 
         {/* Network List */}
-        <ScrollView contentContainerStyle={styles.listContainer}>
+        <Animated.ScrollView
+          onScroll={onScroll}
+          scrollEventThrottle={16}
+          contentContainerStyle={styles.listContainer}
+        >
           <NetworkList
             onSelect={(networkId) => void handleNetworkSelect(networkId)}
             disabled={isNetworkSwitching}
           />
 
-          <View style={styles.settingRow}>
-            <View style={styles.settingText}>
-              <Text style={styles.settingTitle}>Show test networks</Text>
-              <Text style={styles.settingDescription}>
-                List test networks, marked TESTNET. Their tokens have no value.
-              </Text>
-            </View>
-            <Switch
-              value={showTestNetworks}
-              onValueChange={(shown) => void handleShowTestNetworks(shown)}
-              disabled={isNetworkSwitching}
-              accessibilityLabel="Show test networks"
-            />
-          </View>
-
-          <View style={styles.settingRow}>
-            <View style={styles.settingText}>
-              <Text style={styles.settingTitle}>
-                Show total across networks
-              </Text>
-              <Text style={styles.settingDescription}>
-                Home also shows the account&apos;s value on every mainnet.
-              </Text>
-            </View>
-            <Switch
-              value={crossNetworkTotalEnabled}
-              onValueChange={setCrossNetworkTotalEnabled}
-              accessibilityLabel="Show total across networks"
-            />
-          </View>
-
-          <Text style={styles.sectionTitle}>Custom networks</Text>
-          {customNetworks.map((cfg) => (
-            <TouchableOpacity
-              key={cfg.id}
-              style={styles.customRow}
-              onPress={() =>
-                navigation.navigate('CustomNetworkForm', { networkId: cfg.id })
-              }
-              accessibilityRole="button"
-              accessibilityLabel={`Edit ${cfg.name}`}
-            >
+          <GlassSurface level={2} style={styles.group}>
+            <View style={styles.settingRow}>
               <View style={styles.settingText}>
-                <View style={styles.customNameRow}>
-                  <Text style={styles.customName} numberOfLines={1}>
-                    {cfg.shortName}
-                  </Text>
-                  <Text style={styles.unverifiedTag}>UNVERIFIED</Text>
-                </View>
-                <Text style={styles.settingDescription} numberOfLines={1}>
-                  {new URL(cfg.algod.url).host}
+                <Text style={styles.settingTitle}>Show test networks</Text>
+                <Text style={styles.settingDescription}>
+                  List test networks, marked TESTNET. Their tokens have no
+                  value.
                 </Text>
               </View>
-              <Ionicons
-                name="chevron-forward"
-                size={20}
-                color={theme.colors.textMuted}
+              <Switch
+                hitSlop={{ top: 7, bottom: 7, left: 4, right: 4 }}
+                value={showTestNetworks}
+                onValueChange={(shown) => void handleShowTestNetworks(shown)}
+                disabled={isNetworkSwitching}
+                accessibilityLabel="Show test networks"
               />
+            </View>
+
+            <View style={styles.settingRow}>
+              <View style={styles.settingText}>
+                <Text style={styles.settingTitle}>
+                  Show total across networks
+                </Text>
+                <Text style={styles.settingDescription}>
+                  Home also shows the account&apos;s value on every mainnet.
+                </Text>
+              </View>
+              <Switch
+                hitSlop={{ top: 7, bottom: 7, left: 4, right: 4 }}
+                value={crossNetworkTotalEnabled}
+                onValueChange={setCrossNetworkTotalEnabled}
+                accessibilityLabel="Show total across networks"
+              />
+            </View>
+          </GlassSurface>
+          <Text style={styles.sectionTitle}>Custom networks</Text>
+          <GlassSurface level={2} style={styles.group}>
+            {customNetworks.map((cfg) => (
+              <TouchableOpacity
+                key={cfg.id}
+                style={styles.settingRow}
+                onPress={() =>
+                  navigation.navigate('CustomNetworkForm', {
+                    networkId: cfg.id,
+                  })
+                }
+                accessibilityRole="button"
+                accessibilityLabel={`Edit ${cfg.name}`}
+              >
+                <View style={styles.settingText}>
+                  <View style={styles.customNameRow}>
+                    <Text style={styles.customName} numberOfLines={1}>
+                      {cfg.shortName}
+                    </Text>
+                    <Text style={styles.unverifiedTag}>UNVERIFIED</Text>
+                  </View>
+                  <Text style={styles.settingDescription} numberOfLines={1}>
+                    {new URL(cfg.algod.url).host}
+                  </Text>
+                </View>
+                <Ionicons
+                  name="chevron-forward"
+                  size={20}
+                  color={theme.colors.textMuted}
+                />
+              </TouchableOpacity>
+            ))}
+            <TouchableOpacity
+              style={[
+                styles.addButton,
+                addDisabled && styles.addButtonDisabled,
+              ]}
+              onPress={() => navigation.navigate('CustomNetworkForm', {})}
+              disabled={addDisabled}
+              accessibilityState={{ disabled: addDisabled }}
+              accessibilityRole="button"
+              accessibilityLabel="Add network"
+            >
+              <Ionicons name="add" size={20} color={theme.colors.primaryDark} />
+              <Text style={styles.addButtonText}>Add network</Text>
             </TouchableOpacity>
-          ))}
-          <TouchableOpacity
-            style={[styles.addButton, addDisabled && styles.addButtonDisabled]}
-            onPress={() => navigation.navigate('CustomNetworkForm', {})}
-            disabled={addDisabled}
-            accessibilityState={{ disabled: addDisabled }}
-            accessibilityRole="button"
-            accessibilityLabel="Add network"
-          >
-            <Ionicons name="add" size={20} color={theme.colors.primary} />
-            <Text style={styles.addButtonText}>Add network</Text>
-          </TouchableOpacity>
-          {refusal !== null ? (
-            <Text style={styles.settingDescription}>{refusal}</Text>
-          ) : (
-            customNetworks.length >= MAX_CUSTOM_NETWORKS && (
-              <Text style={styles.settingDescription}>
-                {`Up to ${MAX_CUSTOM_NETWORKS} custom networks`}
-              </Text>
-            )
-          )}
-        </ScrollView>
+            {refusal !== null ? (
+              <Text style={styles.settingDescription}>{refusal}</Text>
+            ) : (
+              customNetworks.length >= MAX_CUSTOM_NETWORKS && (
+                <Text style={styles.settingDescription}>
+                  {`Up to ${MAX_CUSTOM_NETWORKS} custom networks`}
+                </Text>
+              )
+            )}
+          </GlassSurface>
+        </Animated.ScrollView>
 
         {/* Switching Indicator */}
         {isNetworkSwitching && (
           <View style={styles.switchingOverlay}>
-            <View style={styles.switchingCard}>
-              <ActivityIndicator size="large" color={theme.colors.primary} />
+            <GlassSurface level={3} style={styles.switchingCard}>
+              <ActivityIndicator
+                size="large"
+                color={theme.colors.primaryDark}
+              />
               <Text style={styles.switchingText}>Switching Network...</Text>
-            </View>
+            </GlassSurface>
           </View>
         )}
       </SafeAreaView>
@@ -335,23 +360,26 @@ const createStyles = (theme: Theme, insets: EdgeInsets) =>
       flex: 1,
     },
     refreshButton: {
-      padding: 4,
+      minHeight: 44,
+      minWidth: 44,
+      justifyContent: 'center',
+      alignItems: 'center',
+      borderRadius: theme.borderRadius.pill,
+      backgroundColor: theme.glassLevels[1].fill,
     },
     listContainer: {
       paddingTop: 16,
       paddingHorizontal: 16,
       paddingBottom: 16 + insets.bottom,
     },
+    group: { borderRadius: theme.borderRadius.xl, marginTop: theme.spacing.md },
     settingRow: {
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: theme.colors.border,
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: theme.colors.surface,
-      borderRadius: 12,
-      padding: 16,
-      marginTop: 16,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
       gap: 12,
+      padding: theme.spacing.md,
     },
     settingText: {
       flex: 1,
@@ -362,27 +390,15 @@ const createStyles = (theme: Theme, insets: EdgeInsets) =>
       color: theme.colors.text,
     },
     settingDescription: {
-      fontSize: 13,
-      color: theme.colors.textMuted,
+      ...theme.typography.bodySmall,
+      color: theme.colors.textSecondary,
       marginTop: 2,
     },
     sectionTitle: {
-      fontSize: 14,
-      fontWeight: '600',
-      color: theme.colors.textMuted,
-      marginTop: 24,
-      marginBottom: 8,
-    },
-    customRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      backgroundColor: theme.colors.surface,
-      borderRadius: 12,
-      padding: 16,
-      marginBottom: 8,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
-      gap: 12,
+      ...theme.typography.heading3,
+      color: theme.colors.text,
+      marginTop: theme.spacing.lg,
+      marginLeft: theme.spacing.sm,
     },
     customNameRow: {
       flexDirection: 'row',
@@ -411,15 +427,15 @@ const createStyles = (theme: Theme, insets: EdgeInsets) =>
       overflow: 'hidden',
     },
     addButton: {
-      flexDirection: 'row',
-      alignItems: 'center',
+      minHeight: 44,
+      minWidth: 44,
       justifyContent: 'center',
+      alignItems: 'center',
+      flexDirection: 'row',
       gap: 6,
-      borderRadius: 12,
-      padding: 14,
-      borderWidth: 1,
-      borderColor: theme.colors.primary,
-      borderStyle: 'dashed',
+      borderRadius: theme.borderRadius.lg,
+      backgroundColor: theme.colors.primaryLight,
+      margin: theme.spacing.sm,
     },
     addButtonDisabled: {
       opacity: 0.5,
@@ -427,7 +443,7 @@ const createStyles = (theme: Theme, insets: EdgeInsets) =>
     addButtonText: {
       fontSize: 16,
       fontWeight: '600',
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
     },
     switchingOverlay: {
       position: 'absolute',
@@ -440,12 +456,10 @@ const createStyles = (theme: Theme, insets: EdgeInsets) =>
       alignItems: 'center',
     },
     switchingCard: {
-      backgroundColor: theme.colors.surface,
-      borderRadius: 12,
-      padding: 24,
+      borderRadius: theme.borderRadius.xl,
+      padding: theme.spacing.lg,
       alignItems: 'center',
       minWidth: 160,
-      ...theme.shadows.sm,
     },
     switchingText: {
       fontSize: 16,
