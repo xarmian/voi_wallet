@@ -1359,7 +1359,7 @@ export default function HomeScreen() {
               >
                 <GlassButton
                   variant="primary"
-                  size="md"
+                  size="action"
                   icon="send"
                   label="Send"
                   onPress={handleSend}
@@ -1367,7 +1367,7 @@ export default function HomeScreen() {
                 />
                 <GlassButton
                   variant="secondary"
-                  size="md"
+                  size="action"
                   icon="download"
                   label="Receive"
                   onPress={handleReceive}
@@ -1375,7 +1375,7 @@ export default function HomeScreen() {
                 />
                 <GlassButton
                   variant="secondary"
-                  size="md"
+                  size="action"
                   icon="time"
                   label="History"
                   onPress={handleHistory}

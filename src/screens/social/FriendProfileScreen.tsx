@@ -407,7 +407,7 @@ export default function FriendProfileScreen() {
               {isMessagingEnabled && (
                 <GlassButton
                   variant="secondary"
-                  size="md"
+                  size="action"
                   label="Message"
                   icon="chatbubble"
                   onPress={handleMessage}
@@ -416,7 +416,7 @@ export default function FriendProfileScreen() {
               )}
               <GlassButton
                 variant="secondary"
-                size="md"
+                size="action"
                 label="Send"
                 icon="paper-plane"
                 onPress={handleSend}
@@ -424,7 +424,7 @@ export default function FriendProfileScreen() {
               />
               <GlassButton
                 variant="secondary"
-                size="md"
+                size="action"
                 label="Explorer"
                 icon="open-outline"
                 onPress={handleOpenExplorer}

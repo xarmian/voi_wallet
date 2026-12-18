@@ -213,7 +213,7 @@ export default function MyProfileScreen() {
             <View style={[styles.actionRow, buttonRow.row]}>
               <GlassButton
                 variant="secondary"
-                size="md"
+                size="action"
                 label="Explorer"
                 icon="open-outline"
                 onPress={handleOpenExplorer}
@@ -221,7 +221,7 @@ export default function MyProfileScreen() {
               />
               <GlassButton
                 variant="secondary"
-                size="md"
+                size="action"
                 label="Copy"
                 icon="copy"
                 onPress={handleCopyAddress}
@@ -229,7 +229,7 @@ export default function MyProfileScreen() {
               />
               <GlassButton
                 variant="secondary"
-                size="md"
+                size="action"
                 label="Share"
                 icon="share-social"
                 onPress={handleShareProfile}

@@ -830,7 +830,7 @@ function AssetDetailContent() {
       <View style={[styles.actionButtonsContainer, buttonRow.row]}>
         <GlassButton
           variant="primary"
-          size="md"
+          size="action"
           icon="send"
           label="Send"
           onPress={() =>
@@ -847,7 +847,7 @@ function AssetDetailContent() {
         {isSwappable && isSwapEnabled && (
           <GlassButton
             variant="secondary"
-            size="md"
+            size="action"
             icon="swap-horizontal"
             label="Swap"
             tint={theme.colors.swapAccent}
@@ -865,7 +865,7 @@ function AssetDetailContent() {
 
         <GlassButton
           variant="secondary"
-          size="md"
+          size="action"
           icon="download"
           label="Receive"
           tint={themeColors.success}
