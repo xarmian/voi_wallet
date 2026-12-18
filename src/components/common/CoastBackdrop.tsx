@@ -1,5 +1,19 @@
-import React, { memo, useId } from 'react';
-import { StyleSheet } from 'react-native';
+import React, {
+  memo,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+import {
+  type LayoutRectangle,
+  Platform,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+} from 'react-native';
+import { Image } from 'expo-image';
 import Svg, {
   Circle,
   Defs,
@@ -13,19 +27,29 @@ import Svg, {
 } from 'react-native-svg';
 import type { Theme } from '@/constants/themes';
 import { useTheme } from '@/contexts/ThemeContext';
+import {
+  captureRaster,
+  getRasterUri,
+  rasterKey,
+  subscribe,
+} from './coastRaster';
 
 type CoastProps = {
   variant: 'world' | 'hero' | 'wide' | 'small';
   fit?: 'stretch' | 'slice';
 };
 
+type LandscapeProps = CoastProps & { colors: Theme['backdrop']; birds: string };
+
 export const CoastBackdrop = memo(function CoastBackdrop({
   variant,
   fit = 'stretch',
 }: CoastProps) {
   const { theme } = useTheme();
+  const raster = Platform.OS === 'android' && variant === 'world';
+  const Scene = raster ? AndroidWorld : Landscape;
   return (
-    <Landscape
+    <Scene
       variant={variant}
       fit={fit}
       colors={theme.backdrop}
@@ -34,13 +58,56 @@ export const CoastBackdrop = memo(function CoastBackdrop({
   );
 });
 
-// Only changes to the crop or colors need a new SVG tree.
+function AndroidWorld(props: LandscapeProps) {
+  const key = rasterKey(props.colors);
+  const uri = useSyncExternalStore(subscribe, () => getRasterUri(key));
+  const svgRef = useRef<Svg>(null);
+  const { width, height } = useWindowDimensions();
+  const [layout, setLayout] = useState<LayoutRectangle>();
+  const fullSize =
+    layout && layout.width >= width * 0.9 && layout.height >= height * 0.9;
+
+  useEffect(() => {
+    if (uri || !fullSize) return;
+    const timer = setTimeout(() => {
+      if (svgRef.current) captureRaster(key, svgRef.current);
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [key, uri, fullSize]);
+
+  if (uri) {
+    return (
+      <Image
+        source={{ uri }}
+        style={StyleSheet.absoluteFill}
+        contentFit="fill"
+        cachePolicy="memory"
+        transition={null}
+        pointerEvents="none"
+        accessible={false}
+      />
+    );
+  }
+
+  return (
+    <View
+      style={StyleSheet.absoluteFill}
+      pointerEvents="none"
+      onLayout={(event) => setLayout(event.nativeEvent.layout)}
+    >
+      <Landscape {...props} svgRef={svgRef} />
+    </View>
+  );
+}
+
+// Bump CAPTURE_VERSION in coastRaster.ts whenever this drawing changes.
 const Landscape = memo(function Landscape({
   variant,
   fit,
   colors: c,
   birds,
-}: CoastProps & { colors: Theme['backdrop']; birds: string }) {
+  svgRef,
+}: LandscapeProps & { svgRef?: React.Ref<Svg> }) {
   const id = useId().replace(/[^a-zA-Z0-9]/g, '');
   const fill = (name: string) => `url(#coast${id}-${name})`;
   const world = variant === 'world';
@@ -53,6 +120,7 @@ const Landscape = memo(function Landscape({
 
   return (
     <Svg
+      ref={svgRef}
       width="100%"
       height="100%"
       style={world ? StyleSheet.absoluteFill : undefined}
