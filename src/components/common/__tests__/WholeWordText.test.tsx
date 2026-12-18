@@ -38,6 +38,10 @@ describe('splitsWord', () => {
     { parts: ['Wallet ', 'Locked'], source: null, split: false },
     { parts: ['Air-', 'gapped'], source: null, split: false },
     { parts: ['Voi Netw…'], source: 'Voi Network', split: false },
+    { parts: ['日本', '語'], source: '日本語', split: false },
+    { parts: ['ありが', 'とう'], source: 'ありがとう', split: false },
+    { parts: ['Wait…', 'done'], source: 'Wait…done', split: false },
+    { parts: ['Привет', 'мир'], source: 'Приветмир', split: true },
     { parts: ['Voi Net', 'wo…'], source: 'Voi Network', split: false },
     { parts: ['Voi Net', 'wo…'], source: null, split: false },
     { parts: ['Other', 'text'], source: 'Wallet Locked', split: false },
@@ -155,15 +159,23 @@ it('resets the cap when the text, width, or font scale changes', async () => {
   expect(label().props.maxFontSizeMultiplier).toBeUndefined();
 });
 
-it('uses line boundaries for nested text and keeps the cap across child renders', async () => {
+it('reads nested text as one source and resets when the nested text changes', async () => {
   const title = (name: string) => (
     <WholeWordText testID="label">
-      <Text>{name}</Text>
+      To: <Text>{name}</Text>
     </WholeWordText>
   );
   const { rerender } = await render(title('Wallet Locked'));
-  await fireEvent(label(), 'textLayout', splitEvent);
+  await fireEvent(label(), 'textLayout', {
+    nativeEvent: { lines: lines('To: Wallet ', 'Locked') },
+  });
+  expect(label().props.maxFontSizeMultiplier).toBeUndefined();
+  await fireEvent(label(), 'textLayout', {
+    nativeEvent: { lines: lines('To: Wallet Locke', 'd') },
+  });
   expect(label().props.maxFontSizeMultiplier).toBe(2.55);
   await rerender(title('Other'));
-  expect(label().props.maxFontSizeMultiplier).toBe(2.55);
+  expect(label().props.maxFontSizeMultiplier).toBeUndefined();
+  await rerender(title('Other'));
+  expect(label().props.maxFontSizeMultiplier).toBeUndefined();
 });

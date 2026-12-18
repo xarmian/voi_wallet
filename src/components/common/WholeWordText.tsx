@@ -2,23 +2,48 @@ import React, { useState } from 'react';
 import { Text, type TextProps, useWindowDimensions } from 'react-native';
 import { useEnlargedText } from '@/hooks/useEnlargedText';
 
+/**
+ * The text a `Text` lays out: its string and number children, including those
+ * of nested `Text` elements, in order. `null` when a child is anything else.
+ */
 function textContent(children: React.ReactNode): string | null {
+  if (
+    children === null ||
+    children === undefined ||
+    typeof children === 'boolean'
+  ) {
+    return '';
+  }
   if (typeof children === 'string' || typeof children === 'number') {
     return String(children);
   }
-  if (
-    Array.isArray(children) &&
-    children.every(
-      (child) => typeof child === 'string' || typeof child === 'number'
-    )
-  ) {
-    return children.join('');
+  if (Array.isArray(children)) {
+    let text = '';
+    for (const child of children) {
+      const part = textContent(child as React.ReactNode);
+      if (part === null) return null;
+      text += part;
+    }
+    return text;
+  }
+  if (React.isValidElement<{ children?: React.ReactNode }>(children)) {
+    if (children.type !== Text) return null;
+    return textContent(children.props.children);
   }
   return null;
 }
 
+/**
+ * Letters of scripts that separate words with spaces: ASCII letters and
+ * digits, Latin with diacritics (without the multiplication and division
+ * signs), Greek and Cyrillic. Text in other scripts, such as Chinese and
+ * Japanese, may break between any two characters, and punctuation never
+ * belongs to a word, so neither counts.
+ */
 function isWordCharacter(char: string) {
-  return /[A-Za-z0-9\u00c0-\uffff]/.test(char) && !/\s/.test(char);
+  return /[A-Za-z0-9\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u024f\u0370-\u03ff\u0400-\u052f\u1e00-\u1fff]/.test(
+    char
+  );
 }
 
 export function splitsWord(
