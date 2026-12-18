@@ -81,6 +81,10 @@ function useScreenFocused() {
   );
 }
 
+// Tab and stack screens stop above the tab bar (about 89% of the window height),
+// so the bar is set low enough to include them while still skipping small sheets.
+const CAPTURE_MIN_FRACTION = 0.75;
+
 function AndroidWorld(props: LandscapeProps) {
   const key = rasterKey(props.colors);
   const uri = useSyncExternalStore(subscribe, () => getRasterUri(key));
@@ -89,7 +93,9 @@ function AndroidWorld(props: LandscapeProps) {
   const { width, height } = useWindowDimensions();
   const [layout, setLayout] = useState<LayoutRectangle>();
   const fullSize =
-    layout && layout.width >= width * 0.9 && layout.height >= height * 0.9;
+    layout &&
+    layout.width >= width * CAPTURE_MIN_FRACTION &&
+    layout.height >= height * CAPTURE_MIN_FRACTION;
 
   useEffect(() => {
     if (uri || !focused || !fullSize) return;

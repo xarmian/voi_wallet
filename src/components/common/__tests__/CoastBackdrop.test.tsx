@@ -146,16 +146,16 @@ function layout(widthRatio: number, heightRatio: number) {
   });
 }
 
-it('waits one second after both dimensions reach 90% of the window', async () => {
+it('waits one second after both dimensions reach 75% of the window', async () => {
   const capture = trackCaptures();
   await render(<CoastBackdrop variant="world" />);
-  await layout(0.89, 1);
+  await layout(0.74, 1);
   jest.advanceTimersByTime(1000);
-  await layout(1, 0.89);
+  await layout(1, 0.74);
   jest.advanceTimersByTime(1000);
   expect(capture).not.toHaveBeenCalled();
 
-  await layout(0.9, 0.9);
+  await layout(0.75, 0.75);
   jest.advanceTimersByTime(500);
   await layout(1, 1);
   jest.advanceTimersByTime(499);
@@ -165,6 +165,15 @@ it('waits one second after both dimensions reach 90% of the window', async () =>
     coastRaster.rasterKey(darkTheme.backdrop),
     expect.any(Svg)
   );
+  jest.advanceTimersByTime(1000);
+  expect(capture).toHaveBeenCalledTimes(1);
+});
+
+it('captures from a tab screen whose content stops above the tab bar', async () => {
+  const capture = trackCaptures();
+  await render(<CoastBackdrop variant="world" />);
+  // Measured on a 411x914 dp Android window: tab and stack screens lay out at 411x814.
+  await layout(1, 814 / 914);
   jest.advanceTimersByTime(1000);
   expect(capture).toHaveBeenCalledTimes(1);
 });
