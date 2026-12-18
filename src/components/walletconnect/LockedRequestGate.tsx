@@ -1,6 +1,7 @@
+import { GlassSurface } from '@/components/common/GlassSurface';
 import { useEffect, useState } from 'react';
 import {
-  View,
+  ScrollView,
   Text,
   TextInput,
   TouchableOpacity,
@@ -81,99 +82,128 @@ export default function LockedRequestGate({
     }
   };
   return (
-    <View style={styles.container}>
-      {dapp?.icon?.startsWith('https://') && (
-        <Image
-          source={{ uri: dapp.icon }}
-          style={styles.icon}
-          contentFit="cover"
-          accessibilityIgnoresInvertColors
-        />
-      )}
-      <Text style={styles.title}>WalletConnect request</Text>
-      <Text style={styles.text}>
-        {safeDappText(dapp?.name ?? '') || 'Unknown dApp'}
-      </Text>
-      <Text style={styles.text}>{dappHost(dapp)}</Text>
-      <Text style={styles.text}>{network}</Text>
-      <Text style={styles.text}>
-        Unlock to review this request. Your wallet will stay locked.
-      </Text>
-      {entering && (
-        <TextInput
-          accessibilityLabel={
-            source === 'passphrase' ? 'Wallet passphrase' : 'Wallet PIN'
-          }
-          placeholder={
-            source === 'passphrase' ? 'Wallet passphrase' : 'Wallet PIN'
-          }
-          value={credential}
-          onChangeText={setCredential}
-          secureTextEntry
-          autoCapitalize="none"
-          autoCorrect={false}
-          keyboardType={source === 'pin' ? 'number-pad' : 'default'}
-          maxLength={source === 'pin' ? 6 : undefined}
-          style={styles.input}
-          editable={!busy}
-        />
-      )}
-      {!!error && (
-        <Text accessibilityRole="alert" style={styles.text}>
-          {error}
+    <ScrollView
+      keyboardShouldPersistTaps="handled"
+      contentContainerStyle={styles.container}
+    >
+      <GlassSurface level={2} style={styles.panel}>
+        {dapp?.icon?.startsWith('https://') && (
+          <Image
+            source={{ uri: dapp.icon }}
+            style={styles.icon}
+            contentFit="cover"
+            accessibilityIgnoresInvertColors
+          />
+        )}
+        <Text style={styles.title}>WalletConnect request</Text>
+        <Text style={styles.text}>
+          {safeDappText(dapp?.name ?? '') || 'Unknown dApp'}
         </Text>
-      )}
-      <TouchableOpacity
-        style={styles.button}
-        disabled={busy}
-        onPress={() => {
-          if (!entering && !biometricEnabled) {
-            setEntering(true);
-            return;
-          }
-          void unlock(!entering && biometricEnabled);
-        }}
-      >
-        <Text style={styles.buttonText}>
-          {busy ? 'Authenticating…' : 'Unlock to review'}
+        <Text style={styles.text}>{dappHost(dapp)}</Text>
+        <Text style={styles.text}>{network}</Text>
+        <Text style={styles.text}>
+          Unlock to review this request. Your wallet will stay locked.
         </Text>
-      </TouchableOpacity>
-      {biometricEnabled && !entering && (
+        {entering && (
+          <TextInput
+            accessibilityLabel={
+              source === 'passphrase' ? 'Wallet passphrase' : 'Wallet PIN'
+            }
+            placeholder={
+              source === 'passphrase' ? 'Wallet passphrase' : 'Wallet PIN'
+            }
+            value={credential}
+            onChangeText={setCredential}
+            secureTextEntry
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType={source === 'pin' ? 'number-pad' : 'default'}
+            maxLength={source === 'pin' ? 6 : undefined}
+            style={styles.input}
+            editable={!busy}
+          />
+        )}
+        {!!error && (
+          <Text accessibilityRole="alert" style={styles.text}>
+            {error}
+          </Text>
+        )}
         <TouchableOpacity
           style={styles.button}
           disabled={busy}
-          onPress={() => setEntering(true)}
+          onPress={() => {
+            if (!entering && !biometricEnabled) {
+              setEntering(true);
+              return;
+            }
+            void unlock(!entering && biometricEnabled);
+          }}
         >
           <Text style={styles.buttonText}>
-            Use {source === 'passphrase' ? 'passphrase' : 'PIN'}
+            {busy ? 'Authenticating…' : 'Unlock to review'}
           </Text>
         </TouchableOpacity>
-      )}
-      <TouchableOpacity style={styles.button} onPress={onReject}>
-        <Text style={styles.buttonText}>Reject</Text>
-      </TouchableOpacity>
-    </View>
+        {biometricEnabled && !entering && (
+          <TouchableOpacity
+            style={styles.button}
+            disabled={busy}
+            onPress={() => setEntering(true)}
+          >
+            <Text style={styles.buttonText}>
+              Use {source === 'passphrase' ? 'passphrase' : 'PIN'}
+            </Text>
+          </TouchableOpacity>
+        )}
+        <TouchableOpacity
+          style={[styles.button, styles.rejectButton]}
+          onPress={onReject}
+        >
+          <Text style={[styles.buttonText, styles.rejectText]}>Reject</Text>
+        </TouchableOpacity>
+      </GlassSurface>
+    </ScrollView>
   );
 }
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
-    container: { flex: 1, padding: 24, justifyContent: 'center', gap: 16 },
+    container: { flexGrow: 1, padding: 16, justifyContent: 'center' },
+    panel: { padding: 20, gap: 16, borderRadius: theme.borderRadius.xl },
     icon: { width: 48, height: 48, alignSelf: 'center' },
-    title: { fontSize: 22, fontWeight: '600', color: theme.colors.text },
-    text: { fontSize: 16, color: theme.colors.text },
+    title: {
+      ...theme.typography.heading2,
+      textAlign: 'center',
+      color: theme.colors.text,
+    },
+    text: {
+      ...theme.typography.body,
+      textAlign: 'center',
+      color: theme.colors.text,
+    },
     input: {
       color: theme.colors.text,
       borderWidth: 1,
       borderColor: theme.colors.primary,
-      borderRadius: 8,
+      borderRadius: theme.borderRadius.lg,
       padding: 16,
+      backgroundColor: theme.colors.inputBackground,
+      fontSize: theme.typography.body.fontSize,
     },
     button: {
       padding: 16,
-      borderRadius: 8,
+      borderRadius: theme.borderRadius.lg,
       backgroundColor: theme.colors.primary,
+      minHeight: 48,
+      borderTopWidth: 1,
+      borderTopColor: theme.colors.buttonHighlight,
     },
+    rejectButton: {
+      backgroundColor: theme.glassLevels[1].fill,
+      borderColor: theme.colors.border,
+      borderWidth: 1,
+    },
+    rejectText: { color: theme.colors.error },
     buttonText: {
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.buttonText,
       textAlign: 'center',
       fontWeight: '600',

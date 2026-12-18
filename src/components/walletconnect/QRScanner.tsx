@@ -1,3 +1,5 @@
+import { NFTBackground } from '@/components/common/NFTBackground';
+import { GlassSurface } from '@/components/common/GlassSurface';
 import { redactError } from '@/utils/logRedaction';
 import { useCoverPaused } from '@/hooks/useCoverPaused';
 import { isCovered } from '@/utils/lockCover';
@@ -20,7 +22,7 @@ import { parseArc0300AccountImportUri } from '@/utils/arc0300';
 import algosdk from 'algosdk';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
-import { Theme } from '@/constants/themes';
+import { Theme, scrims } from '@/constants/themes';
 import { getFromClipboard } from '@/utils/clipboard';
 import { jsQR } from '@/utils/jsqrLoader';
 import { CameraView, Camera } from 'expo-camera';
@@ -581,7 +583,7 @@ export default function QRScanner({
           accessibilityRole="button"
           accessibilityLabel="Close"
         >
-          <Ionicons name="close" size={24} color="#FFFFFF" />
+          <Ionicons name="close" size={24} color={theme.colors.buttonText} />
         </TouchableOpacity>
         <Text style={styles.title}>Scan QR Code</Text>
         <View style={styles.placeholder} />
@@ -617,7 +619,11 @@ export default function QRScanner({
           <Ionicons
             name="clipboard-outline"
             size={20}
-            color={scanned || isProcessing ? theme.colors.textMuted : '#FFFFFF'}
+            color={
+              scanned || isProcessing
+                ? theme.colors.textMuted
+                : theme.colors.buttonText
+            }
           />
           <Text
             style={[
@@ -642,9 +648,7 @@ export default function QRScanner({
 
   // Web: Render web-specific scanner UI
   const renderWebScanner = () => (
-    <View
-      style={[styles.container, { backgroundColor: theme.colors.background }]}
-    >
+    <View style={{ flex: 1 }}>
       {/* Hidden file input for image upload */}
       {Platform.OS === 'web' && (
         <input
@@ -671,14 +675,14 @@ export default function QRScanner({
         <View style={styles.placeholder} />
       </View>
 
-      <View style={styles.webContent}>
+      <GlassSurface level={2} style={styles.webContent}>
         <View
           style={[
             styles.webIconContainer,
             { backgroundColor: theme.colors.surface },
           ]}
         >
-          <Ionicons name="qr-code" size={80} color={theme.colors.primary} />
+          <Ionicons name="qr-code" size={80} color={theme.colors.primaryDark} />
         </View>
 
         <Text
@@ -719,11 +723,11 @@ export default function QRScanner({
           onPress={triggerFileUpload}
           disabled={isProcessing}
         >
-          <Ionicons name="image" size={24} color={theme.colors.primary} />
+          <Ionicons name="image" size={24} color={theme.colors.primaryDark} />
           <Text
             style={[
               styles.webButtonSecondaryText,
-              { color: theme.colors.primary },
+              { color: theme.colors.primaryDark },
             ]}
           >
             Upload QR Code Image
@@ -741,11 +745,15 @@ export default function QRScanner({
           onPress={handlePasteUri}
           disabled={isProcessing}
         >
-          <Ionicons name="clipboard" size={24} color={theme.colors.primary} />
+          <Ionicons
+            name="clipboard"
+            size={24}
+            color={theme.colors.primaryDark}
+          />
           <Text
             style={[
               styles.webButtonSecondaryText,
-              { color: theme.colors.primary },
+              { color: theme.colors.primaryDark },
             ]}
           >
             Paste URI from Clipboard
@@ -754,7 +762,7 @@ export default function QRScanner({
 
         {isProcessing && (
           <View style={styles.webProcessingContainer}>
-            <ActivityIndicator color={theme.colors.primary} size="large" />
+            <ActivityIndicator color={theme.colors.primaryDark} size="large" />
             <Text
               style={[
                 styles.webProcessingText,
@@ -774,65 +782,77 @@ export default function QRScanner({
         >
           Supports WalletConnect, Voi/Algorand payment requests, and addresses
         </Text>
-      </View>
+      </GlassSurface>
     </View>
   );
 
   // Web platform - show web scanner UI
   if (Platform.OS === 'web') {
-    return renderWebScanner();
+    return <NFTBackground>{renderWebScanner()}</NFTBackground>;
   }
 
   // Native: Loading state
   if (hasPermission === null) {
     return (
-      <View style={styles.permissionContainer}>
-        <Text style={styles.permissionText}>
-          Requesting camera permission...
-        </Text>
-      </View>
+      <NFTBackground>
+        <GlassSurface level={2} style={styles.permissionContainer}>
+          <Text style={styles.permissionText}>
+            Requesting camera permission...
+          </Text>
+        </GlassSurface>
+      </NFTBackground>
     );
   }
 
   // Native: No permission state
   if (hasPermission === false) {
     return (
-      <View style={styles.permissionContainer}>
-        <Ionicons name="camera" size={64} color={theme.colors.textMuted} />
-        <Text style={styles.permissionTitle}>Camera Permission Required</Text>
-        <Text style={styles.permissionText}>
-          Please enable camera access to scan QR codes
-        </Text>
-        <TouchableOpacity
-          style={styles.permissionButton}
-          onPress={requestCameraPermission}
-        >
-          <Text style={styles.permissionButtonText}>Enable Camera</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.cancelButton} onPress={onClose}>
-          <Text style={styles.cancelButtonText}>Cancel</Text>
-        </TouchableOpacity>
-      </View>
+      <NFTBackground>
+        <GlassSurface level={2} style={styles.permissionContainer}>
+          <View style={styles.tile}>
+            <Ionicons
+              name="camera"
+              size={48}
+              color={theme.colors.primaryDark}
+            />
+          </View>
+          <Text style={styles.permissionTitle}>Camera Permission Required</Text>
+          <Text style={styles.permissionText}>
+            Please enable camera access to scan QR codes
+          </Text>
+          <TouchableOpacity
+            style={styles.permissionButton}
+            onPress={requestCameraPermission}
+          >
+            <Text style={styles.permissionButtonText}>Enable Camera</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.cancelButton} onPress={onClose}>
+            <Text style={styles.cancelButtonText}>Cancel</Text>
+          </TouchableOpacity>
+        </GlassSurface>
+      </NFTBackground>
     );
   }
 
   // Native: Camera scanner
   return (
-    <View style={styles.container}>
-      {!covered && (
-        <CameraView
-          style={StyleSheet.absoluteFill}
-          facing="back"
-          onBarcodeScanned={
-            scanned || isProcessing ? undefined : handleCameraScan
-          }
-          barcodeScannerSettings={{
-            barcodeTypes: ['qr'],
-          }}
-        />
-      )}
-      {renderOverlay()}
-    </View>
+    <NFTBackground>
+      <View style={styles.container}>
+        {!covered && (
+          <CameraView
+            style={StyleSheet.absoluteFill}
+            facing="back"
+            onBarcodeScanned={
+              scanned || isProcessing ? undefined : handleCameraScan
+            }
+            barcodeScannerSettings={{
+              barcodeTypes: ['qr'],
+            }}
+          />
+        )}
+        {renderOverlay()}
+      </View>
+    </NFTBackground>
   );
 }
 
@@ -840,11 +860,11 @@ const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
       flex: 1,
-      backgroundColor: 'black',
+      backgroundColor: theme.colors.scrim,
     },
     overlay: {
       flex: 1,
-      backgroundColor: 'rgba(0, 0, 0, 0.5)',
+      backgroundColor: scrims.medium,
     },
     header: {
       flexDirection: 'row',
@@ -852,23 +872,25 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'space-between',
       paddingTop: 60,
       paddingHorizontal: 20,
-      paddingBottom: 20,
+      paddingBottom: 16,
     },
     closeButton: {
-      width: 40,
-      height: 40,
-      borderRadius: 20,
-      backgroundColor: 'rgba(0, 0, 0, 0.5)',
+      width: 44,
+      height: 44,
+      borderRadius: 22,
+      backgroundColor: scrims.medium,
       justifyContent: 'center',
       alignItems: 'center',
+      borderWidth: 1,
+      borderColor: theme.colors.buttonHighlight,
     },
     title: {
       fontSize: 18,
       fontWeight: '600',
-      color: '#FFFFFF',
+      color: theme.colors.buttonText,
     },
     placeholder: {
-      width: 40,
+      width: 44,
     },
     scanArea: {
       flex: 1,
@@ -884,7 +906,7 @@ const createStyles = (theme: Theme) =>
       position: 'absolute',
       width: 30,
       height: 30,
-      borderColor: theme.colors.primary,
+      borderColor: theme.colors.buttonText,
     },
     topLeft: {
       top: 0,
@@ -921,13 +943,13 @@ const createStyles = (theme: Theme) =>
     },
     instructionText: {
       fontSize: 16,
-      color: '#FFFFFF',
+      color: theme.colors.buttonText,
       textAlign: 'center',
       marginBottom: 8,
     },
     supportedFormats: {
       fontSize: 12,
-      color: '#CCCCCC',
+      color: theme.colors.buttonText,
       textAlign: 'center',
     },
     bottomSection: {
@@ -939,25 +961,26 @@ const createStyles = (theme: Theme) =>
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: 'rgba(255, 255, 255, 0.15)',
+      backgroundColor: theme.colors.primary,
       paddingHorizontal: 20,
       paddingVertical: 12,
-      borderRadius: 8,
+      borderRadius: theme.borderRadius.lg,
       borderWidth: 1,
-      borderColor: 'rgba(255, 255, 255, 0.3)',
+      borderColor: theme.colors.buttonHighlight,
       gap: 8,
     },
     pasteButtonDisabled: {
-      backgroundColor: 'rgba(255, 255, 255, 0.05)',
-      borderColor: 'rgba(255, 255, 255, 0.1)',
+      backgroundColor: theme.colors.surfaceElevated,
+      borderColor: theme.glassLevels[2].border,
     },
     pasteButtonText: {
       fontSize: 14,
       fontWeight: '600',
-      color: '#FFFFFF',
+      color: theme.colors.buttonText,
+      flexShrink: 1,
     },
     pasteButtonTextDisabled: {
-      color: theme.colors.textMuted,
+      color: theme.colors.textSecondary,
     },
     processingContainer: {
       position: 'absolute',
@@ -967,20 +990,27 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
     },
     processingText: {
-      fontSize: 14,
-      color: theme.colors.primary,
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.buttonText,
       textAlign: 'center',
-      backgroundColor: 'rgba(0, 0, 0, 0.7)',
+      backgroundColor: scrims.heavy,
       paddingHorizontal: 16,
       paddingVertical: 8,
       borderRadius: 16,
     },
     permissionContainer: {
-      flex: 1,
       justifyContent: 'center',
       alignItems: 'center',
-      backgroundColor: theme.colors.background,
-      paddingHorizontal: 40,
+      paddingHorizontal: 20,
+      marginHorizontal: 16,
+      marginVertical: 'auto',
+      paddingVertical: 24,
+      borderRadius: theme.borderRadius.xl,
+    },
+    tile: {
+      padding: 16,
+      borderRadius: theme.borderRadius.xl,
+      backgroundColor: theme.colors.primaryLight,
     },
     permissionTitle: {
       fontSize: 20,
@@ -992,7 +1022,7 @@ const createStyles = (theme: Theme) =>
     },
     permissionText: {
       fontSize: 16,
-      color: theme.colors.textMuted,
+      color: theme.colors.textSecondary,
       textAlign: 'center',
       lineHeight: 22,
       marginBottom: 30,
@@ -1001,8 +1031,12 @@ const createStyles = (theme: Theme) =>
       backgroundColor: theme.colors.primary,
       paddingHorizontal: 32,
       paddingVertical: 12,
-      borderRadius: 8,
+      borderRadius: theme.borderRadius.lg,
       marginBottom: 16,
+      minHeight: 48,
+      borderTopWidth: 1,
+      borderTopColor: theme.colors.buttonHighlight,
+      justifyContent: 'center',
     },
     permissionButtonText: {
       fontSize: 16,
@@ -1012,6 +1046,10 @@ const createStyles = (theme: Theme) =>
     cancelButton: {
       paddingHorizontal: 32,
       paddingVertical: 12,
+      minHeight: 44,
+      justifyContent: 'center',
+      backgroundColor: theme.glassLevels[1].fill,
+      borderRadius: theme.borderRadius.lg,
     },
     cancelButtonText: {
       fontSize: 16,
@@ -1028,23 +1066,30 @@ const createStyles = (theme: Theme) =>
       borderBottomColor: theme.colors.border,
     },
     webCloseButton: {
-      width: 40,
-      height: 40,
-      borderRadius: 20,
-      backgroundColor: theme.colors.surface,
+      width: 44,
+      height: 44,
+      borderRadius: theme.borderRadius.pill,
+      backgroundColor: theme.glassLevels[1].fill,
       justifyContent: 'center',
       alignItems: 'center',
+      minHeight: 44,
+      minWidth: 44,
+      borderWidth: 1,
+      borderColor: theme.glassLevels[2].border,
     },
     webTitle: {
       fontSize: 18,
       fontWeight: '600',
     },
     webContent: {
-      flex: 1,
       alignItems: 'center',
       justifyContent: 'center',
-      paddingHorizontal: 24,
-      paddingBottom: 40,
+      paddingHorizontal: 20,
+      paddingBottom: 24,
+      marginHorizontal: 16,
+      marginVertical: 'auto',
+      paddingVertical: 24,
+      borderRadius: theme.borderRadius.xl,
     },
     webIconContainer: {
       width: 140,
@@ -1074,7 +1119,7 @@ const createStyles = (theme: Theme) =>
       gap: 12,
     },
     webButtonSecondary: {
-      backgroundColor: 'transparent',
+      backgroundColor: theme.glassLevels[1].fill,
       borderWidth: 2,
     },
     webButtonDisabled: {
@@ -1084,21 +1129,23 @@ const createStyles = (theme: Theme) =>
       fontSize: 16,
       fontWeight: '600',
       color: theme.colors.buttonText,
+      flexShrink: 1,
     },
     webButtonSecondaryText: {
       fontSize: 16,
       fontWeight: '600',
+      flexShrink: 1,
     },
     webProcessingContainer: {
       alignItems: 'center',
       marginTop: 24,
     },
     webProcessingText: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       marginTop: 12,
     },
     webSupportedFormats: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       textAlign: 'center',
       marginTop: 24,
     },

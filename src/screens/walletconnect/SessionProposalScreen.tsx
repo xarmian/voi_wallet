@@ -1,3 +1,7 @@
+import { NFTBackground } from '@/components/common/NFTBackground';
+import { GlassSurface } from '@/components/common/GlassSurface';
+import Animated from 'react-native-reanimated';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import type { ReviewBinding } from '@/services/walletconnect/reviewBinding';
 import React, {
   useState,
@@ -10,7 +14,6 @@ import {
   View,
   Text,
   StyleSheet,
-  ScrollView,
   TouchableOpacity,
   Alert,
   ActivityIndicator,
@@ -132,6 +135,7 @@ export function ConnectReview({
 }) {
   const { theme } = useTheme();
   const styles = useThemedStyles(createStyles);
+  const { scrollY, onScroll } = useHeaderFrost();
   const buttonRow = useButtonRowStyles();
   const enlarged = useEnlargedText();
   const scoped = binding.nav;
@@ -575,7 +579,7 @@ export function ConnectReview({
     const dappUrl = stripDappText(metadata.url);
 
     return (
-      <View style={styles.dappContainer}>
+      <GlassSurface level={2} style={styles.dappContainer}>
         {metadata.icons && metadata.icons.length > 0 && (
           <Image
             source={{ uri: metadata.icons[0] }}
@@ -603,7 +607,7 @@ export function ConnectReview({
             <Text style={styles.verifiedText}>Domain verified</Text>
           </View>
         )}
-      </View>
+      </GlassSurface>
     );
   };
 
@@ -620,7 +624,7 @@ export function ConnectReview({
     if (isV1) {
       // v1 has simpler permissions - just show algo_signTxn
       return (
-        <View style={styles.permissionsContainer}>
+        <GlassSurface level={2} style={styles.permissionsContainer}>
           <Text style={styles.sectionTitle}>
             Requested Permissions and Networks
           </Text>
@@ -636,7 +640,7 @@ export function ConnectReview({
             />
             <Text style={styles.permissionText}>Methods: algo_signTxn</Text>
           </View>
-        </View>
+        </GlassSurface>
       );
     }
 
@@ -665,7 +669,7 @@ export function ConnectReview({
     const methods = Array.from(allMethods);
 
     return (
-      <View style={styles.permissionsContainer}>
+      <GlassSurface level={2} style={styles.permissionsContainer}>
         <Text style={styles.sectionTitle}>
           Requested Permissions and Networks
         </Text>
@@ -689,7 +693,7 @@ export function ConnectReview({
             </Text>
           </View>
         )}
-      </View>
+      </GlassSurface>
     );
   };
 
@@ -716,7 +720,7 @@ export function ConnectReview({
   };
 
   const renderAccounts = () => (
-    <View style={styles.accountsContainer}>
+    <GlassSurface level={2} style={styles.accountsContainer}>
       <View
         style={[
           styles.accountsHeader,
@@ -766,6 +770,7 @@ export function ConnectReview({
             onPress={() => {
               if (!inFlight.current) void loadAccounts();
             }}
+            style={styles.selectAllButton}
             disabled={probing || isLoading}
           >
             <Text style={styles.selectAllText}>Retry</Text>
@@ -797,31 +802,36 @@ export function ConnectReview({
           </View>
         );
       })}
-    </View>
+    </GlassSurface>
   );
 
   if (!proposal && !v1SessionRequest) {
     return (
-      <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
-        <UniversalHeader
-          title="WalletConnect"
-          showBackButton
-          onBackPress={() => scoped.goBack()}
-        />
-        <View style={[styles.scrollView, { justifyContent: 'center' }]}>
-          <View style={{ alignItems: 'center' }}>
-            <Ionicons name="warning" size={32} color={theme.colors.error} />
-            <Text style={[styles.sectionTitle, { marginTop: 12 }]}>
-              No proposal data
-            </Text>
-            <Text
-              style={{ color: theme.colors.textMuted, textAlign: 'center' }}
-            >
-              Waiting for a WalletConnect session proposal...
-            </Text>
+      <NFTBackground>
+        <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+          <UniversalHeader
+            title="WalletConnect"
+            showBackButton
+            onBackPress={() => scoped.goBack()}
+          />
+          <View style={[styles.scrollView, { justifyContent: 'center' }]}>
+            <GlassSurface level={2} style={styles.dappContainer}>
+              <Ionicons name="warning" size={32} color={theme.colors.error} />
+              <Text style={[styles.sectionTitle, { marginTop: 12 }]}>
+                No proposal data
+              </Text>
+              <Text
+                style={[
+                  theme.typography.body,
+                  { color: theme.colors.textSecondary, textAlign: 'center' },
+                ]}
+              >
+                Waiting for a WalletConnect session proposal...
+              </Text>
+            </GlassSurface>
           </View>
-        </View>
-      </SafeAreaView>
+        </SafeAreaView>
+      </NFTBackground>
     );
   }
 
@@ -845,113 +855,123 @@ export function ConnectReview({
     scamBlocked;
 
   return (
-    <SafeAreaView
-      onTouchStart={() => reviewGrant.touch(requestKey)}
-      style={styles.container}
-      edges={['top', 'bottom']}
-    >
-      <UniversalHeader
-        title="Connect to dApp"
-        showBackButton
-        onBackPress={handleBack}
-      />
-
-      {!canReview ? (
-        <LockedRequestGate
-          requestKey={requestKey}
-          dapp={
-            gateMetadata
-              ? {
-                  name: gateMetadata.name,
-                  url: gateMetadata.url,
-                  icon: gateMetadata.icons?.[0],
-                }
-              : undefined
-          }
-          network={gateNetworks}
-          biometricEnabled={authState.biometricEnabled}
-          onReject={handleReject}
+    <NFTBackground>
+      <SafeAreaView
+        onTouchStart={() => reviewGrant.touch(requestKey)}
+        style={styles.container}
+        edges={['top', 'bottom']}
+      >
+        <UniversalHeader
+          scrollY={scrollY}
+          title="Connect to dApp"
+          showBackButton
+          onBackPress={handleBack}
         />
-      ) : unofferable ? null : (
-        <>
-          <ScrollView
-            style={styles.scrollView}
-            showsVerticalScrollIndicator={false}
-          >
-            {renderDAppInfo()}
-            <DappVerifyNotice
-              verdict={verdict}
-              claimedUrl={claimedUrl}
-              acknowledged={scamAcknowledged}
-              onToggleAcknowledged={() =>
-                setAcknowledgedProposalId(
-                  scamAcknowledged ? null : (proposal?.id ?? null)
-                )
-              }
-            />
-            {ref && <RequestAgeLabel requestRef={ref} />}
-            {renderPermissions()}
-            {renderAccounts()}
 
-            <View style={styles.warningContainer}>
-              <Ionicons name="warning" size={24} color={theme.colors.warning} />
-              <Text style={styles.warningText}>
-                Only connect to dApps you trust. Connected dApps will be able to
-                view your account addresses and request transaction signatures.
-              </Text>
-            </View>
-          </ScrollView>
-
-          <View style={[styles.buttonContainer, buttonRow.row]}>
-            <TouchableOpacity
-              style={[
-                styles.button,
-                buttonRow.button,
-                enlarged && styles.buttonEnlarged,
-                styles.rejectButton,
-              ]}
-              onPress={handleReject}
-              disabled={isLoading}
+        {!canReview ? (
+          <LockedRequestGate
+            requestKey={requestKey}
+            dapp={
+              gateMetadata
+                ? {
+                    name: gateMetadata.name,
+                    url: gateMetadata.url,
+                    icon: gateMetadata.icons?.[0],
+                  }
+                : undefined
+            }
+            network={gateNetworks}
+            biometricEnabled={authState.biometricEnabled}
+            onReject={handleReject}
+          />
+        ) : unofferable ? null : (
+          <>
+            <Animated.ScrollView
+              onScroll={onScroll}
+              scrollEventThrottle={16}
+              style={styles.scrollView}
+              showsVerticalScrollIndicator={false}
             >
-              <Text style={styles.rejectButtonText}>Reject</Text>
-            </TouchableOpacity>
+              {renderDAppInfo()}
+              <DappVerifyNotice
+                verdict={verdict}
+                claimedUrl={claimedUrl}
+                acknowledged={scamAcknowledged}
+                onToggleAcknowledged={() =>
+                  setAcknowledgedProposalId(
+                    scamAcknowledged ? null : (proposal?.id ?? null)
+                  )
+                }
+              />
+              {ref && <RequestAgeLabel requestRef={ref} />}
+              {renderPermissions()}
+              {renderAccounts()}
 
-            <TouchableOpacity
-              accessibilityRole="button"
-              accessibilityLabel="Connect"
-              accessibilityState={{ disabled: connectDisabled }}
-              style={[
-                styles.button,
-                buttonRow.button,
-                enlarged && styles.buttonEnlarged,
-                styles.approveButton,
-                connectDisabled && styles.approveButtonDisabled,
-              ]}
-              onPress={handleApprove}
-              disabled={connectDisabled}
-            >
-              {/* The label keeps its place while hidden, so the button keeps
+              <GlassSurface level={2} style={styles.warningContainer}>
+                <Ionicons
+                  name="warning"
+                  size={24}
+                  color={theme.colors.warning}
+                />
+                <Text style={styles.warningText}>
+                  Only connect to dApps you trust. Connected dApps will be able
+                  to view your account addresses and request transaction
+                  signatures.
+                </Text>
+              </GlassSurface>
+            </Animated.ScrollView>
+
+            <View style={[styles.buttonContainer, buttonRow.row]}>
+              <TouchableOpacity
+                style={[
+                  styles.button,
+                  buttonRow.button,
+                  enlarged && styles.buttonEnlarged,
+                  styles.rejectButton,
+                ]}
+                onPress={handleReject}
+                disabled={isLoading}
+              >
+                <Text style={styles.rejectButtonText}>Reject</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Connect"
+                accessibilityState={{ disabled: connectDisabled }}
+                style={[
+                  styles.button,
+                  buttonRow.button,
+                  enlarged && styles.buttonEnlarged,
+                  styles.approveButton,
+                  connectDisabled && styles.approveButtonDisabled,
+                ]}
+                onPress={handleApprove}
+                disabled={connectDisabled}
+              >
+                {/* The label keeps its place while hidden, so the button keeps
                   its width: otherwise a wrapped bar could reflow and put
                   Connect where Reject was just as the check finishes. */}
-              <Text
-                style={[
-                  styles.approveButtonText,
-                  connectBusy && styles.hiddenLabel,
-                ]}
-              >
-                Connect
-              </Text>
-              {connectBusy && (
-                <ActivityIndicator
-                  style={StyleSheet.absoluteFill}
-                  color={theme.colors.buttonText}
-                />
-              )}
-            </TouchableOpacity>
-          </View>
-        </>
-      )}
-    </SafeAreaView>
+                <Text
+                  style={[
+                    styles.approveButtonText,
+                    connectBusy && styles.hiddenLabel,
+                  ]}
+                >
+                  Connect
+                </Text>
+                {connectBusy && (
+                  <ActivityIndicator
+                    style={StyleSheet.absoluteFill}
+                    color={theme.colors.buttonText}
+                  />
+                )}
+              </TouchableOpacity>
+            </View>
+          </>
+        )}
+      </SafeAreaView>
+    </NFTBackground>
   );
 }
 
@@ -959,15 +979,13 @@ const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
       flex: 1,
-      backgroundColor: theme.colors.background,
     },
     scrollView: {
       flex: 1,
       padding: 16,
     },
     dappContainer: {
-      backgroundColor: theme.colors.surface,
-      borderRadius: 12,
+      borderRadius: theme.borderRadius.xl,
       padding: 20,
       marginBottom: 16,
       alignItems: 'center',
@@ -976,7 +994,7 @@ const createStyles = (theme: Theme) =>
     dappIcon: {
       width: 64,
       height: 64,
-      borderRadius: 12,
+      borderRadius: theme.borderRadius.lg,
       marginBottom: 12,
     },
     dappName: {
@@ -987,63 +1005,74 @@ const createStyles = (theme: Theme) =>
       textAlign: 'center',
     },
     dappDescription: {
-      fontSize: 14,
-      color: theme.colors.textMuted,
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.textSecondary,
       textAlign: 'center',
       marginBottom: 8,
-      lineHeight: 20,
+      lineHeight: theme.typography.body.lineHeight,
     },
     dappUrl: {
-      fontSize: 12,
-      color: theme.colors.primary,
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.primaryDark,
       textAlign: 'center',
     },
     verifiedRow: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
-      marginTop: 4,
+      marginTop: 8,
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: theme.borderRadius.pill,
+      backgroundColor: theme.colors.successLight,
     },
     verifiedText: {
-      fontSize: 12,
-      color: theme.colors.textMuted,
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.success,
       marginLeft: 4,
+      fontWeight: '600',
+      flexShrink: 1,
     },
     permissionsContainer: {
-      backgroundColor: theme.colors.surface,
-      borderRadius: 12,
+      borderRadius: theme.borderRadius.xl,
       padding: 16,
       marginBottom: 16,
       ...theme.shadows.sm,
     },
     sectionTitle: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
+      flexShrink: 1,
     },
     namespaceContainer: {
       marginBottom: 12,
     },
     namespaceTitle: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
       marginBottom: 8,
     },
     permissionItem: {
       flexDirection: 'row',
       alignItems: 'center',
       marginBottom: 4,
+      borderTopColor: theme.colors.border,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      paddingTop: 10,
+      marginTop: 10,
     },
     permissionText: {
-      fontSize: 12,
-      color: theme.colors.textMuted,
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.textSecondary,
       marginLeft: 8,
-      flex: 1,
+      flexShrink: 1,
+      marginRight: 8,
+      marginBottom: 4,
     },
     accountsContainer: {
-      backgroundColor: theme.colors.surface,
-      borderRadius: 12,
+      borderRadius: theme.borderRadius.xl,
       marginBottom: 16,
       ...theme.shadows.sm,
       overflow: 'hidden',
@@ -1061,15 +1090,19 @@ const createStyles = (theme: Theme) =>
     selectAllButton: {
       paddingVertical: 4,
       paddingHorizontal: 8,
+      minHeight: 44,
+      justifyContent: 'center',
+      flexShrink: 1,
     },
     // On the right when it wraps onto its own line too.
     selectAllButtonEnlarged: {
       marginLeft: 'auto',
     },
     selectAllText: {
-      fontSize: 14,
-      color: theme.colors.primary,
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.primaryDark,
       fontWeight: '600',
+      textAlign: 'center',
     },
     warningBanner: {
       flexDirection: 'row',
@@ -1079,40 +1112,42 @@ const createStyles = (theme: Theme) =>
       paddingVertical: 8,
       marginHorizontal: 16,
       marginBottom: 8,
-      borderRadius: 8,
+      borderRadius: theme.borderRadius.md,
     },
     warningBannerText: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.warning,
       marginLeft: 6,
       flex: 1,
     },
     warningContainer: {
       flexDirection: 'row',
-      backgroundColor: theme.colors.warning + '20',
-      borderRadius: 12,
+      borderRadius: theme.borderRadius.lg,
       padding: 16,
       marginBottom: 16,
+      borderColor: theme.colors.warning,
+      borderWidth: 1,
     },
     warningText: {
       flex: 1,
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.warning,
       marginLeft: 12,
-      lineHeight: 20,
+      lineHeight: theme.typography.body.lineHeight,
     },
     buttonContainer: {
       flexDirection: 'row',
       rowGap: 8,
-      padding: 16,
       paddingTop: 8,
-      backgroundColor: theme.colors.surface,
+      backgroundColor: theme.glassLevels[3].fill,
       borderTopWidth: 1,
-      borderTopColor: theme.colors.border,
+      borderTopColor: theme.glassLevels[3].highlight,
+      paddingHorizontal: 8,
+      paddingBottom: 12,
     },
     button: {
       minHeight: 48,
-      borderRadius: 12,
+      borderRadius: theme.borderRadius.lg,
       justifyContent: 'center',
       alignItems: 'center',
       marginHorizontal: 8,
@@ -1122,24 +1157,27 @@ const createStyles = (theme: Theme) =>
       paddingHorizontal: 8,
     },
     rejectButton: {
-      backgroundColor: theme.colors.surfaceVariant,
+      backgroundColor: theme.glassLevels[1].fill,
       borderWidth: 1,
-      borderColor: theme.colors.border,
+      borderColor: theme.glassLevels[2].border,
+      borderTopColor: theme.glassLevels[2].highlight,
     },
     rejectButtonText: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
       textAlign: 'center',
     },
     approveButton: {
       backgroundColor: theme.colors.primary,
+      borderTopWidth: 1,
+      borderTopColor: theme.colors.buttonHighlight,
     },
     approveButtonDisabled: {
       opacity: 0.5,
     },
     approveButtonText: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.buttonText,
       textAlign: 'center',

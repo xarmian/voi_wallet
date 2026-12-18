@@ -68,7 +68,9 @@ export default function ConnectionStatus({
 
   const statusColor = getStatusColor();
   const iconSize = compact ? 16 : 20;
-  const textSize = compact ? 12 : 14;
+  const textSize = compact
+    ? theme.typography.bodySmall.fontSize
+    : theme.typography.body.fontSize;
 
   return (
     <View style={[styles.container, compact && styles.compact]}>
@@ -94,7 +96,10 @@ const createStyles = (theme: Theme) =>
       paddingHorizontal: 12,
       paddingVertical: 8,
       borderRadius: 16,
-      backgroundColor: theme.colors.surfaceVariant,
+      backgroundColor: theme.glassLevels[2].fill,
+      borderWidth: 1,
+      borderColor: theme.glassLevels[2].border,
+      borderTopColor: theme.glassLevels[2].highlight,
     },
     compact: {
       paddingHorizontal: 8,
@@ -104,6 +109,7 @@ const createStyles = (theme: Theme) =>
     text: {
       fontWeight: '500',
       marginLeft: 6,
+      flexShrink: 1,
     },
     textCompact: {
       fontWeight: '400',

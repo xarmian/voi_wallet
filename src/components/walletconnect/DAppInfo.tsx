@@ -17,7 +17,7 @@ export default function DAppInfo({
   compact = false,
 }: Props) {
   const iconSize = compact ? 32 : 48;
-  const nameSize = compact ? 14 : 16;
+  const nameSize = compact ? 16 : 18;
   const styles = useThemedStyles(createStyles);
 
   return (
@@ -33,21 +33,12 @@ export default function DAppInfo({
         />
       )}
       <View style={styles.info}>
-        <Text style={[styles.name, { fontSize: nameSize }]} numberOfLines={1}>
+        <Text style={[styles.name, { fontSize: nameSize }]}>
           {metadata.name}
         </Text>
-        {metadata.url && (
-          <Text
-            style={[styles.url, compact && styles.urlCompact]}
-            numberOfLines={1}
-          >
-            {metadata.url}
-          </Text>
-        )}
+        {metadata.url && <Text style={styles.url}>{metadata.url}</Text>}
         {showDescription && metadata.description && !compact && (
-          <Text style={styles.description} numberOfLines={2}>
-            {metadata.description}
-          </Text>
+          <Text style={styles.description}>{metadata.description}</Text>
         )}
       </View>
     </View>
@@ -64,7 +55,7 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
     },
     icon: {
-      borderRadius: 8,
+      borderRadius: theme.borderRadius.md,
       marginRight: 12,
     },
     info: {
@@ -76,16 +67,13 @@ const createStyles = (theme: Theme) =>
       marginBottom: 2,
     },
     url: {
-      fontSize: 12,
-      color: theme.colors.primary,
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.primaryDark,
       marginBottom: 4,
     },
-    urlCompact: {
-      fontSize: 10,
-    },
     description: {
-      fontSize: 12,
-      color: theme.colors.textMuted,
-      lineHeight: 16,
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.textSecondary,
+      lineHeight: theme.typography.body.lineHeight,
     },
   });

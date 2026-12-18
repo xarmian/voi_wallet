@@ -49,5 +49,15 @@ export default function RequestAgeLabel({ requestRef, sentAtMs }: Props) {
 }
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
-    text: { color: theme.colors.textMuted, fontSize: 12, marginBottom: 16 },
+    text: {
+      ...theme.typography.body,
+      color: theme.colors.textSecondary,
+      alignSelf: 'center',
+      backgroundColor: theme.glassLevels[2].fill,
+      overflow: 'hidden',
+      borderRadius: theme.borderRadius.lg,
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      marginBottom: 16,
+    },
   });

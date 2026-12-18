@@ -1,3 +1,5 @@
+import { NFTBackground } from '@/components/common/NFTBackground';
+import { GlassSurface } from '@/components/common/GlassSurface';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Linking,
@@ -104,78 +106,90 @@ export default function ResultCard({
         ? theme.colors.warning
         : theme.colors.error;
   return (
-    <SafeAreaView edges={['top', 'bottom']} style={styles.card}>
-      {result.signed && <SignedPrivacyGuard />}
-      <ScrollView contentContainerStyle={styles.body}>
-        <Ionicons name={TONE_ICON[tone]} size={48} color={toneColor} />
-        <Text style={styles.title}>{result.title}</Text>
-        {result.message && <Text style={styles.message}>{result.message}</Text>}
-        {signed && (
-          <>
-            <Text style={styles.message}>{signed.sentLine}</Text>
-            {signed.partialLine && (
-              <Text style={styles.message}>{signed.partialLine}</Text>
+    <NFTBackground>
+      <SafeAreaView edges={['top', 'bottom']} style={styles.card}>
+        {result.signed && <SignedPrivacyGuard />}
+        <ScrollView contentContainerStyle={styles.body}>
+          <GlassSurface level={2} style={styles.summary}>
+            <View style={[styles.icon, { backgroundColor: toneColor + '20' }]}>
+              <Ionicons name={TONE_ICON[tone]} size={48} color={toneColor} />
+            </View>
+            <Text style={styles.title}>{result.title}</Text>
+            {result.message && (
+              <Text style={styles.message}>{result.message}</Text>
             )}
-            {signed.rows.map((row, index) => (
-              <View key={index} style={styles.row}>
-                <Text style={styles.rowLabel}>{row.label}</Text>
-                {row.txId ? (
-                  <TouchableOpacity
-                    accessibilityRole="button"
-                    accessibilityHint="Copies the transaction ID"
-                    onPress={() =>
-                      void copyToClipboard(
-                        row.txId!,
-                        'Transaction ID copied to clipboard'
-                      )
-                    }
-                  >
-                    <Text style={styles.rowId}>{row.idLine}</Text>
-                  </TouchableOpacity>
-                ) : (
-                  <Text style={styles.rowId}>{row.idLine}</Text>
+            {signed && (
+              <>
+                <Text style={styles.message}>{signed.sentLine}</Text>
+                {signed.partialLine && (
+                  <Text style={styles.message}>{signed.partialLine}</Text>
                 )}
-                {row.explorerUrl && (
-                  <TouchableOpacity
-                    accessibilityRole="link"
-                    onPress={() => {
-                      Linking.openURL(row.explorerUrl!).catch(() => {});
-                    }}
-                  >
-                    <Text style={styles.link}>View in explorer</Text>
-                  </TouchableOpacity>
-                )}
-              </View>
-            ))}
-            {signed.note && <Text style={styles.note}>{signed.note}</Text>}
-            {more && <Text style={styles.note}>{more}</Text>}
-          </>
-        )}
-        {returnLine && <Text style={styles.note}>{returnLine}</Text>}
-      </ScrollView>
-      <TouchableOpacity
-        accessibilityRole="button"
-        accessibilityState={{ disabled: busy }}
-        disabled={busy}
-        style={[styles.button, busy && styles.buttonBusy]}
-        onPress={offersReturn ? () => void onReturnPress() : onDismiss}
-      >
-        <Text style={styles.buttonText}>
-          {offersReturn ? returnLabel(result.dapp) : resultActionLabel(waiting)}
-        </Text>
-      </TouchableOpacity>
-      {offersReturn && (
+                {signed.rows.map((row, index) => (
+                  <View key={index} style={styles.row}>
+                    <Text style={styles.rowLabel}>{row.label}</Text>
+                    {row.txId ? (
+                      <TouchableOpacity
+                        style={styles.target}
+                        accessibilityRole="button"
+                        accessibilityHint="Copies the transaction ID"
+                        onPress={() =>
+                          void copyToClipboard(
+                            row.txId!,
+                            'Transaction ID copied to clipboard'
+                          )
+                        }
+                      >
+                        <Text style={styles.rowId}>{row.idLine}</Text>
+                      </TouchableOpacity>
+                    ) : (
+                      <Text style={styles.rowId}>{row.idLine}</Text>
+                    )}
+                    {row.explorerUrl && (
+                      <TouchableOpacity
+                        style={styles.target}
+                        accessibilityRole="link"
+                        onPress={() => {
+                          Linking.openURL(row.explorerUrl!).catch(() => {});
+                        }}
+                      >
+                        <Text style={styles.link}>View in explorer</Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                ))}
+                {signed.note && <Text style={styles.note}>{signed.note}</Text>}
+                {more && <Text style={styles.note}>{more}</Text>}
+              </>
+            )}
+            {returnLine && <Text style={styles.note}>{returnLine}</Text>}
+          </GlassSurface>
+        </ScrollView>
         <TouchableOpacity
           accessibilityRole="button"
           accessibilityState={{ disabled: busy }}
           disabled={busy}
-          style={[styles.secondaryButton, busy && styles.buttonBusy]}
-          onPress={onDismiss}
+          style={[styles.button, busy && styles.buttonBusy]}
+          onPress={offersReturn ? () => void onReturnPress() : onDismiss}
         >
-          <Text style={styles.secondaryButtonText}>{HOST_DONE_LABEL}</Text>
+          <Text style={styles.buttonText}>
+            {offersReturn
+              ? returnLabel(result.dapp)
+              : resultActionLabel(waiting)}
+          </Text>
         </TouchableOpacity>
-      )}
-    </SafeAreaView>
+        {offersReturn && (
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityState={{ disabled: busy }}
+            disabled={busy}
+            style={[styles.secondaryButton, busy && styles.buttonBusy]}
+            onPress={onDismiss}
+          >
+            <Text style={styles.secondaryButtonText}>{HOST_DONE_LABEL}</Text>
+          </TouchableOpacity>
+        )}
+      </SafeAreaView>
+    </NFTBackground>
   );
 }
 
@@ -183,6 +197,15 @@ const createStyles = (theme: Theme) =>
   StyleSheet.create({
     card: { flex: 1, padding: 16 },
     body: { alignItems: 'center', gap: 12, paddingVertical: 24 },
+    summary: {
+      alignSelf: 'stretch',
+      alignItems: 'center',
+      borderRadius: theme.borderRadius.xl,
+      padding: 16,
+      gap: 12,
+    },
+    icon: { padding: 12, borderRadius: theme.borderRadius.xl },
+    target: { minHeight: 44, justifyContent: 'center' },
     title: {
       color: theme.colors.text,
       fontSize: 22,
@@ -191,49 +214,63 @@ const createStyles = (theme: Theme) =>
     },
     message: {
       color: theme.colors.textSecondary,
-      fontSize: 15,
+      fontSize: theme.typography.body.fontSize,
       textAlign: 'center',
     },
     row: {
       alignSelf: 'stretch',
-      backgroundColor: theme.colors.card,
-      borderRadius: 12,
-      padding: 12,
       gap: 4,
+      borderTopColor: theme.colors.border,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      paddingTop: 10,
     },
-    rowLabel: { color: theme.colors.text, fontSize: 15, fontWeight: '600' },
+    rowLabel: {
+      color: theme.colors.text,
+      fontSize: theme.typography.body.fontSize,
+      fontWeight: '600',
+    },
     rowId: {
       color: theme.colors.textSecondary,
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       fontFamily: 'monospace',
     },
-    link: { color: theme.colors.primary, fontSize: 14, fontWeight: '600' },
+    link: {
+      color: theme.colors.primaryDark,
+      fontSize: theme.typography.body.fontSize,
+      fontWeight: '600',
+    },
     note: {
-      color: theme.colors.textMuted,
-      fontSize: 13,
+      color: theme.colors.textSecondary,
+      fontSize: theme.typography.body.fontSize,
       textAlign: 'center',
     },
     button: {
       backgroundColor: theme.colors.primary,
-      borderRadius: 12,
+      borderRadius: theme.borderRadius.lg,
       paddingVertical: 14,
       alignItems: 'center',
+      minHeight: 48,
+      borderTopWidth: 1,
+      borderTopColor: theme.colors.buttonHighlight,
     },
     buttonText: {
       color: theme.colors.buttonText,
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
+      textAlign: 'center',
+      paddingHorizontal: 12,
     },
     buttonBusy: { opacity: 0.5 },
     secondaryButton: {
-      borderRadius: 12,
+      borderRadius: theme.borderRadius.lg,
       paddingVertical: 14,
       marginTop: 8,
       alignItems: 'center',
+      backgroundColor: theme.glassLevels[2].fill,
     },
     secondaryButtonText: {
-      color: theme.colors.primary,
-      fontSize: 16,
+      color: theme.colors.primaryDark,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
     },
   });

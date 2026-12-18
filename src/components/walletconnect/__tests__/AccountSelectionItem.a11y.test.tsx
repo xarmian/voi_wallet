@@ -2,6 +2,8 @@
 // account, carries the on / off state, and hides the inner Switch so VoiceOver
 // and TalkBack each have a single control to focus.
 import React from 'react';
+import { Platform, StyleSheet } from 'react-native';
+import { lightTheme } from '@/constants/themes';
 import { fireEvent, render, within } from '@testing-library/react-native';
 import AccountSelectionItem from '../AccountSelectionItem';
 import { AccountMetadata, AccountType } from '@/types/wallet';
@@ -103,4 +105,32 @@ it('toggles the account when the row is pressed', async () => {
   const view = await mount({}, false, onToggle);
   await fireEvent.press(rowOf(view));
   expect(onToggle).toHaveBeenCalledWith('a');
+});
+
+jest.mock('expo-blur', () => ({
+  BlurView: () =>
+    require('react').createElement(require('react-native').View, {
+      testID: 'blur',
+    }),
+}));
+
+it('renders a glass account row without native blur on iOS', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  jest.spyOn(Platform, 'Version', 'get').mockReturnValue(26);
+  try {
+    const view = await mount();
+    expect(rowOf(view)).toBeVisible();
+    expect(
+      view.queryAllByTestId('blur', { includeHiddenElements: true })
+    ).toHaveLength(0);
+    expect(
+      view.container.queryAll(
+        (node) =>
+          StyleSheet.flatten(node.props.style)?.borderTopColor ===
+          lightTheme.glassLevels[2].highlight
+      )
+    ).toHaveLength(1);
+  } finally {
+    jest.restoreAllMocks();
+  }
 });

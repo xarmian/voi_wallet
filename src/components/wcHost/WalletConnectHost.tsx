@@ -1,3 +1,4 @@
+import { NFTBackground } from '@/components/common/NFTBackground';
 import React, { useEffect, useLayoutEffect, useSyncExternalStore } from 'react';
 import {
   ActivityIndicator,
@@ -53,7 +54,9 @@ function HeadBody({ session }: { session: HeadSession }) {
   return params ? (
     <TransactionReview params={params} binding={session.binding} />
   ) : (
-    <ActivityIndicator />
+    <NFTBackground>
+      <ActivityIndicator style={{ flex: 1 }} />
+    </NFTBackground>
   );
 }
 
