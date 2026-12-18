@@ -170,6 +170,7 @@ jest.mock('@/contexts/ThemeContext', () => ({
 }));
 
 jest.mock('react-native-safe-area-context', () => ({
+  SafeAreaProvider: ({ children }: React.PropsWithChildren) => children,
   SafeAreaView: ({ children }: { children: React.ReactNode }) => children,
   initialWindowMetrics: null,
 }));

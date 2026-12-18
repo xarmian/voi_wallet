@@ -5,8 +5,11 @@ import {
   BackHandler,
   Platform,
   StyleSheet,
-  View,
 } from 'react-native';
+import {
+  SafeAreaProvider,
+  initialWindowMetrics,
+} from 'react-native-safe-area-context';
 import { useAuth } from '@/contexts/AuthContext';
 import { RequestQueue } from '@/services/walletconnect/requestQueue';
 import { RequestCoordinator } from '@/services/walletconnect/requestCoordinator';
@@ -125,8 +128,12 @@ export default function WalletConnectHost() {
         arrivedByLink(result.ref)
       )
     : null;
+  // The host renders outside every navigator, so it needs its own safe-area
+  // provider to measure its frame just as navigators do. We deliberately
+  // omit a provider at the app root (see OfflineBanner).
   return (
-    <View
+    <SafeAreaProvider
+      initialMetrics={initialWindowMetrics}
       style={[
         StyleSheet.absoluteFill,
         { backgroundColor: theme.colors.background },
@@ -155,6 +162,6 @@ export default function WalletConnectHost() {
           }
         />
       )}
-    </View>
+    </SafeAreaProvider>
   );
 }
