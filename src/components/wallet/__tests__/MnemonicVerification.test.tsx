@@ -418,3 +418,36 @@ describe('MnemonicVerification — escapes and edge cases', () => {
     expect(onVerified).toHaveBeenCalledTimes(1);
   });
 });
+
+it('keeps eight glass choices and the same retry and progress feedback', async () => {
+  // Synthetic words keep the four dictionary choices distinct from the phrase.
+  const words = Array.from(
+    { length: 25 },
+    (_, index) => 'fixture' + String.fromCharCode(97 + index)
+  );
+  const { screen, onVerified } = await renderQuiz(words.join(' '));
+  const checkChoices = () => {
+    const choices = screen.getAllByRole('button');
+    expect(choices).toHaveLength(8);
+    expect(screen.getAllByText(/^[a-z]+$/)).toHaveLength(8);
+    const visiblePhraseWords = words.filter((word) => screen.queryByText(word));
+    expect(visiblePhraseWords).toHaveLength(4);
+  };
+  checkChoices();
+  const position = currentQuizPosition(screen, PREFIX);
+  await pressWrongQuizOption(screen, PREFIX, words);
+  expect(
+    screen.getByText(
+      `That is not word #${position + 1}. Check your written copy — 1 more wrong answer will restart this check.`
+    )
+  ).toBeVisible();
+  checkChoices();
+  await pressQuizOption(screen, PREFIX, words[position]);
+  expect(screen.getByText('Question 2 of 3')).toBeVisible();
+  expect(screen.queryByTestId(`${PREFIX}-error`)).toBeNull();
+  expect(onVerified).not.toHaveBeenCalled();
+  checkChoices();
+  expect(screen.getByTestId(`${PREFIX}-option-0`)).toHaveStyle({
+    borderColor: require('@/constants/themes').lightTheme.glassLevels[2].border,
+  });
+});

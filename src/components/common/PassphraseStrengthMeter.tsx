@@ -83,22 +83,21 @@ export function PassphraseStrengthMeter({ secret, minLength }: Props) {
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
+      borderRadius: theme.borderRadius.lg,
+      backgroundColor: theme.glassLevels[2].fill,
+      borderWidth: 1,
+      borderColor: theme.glassLevels[2].border,
+      borderTopColor: theme.glassLevels[2].highlight,
+      padding: theme.spacing.sm,
+      gap: theme.spacing.sm,
       marginTop: theme.spacing.xs,
-      gap: theme.spacing.xs,
     },
     bar: {
       flexDirection: 'row',
       gap: theme.spacing.xs,
     },
-    segment: {
-      flex: 1,
-      height: 4,
-      borderRadius: 2,
-    },
-    label: {
-      fontSize: theme.typography.caption?.fontSize ?? 12,
-      fontWeight: '600',
-    },
+    segment: { height: 6, borderRadius: theme.borderRadius.pill, flex: 1 },
+    label: { fontSize: theme.typography.body.fontSize, fontWeight: '600' },
   });
 
 export default PassphraseStrengthMeter;

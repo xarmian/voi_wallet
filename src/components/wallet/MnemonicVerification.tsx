@@ -60,6 +60,7 @@
  */
 
 import React, { useEffect, useRef, useState } from 'react';
+import { GlassSurface } from '@/components/common/GlassSurface';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { useTheme } from '@/contexts/ThemeContext';
 import {
@@ -159,7 +160,9 @@ export default function MnemonicVerification({
         style={styles.skipButton}
         onPress={onSkip}
       >
-        <Text style={[styles.skipButtonText, { color: theme.colors.primary }]}>
+        <Text
+          style={[styles.skipButtonText, { color: theme.colors.primaryDark }]}
+        >
           {skipLabel}
         </Text>
       </TouchableOpacity>
@@ -169,16 +172,27 @@ export default function MnemonicVerification({
     // No phrase to ask about. Never silently "pass" — say so and leave the skip
     // escape available so the user is not stuck.
     return (
-      <View testID={`${testIDPrefix}-root`}>
+      <GlassSurface
+        level={2}
+        noBlur
+        testID={`${testIDPrefix}-root`}
+        style={styles.panel}
+      >
         <Text
           testID={`${testIDPrefix}-unavailable`}
           accessibilityRole="alert"
-          style={[styles.error, { color: theme.colors.error }]}
+          style={[
+            styles.error,
+            {
+              color: theme.colors.error,
+              backgroundColor: theme.colors.errorLight,
+            },
+          ]}
         >
           Your recovery phrase is not available to confirm right now.
         </Text>
         {renderSkip()}
-      </View>
+      </GlassSurface>
     );
   }
 
@@ -238,7 +252,12 @@ export default function MnemonicVerification({
   const totalQuestions = attempt.positions.length || VERIFICATION_WORD_COUNT;
 
   return (
-    <View testID={`${testIDPrefix}-root`}>
+    <GlassSurface
+      level={2}
+      noBlur
+      testID={`${testIDPrefix}-root`}
+      style={styles.panel}
+    >
       <Text style={[styles.title, { color: theme.colors.text }]}>
         Confirm your recovery phrase
       </Text>
@@ -249,7 +268,13 @@ export default function MnemonicVerification({
 
       <Text
         testID={`${testIDPrefix}-progress`}
-        style={[styles.progress, { color: theme.colors.textSecondary }]}
+        style={[
+          styles.progress,
+          {
+            color: theme.colors.primaryDark,
+            backgroundColor: theme.colors.primaryLight,
+          },
+        ]}
       >
         {`Question ${questionNumber} of ${totalQuestions}`}
       </Text>
@@ -275,8 +300,9 @@ export default function MnemonicVerification({
             style={[
               styles.option,
               {
-                backgroundColor: theme.colors.card,
-                borderColor: theme.colors.border,
+                backgroundColor: theme.glassLevels[1].fill,
+                borderColor: theme.glassLevels[2].border,
+                borderTopColor: theme.glassLevels[2].highlight,
               },
             ]}
             onPress={() => handlePick(attempt, word)}
@@ -292,18 +318,25 @@ export default function MnemonicVerification({
         <Text
           testID={`${testIDPrefix}-error`}
           accessibilityRole="alert"
-          style={[styles.error, { color: theme.colors.error }]}
+          style={[
+            styles.error,
+            {
+              color: theme.colors.error,
+              backgroundColor: theme.colors.errorLight,
+            },
+          ]}
         >
           {errorMessage}
         </Text>
       )}
 
       {renderSkip()}
-    </View>
+    </GlassSurface>
   );
 }
 
 const styles = StyleSheet.create({
+  panel: { borderRadius: 20, padding: 16 },
   title: {
     fontSize: 24,
     fontWeight: 'bold',
@@ -317,7 +350,11 @@ const styles = StyleSheet.create({
     lineHeight: 22,
   },
   progress: {
-    fontSize: 14,
+    alignSelf: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 20,
+    fontSize: 16,
     fontWeight: '600',
     textAlign: 'center',
     marginBottom: 8,
@@ -335,8 +372,10 @@ const styles = StyleSheet.create({
     marginBottom: 20,
   },
   option: {
+    minHeight: 48,
+    justifyContent: 'center',
+    borderRadius: 16,
     width: '48%',
-    borderRadius: 8,
     paddingVertical: 14,
     paddingHorizontal: 10,
     marginBottom: 12,
@@ -344,16 +383,19 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   optionText: {
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '500',
   },
   error: {
-    fontSize: 14,
+    padding: 12,
+    borderRadius: 16,
+    fontSize: 16,
     marginBottom: 16,
     textAlign: 'center',
-    lineHeight: 20,
+    lineHeight: 22,
   },
   skipButton: {
+    minHeight: 48,
     paddingVertical: 14,
     alignItems: 'center',
     marginTop: 8,

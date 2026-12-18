@@ -42,14 +42,23 @@ function FinishSetupControl({ onPress }: { onPress: () => void }) {
   const { theme } = useTheme();
   return (
     <View
-      style={[styles.finishSetup, { backgroundColor: theme.colors.background }]}
+      style={[
+        styles.finishSetup,
+        { backgroundColor: theme.colors.modalBackground },
+      ]}
     >
       <TouchableOpacity
         accessibilityRole="button"
         onPress={onPress}
         style={[
           styles.finishSetupButton,
-          { backgroundColor: theme.colors.primary },
+          {
+            backgroundColor: theme.colors.primary,
+            borderTopWidth: 1,
+            borderTopColor: theme.colors.buttonHighlight,
+            borderRadius: theme.borderRadius.lg,
+            ...theme.glowShadows.md,
+          },
         ]}
       >
         <Text
@@ -189,9 +198,9 @@ const styles = StyleSheet.create({
     padding: 24,
   },
   finishSetupButton: {
+    minHeight: 48,
     paddingVertical: 16,
     paddingHorizontal: 32,
-    borderRadius: 8,
   },
   finishSetupText: { fontSize: 16, fontWeight: '600', textAlign: 'center' },
 });
