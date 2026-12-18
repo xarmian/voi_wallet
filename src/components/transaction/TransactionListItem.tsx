@@ -101,7 +101,7 @@ const TransactionListItem = React.memo(
         case 'arc200-transfer':
           return isOutgoing ? themeColors.error : themeColors.success;
         case 'application-call':
-          return themeColors.primaryDark;
+          return themeColors.appCall;
         case 'asset-config':
           return themeColors.warning;
         default:
@@ -243,7 +243,7 @@ const TransactionListItem = React.memo(
 
       if (transaction.isArc200) {
         iconName = 'contract';
-        iconColor = themeColors.primaryDark;
+        iconColor = themeColors.appCall;
       } else if (transaction.assetId && transaction.assetId !== 0) {
         iconName = 'diamond';
         iconColor = themeColors.warning; // Amber for ASA
@@ -505,7 +505,7 @@ const createStyles = (theme: Theme) =>
     applicationCall: {
       fontSize: 14,
       fontWeight: '600',
-      color: theme.colors.primaryDark,
+      color: theme.colors.appCall,
       marginBottom: theme.spacing.xs,
     },
     chevronIcon: {

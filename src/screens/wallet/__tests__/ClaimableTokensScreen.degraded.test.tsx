@@ -407,7 +407,7 @@ describe('ClaimableTokensScreen swipe action ink', () => {
   );
 });
 
-it('keeps the loading, retry and empty messages on glass', async () => {
+it('keeps loading, retry and empty copy, with the empty message on glass', async () => {
   mockItems = [];
   mockLoading = true;
   const view = await render(<ClaimableTokensScreen />);

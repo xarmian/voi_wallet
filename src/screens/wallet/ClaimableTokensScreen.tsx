@@ -561,7 +561,9 @@ function ClaimableTokens() {
           initialNumToRender={10}
           maxToRenderPerBatch={10}
           windowSize={11}
-          // Keep clipping off for the animated list header.
+          // Left off as before: clipping detaches and reattaches native views
+          // on Android (see SafeBlurView). The header and rows now mount no
+          // blur view, so this is a precaution rather than a requirement.
           removeClippedSubviews={false}
         />
       </SafeAreaView>

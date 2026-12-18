@@ -361,7 +361,11 @@ const createStyles = (theme: Theme) =>
       paddingHorizontal: theme.spacing.sm,
       paddingVertical: theme.spacing.sm,
     },
-    sectionTitle: { ...theme.typography.heading3, color: theme.colors.text },
+    sectionTitle: {
+      ...theme.typography.heading3,
+      color: theme.colors.text,
+      textTransform: 'uppercase',
+    },
     sectionCount: {
       ...theme.typography.caption,
       fontWeight: '700',

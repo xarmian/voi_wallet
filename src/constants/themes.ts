@@ -89,6 +89,10 @@ export interface Theme {
     buttonBackground: string;
     buttonText: string;
     buttonHighlight: string;
+    /** Gold of a favorite star; the same in both modes. */
+    favorite: string;
+    /** Purple marking application calls in transaction lists. */
+    appCall: string;
     /** Ink for text and icons drawn on a solid `success` fill. */
     onSuccess: string;
     /** Ink for text and icons drawn on a solid `error` fill. */
@@ -395,6 +399,8 @@ export const lightTheme: Theme = {
     buttonBackground: '#244bd6',
     buttonText: '#ffffff',
     buttonHighlight: '#ffffff5c',
+    favorite: '#FFA500',
+    appCall: '#8B5CF6',
     onSuccess: '#ffffff',
     onWarning: '#ffffff',
     onError: '#ffffff',
@@ -486,6 +492,8 @@ export const darkTheme: Theme = {
     buttonBackground: '#315be0',
     buttonText: '#ffffff',
     buttonHighlight: '#ffffff5c',
+    favorite: '#FFA500',
+    appCall: '#8B5CF6',
     onSuccess: '#062d25',
     onWarning: '#362004',
     onError: '#41051a',

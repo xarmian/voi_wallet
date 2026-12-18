@@ -186,17 +186,18 @@ export default function TransactionDetailScreen() {
           rightAction={
             // A custom network has no explorer.
             hasExplorer(currentNetwork) ? (
-              <GlassButton
-                label=""
-                size="sm"
-                labelStyle={styles.explorerLabel}
-                icon="open-outline"
-                variant="secondary"
+              <TouchableOpacity
                 style={styles.explorerButton}
                 onPress={handleOpenExplorer}
                 accessibilityRole="button"
                 accessibilityLabel="View on block explorer"
-              />
+              >
+                <Ionicons
+                  name="open-outline"
+                  size={22}
+                  color={theme.colors.primaryDark}
+                />
+              </TouchableOpacity>
             ) : undefined
           }
         />
@@ -438,9 +439,13 @@ const createStyles = (theme: Theme) =>
     explorerButton: {
       width: 44,
       minHeight: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
       borderRadius: theme.borderRadius.pill,
+      backgroundColor: theme.glassLevels[1].fill,
+      borderTopWidth: 1,
+      borderTopColor: theme.glassLevels[1].highlight,
     },
-    explorerLabel: { marginLeft: -theme.spacing.sm },
     content: {
       flexGrow: 1,
       padding: theme.spacing.md,

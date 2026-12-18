@@ -294,7 +294,7 @@ it.each([1, 3.1])(
   }
 );
 
-it('keeps the glass header through loading, retry and empty history', async () => {
+it('keeps loading, retry and empty history copy, with the glass header on empty', async () => {
   mockAccountState = { ...baseState, isTransactionsLoading: true };
   const view = await render(<TransactionHistoryScreen />);
   expect(view.getByText('Loading transactions...')).toBeTruthy();

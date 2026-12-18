@@ -334,9 +334,8 @@ export default function FriendProfileScreen() {
               <Ionicons
                 name={friend.isFavorite ? 'star' : 'star-outline'}
                 size={24}
-                // Favourite gold is not a semantic theme role; kept literal.
                 color={
-                  friend.isFavorite ? theme.colors.warning : theme.colors.text
+                  friend.isFavorite ? theme.colors.favorite : theme.colors.text
                 }
               />
             </TouchableOpacity>

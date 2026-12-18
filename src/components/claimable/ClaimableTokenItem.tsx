@@ -186,6 +186,7 @@ const createStyles = (theme: Theme) =>
     },
     containerHidden: {
       backgroundColor: theme.colors.surfacePressed,
+      opacity: 0.6,
     },
     leftSection: {
       flexDirection: 'row',
@@ -246,7 +247,7 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.textSecondary,
     },
     textHidden: {
-      color: theme.colors.textSecondary,
+      color: theme.colors.textMuted,
     },
     rightSection: {
       alignItems: 'flex-end',

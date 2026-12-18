@@ -76,7 +76,7 @@ export default function FriendListItem({
           )}
           {friend.isFavorite && (
             <View style={styles.favoriteBadge}>
-              <Ionicons name="star" size={12} color={theme.colors.warning} />
+              <Ionicons name="star" size={12} color={theme.colors.favorite} />
             </View>
           )}
         </View>
