@@ -804,14 +804,14 @@ export default function LockScreen({
                   onPress={() => handleNumberPress(item)}
                   disabled={inputDisabled}
                 >
-                  <WholeWordText
+                  <Text
                     style={styles.keypadButtonText}
                     maxFontSizeMultiplier={
                       KEYPAD_DIGIT_MAX_FONT_SIZE_MULTIPLIER
                     }
                   >
                     {item}
-                  </WholeWordText>
+                  </Text>
                 </TouchableOpacity>
               );
             })}

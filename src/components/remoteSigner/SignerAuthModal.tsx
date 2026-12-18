@@ -1,5 +1,4 @@
 import { PinKeypad, pinStyles } from '@/components/common/PinKeypad';
-import WholeWordText from '@/components/common/WholeWordText';
 /**
  * SignerAuthModal - Authentication modal for signer device signing
  *
@@ -392,7 +391,7 @@ export default function SignerAuthModal({
                 onPress={() => handleNumberPress(key)}
                 disabled={isVerifying || isLocked}
               >
-                <WholeWordText
+                <Text
                   style={[
                     styles.keypadButtonText,
                     (isVerifying || isLocked) && styles.numberTextDisabled,
@@ -400,7 +399,7 @@ export default function SignerAuthModal({
                   maxFontSizeMultiplier={KEYPAD_DIGIT_MAX_FONT_SIZE_MULTIPLIER}
                 >
                   {key}
-                </WholeWordText>
+                </Text>
               </TouchableOpacity>
             );
           })}

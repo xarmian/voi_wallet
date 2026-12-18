@@ -1,5 +1,4 @@
 import { GlassSurface } from '@/components/common/GlassSurface';
-import WholeWordText from '@/components/common/WholeWordText';
 import { PinKeypad, pinStyles } from '@/components/common/PinKeypad';
 import { useCoverPaused } from '@/hooks/useCoverPaused';
 import { isCovered } from '@/utils/lockCover';
@@ -475,12 +474,12 @@ export default function UnifiedAuthModal({
                 onPress={() => handleNumberPress(item)}
                 disabled={isLocked || isAuthenticating}
               >
-                <WholeWordText
+                <Text
                   style={styles.keypadButtonText}
                   maxFontSizeMultiplier={KEYPAD_DIGIT_MAX_FONT_SIZE_MULTIPLIER}
                 >
                   {item}
-                </WholeWordText>
+                </Text>
               </TouchableOpacity>
             );
           })}

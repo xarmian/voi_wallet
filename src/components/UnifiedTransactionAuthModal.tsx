@@ -1,5 +1,4 @@
 import { PinKeypad, pinStyles } from '@/components/common/PinKeypad';
-import WholeWordText from '@/components/common/WholeWordText';
 import { isCovered } from '@/utils/lockCover';
 import { useCoverPaused } from '@/hooks/useCoverPaused';
 import { useEffect, useState, useCallback, useRef } from 'react';
@@ -518,7 +517,7 @@ export default function UnifiedTransactionAuthModal({
                     authState.isLocked || authState.state !== 'authenticating'
                   }
                 >
-                  <WholeWordText
+                  <Text
                     style={[
                       styles.keypadButtonText,
                       authState.isLocked && styles.numberTextDisabled,
@@ -528,7 +527,7 @@ export default function UnifiedTransactionAuthModal({
                     }
                   >
                     {key}
-                  </WholeWordText>
+                  </Text>
                 </TouchableOpacity>
               );
             })}
