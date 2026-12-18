@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { GlassButton } from '@/components/common/GlassButton';
 import WholeWordText from '@/components/common/WholeWordText';
@@ -105,6 +106,7 @@ type RekeyLookup =
 const NO_ACCOUNTS: AccountMetadata[] = [];
 
 export default function RekeyAccountScreen() {
+  const tabBar = useTabBarLayout();
   const route = useRoute<RekeyAccountScreenRouteProp>();
   const navigation = useNavigation<RekeyAccountScreenNavigationProp>();
   const params = route.params as RekeyAccountParams;
@@ -1154,7 +1156,10 @@ export default function RekeyAccountScreen() {
   if (!sourceAccount) {
     return (
       <NFTBackground>
-        <SafeAreaView style={styles.container} edges={['top']}>
+        <SafeAreaView
+          style={[styles.container, tabBar.aboveBar]}
+          edges={['top']}
+        >
           <GlassSurface
             level={2}
             style={[
@@ -1195,7 +1200,10 @@ export default function RekeyAccountScreen() {
   if (isPostQuantumRecord(sourceAccount)) {
     return (
       <NFTBackground>
-        <SafeAreaView style={styles.container} edges={['top']}>
+        <SafeAreaView
+          style={[styles.container, tabBar.aboveBar]}
+          edges={['top']}
+        >
           <UniversalHeader
             title="Rekey Account"
             showBackButton
@@ -1962,10 +1970,11 @@ export default function RekeyAccountScreen() {
         <View
           style={[
             styles.buttonContainer,
+            tabBar.aboveBar,
             {
               backgroundColor: theme.colors.modalBackground,
-              borderTopWidth: 1,
-              borderTopColor: theme.glassLevels[3].highlight,
+              borderWidth: 1,
+              borderColor: theme.glassLevels[3].border,
             },
           ]}
         >

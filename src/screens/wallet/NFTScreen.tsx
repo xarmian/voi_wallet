@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
@@ -51,6 +52,7 @@ type NFTScreenNavigationProp = CompositeNavigationProp<
 >;
 
 export default function NFTScreen() {
+  const tabBar = useTabBarLayout();
   const navigation = useNavigation<NFTScreenNavigationProp>();
   const activeAccount = useActiveAccount();
   const { theme, setNFTTheme } = useTheme();
@@ -455,7 +457,7 @@ export default function NFTScreen() {
     if (viewMode === 'my-nfts') {
       if (isLoadingMyNFTs) {
         return (
-          <View style={styles.loadingContainer}>
+          <View style={[styles.loadingContainer, tabBar.aboveBar]}>
             <GlassCard variant="medium" style={styles.loadingCard}>
               <ActivityIndicator size="large" color={theme.colors.primary} />
               <Text
@@ -497,7 +499,7 @@ export default function NFTScreen() {
     } else if (viewMode === 'collection-tokens') {
       if (isLoadingCollectionTokens) {
         return (
-          <View style={styles.loadingContainer}>
+          <View style={[styles.loadingContainer, tabBar.aboveBar]}>
             <GlassCard variant="medium" style={styles.loadingCard}>
               <ActivityIndicator size="large" color={theme.colors.primary} />
               <Text

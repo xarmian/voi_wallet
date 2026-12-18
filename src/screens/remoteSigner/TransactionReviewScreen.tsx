@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 /**
  * Transaction Review Screen (Signer Mode)
  *
@@ -138,6 +139,7 @@ const TRANSACTION_TYPE_ICONS: Record<TransactionDisplayType, string> = {
 };
 
 export default function TransactionReviewScreen() {
+  const tabBar = useTabBarLayout();
   const { theme } = useTheme();
   const styles = useThemedStyles(createStyles);
   const { scrollY, onScroll } = useHeaderFrost();
@@ -564,7 +566,10 @@ export default function TransactionReviewScreen() {
 
   return (
     <NFTBackground>
-      <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+      <SafeAreaView
+        style={[styles.container, tabBar.aboveBar]}
+        edges={tabBar.safeEdges}
+      >
         {/* Header */}
         <SignerHeaderFrame scrollY={scrollY}>
           <TouchableOpacity

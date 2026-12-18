@@ -167,8 +167,14 @@ export function GlassTabBar({
   const slot = slots[focused.key];
   return (
     <View
+      testID="glass-tab-bar"
+      pointerEvents="box-none"
       style={{
-        backgroundColor: theme.colors.background,
+        position: 'absolute',
+        bottom: 0,
+        left: 0,
+        right: 0,
+        backgroundColor: 'transparent',
         paddingBottom: tabBarBottomSpacing(insets.bottom),
       }}
     >

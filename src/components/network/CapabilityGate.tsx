@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import React from 'react';
 import { StyleSheet } from 'react-native';
 import { NFTBackground } from '@/components/common/NFTBackground';
@@ -42,10 +43,11 @@ function CapabilityUnavailable({
   networkName: string;
 }) {
   const styles = useThemedStyles(createStyles);
+  const tabBar = useTabBarLayout();
   const leave = useLeaveRoute();
   return (
     <NFTBackground>
-      <SafeAreaView style={styles.container} edges={['top']}>
+      <SafeAreaView style={[styles.container, tabBar.aboveBar]} edges={['top']}>
         <UniversalHeader
           title={title}
           showBackButton

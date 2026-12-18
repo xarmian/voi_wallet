@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 /**
  * One Réti validator: commission, epoch, limits, pools, saturation, APY,
  * payout health, reward token, entry requirement, sunset and this account's
@@ -103,6 +104,7 @@ export default function ValidatorDetailScreen() {
 }
 
 function ValidatorDetail() {
+  const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
   const { scrollY, onScroll } = useHeaderFrost();
   const { theme } = useTheme();
@@ -146,6 +148,7 @@ function ValidatorDetail() {
   if (id === null || lookup?.status === 'missing') {
     body = (
       <ListEmptyState
+        style={tabBar.aboveBar}
         icon="help-circle-outline"
         title={
           id === null
@@ -156,7 +159,7 @@ function ValidatorDetail() {
     );
   } else if (!validator) {
     body = (
-      <View style={styles.loading}>
+      <View style={[styles.loading, tabBar.aboveBar]}>
         <ActivityIndicator color={theme.colors.primary} />
       </View>
     );
@@ -241,6 +244,7 @@ function Details({
   validator: Validator;
   onScroll: ReturnType<typeof useHeaderFrost>['onScroll'];
 }) {
+  const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
   const enlarged = useEnlargedText();
   const navigation = useNavigation<Nav>();
@@ -356,7 +360,7 @@ function Details({
     <Animated.ScrollView
       onScroll={onScroll}
       scrollEventThrottle={16}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={tabBar.content(styles.content)}
     >
       <Section title="Commission">
         <Row

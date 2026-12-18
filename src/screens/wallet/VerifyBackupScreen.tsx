@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 /**
@@ -47,6 +48,7 @@ interface RouteParams {
 }
 
 export default function VerifyBackupScreen() {
+  const tabBar = useTabBarLayout();
   const navigation = useNavigation();
   const route = useRoute();
   const { accountAddress } = (route.params as RouteParams) ?? {};
@@ -218,7 +220,7 @@ export default function VerifyBackupScreen() {
 
   return (
     <NFTBackground>
-      <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+      <SafeAreaView style={styles.container} edges={tabBar.safeEdges}>
         <UniversalHeader
           scrollY={scrollY}
           title="Confirm Recovery Phrase"
@@ -231,7 +233,7 @@ export default function VerifyBackupScreen() {
           scrollEventThrottle={16}
           onScroll={(event) => scrollY.set(event.nativeEvent.contentOffset.y)}
           style={styles.scrollView}
-          contentContainerStyle={styles.content}
+          contentContainerStyle={tabBar.content(styles.content)}
           showsVerticalScrollIndicator={false}
         >
           {isLoading ? (
@@ -276,7 +278,7 @@ const createStyles = (theme: Theme) =>
     },
     content: {
       padding: theme.spacing.lg,
-      paddingBottom: 100,
+      paddingBottom: theme.spacing.xl,
     },
     centered: {
       borderRadius: theme.borderRadius.xl,

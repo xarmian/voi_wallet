@@ -47,17 +47,12 @@ jest.mock('react-native-safe-area-context', () => {
     useSafeAreaInsets: () => mockInsets,
   };
 });
-// The screen reads the tab bar height from bottom-tabs; the real module needs
-// the full navigation library, which is mocked above.
-jest.mock('@react-navigation/bottom-tabs', () => ({
-  BottomTabBarHeightContext: require('react').createContext(undefined),
-}));
 jest.mock('@/components/common/UniversalHeader', () => () => null);
 jest.mock('@/components/common/NFTBackground', () => ({
   NFTBackground: ({ children }: { children: React.ReactNode }) => children,
 }));
 
-import { BottomTabBarHeightContext } from '@react-navigation/bottom-tabs';
+import { TabBarInsets } from '@/components/navigation/TabBarInsets';
 import CustomNetworkFormScreen from '../CustomNetworkFormScreen';
 import { customEntry } from '@/__tests__/fixtures/customNetwork';
 import { installCustomNetworks } from '@/services/network/customNetworks';
@@ -304,9 +299,9 @@ describe('primary action stays on screen', () => {
   it('in a tab, the footer adds no home-indicator inset', async () => {
     mockInsets = { top: 0, bottom: 34, left: 0, right: 0 };
     const view = await render(
-      <BottomTabBarHeightContext.Provider value={83}>
+      <TabBarInsets bottom={mockInsets.bottom}>
         <CustomNetworkFormScreen />
-      </BottomTabBarHeightContext.Provider>
+      </TabBarInsets>
     );
     expect(footerPaddingBottom(view)).toBe(12);
   });

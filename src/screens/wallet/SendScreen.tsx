@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import algosdk from 'algosdk';
 import {
@@ -149,6 +150,7 @@ export default function SendScreen() {
 }
 
 function SendForm() {
+  const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
   const themeColors = useThemeColors();
   const { scrollY } = useHeaderFrost();
@@ -1513,7 +1515,7 @@ function SendForm() {
           }}
           scrollEventThrottle={16}
           style={styles.scrollView}
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={tabBar.content(styles.scrollContent)}
         >
           <View style={styles.content}>
             <RequestNetworkNotice

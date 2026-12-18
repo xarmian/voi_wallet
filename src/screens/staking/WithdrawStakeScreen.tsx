@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 /**
  * Withdraw from one Réti pool, part or all: the amount must leave nothing or
  * at least the pool's minimum. The group is built from fresh reads for a
@@ -112,6 +113,7 @@ interface Review {
 }
 
 function WithdrawStake() {
+  const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
   const { scrollY, onScroll } = useHeaderFrost();
   const navigation = useNavigation<Nav>();
@@ -424,7 +426,7 @@ function WithdrawStake() {
       <Animated.ScrollView
         onScroll={onScroll}
         scrollEventThrottle={16}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={tabBar.content(styles.content)}
         keyboardShouldPersistTaps="handled"
       >
         {phase === 'review' && review ? (

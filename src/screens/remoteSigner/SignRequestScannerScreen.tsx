@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 /**
  * Sign Request Scanner Screen (Signer Mode)
  *
@@ -65,6 +66,7 @@ const showAlert = (
 };
 
 export default function SignRequestScannerScreen() {
+  const tabBar = useTabBarLayout();
   const { theme } = useTheme();
   const styles = useThemedStyles(createStyles);
   const navigation = useNavigation<any>();
@@ -307,7 +309,10 @@ export default function SignRequestScannerScreen() {
 
   return (
     <NFTBackground>
-      <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+      <SafeAreaView
+        style={[styles.container, tabBar.aboveBar]}
+        edges={tabBar.safeEdges}
+      >
         {/* Header */}
         <SignerHeaderFrame>
           <TouchableOpacity

@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 /**
  * Staking: the Réti validators on the active network and the active account's
  * stakes, with a way to withdraw from each pool (WithdrawStakeScreen builds
@@ -225,6 +226,7 @@ function loadVisibleNames({
 
 type TabScrollProps = Pick<ReturnType<typeof useHeaderFrost>, 'scrollY'>;
 function ValidatorsTab({ scrollY }: TabScrollProps) {
+  const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
   const navigation = useNavigation<Nav>();
@@ -462,7 +464,7 @@ function ValidatorsTab({ scrollY }: TabScrollProps) {
       renderItem={renderItem}
       ListHeaderComponent={header}
       ListEmptyComponent={empty()}
-      contentContainerStyle={styles.listContent}
+      contentContainerStyle={tabBar.content(styles.listContent)}
       keyboardShouldPersistTaps="handled"
       onViewableItemsChanged={loadVisibleNames}
       refreshControl={
@@ -480,6 +482,7 @@ function ValidatorsTab({ scrollY }: TabScrollProps) {
 }
 
 function MyStakesTab({ scrollY }: TabScrollProps) {
+  const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
   const navigation = useNavigation<Nav>();
@@ -667,7 +670,7 @@ function MyStakesTab({ scrollY }: TabScrollProps) {
       }}
       scrollEventThrottle={16}
       style={styles.list}
-      contentContainerStyle={styles.listContent}
+      contentContainerStyle={tabBar.content(styles.listContent)}
       refreshControl={refresh}
     >
       {body}

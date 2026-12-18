@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import React, {
   useState,
   useEffect,
@@ -109,6 +110,7 @@ export default function ChatScreen() {
 }
 
 function Chat() {
+  const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
   const navigation =
@@ -622,6 +624,7 @@ function Chat() {
           disabled={!canSend}
           onInfoPress={() => setShowInfoModal(true)}
         />
+        <View style={{ height: tabBar.inset }} />
       </KeyboardAvoidingView>
 
       {/* Info Modal */}

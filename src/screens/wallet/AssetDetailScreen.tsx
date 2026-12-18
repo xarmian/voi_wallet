@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import NativeTokenIcon from '@/components/common/NativeTokenIcon';
 import WholeWordText from '@/components/common/WholeWordText';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
@@ -106,6 +107,7 @@ export default function AssetDetailScreen() {
 }
 
 function AssetDetailContent() {
+  const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
   const { scrollY } = useHeaderFrost();
   const buttonRow = useButtonRowStyles();
@@ -997,7 +999,7 @@ function AssetDetailContent() {
           data={filteredTransactions}
           renderItem={renderTransactionItem}
           keyExtractor={keyExtractor}
-          contentContainerStyle={styles.content}
+          contentContainerStyle={tabBar.content(styles.content)}
           refreshControl={
             <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
           }

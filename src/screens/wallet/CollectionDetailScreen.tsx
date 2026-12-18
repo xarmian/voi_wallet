@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import React, { useState, useEffect, useCallback } from 'react';
 import Animated from 'react-native-reanimated';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
@@ -36,6 +37,7 @@ interface CollectionDetailRouteParams {
 }
 
 export default function CollectionDetailScreen() {
+  const tabBar = useTabBarLayout();
   const route = useRoute();
   const navigation = useNavigation<NativeStackNavigationProp<any>>();
   const { collection } = route.params as CollectionDetailRouteParams;
@@ -379,7 +381,11 @@ export default function CollectionDetailScreen() {
   };
 
   const renderLoadingState = () => (
-    <GlassSurface level={2} noBlur style={styles.loadingContainer}>
+    <GlassSurface
+      level={2}
+      noBlur
+      style={[styles.loadingContainer, tabBar.aboveBar]}
+    >
       <ActivityIndicator size="large" color={theme.colors.primary} />
       <Text style={[styles.loadingText, { color: theme.colors.textSecondary }]}>
         Loading NFTs...
@@ -412,7 +418,7 @@ export default function CollectionDetailScreen() {
             renderItem={renderNFTItem}
             keyExtractor={(item) => `${item.contractId}-${item.tokenId}`}
             numColumns={2}
-            contentContainerStyle={styles.listContainer}
+            contentContainerStyle={tabBar.content(styles.listContainer)}
             columnWrapperStyle={styles.row}
             refreshControl={
               <RefreshControl

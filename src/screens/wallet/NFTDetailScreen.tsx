@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import React, { useState } from 'react';
 import Animated from 'react-native-reanimated';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
@@ -31,6 +32,7 @@ interface NFTDetailRouteParams {
 }
 
 export default function NFTDetailScreen() {
+  const tabBar = useTabBarLayout();
   const [imageError, setImageError] = useState(false);
   const [isSettingTheme, setIsSettingTheme] = useState(false);
   const route = useRoute();
@@ -236,6 +238,7 @@ export default function NFTDetailScreen() {
         />
 
         <Animated.ScrollView
+          contentContainerStyle={tabBar.content()}
           onScroll={onScroll}
           scrollEventThrottle={16}
           style={styles.content}

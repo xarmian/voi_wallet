@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import React, {
   useState,
   useEffect,
@@ -32,6 +33,7 @@ type TabType = 'my-nfts' | 'browse-collections';
 type ViewMode = 'my-nfts' | 'browse-collections' | 'collection-tokens';
 
 export default function NFTThemeSettingsScreen() {
+  const tabBar = useTabBarLayout();
   const navigation = useNavigation();
   const { theme, setNFTTheme } = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
@@ -309,7 +311,10 @@ export default function NFTThemeSettingsScreen() {
     if (viewMode === 'my-nfts') {
       if (isLoadingMyNFTs) {
         return (
-          <GlassSurface level={2} style={styles.loadingContainer}>
+          <GlassSurface
+            level={2}
+            style={[styles.loadingContainer, tabBar.aboveBar]}
+          >
             <ActivityIndicator size="large" color={theme.colors.primaryDark} />
             <Text
               style={[
@@ -363,7 +368,10 @@ export default function NFTThemeSettingsScreen() {
     } else if (viewMode === 'collection-tokens') {
       if (isLoadingCollectionTokens) {
         return (
-          <GlassSurface level={2} style={styles.loadingContainer}>
+          <GlassSurface
+            level={2}
+            style={[styles.loadingContainer, tabBar.aboveBar]}
+          >
             <ActivityIndicator size="large" color={theme.colors.primaryDark} />
             <Text
               style={[

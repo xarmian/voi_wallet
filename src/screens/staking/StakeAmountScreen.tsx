@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 /**
  * Stake with a Réti validator: an amount, the checks the contract would
  * make, then a group built from fresh reads, a summary taken from its bytes,
@@ -155,6 +156,7 @@ interface Review {
 }
 
 function StakeAmount() {
+  const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
   const { scrollY, onScroll } = useHeaderFrost();
   const wordFit = useCardWordFit();
@@ -591,7 +593,7 @@ function StakeAmount() {
       <Animated.ScrollView
         onScroll={onScroll}
         scrollEventThrottle={16}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={tabBar.content(styles.content)}
         keyboardShouldPersistTaps="handled"
       >
         {phase === 'review' && review ? (

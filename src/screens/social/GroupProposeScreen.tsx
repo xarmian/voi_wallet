@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { ProposalFields } from './GroupProposalFields';
 import type algosdk from 'algosdk';
@@ -61,6 +62,7 @@ const assetKey = (a: AssetBalance) =>
     ? 'arc-' + (a.contractId ?? a.assetId)
     : 'asa-' + a.assetId;
 function Propose({ group, address, ready }: GroupProps) {
+  const tabBar = useTabBarLayout();
   const row = useGroupThread(group);
   const { finished, retry } = useGroupRead(group, ready);
   const { balance, failed, retry: retryBalance } = useGroupBalance(row, ready);
@@ -296,7 +298,7 @@ function Propose({ group, address, ready }: GroupProps) {
       >
         <ScrollView
           keyboardShouldPersistTaps="handled"
-          contentContainerStyle={styles.content}
+          contentContainerStyle={tabBar.content(styles.content)}
         >
           {row?.proposals.some(
             (p) => p.view.kind !== 'change' && p.status === 'waiting'

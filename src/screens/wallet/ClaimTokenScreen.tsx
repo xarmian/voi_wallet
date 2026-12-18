@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import { NoticeSurface } from '@/components/common/NoticeSurface';
 import { ErrorStateView } from '@/components/common/ErrorStateView';
 /**
@@ -120,6 +121,7 @@ export default function ClaimTokenScreen() {
 }
 
 function ClaimToken() {
+  const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
   const { scrollY } = useHeaderFrost();
   const { theme } = useTheme();
@@ -531,7 +533,7 @@ function ClaimToken() {
           }}
           scrollEventThrottle={16}
           style={styles.scrollView}
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={tabBar.content(styles.scrollContent)}
         >
           {/* Token Info Card */}
           <GlassCard variant="medium" padding="md" style={styles.tokenCard}>

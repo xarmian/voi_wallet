@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import { LockTile } from '@/components/common/LockTile';
 import WholeWordText from '@/components/common/WholeWordText';
 import { CoastSafeArea } from '@/components/common/CoastSafeArea';
@@ -40,6 +41,7 @@ function isValidFor(source: SecretSource, value: string): boolean {
 const noun = (s: SecretSource) => (s === 'passphrase' ? 'passphrase' : 'PIN');
 
 export default function ChangePinScreen() {
+  const tabBar = useTabBarLayout();
   const navigation = useNavigation();
   const { theme } = useTheme();
   const themeColors = useThemeColors();
@@ -306,7 +308,10 @@ export default function ChangePinScreen() {
 
   if (isLoading) {
     return (
-      <CoastSafeArea style={styles.container} edges={['top']}>
+      <CoastSafeArea
+        style={[styles.container, tabBar.aboveBar]}
+        edges={['top']}
+      >
         <UniversalHeader
           title="Security"
           showBackButton
@@ -332,7 +337,7 @@ export default function ChangePinScreen() {
         scrollEventThrottle={16}
         onScroll={(event) => scrollY.set(event.nativeEvent.contentOffset.y)}
         style={styles.scrollView}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={tabBar.content(styles.content)}
       >
         <View style={styles.progressContainer}>
           <Text style={styles.progressText}>Step {getProgress()}</Text>

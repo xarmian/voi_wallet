@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { CoastSafeArea } from '@/components/common/CoastSafeArea';
 import { useWalletStore } from '@/store/walletStore';
@@ -59,6 +60,7 @@ export default function AccountImportPreviewScreen({
   navigation,
   route,
 }: Props) {
+  const tabBar = useTabBarLayout();
   const { accounts: initialAccounts, isOnboarding } = route.params;
   const { theme } = useTheme();
 
@@ -388,7 +390,10 @@ export default function AccountImportPreviewScreen({
   const renderFooter = () => <View style={styles.footerSpacing} />;
 
   return (
-    <CoastSafeArea style={styles.container} edges={['top', 'bottom']}>
+    <CoastSafeArea
+      style={[styles.container, tabBar.aboveBar]}
+      edges={tabBar.safeEdges}
+    >
       {/* Header */}
       <View
         style={[

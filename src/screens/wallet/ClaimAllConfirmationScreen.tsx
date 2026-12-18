@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import { NoticeSurface } from '@/components/common/NoticeSurface';
 import { ErrorStateView } from '@/components/common/ErrorStateView';
 /**
@@ -127,6 +128,7 @@ export default function ClaimAllConfirmationScreen() {
 }
 
 function ClaimAllConfirmation() {
+  const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
   const { scrollY } = useHeaderFrost();
   const { theme } = useTheme();
@@ -569,7 +571,7 @@ function ClaimAllConfirmation() {
           }}
           scrollEventThrottle={16}
           style={styles.scrollView}
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={tabBar.content(styles.scrollContent)}
         >
           {/* Summary Card */}
           <GlassCard variant="medium" padding="md" style={styles.summaryCard}>

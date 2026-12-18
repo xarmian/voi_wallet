@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import React, { useCallback, useState } from 'react';
 import {
   ScrollView,
@@ -245,6 +246,7 @@ export function RouteNetworkGate({
   children,
 }: RouteNetworkGateProps) {
   const styles = useThemedStyles(createStyles);
+  const tabBar = useTabBarLayout();
   const leaveScreen = useLeaveRoute();
   const { gate, switching, switchNow } = useRouteNetworkGate(
     networkId,
@@ -254,7 +256,7 @@ export function RouteNetworkGate({
   const leave = onCancel ?? leaveScreen;
   return (
     <NFTBackground>
-      <SafeAreaView style={styles.container} edges={['top']}>
+      <SafeAreaView style={[styles.container, tabBar.aboveBar]} edges={['top']}>
         <UniversalHeader
           title={title}
           showBackButton

@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import { GlassBanner } from '@/components/common/GlassBanner';
 import { GlassButton } from '@/components/common/GlassButton';
 import { CoastSafeArea } from '@/components/common/CoastSafeArea';
@@ -84,6 +85,7 @@ const isPostQuantumRefusal = (error: unknown): error is BackupError =>
   (error as { code?: string }).code === 'POST_QUANTUM_UNAVAILABLE';
 
 export default function RestoreWalletScreen() {
+  const tabBar = useTabBarLayout();
   const covered = useCoverPaused();
   const navigation = useNavigation();
   const route = useRoute();
@@ -604,7 +606,7 @@ export default function RestoreWalletScreen() {
 
       <ScrollView
         style={styles.scrollView}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={tabBar.content(styles.content)}
       >
         {/* Info Section */}
         <GlassCard variant="medium" style={styles.infoCard}>

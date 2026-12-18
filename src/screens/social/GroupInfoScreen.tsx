@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import WholeWordText from '@/components/common/WholeWordText';
 import Animated from 'react-native-reanimated';
@@ -41,6 +42,7 @@ export default function GroupInfoScreen() {
   return <GroupRoute title="Group info" screen={GroupInfo} />;
 }
 function GroupInfo({ group, address, ready }: GroupProps) {
+  const tabBar = useTabBarLayout();
   const styles = useThemedStyles(groupStyles);
   const { scrollY, onScroll } = useHeaderFrost();
   const navigation = useNavigation<GroupNavigation>();
@@ -98,7 +100,7 @@ function GroupInfo({ group, address, ready }: GroupProps) {
       <Animated.ScrollView
         onScroll={onScroll}
         scrollEventThrottle={16}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={tabBar.content(styles.content)}
       >
         {restriction && <Text style={styles.warning}>{restriction}</Text>}
         {data?.historyStatus === 'unchecked' && (

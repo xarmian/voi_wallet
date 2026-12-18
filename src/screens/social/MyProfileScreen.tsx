@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import Animated from 'react-native-reanimated';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import { getBlockExplorerUrl } from '@/utils/blockExplorer';
@@ -37,6 +38,7 @@ import {
 const ENVOI_WEBSITE = 'https://envoi.sh/';
 
 export default function MyProfileScreen() {
+  const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
   const buttonRow = useButtonRowStyles();
   const { theme } = useTheme();
@@ -140,7 +142,10 @@ export default function MyProfileScreen() {
   if (!activeAccount) {
     return (
       <NFTBackground>
-        <SafeAreaView style={styles.container} edges={['top']}>
+        <SafeAreaView
+          style={[styles.container, tabBar.aboveBar]}
+          edges={['top']}
+        >
           <UniversalHeader
             title="My Profile"
             showBackButton
@@ -185,7 +190,7 @@ export default function MyProfileScreen() {
           onScroll={onScroll}
           scrollEventThrottle={16}
           style={styles.scrollView}
-          contentContainerStyle={styles.content}
+          contentContainerStyle={tabBar.content(styles.content)}
           refreshControl={
             <RefreshControl
               refreshing={isRefreshing}

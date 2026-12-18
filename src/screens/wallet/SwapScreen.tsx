@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 /**
  * Swap Screen
  * Allows users to swap tokens on Voi Network using Snowball DEX aggregator
@@ -117,6 +118,7 @@ export default function SwapScreen() {
 }
 
 function SwapForm() {
+  const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
   const { scrollY } = useHeaderFrost();
   const { reduced } = useMotion();
@@ -888,7 +890,10 @@ function SwapForm() {
   if (!activeAccount || !accountId) {
     return (
       <NFTBackground>
-        <SafeAreaView style={styles.container} edges={['top']}>
+        <SafeAreaView
+          style={[styles.container, tabBar.aboveBar]}
+          edges={['top']}
+        >
           <UniversalHeader
             title="Swap"
             onBackPress={() => navigation.goBack()}
@@ -927,7 +932,7 @@ function SwapForm() {
             scrollY.set(event.nativeEvent.contentOffset.y);
           }}
           scrollEventThrottle={16}
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={tabBar.content(styles.scrollContent)}
         >
           {/* Balance load failure for the selected network. Shown only while
               there is still no balance: a stale-refresh failure over a balance

@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import { NoticeSurface } from '@/components/common/NoticeSurface';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { HoldToApproveButton } from '@/components/common/HoldToApproveButton';
@@ -461,6 +462,7 @@ export function TransactionReview({
   params: ReviewParams;
   binding: ReviewBinding;
 }) {
+  const tabBar = useTabBarLayout();
   const { navigation } = binding;
   const {
     transactions,
@@ -2062,8 +2064,8 @@ export function TransactionReview({
   return (
     <SafeAreaView
       onTouchStart={() => reviewGrant.touch(requestKey)}
-      style={styles.container}
-      edges={['top', 'bottom']}
+      style={[styles.container, tabBar.aboveBar]}
+      edges={tabBar.safeEdges}
     >
       <UniversalHeader
         title={title}

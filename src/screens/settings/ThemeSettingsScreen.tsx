@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 /**
  * Theme Screen
  *
@@ -99,6 +100,7 @@ const ThemeItem: React.FC<ThemeItemProps> = ({
 };
 
 export default function ThemeSettingsScreen() {
+  const tabBar = useTabBarLayout();
   const navigation =
     useNavigation<NativeStackNavigationProp<SettingsStackParamList>>();
   const insets = useSafeAreaInsets();
@@ -146,7 +148,7 @@ export default function ThemeSettingsScreen() {
           onScroll={onScroll}
           scrollEventThrottle={16}
           style={styles.scrollView}
-          contentContainerStyle={styles.listContainer}
+          contentContainerStyle={tabBar.content(styles.listContainer)}
         >
           {/* Base Theme Options */}
           <View style={styles.section}>

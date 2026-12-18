@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import { GlassBanner } from '@/components/common/GlassBanner';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import { formatAddress } from '@/utils/address';
@@ -52,6 +53,7 @@ export type FriendProfileRouteProp = RouteProp<
 >;
 
 export default function FriendProfileScreen() {
+  const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
   const buttonRow = useButtonRowStyles();
   const enlarged = useEnlargedText();
@@ -283,7 +285,10 @@ export default function FriendProfileScreen() {
   if (!friend) {
     return (
       <NFTBackground>
-        <SafeAreaView style={styles.container} edges={['top']}>
+        <SafeAreaView
+          style={[styles.container, tabBar.aboveBar]}
+          edges={['top']}
+        >
           <UniversalHeader
             title="Friend Profile"
             showBackButton
@@ -346,7 +351,7 @@ export default function FriendProfileScreen() {
           scrollEventThrottle={16}
           onScroll={(event) => scrollY.set(event.nativeEvent.contentOffset.y)}
           style={styles.scrollView}
-          contentContainerStyle={styles.content}
+          contentContainerStyle={tabBar.content(styles.content)}
           refreshControl={
             <RefreshControl
               refreshing={isRefreshing}

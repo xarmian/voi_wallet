@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import { GlassBanner } from '@/components/common/GlassBanner';
 import WholeWordText from '@/components/common/WholeWordText';
 import { GlassSurface } from '@/components/common/GlassSurface';
@@ -61,6 +62,7 @@ const TIMEOUT_OPTIONS: TimeoutOption[] = [
 ];
 
 export default function SecuritySettingsScreen() {
+  const tabBar = useTabBarLayout();
   const navigation = useNavigation<SecuritySettingsScreenNavigationProp>();
   const { authState, enableBiometrics, updateTimeoutSetting } = useAuth();
   const themeColors = useThemeColors();
@@ -223,7 +225,10 @@ export default function SecuritySettingsScreen() {
 
   if (isLoading) {
     return (
-      <CoastSafeArea style={styles.container} edges={['top']}>
+      <CoastSafeArea
+        style={[styles.container, tabBar.aboveBar]}
+        edges={['top']}
+      >
         <UniversalHeader
           title="Security"
           showBackButton
@@ -252,7 +257,7 @@ export default function SecuritySettingsScreen() {
       <KeyboardAwareScrollView
         scrollEventThrottle={16}
         onScroll={(event) => scrollY.set(event.nativeEvent.contentOffset.y)}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={tabBar.content(styles.content)}
       >
         {/* PIN Settings Section */}
         <GlassSurface level={2} style={styles.section}>

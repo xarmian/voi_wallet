@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 /**
  * Import Remote Signer Screen (Wallet Mode)
  *
@@ -79,6 +80,7 @@ const showAlert = (
 type ScreenState = 'scanning' | 'preview' | 'importing';
 
 export default function ImportRemoteSignerScreen() {
+  const tabBar = useTabBarLayout();
   const { theme } = useTheme();
   const styles = useThemedStyles(createStyles);
   const { scrollY, onScroll } = useHeaderFrost();
@@ -414,7 +416,7 @@ export default function ImportRemoteSignerScreen() {
         onScroll={onScroll}
         scrollEventThrottle={16}
         style={styles.previewContainer}
-        contentContainerStyle={styles.previewContent}
+        contentContainerStyle={tabBar.content(styles.previewContent)}
       >
         {/* Trust status banner — the cryptographic verdict of verifyPairing. */}
         {isVerified ? (
@@ -596,7 +598,10 @@ export default function ImportRemoteSignerScreen() {
 
   return (
     <NFTBackground>
-      <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+      <SafeAreaView
+        style={[styles.container, screenState !== 'preview' && tabBar.aboveBar]}
+        edges={tabBar.safeEdges}
+      >
         {/* Header */}
         <SignerHeaderFrame scrollY={scrollY}>
           <TouchableOpacity

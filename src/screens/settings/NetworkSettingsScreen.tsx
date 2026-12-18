@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 /**
  * Network Screen
  *
@@ -66,6 +67,7 @@ import NetworkList from '@/components/network/NetworkList';
 import { customNetworkTagColor } from '@/components/network/NetworkBadge';
 
 export default function NetworkSettingsScreen() {
+  const tabBar = useTabBarLayout();
   const navigation =
     useNavigation<NativeStackNavigationProp<SettingsStackParamList>>();
   const { theme } = useTheme();
@@ -237,7 +239,7 @@ export default function NetworkSettingsScreen() {
         <Animated.ScrollView
           onScroll={onScroll}
           scrollEventThrottle={16}
-          contentContainerStyle={styles.listContainer}
+          contentContainerStyle={tabBar.content(styles.listContainer)}
         >
           <NetworkList
             onSelect={(networkId) => void handleNetworkSelect(networkId)}
@@ -339,7 +341,7 @@ export default function NetworkSettingsScreen() {
 
         {/* Switching Indicator */}
         {isNetworkSwitching && (
-          <View style={styles.switchingOverlay}>
+          <View style={[styles.switchingOverlay, tabBar.aboveBar]}>
             <GlassSurface level={3} style={styles.switchingCard}>
               <ActivityIndicator
                 size="large"

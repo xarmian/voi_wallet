@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import { GlassButton } from '@/components/common/GlassButton';
 import { CoastSafeArea } from '@/components/common/CoastSafeArea';
 import React, { useState, useCallback, useEffect, useRef } from 'react';
@@ -47,6 +48,7 @@ import {
 const MODAL_PRESENT_DELAY_MS = 500;
 
 export default function BackupWalletScreen() {
+  const tabBar = useTabBarLayout();
   const navigation = useNavigation();
   const styles = useThemedStyles(createStyles);
   const colors = useThemeColors();
@@ -316,7 +318,7 @@ export default function BackupWalletScreen() {
         <ScrollView
           ref={scrollRef}
           style={styles.scrollView}
-          contentContainerStyle={styles.content}
+          contentContainerStyle={tabBar.content(styles.content)}
         >
           {/* Success Icon */}
           <GlassCard variant="medium" style={styles.infoCard}>
@@ -488,7 +490,7 @@ export default function BackupWalletScreen() {
 
       <ScrollView
         style={styles.scrollView}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={tabBar.content(styles.content)}
       >
         {/* Info Section */}
         <GlassCard variant="medium" style={styles.infoCard}>

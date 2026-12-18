@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 /**
  * Number Format Screen
  *
@@ -120,6 +121,7 @@ const LocaleItem: React.FC<LocaleItemProps> = ({
 };
 
 export default function NumberFormatSettingsScreen() {
+  const tabBar = useTabBarLayout();
   const navigation = useNavigation();
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
@@ -164,6 +166,7 @@ export default function NumberFormatSettingsScreen() {
         {/* Locale List */}
         <GlassSurface level={2} style={styles.group}>
           <Animated.FlatList
+            contentContainerStyle={tabBar.content()}
             onScroll={onScroll}
             scrollEventThrottle={16}
             data={LOCALE_OPTIONS}

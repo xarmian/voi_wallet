@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import { CoastSafeArea } from '@/components/common/CoastSafeArea';
 import React, {
   createContext,
@@ -30,7 +31,6 @@ import {
   RouteProp,
   useFocusEffect,
 } from '@react-navigation/native';
-import { BottomTabBarHeightContext } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@/components/common/Ionicons';
 import { RootStackParamList } from '@/navigation/AppNavigator';
 import { AccountType, backupVerifiedAtImport } from '@/types/wallet';
@@ -161,6 +161,7 @@ function WordGridRow({
 }
 
 export default function MnemonicImportScreen({ navigation, route }: Props) {
+  const tabBar = useTabBarLayout();
   const [words, setWords] = useState<string[]>(Array(25).fill(''));
   const [suggestions, setSuggestions] = useState<WordSuggestion[]>([]);
   const [currentWordIndex, setCurrentWordIndex] = useState<number>(-1);
@@ -178,8 +179,6 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
   useSecureScreen();
   const themeColors = useThemeColors();
   const insets = useSafeAreaInsets();
-  // Undefined outside a bottom-tab navigator (onboarding); 0 there.
-  const tabBarHeight = useContext(BottomTabBarHeightContext) ?? 0;
 
   const importAccount = useWalletStore((state) => state.importAccount);
 
@@ -276,7 +275,7 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
    * view's bottom (also the bottom of the View holding the suggestions bar)
    * up to the keyboard's top edge. The suggestions bar sits at this offset,
    * and the reveal keeps this band plus the bar clear. The scroll view
-   * reaches the screen's bottom edge, or the tab bar's top in a tab.
+   * reaches the screen's bottom edge even inside a tab.
    * Android reports the height without the navigation-bar inset (React Native
    * subtracts the system bars), while the edge-to-edge window still extends
    * under that bar, so it is added back there; iOS reports the full height.
@@ -284,14 +283,9 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
   const keyboardBand = useCallback(
     (height: number) =>
       height > 0
-        ? Math.max(
-            0,
-            height +
-              (Platform.OS === 'android' ? insets.bottom : 0) -
-              tabBarHeight
-          )
+        ? Math.max(0, height + (Platform.OS === 'android' ? insets.bottom : 0))
         : 0,
-    [insets.bottom, tabBarHeight]
+    [insets.bottom]
   );
 
   /**
@@ -1088,7 +1082,7 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
             ref={scrollViewRef}
             testID="mnemonic-word-scroll"
             style={styles.scrollView}
-            contentContainerStyle={styles.scrollContent}
+            contentContainerStyle={tabBar.content(styles.scrollContent)}
             extraScrollHeight={0}
             enableAutomaticScroll={false}
             enableResetScrollToCoords={false}

@@ -1,3 +1,8 @@
+import {
+  TabBarInsets,
+  useTabBarInset,
+} from '@/components/navigation/TabBarInsets';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import React, { useEffect, useRef, Suspense } from 'react';
 import {
   NavigationContainer,
@@ -1003,9 +1008,19 @@ function AirgapStackNavigator() {
 }
 
 function MainTabNavigator() {
+  const { bottom } = useSafeAreaInsets();
+  return (
+    <TabBarInsets bottom={bottom}>
+      <MainTabs />
+    </TabBarInsets>
+  );
+}
+
+function MainTabs() {
+  const tabHeight = useTabBarInset();
   const reduced = useReducedMotion();
   const { updateActivity } = useAuth();
-  const { theme, nftBackgroundEnabled } = useTheme();
+  const { theme } = useTheme();
   const styles = useThemedStyles(createStyles);
   const appMode = useAppMode();
   // Initializes the remote signer store (the app mode) while mounted.
@@ -1026,12 +1041,11 @@ function MainTabNavigator() {
   // Extract theme values to stable variables to avoid context issues in callbacks
   const tabIconActive = theme.colors.tabIconActive;
   const tabIconInactive = theme.colors.tabIconInactive;
-  // Use solid background when no NFT background, semi-transparent when NFT is enabled
-  const hasNFTBackground = !!theme.backgroundImageUrl && nftBackgroundEnabled;
-  const tabBackground = hasNFTBackground
-    ? theme.colors.tabBackground
-    : theme.colors.background;
-  const borderColor = hasNFTBackground ? theme.colors.border : 'transparent';
+  const tabBarStyle = {
+    position: 'absolute' as const,
+    backgroundColor: 'transparent',
+    height: tabHeight,
+  };
 
   // In signer/airgap mode, show simplified 2-tab layout (Home + Settings)
   // No Friends, Discover, NFTs tabs - no FAB menu
@@ -1039,7 +1053,7 @@ function MainTabNavigator() {
     return (
       <View style={{ flex: 1 }}>
         <Tab.Navigator
-          tabBar={(props) => <GlassTabBar {...props} />}
+          tabBar={(props) => (tabHeight ? <GlassTabBar {...props} /> : null)}
           screenOptions={({ route }) => ({
             animation: reduced ? 'none' : 'fade',
             tabBarIcon: ({ focused, color, size }) => {
@@ -1075,10 +1089,7 @@ function MainTabNavigator() {
             },
             tabBarActiveTintColor: tabIconActive,
             tabBarInactiveTintColor: tabIconInactive,
-            tabBarStyle: {
-              backgroundColor: tabBackground,
-              borderTopColor: borderColor,
-            },
+            tabBarStyle,
             headerShown: false,
           })}
         >
@@ -1107,7 +1118,7 @@ function MainTabNavigator() {
   return (
     <View style={{ flex: 1 }}>
       <Tab.Navigator
-        tabBar={(props) => <GlassTabBar {...props} />}
+        tabBar={(props) => (tabHeight ? <GlassTabBar {...props} /> : null)}
         screenOptions={({ route }) => ({
           animation: reduced ? 'none' : 'fade',
           tabBarIcon: ({ focused, color, size }) => {
@@ -1157,10 +1168,7 @@ function MainTabNavigator() {
           },
           tabBarActiveTintColor: tabIconActive,
           tabBarInactiveTintColor: tabIconInactive,
-          tabBarStyle: {
-            backgroundColor: tabBackground,
-            borderTopColor: borderColor,
-          },
+          tabBarStyle,
           headerShown: false,
         })}
       >
@@ -1207,7 +1215,7 @@ function MainTabNavigator() {
       </Tab.Navigator>
 
       {/* FAB Radial Menu - rendered as overlay above tab bar */}
-      <FABRadialMenu />
+      {tabHeight > 0 && <FABRadialMenu />}
     </View>
   );
 }

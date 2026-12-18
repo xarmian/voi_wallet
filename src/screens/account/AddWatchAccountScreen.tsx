@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { CoastSafeArea } from '@/components/common/CoastSafeArea';
 import React, { useCallback, useState } from 'react';
@@ -43,6 +44,7 @@ type AddWatchAccountScreenRouteProp = RouteProp<
 >;
 
 export default function AddWatchAccountScreen() {
+  const tabBar = useTabBarLayout();
   const { theme } = useTheme();
   const styles = useThemedStyles(createStyles);
   const navigation = useNavigation<AddWatchAccountScreenNavigationProp>();
@@ -207,7 +209,7 @@ export default function AddWatchAccountScreen() {
   const isAddressValid = validateAddress(address);
 
   return (
-    <CoastSafeArea style={styles.container} edges={['top', 'bottom']}>
+    <CoastSafeArea style={styles.container} edges={tabBar.safeEdges}>
       {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity
@@ -224,7 +226,7 @@ export default function AddWatchAccountScreen() {
 
       <KeyboardAwareScrollView
         style={styles.content}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={tabBar.content(styles.scrollContent)}
       >
         {/* Information Card */}
         <GlassSurface level={2} style={styles.infoCard}>

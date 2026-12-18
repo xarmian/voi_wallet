@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { CoastSafeArea } from '@/components/common/CoastSafeArea';
 import { redactError } from '@/utils/logRedaction';
@@ -41,6 +42,7 @@ interface Props {
 }
 
 export default function QRAccountImportScreen({ navigation, route }: Props) {
+  const tabBar = useTabBarLayout();
   const [permission, requestPermission] = useCameraPermissions();
   const [scanned, setScanned] = useState(false);
   const [processing, setProcessing] = useState(false);
@@ -184,9 +186,10 @@ export default function QRAccountImportScreen({ navigation, route }: Props) {
       <CoastSafeArea
         style={[
           styles.container,
+          tabBar.aboveBar,
           { justifyContent: 'center', padding: theme.spacing.md },
         ]}
-        edges={['top', 'bottom']}
+        edges={tabBar.safeEdges}
       >
         <GlassSurface
           level={2}
@@ -214,9 +217,10 @@ export default function QRAccountImportScreen({ navigation, route }: Props) {
       <CoastSafeArea
         style={[
           styles.container,
+          tabBar.aboveBar,
           { justifyContent: 'center', padding: theme.spacing.md },
         ]}
-        edges={['top', 'bottom']}
+        edges={tabBar.safeEdges}
       >
         <GlassSurface
           level={2}
@@ -276,8 +280,12 @@ export default function QRAccountImportScreen({ navigation, route }: Props) {
   return (
     <SafeAreaView
       // Camera viewfinder chrome is fixed black/white regardless of theme
-      style={[styles.container, { backgroundColor: '#000000' }]}
-      edges={['top', 'bottom']}
+      style={[
+        styles.container,
+        tabBar.aboveBar,
+        { backgroundColor: '#000000' },
+      ]}
+      edges={tabBar.safeEdges}
     >
       {/* Header */}
       <View style={styles.header}>

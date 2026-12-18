@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { EncryptedMessages } from '@/components/social/EncryptedMessages';
 import { GroupAvatar } from '@/components/social/GroupAvatar';
@@ -62,6 +63,7 @@ export default function GroupChatScreen() {
   return <GroupRoute title="Group chat" screen={GroupChat} />;
 }
 function GroupChat({ group, address, ready }: GroupProps) {
+  const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
   const { top: safeTop } = useSafeAreaInsets();
@@ -249,7 +251,7 @@ function GroupChat({ group, address, ready }: GroupProps) {
         <GroupSystemLine>Setting up the group...</GroupSystemLine>
       ) : !row.members && !restriction ? (
         finished ? (
-          <View style={styles.empty}>
+          <View style={[styles.empty, tabBar.aboveBar]}>
             <GroupSystemLine>
               Check your connection and try again.
             </GroupSystemLine>
@@ -390,6 +392,7 @@ function GroupChat({ group, address, ready }: GroupProps) {
                 />
               )
             )}
+            <View style={{ height: tabBar.inset }} />
           </KeyboardAvoidingView>
           <MessagingInfoModal
             group

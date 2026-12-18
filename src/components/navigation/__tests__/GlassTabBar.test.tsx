@@ -1,7 +1,14 @@
 import React from 'react';
-import { Text } from 'react-native';
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import {
+  DeviceEventEmitter,
+  Platform,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
+import { TabBarInsets, useTabBarLayout } from '../TabBarInsets';
 import { GlassTabBar } from '../GlassTabBar';
 import {
   PILL_PADDING,
@@ -17,6 +24,7 @@ jest.mock('react-native-reanimated', () =>
   require('react-native-reanimated/mock')
 );
 
+const bottom = 34;
 const emit = jest.fn();
 const dispatch = jest.fn();
 function tabs(index = 0, signer = false) {
@@ -44,7 +52,7 @@ function tabs(index = 0, signer = false) {
       ])
     ),
     navigation: { emit, dispatch },
-    insets: { bottom: 34, top: 47, left: 0, right: 0 },
+    insets: { bottom, top: 47, left: 0, right: 0 },
   } as unknown as BottomTabBarProps;
   return <GlassTabBar {...props} />;
 }
@@ -73,6 +81,57 @@ it.each([
     }
   }
 );
+
+it.each([false, true])(
+  'floats over the screen with a continuous selection edge (signer=%s)',
+  async (signer) => {
+    await renderTabs(0, signer);
+    const bar = screen.getByTestId('glass-tab-bar');
+    expect(bar).toHaveStyle({
+      position: 'absolute',
+      bottom: 0,
+      backgroundColor: 'transparent',
+    });
+    const selection = StyleSheet.flatten(
+      screen.getByTestId('tab-highlight').props.style
+    );
+    expect(selection.borderWidth).toBeGreaterThan(0);
+    expect(selection.borderTopWidth).toBeUndefined();
+    expect(selection.borderTopColor).toBeUndefined();
+  }
+);
+
+it('gives a screen the full pill and bottom gap as its content inset', async () => {
+  function Screen() {
+    return <View testID="content" style={useTabBarLayout().content()} />;
+  }
+  await render(
+    <TabBarInsets bottom={bottom}>
+      <Screen />
+      {tabs()}
+    </TabBarInsets>
+  );
+  const gap = StyleSheet.flatten(
+    screen.getByTestId('glass-tab-bar').props.style
+  ).paddingBottom;
+  expect(screen.getByTestId('content')).toHaveStyle({
+    paddingBottom: TAB_BAR_CONTENT_HEIGHT + 2 * PILL_PADDING + gap,
+  });
+  const ios = Platform.OS === 'ios';
+  await act(async () => {
+    DeviceEventEmitter.emit(ios ? 'keyboardWillShow' : 'keyboardDidShow', {});
+  });
+  expect(
+    StyleSheet.flatten(screen.getByTestId('content').props.style)
+      ?.paddingBottom ?? 0
+  ).toBe(0);
+  await act(async () => {
+    DeviceEventEmitter.emit(ios ? 'keyboardWillHide' : 'keyboardDidHide', {});
+  });
+  expect(screen.getByTestId('content')).toHaveStyle({
+    paddingBottom: TAB_BAR_CONTENT_HEIGHT + 2 * PILL_PADDING + gap,
+  });
+});
 
 it('fits the enlarged label below a 24-point icon', () => {
   const lineHeight = 11 * TAB_LABEL_MAX_FONT_SIZE_MULTIPLIER * 1.25;

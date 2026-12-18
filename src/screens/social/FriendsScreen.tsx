@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import {
@@ -27,6 +28,7 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { GlassButton } from '@/components/common/GlassButton';
 
 export default function FriendsScreen() {
+  const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
   const { scrollY } = useHeaderFrost();
@@ -252,9 +254,9 @@ export default function FriendsScreen() {
           renderItem={renderFriendItem}
           renderSectionHeader={renderSectionHeader}
           keyExtractor={keyExtractor}
-          contentContainerStyle={
+          contentContainerStyle={tabBar.content(
             sections.length === 0 ? styles.emptyListContent : styles.listContent
-          }
+          )}
           refreshControl={
             <RefreshControl
               refreshing={isRefreshing}
@@ -277,7 +279,7 @@ export default function FriendsScreen() {
 
         {/* Floating Add Button */}
         <TouchableOpacity
-          style={styles.fab}
+          style={[styles.fab, { bottom: styles.fab.bottom + tabBar.inset }]}
           onPress={handleAddFriend}
           activeOpacity={0.8}
           accessibilityRole="button"

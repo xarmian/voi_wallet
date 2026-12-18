@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import React, { useState } from 'react';
 import {
   View,
@@ -62,6 +63,7 @@ type ReceiveScreenNavigationProp = CompositeNavigationProp<
 >;
 
 export default function ReceiveScreen() {
+  const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
   const { scrollY, onScroll } = useHeaderFrost();
   const buttonRow = useButtonRowStyles();
@@ -162,7 +164,7 @@ export default function ReceiveScreen() {
           onScroll={onScroll}
           scrollEventThrottle={16}
           style={styles.scrollView}
-          contentContainerStyle={styles.content}
+          contentContainerStyle={tabBar.content(styles.content)}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >

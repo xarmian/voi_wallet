@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import React, { useEffect } from 'react';
 import {
   View,
@@ -61,6 +62,7 @@ interface TransactionResultParams {
 }
 
 export default function TransactionResultScreen() {
+  const tabBar = useTabBarLayout();
   const route = useRoute<TransactionResultScreenRouteProp>();
   const navigation = useNavigation<TransactionResultScreenNavigationProp>();
   const params = route.params as TransactionResultParams;
@@ -144,7 +146,10 @@ export default function TransactionResultScreen() {
 
   return (
     <NFTBackground>
-      <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+      <SafeAreaView
+        style={[styles.container, tabBar.aboveBar]}
+        edges={tabBar.safeEdges}
+      >
         <UniversalHeader
           scrollY={scrollY}
           title={getStatusTitle()}

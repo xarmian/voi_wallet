@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
@@ -86,6 +87,7 @@ export default function MessagesInboxScreen() {
 }
 
 function MessagesInbox() {
+  const tabBar = useTabBarLayout();
   // Groups load at the first unlock, and stay: a lock must not reset the list.
   const isUnlocked = useMessagingSession() !== null;
   const [showGroups, setShowGroups] = useState(isUnlocked);
@@ -887,11 +889,11 @@ function MessagesInbox() {
             ListFooterComponent={
               canShowThreads ? (groups?.footer ?? undefined) : undefined
             }
-            contentContainerStyle={
+            contentContainerStyle={tabBar.content(
               threadListData.length === 0
-                ? [styles.emptyListContent, listHeader && styles.aboveTabBar]
+                ? styles.emptyListContent
                 : styles.listContent
-            }
+            )}
             refreshControl={
               canShowThreads ? (
                 <RefreshControl
@@ -972,15 +974,11 @@ const createStyles = (theme: Theme) =>
     },
     listContent: {
       padding: theme.spacing.md,
-      paddingBottom: 100,
     },
     // It fills the screen, and can grow past it when there is a card.
     emptyListContent: {
       flexGrow: 1,
       padding: theme.spacing.md,
-    },
-    aboveTabBar: {
-      paddingBottom: 100,
     },
     listHeader: {
       gap: theme.spacing.sm,

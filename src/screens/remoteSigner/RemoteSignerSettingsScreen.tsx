@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 /**
  * Remote Signer Settings Screen
  *
@@ -88,6 +89,7 @@ const showAlert = (
 };
 
 export default function RemoteSignerSettingsScreen() {
+  const tabBar = useTabBarLayout();
   const { theme } = useTheme();
   const styles = useThemedStyles(createStyles);
   const { scrollY, onScroll } = useHeaderFrost();
@@ -259,7 +261,10 @@ export default function RemoteSignerSettingsScreen() {
   if (!isInitialized) {
     return (
       <NFTBackground>
-        <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+        <SafeAreaView
+          style={[styles.container, tabBar.aboveBar]}
+          edges={tabBar.safeEdges}
+        >
           <GlassSurface level={2} style={styles.loadingContainer}>
             <ActivityIndicator size="large" color={theme.colors.primary} />
             <Text style={styles.loadingText}>Loading...</Text>
@@ -271,7 +276,7 @@ export default function RemoteSignerSettingsScreen() {
 
   return (
     <NFTBackground>
-      <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+      <SafeAreaView style={styles.container} edges={tabBar.safeEdges}>
         {/* Header */}
         <SignerHeaderFrame scrollY={scrollY}>
           <TouchableOpacity
@@ -290,7 +295,7 @@ export default function RemoteSignerSettingsScreen() {
           onScroll={onScroll}
           scrollEventThrottle={16}
           style={styles.content}
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={tabBar.content(styles.scrollContent)}
         >
           {/* Info Card */}
           <GlassSurface level={2} style={styles.infoCard}>

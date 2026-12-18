@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 /**
  * AirgapHomeScreen - Dedicated home screen for airgap/signer mode
  *
@@ -99,6 +100,7 @@ function Entrance({
 }
 
 export default function AirgapHomeScreen() {
+  const tabBar = useTabBarLayout();
   const navigation = useNavigation<NavigationProp>();
   const styles = useThemedStyles(createStyles);
   const buttonRow = useButtonRowStyles();
@@ -254,7 +256,7 @@ export default function AirgapHomeScreen() {
       <SafeAreaView style={styles.container} edges={['top']}>
         <ScrollView
           style={styles.scrollView}
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={tabBar.content(styles.scrollContent)}
           showsVerticalScrollIndicator={false}
         >
           {/* Header with account selector */}

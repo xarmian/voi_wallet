@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import React, {
   useState,
   useEffect,
@@ -46,6 +47,7 @@ import { redactError } from '@/utils/logRedaction';
 const EMPTY_TRANSACTIONS: TransactionInfo[] = [];
 
 export default function TransactionHistoryScreen() {
+  const tabBar = useTabBarLayout();
   const [refreshing, setRefreshing] = useState(false);
   // Distinguishes "this screen has not fetched yet" from "the account has no
   // transactions". Needed because the scope gate below starts the list empty
@@ -385,7 +387,10 @@ export default function TransactionHistoryScreen() {
   if (!activeAccount) {
     return (
       <NFTBackground>
-        <SafeAreaView style={styles.container} edges={['top']}>
+        <SafeAreaView
+          style={[styles.container, tabBar.aboveBar]}
+          edges={['top']}
+        >
           <View style={styles.loadingContainer}>
             <GlassSurface level={2} style={styles.stateCard}>
               <Text style={styles.loadingText}>No active account</Text>
@@ -441,11 +446,11 @@ export default function TransactionHistoryScreen() {
             data={allTransactions}
             renderItem={renderTransaction}
             keyExtractor={keyExtractor}
-            contentContainerStyle={
+            contentContainerStyle={tabBar.content(
               allTransactions.length === 0
                 ? styles.emptyListContainer
                 : styles.listContainer
-            }
+            )}
             refreshControl={
               <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
             }

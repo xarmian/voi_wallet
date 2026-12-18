@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import Animated from 'react-native-reanimated';
@@ -85,6 +86,7 @@ function authAlert(error: FreshAuthError, what: string) {
  * remove) happens only inside a fresh authentication.
  */
 export default function FoundAccountsScreen() {
+  const tabBar = useTabBarLayout();
   const navigation = useNavigation();
   const covered = useCoverPaused();
   const { theme } = useTheme();
@@ -514,7 +516,7 @@ export default function FoundAccountsScreen() {
         <Animated.ScrollView
           onScroll={onScroll}
           scrollEventThrottle={16}
-          contentContainerStyle={styles.content}
+          contentContainerStyle={tabBar.content(styles.content)}
         >
           {renderBody()}
         </Animated.ScrollView>

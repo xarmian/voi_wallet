@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 /**
  * Signature Display Screen (Signer Mode)
  *
@@ -58,6 +59,7 @@ type RouteParams = {
 type ScreenState = 'signing' | 'display' | 'error';
 
 export default function SignatureDisplayScreen() {
+  const tabBar = useTabBarLayout();
   const { theme } = useTheme();
   const styles = useThemedStyles(createStyles);
   const { scrollY, onScroll } = useHeaderFrost();
@@ -237,7 +239,7 @@ export default function SignatureDisplayScreen() {
       onScroll={onScroll}
       scrollEventThrottle={16}
       style={styles.displayContainer}
-      contentContainerStyle={styles.displayContent}
+      contentContainerStyle={tabBar.content(styles.displayContent)}
     >
       <NoticeSurface tone="success" style={styles.successHeader}>
         <Ionicons
@@ -302,7 +304,10 @@ export default function SignatureDisplayScreen() {
 
   return (
     <NFTBackground>
-      <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+      <SafeAreaView
+        style={[styles.container, screenState !== 'display' && tabBar.aboveBar]}
+        edges={tabBar.safeEdges}
+      >
         {/* Header */}
         <SignerHeaderFrame scrollY={scrollY}>
           <TouchableOpacity

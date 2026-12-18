@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import { ApprovalStepper } from './GroupProposalFields';
 import React, { useEffect, useRef, useState } from 'react';
 import {
@@ -58,6 +59,7 @@ function Draft({
   account: AccountMetadata;
   ready: boolean;
 }) {
+  const tabBar = useTabBarLayout();
   const navigation = useNavigation<GroupNavigation>();
   const [details, setDetails] = useState(false);
   const [raw, setRaw] = useState('');
@@ -106,7 +108,7 @@ function Draft({
         {details ? (
           <ScrollView
             keyboardShouldPersistTaps="handled"
-            contentContainerStyle={styles.content}
+            contentContainerStyle={tabBar.content(styles.content)}
           >
             <GlassSurface level={2} style={styles.section}>
               <Text style={styles.name}>Group name</Text>
@@ -255,6 +257,7 @@ function Picker({
   next: () => void;
   remove: (address: string) => void;
 }) {
+  const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
   const navigation = useNavigation<GroupNavigation>();
@@ -367,7 +370,7 @@ function Picker({
         )}
         {!query && results}
       </ScrollView>
-      <View style={styles.footer}>
+      <View style={[styles.footer, tabBar.aboveBar]}>
         {problem && (
           <ScrollView
             style={styles.notice}

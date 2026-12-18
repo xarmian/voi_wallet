@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@/components/common/Ionicons';
@@ -44,6 +45,7 @@ const AuthAccountDiscovery: React.FC<AuthAccountDiscoveryProps> = ({
   onSkip,
   isVisible = true,
 }) => {
+  const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
   const colors = useThemeColors();
 
@@ -329,7 +331,7 @@ const AuthAccountDiscovery: React.FC<AuthAccountDiscoveryProps> = ({
   return (
     <KeyboardAwareScrollView
       style={styles.container}
-      contentContainerStyle={styles.scrollContent}
+      contentContainerStyle={tabBar.content(styles.scrollContent)}
     >
       <View style={styles.header}>
         <View style={styles.headerContent}>

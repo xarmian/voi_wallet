@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import WholeWordText from '@/components/common/WholeWordText';
 import { CoastSafeArea } from '@/components/common/CoastSafeArea';
@@ -58,6 +59,7 @@ const BACKUP_SUBTITLE =
   'This is the recovery phrase for your new account. Write it down and store it safely.';
 
 export default function CreateAccountScreen() {
+  const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
   const themeColors = useThemeColors();
   const navigation =
@@ -352,7 +354,7 @@ export default function CreateAccountScreen() {
 
       <KeyboardAwareScrollView
         style={styles.scrollContainer}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={tabBar.content(styles.content)}
         keyboardShouldPersistTaps="handled"
       >
         <View style={styles.iconContainer}>
