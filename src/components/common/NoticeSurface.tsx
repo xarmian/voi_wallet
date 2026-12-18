@@ -12,18 +12,13 @@ export function NoticeSurface({ tone, style, ...props }: NoticeSurfaceProps) {
   const { theme } = useTheme();
   const { colors } = theme;
   const color = tone === 'danger' ? 'error' : tone;
-  // Preserve the stronger dark red tint for dangerous operations.
-  const fill =
-    tone === 'danger' && theme.mode === 'dark'
-      ? colors.error + '27'
-      : colors[`${color}Light`];
 
   return (
     <GlassSurface
       {...props}
       level={2}
       noBlur
-      fill={fill}
+      fill={colors[`${tone}Light`]}
       edgeColor={wallpaper.clear}
       highlight={false}
       style={[

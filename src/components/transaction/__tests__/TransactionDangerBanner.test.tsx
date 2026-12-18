@@ -65,9 +65,7 @@ it.each([lightTheme, darkTheme])(
       screen.getByText('Dangerous operation — review carefully').parent!
         .parent!,
       theme.colors.error,
-      theme.mode === 'dark'
-        ? theme.colors.error + '27'
-        : theme.colors.errorLight
+      theme.colors.dangerLight
     );
     cases.forEach(([, copy], i) => {
       const line = screen.getByText(`Transaction ${i + 1}: ${copy}`);

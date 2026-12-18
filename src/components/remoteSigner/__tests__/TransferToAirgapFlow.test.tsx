@@ -8,7 +8,8 @@
 import React from 'react';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { AppState, AppStateStatus, StyleSheet } from 'react-native';
-import { lightTheme } from '@/constants/themes';
+import { expectNoticeSurface } from '@/components/common/__tests__/expectNoticeSurface';
+import { darkTheme, lightTheme } from '@/constants/themes';
 import { FILL_INK_THEME } from '@/__tests__/fixtures/fillInkTheme';
 
 const mockReveal = jest.fn(async () => new Uint8Array(64).fill(7));
@@ -201,4 +202,30 @@ describe('TransferToAirgapFlow ink on solid fills', () => {
     );
     expect(trash.props.color).toBe(onError);
   });
+});
+
+it('paints the transfer disclaimer on a warning surface', async () => {
+  const view = await renderFlow();
+  expectNoticeSurface(
+    view.getByText(/For maximum security/).parent!,
+    lightTheme.colors.warning,
+    lightTheme.colors.warningLight
+  );
+});
+
+it('paints the key removal warning on a danger surface', async () => {
+  mockTheme = darkTheme;
+  const view = await renderFlow();
+  await fireEvent.press(view.getByText('I Understand, Continue'));
+  await fireEvent.press(await view.findByText('Scan Confirmation QR'));
+  await fireEvent.press(view.getByText('scanner'));
+  const warning = await view.findByText(/Proceeding will permanently remove/);
+  expect(warning.parent!).toHaveStyle({
+    backgroundColor: darkTheme.colors.surface,
+  });
+  expectNoticeSurface(
+    warning.parent!,
+    darkTheme.colors.error,
+    darkTheme.colors.dangerLight
+  );
 });

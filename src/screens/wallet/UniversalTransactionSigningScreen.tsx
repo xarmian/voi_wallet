@@ -2183,13 +2183,13 @@ export function TransactionReview({
 
             {renderSigners()}
 
-            <View style={styles.warningContainer}>
+            <NoticeSurface tone="warning" style={styles.warningContainer}>
               <Ionicons name="warning" size={24} color={theme.colors.warning} />
               <Text style={styles.warningText}>
                 Carefully review all transaction details before signing. This
                 action cannot be undone.
               </Text>
-            </View>
+            </NoticeSurface>
           </ScrollView>
 
           <View style={[styles.buttonContainer, buttonRow.row]}>
@@ -2512,9 +2512,6 @@ const createStyles = (theme: Theme) =>
     },
     warningContainer: {
       flexDirection: 'row',
-      backgroundColor: theme.colors.warningLight,
-      borderWidth: 2,
-      borderColor: theme.colors.warning,
       borderRadius: theme.borderRadius.lg,
       padding: 16,
       marginBottom: 16,
