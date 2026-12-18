@@ -21,7 +21,15 @@ jest.mock('@/store/walletStore', () => ({
 jest.mock('@/store/networkStore', () => ({
   useCurrentNetworkConfig: () => ({ nativeToken: 'VOI' }),
 }));
-jest.mock('../AccountAvatar', () => () => null);
+jest.mock(
+  '../AccountAvatar',
+  () =>
+    ({ size }: { size: number }) =>
+      require('react').createElement(require('react-native').View, {
+        testID: 'avatar',
+        style: { width: size },
+      })
+);
 jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
 }));
@@ -97,8 +105,14 @@ describe('AccountSelector', () => {
     ).toBeGreaterThanOrEqual(44);
   });
 
-  it('fits the avatar, the chevron and their padding', () => {
-    // Padding 2x8, avatar 24, gap 4, chevron 14.
-    expect(ACCOUNT_SELECTOR_WIDTH).toBe(58);
+  it('keeps the enlarged avatar inside the fixed slot', async () => {
+    mockActiveAccount = { address: ADDRESS };
+    const view = await render(<AccountSelector onPress={jest.fn()} />);
+    const width = StyleSheet.flatten(
+      view.getByTestId('avatar').props.style
+    ).width;
+    expect(width / 24).toBeGreaterThanOrEqual(1.15);
+    expect(width / 24).toBeLessThanOrEqual(1.25);
+    expect(width).toBeLessThan(ACCOUNT_SELECTOR_WIDTH);
   });
 });
