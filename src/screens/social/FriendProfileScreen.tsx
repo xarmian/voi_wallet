@@ -348,6 +348,7 @@ export default function FriendProfileScreen() {
         />
 
         <KeyboardAwareScrollView
+          inTabScreen={tabBar.inTabs}
           scrollEventThrottle={16}
           onScroll={(event) => scrollY.set(event.nativeEvent.contentOffset.y)}
           style={styles.scrollView}

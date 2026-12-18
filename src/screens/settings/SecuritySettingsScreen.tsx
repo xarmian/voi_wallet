@@ -255,6 +255,7 @@ export default function SecuritySettingsScreen() {
       />
 
       <KeyboardAwareScrollView
+        inTabScreen={tabBar.inTabs}
         scrollEventThrottle={16}
         onScroll={(event) => scrollY.set(event.nativeEvent.contentOffset.y)}
         contentContainerStyle={tabBar.content(styles.content)}

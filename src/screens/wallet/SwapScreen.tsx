@@ -928,6 +928,7 @@ function SwapForm() {
         />
 
         <KeyboardAwareScrollView
+          inTabScreen={tabBar.inTabs}
           onScroll={(event) => {
             scrollY.set(event.nativeEvent.contentOffset.y);
           }}

@@ -353,6 +353,7 @@ export default function CreateAccountScreen() {
       </View>
 
       <KeyboardAwareScrollView
+        inTabScreen={tabBar.inTabs}
         style={styles.scrollContainer}
         contentContainerStyle={tabBar.content(styles.content)}
         keyboardShouldPersistTaps="handled"

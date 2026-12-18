@@ -225,6 +225,7 @@ export default function AddWatchAccountScreen() {
       </View>
 
       <KeyboardAwareScrollView
+        inTabScreen={tabBar.inTabs}
         style={styles.content}
         contentContainerStyle={tabBar.content(styles.scrollContent)}
       >

@@ -566,6 +566,7 @@ function ClaimAllConfirmation() {
         />
 
         <KeyboardAwareScrollView
+          inTabScreen={tabBar.inTabs}
           onScroll={(event) => {
             scrollY.set(event.nativeEvent.contentOffset.y);
           }}
