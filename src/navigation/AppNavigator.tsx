@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, Suspense } from 'react';
 import {
   NavigationContainer,
-  StackActions,
   NavigatorScreenParams,
 } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
@@ -83,6 +82,7 @@ import { SerializableClaimableItem } from '@/types/claimable';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { GlassTabBar } from '@/components/navigation/GlassTabBar';
 import { useStackAnimation } from './useStackAnimation';
+import { settingsTabListeners } from './settingsTabListeners';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 import { FABRadialMenu } from '@/components/navigation/FABRadialMenu';
 import { FAB_SIZE } from '@/components/navigation/fabGeometry';
@@ -1095,34 +1095,7 @@ function MainTabNavigator() {
           <Tab.Screen
             name="Settings"
             component={SettingsStackNavigator}
-            listeners={({ navigation, route }) => ({
-              tabPress: () => {
-                updateActivity();
-
-                const state = navigation.getState();
-                const settingsRoute = state.routes.find(
-                  (r) => r.key === route.key
-                );
-                const stackState = settingsRoute?.state as
-                  | {
-                      key: string;
-                      type: string;
-                      index: number;
-                    }
-                  | undefined;
-
-                if (stackState?.type === 'stack' && stackState.index > 0) {
-                  navigation.dispatch({
-                    ...StackActions.popToTop(),
-                    target: stackState.key,
-                  });
-                }
-
-                navigation.navigate('Settings', {
-                  screen: 'SettingsMain',
-                });
-              },
-            })}
+            listeners={settingsTabListeners(updateActivity)}
           />
         </Tab.Navigator>
         {/* No FAB menu in signer mode */}
@@ -1229,34 +1202,7 @@ function MainTabNavigator() {
         <Tab.Screen
           name="Settings"
           component={SettingsStackNavigator}
-          listeners={({ navigation, route }) => ({
-            tabPress: () => {
-              updateActivity();
-
-              const state = navigation.getState();
-              const settingsRoute = state.routes.find(
-                (r) => r.key === route.key
-              );
-              const stackState = settingsRoute?.state as
-                | {
-                    key: string;
-                    type: string;
-                    index: number;
-                  }
-                | undefined;
-
-              if (stackState?.type === 'stack' && stackState.index > 0) {
-                navigation.dispatch({
-                  ...StackActions.popToTop(),
-                  target: stackState.key,
-                });
-              }
-
-              navigation.navigate('Settings', {
-                screen: 'SettingsMain',
-              });
-            },
-          })}
+          listeners={settingsTabListeners(updateActivity)}
         />
       </Tab.Navigator>
 
