@@ -77,6 +77,8 @@ export interface Theme {
     success: string;
     warning: string;
     error: string;
+    danger: string;
+    scrim: string;
     info: string;
     statusBar: 'light-content' | 'dark-content';
     tabIconActive: string;
@@ -384,6 +386,8 @@ export const lightTheme: Theme = {
     success: '#05684f',
     warning: '#803901',
     error: '#a91b38',
+    danger: '#DC2626',
+    scrim: '#000000',
     info: '#2047c2',
     tabIconActive: '#244bd6',
     tabIconInactive: '#425876',
@@ -473,6 +477,8 @@ export const darkTheme: Theme = {
     success: '#69ecc1',
     warning: '#ffbf77',
     error: '#ffadbc',
+    danger: '#EF4444',
+    scrim: '#000000',
     info: '#a1c4ff',
     tabIconActive: '#a1c4ff',
     tabIconInactive: '#b6c7e6',
