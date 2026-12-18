@@ -4,6 +4,7 @@
  */
 
 import { NoticeSurface } from '@/components/common/NoticeSurface';
+import WholeWordText from '@/components/common/WholeWordText';
 import { useMotion } from '@/hooks/useMotion';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import React, { useState, useEffect, useRef } from 'react';
@@ -1036,7 +1037,7 @@ function SwapForm() {
                       ]}
                     />
                   ) : (
-                    <Text style={styles.outputAmount}>
+                    <WholeWordText style={styles.outputAmount}>
                       {quote &&
                       quote.outputAmount &&
                       outputToken &&
@@ -1052,7 +1053,7 @@ function SwapForm() {
                             ),
                           })
                         : '0.0'}
-                    </Text>
+                    </WholeWordText>
                   )}
                 </View>
                 <TouchableOpacity

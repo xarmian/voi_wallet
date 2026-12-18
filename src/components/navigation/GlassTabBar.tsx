@@ -24,6 +24,7 @@ import { FAB_SIZE } from './fabGeometry';
 import {
   PILL_PADDING,
   TAB_BAR_CONTENT_HEIGHT,
+  TAB_LABEL_MAX_FONT_SIZE_MULTIPLIER,
   tabBarBottomSpacing,
 } from './tabBarGeometry';
 
@@ -143,6 +144,7 @@ function Tab({
         <Text
           numberOfLines={1}
           adjustsFontSizeToFit
+          maxFontSizeMultiplier={TAB_LABEL_MAX_FONT_SIZE_MULTIPLIER}
           style={{ color, fontSize: 11, fontWeight: focused ? '700' : '500' }}
         >
           {label}

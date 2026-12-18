@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@/components/common/Ionicons';
+import WholeWordText from '@/components/common/WholeWordText';
 import {
   useNavigation,
   CommonActions,
@@ -318,7 +319,7 @@ export default function NFTScreen() {
               color={theme.colors.primaryDark}
               style={{ marginRight: 6 }}
             />
-            <Text
+            <WholeWordText
               style={[
                 styles.tabText,
                 { color: theme.colors.text },
@@ -329,7 +330,7 @@ export default function NFTScreen() {
               ]}
             >
               My NFTs
-            </Text>
+            </WholeWordText>
           </Pressable>
           <Pressable
             style={[
@@ -346,7 +347,7 @@ export default function NFTScreen() {
               color={theme.colors.primaryDark}
               style={{ marginRight: 6 }}
             />
-            <Text
+            <WholeWordText
               style={[
                 styles.tabText,
                 { color: theme.colors.text },
@@ -357,7 +358,7 @@ export default function NFTScreen() {
               ]}
             >
               Collections
-            </Text>
+            </WholeWordText>
           </Pressable>
         </View>
       </GlassCard>

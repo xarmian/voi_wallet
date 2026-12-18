@@ -1,6 +1,7 @@
 import React, { useCallback } from 'react';
 import { View, Text, StyleSheet, Pressable } from 'react-native';
 import { Ionicons } from '@/components/common/Ionicons';
+import WholeWordText from '@/components/common/WholeWordText';
 import Animated, {
   type SharedValue,
   useAnimatedStyle,
@@ -156,7 +157,7 @@ export default function UniversalHeader({
             enlarged && styles.titleContainerWrapped,
           ]}
         >
-          <Text
+          <WholeWordText
             style={[
               largeTitle ? styles.largeTitle : styles.title,
               { color: themeColors.text },
@@ -169,7 +170,7 @@ export default function UniversalHeader({
             accessibilityRole="header"
           >
             {title}
-          </Text>
+          </WholeWordText>
           {subtitle && (
             <Text
               style={[styles.subtitle, { color: themeColors.textMuted }]}

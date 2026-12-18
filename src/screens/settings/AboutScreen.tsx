@@ -9,6 +9,7 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { GlassSurface } from '@/components/common/GlassSurface';
+import WholeWordText from '@/components/common/WholeWordText';
 import Animated from 'react-native-reanimated';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import { NFTBackground } from '@/components/common/NFTBackground';
@@ -110,7 +111,7 @@ export default function AboutScreen() {
               />
             </View>
 
-            <Text style={styles.appName}>Voi Wallet</Text>
+            <WholeWordText style={styles.appName}>Voi Wallet</WholeWordText>
             <Text style={styles.version}>
               Version {Constants.expoConfig?.version || '1.0.0'}
             </Text>

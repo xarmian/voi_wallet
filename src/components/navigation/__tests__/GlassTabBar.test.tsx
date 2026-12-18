@@ -3,6 +3,11 @@ import { Text } from 'react-native';
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import { GlassTabBar } from '../GlassTabBar';
+import {
+  PILL_PADDING,
+  TAB_BAR_CONTENT_HEIGHT,
+  TAB_LABEL_MAX_FONT_SIZE_MULTIPLIER,
+} from '../tabBarGeometry';
 
 jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
@@ -50,6 +55,30 @@ function renderTabs(index = 0, signer = false) {
 
 beforeEach(() => {
   emit.mockReturnValue({ defaultPrevented: false });
+});
+
+it.each([
+  { signer: false, labels: ['Home', 'Friends', 'NFTs', 'Settings'] },
+  { signer: true, labels: ['Signer', 'Settings'] },
+])(
+  'caps each tab label at the same size for $labels',
+  async ({ signer, labels }) => {
+    await renderTabs(0, signer);
+    for (const label of labels) {
+      expect(screen.getByText(label).props).toMatchObject({
+        maxFontSizeMultiplier: 1.3,
+        numberOfLines: 1,
+        adjustsFontSizeToFit: true,
+      });
+    }
+  }
+);
+
+it('fits the enlarged label below a 24-point icon', () => {
+  const lineHeight = 11 * TAB_LABEL_MAX_FONT_SIZE_MULTIPLIER * 1.25;
+  expect(lineHeight).toBeLessThanOrEqual(
+    TAB_BAR_CONTENT_HEIGHT - 24 - 2 * PILL_PADDING
+  );
 });
 
 it('renders the route icons and labels with only the focused tab selected', async () => {

@@ -1,5 +1,6 @@
 import { useMotion } from '@/hooks/useMotion';
 import { CoastBackdrop } from '@/components/common/CoastBackdrop';
+import WholeWordText from '@/components/common/WholeWordText';
 import React, { useCallback } from 'react';
 import {
   View,
@@ -232,7 +233,7 @@ export default function OnboardingScreen({ navigation }: Props) {
             <CoastBackdrop variant="wide" fit="slice" />
           </View>
           <Animated.View style={[styles.header, headerAnimatedStyle]}>
-            <Text
+            <WholeWordText
               style={[styles.title, { color: theme.colors.text }]}
               maxFontSizeMultiplier={
                 enlarged
@@ -245,7 +246,7 @@ export default function OnboardingScreen({ navigation }: Props) {
               }
             >
               {WELCOME_TITLE}
-            </Text>
+            </WholeWordText>
             <Text
               style={[styles.subtitle, { color: theme.colors.textSecondary }]}
             >

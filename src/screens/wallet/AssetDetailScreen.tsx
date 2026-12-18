@@ -1,4 +1,5 @@
 import NativeTokenIcon from '@/components/common/NativeTokenIcon';
+import WholeWordText from '@/components/common/WholeWordText';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import React, { useState, useEffect } from 'react';
 import {
@@ -799,7 +800,7 @@ function AssetDetailContent() {
                   </Text>
                 </View>
               ) : (
-                <Text style={styles.balance}>—</Text>
+                <WholeWordText style={styles.balance}>—</WholeWordText>
               )}
 
               {asset?.contractId !== undefined &&

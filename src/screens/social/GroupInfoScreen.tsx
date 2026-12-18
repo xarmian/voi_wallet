@@ -1,4 +1,5 @@
 import { GlassSurface } from '@/components/common/GlassSurface';
+import WholeWordText from '@/components/common/WholeWordText';
 import Animated from 'react-native-reanimated';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import React, { useCallback, useState } from 'react';
@@ -110,9 +111,9 @@ function GroupInfo({ group, address, ready }: GroupProps) {
               title={data.name}
               actions={
                 <>
-                  <Text style={styles.amount}>
+                  <WholeWordText style={styles.amount}>
                     {balance ? voi(balance.amount) : 'Balance unavailable'}
-                  </Text>
+                  </WholeWordText>
                   {writable && (
                     <View
                       style={reason ? styles.stackedActions : styles.actions}

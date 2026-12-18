@@ -1,4 +1,5 @@
 import { GlassSurface } from '@/components/common/GlassSurface';
+import WholeWordText from '@/components/common/WholeWordText';
 import { CoastSafeArea } from '@/components/common/CoastSafeArea';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -343,7 +344,9 @@ export default function CreateAccountScreen() {
             color={themeColors.primaryDark}
           />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Create New Account</Text>
+        <WholeWordText style={styles.headerTitle}>
+          Create New Account
+        </WholeWordText>
         <View style={styles.placeholder} />
       </View>
 
@@ -360,7 +363,7 @@ export default function CreateAccountScreen() {
           />
         </View>
 
-        <Text style={styles.title}>Create New Account</Text>
+        <WholeWordText style={styles.title}>Create New Account</WholeWordText>
         <Text style={styles.subtitle}>
           Generate a new account with its own unique recovery phrase. Each
           account has independent assets and transaction history.

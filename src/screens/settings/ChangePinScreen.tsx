@@ -1,4 +1,5 @@
 import { LockTile } from '@/components/common/LockTile';
+import WholeWordText from '@/components/common/WholeWordText';
 import { CoastSafeArea } from '@/components/common/CoastSafeArea';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import React, { useState, useEffect } from 'react';
@@ -339,8 +340,10 @@ export default function ChangePinScreen() {
 
         <View style={styles.headerContainer}>
           <LockTile />
-          <Text style={styles.title}>{getStepTitle()}</Text>
-          <Text style={styles.message}>{getStepMessage()}</Text>
+          <WholeWordText style={styles.title}>{getStepTitle()}</WholeWordText>
+          <WholeWordText style={styles.message}>
+            {getStepMessage()}
+          </WholeWordText>
         </View>
 
         {/* Choose the NEW credential kind at the 'new' step. Switching clears the

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Text, StyleSheet } from 'react-native';
+import WholeWordText from '@/components/common/WholeWordText';
 import { getEnvoi, EnvoiNameInfo } from '@/services/envoi';
 import { formatAddressSync, formatAddress } from '@/utils/address';
 
@@ -61,7 +62,7 @@ export default function TransactionAddressDisplay({
   const direction = showDirection ? (isOutgoing ? 'To: ' : 'From: ') : '';
 
   return (
-    <Text style={[styles.line, style]}>
+    <WholeWordText style={[styles.line, style]}>
       {direction}
       {nameInfo?.name ? (
         <>
@@ -78,7 +79,7 @@ export default function TransactionAddressDisplay({
           {formatted.displayText}
         </Text>
       )}
-    </Text>
+    </WholeWordText>
   );
 }
 

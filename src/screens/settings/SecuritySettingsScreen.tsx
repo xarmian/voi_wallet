@@ -1,4 +1,5 @@
 import { GlassBanner } from '@/components/common/GlassBanner';
+import WholeWordText from '@/components/common/WholeWordText';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { CoastSafeArea } from '@/components/common/CoastSafeArea';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
@@ -255,25 +256,29 @@ export default function SecuritySettingsScreen() {
       >
         {/* PIN Settings Section */}
         <GlassSurface level={2} style={styles.section}>
-          <Text style={styles.sectionTitle}>PIN Authentication</Text>
+          <WholeWordText style={styles.sectionTitle}>
+            PIN Authentication
+          </WholeWordText>
 
           <TouchableOpacity
             style={styles.settingItem}
             onPress={handleChangePin}
           >
-            <Text style={styles.settingText}>Change PIN or Passphrase</Text>
+            <WholeWordText style={styles.settingText}>
+              Change PIN or Passphrase
+            </WholeWordText>
             <Text style={styles.arrow}>→</Text>
           </TouchableOpacity>
 
           <View style={styles.switchSettingItem}>
-            <Text
+            <WholeWordText
               style={[
                 styles.settingText,
                 !isBiometricAvailable && styles.disabledText,
               ]}
             >
               Biometric Authentication
-            </Text>
+            </WholeWordText>
             <ThemedSwitch
               hitSlop={8}
               value={authState.biometricEnabled}
@@ -285,7 +290,9 @@ export default function SecuritySettingsScreen() {
 
         {/* Auto-Lock Settings Section */}
         <GlassSurface level={2} style={styles.section}>
-          <Text style={styles.sectionTitle}>Auto-Lock Timeout</Text>
+          <WholeWordText style={styles.sectionTitle}>
+            Auto-Lock Timeout
+          </WholeWordText>
           <Text style={styles.sectionDescription}>
             {getCurrentTimeoutDescription()}
           </Text>
@@ -302,7 +309,9 @@ export default function SecuritySettingsScreen() {
               onPress={() => handleTimeoutOptionPress(option)}
             >
               <View style={styles.timeoutOptionContent}>
-                <Text style={styles.timeoutOptionLabel}>{option.label}</Text>
+                <WholeWordText style={styles.timeoutOptionLabel}>
+                  {option.label}
+                </WholeWordText>
                 <Text style={styles.timeoutOptionDescription}>
                   {option.description}
                 </Text>
@@ -317,9 +326,9 @@ export default function SecuritySettingsScreen() {
 
           {isCustomInputVisible && (
             <View style={styles.customInputContainer}>
-              <Text style={styles.customInputLabel}>
+              <WholeWordText style={styles.customInputLabel}>
                 Custom timeout (minutes):
-              </Text>
+              </WholeWordText>
               <View style={styles.customInputRow}>
                 <TextInput
                   style={styles.customInput}
@@ -346,7 +355,9 @@ export default function SecuritySettingsScreen() {
 
         {/* Security Notice */}
         <GlassBanner style={styles.noticeContainer}>
-          <Text style={styles.noticeTitle}>Security Notice</Text>
+          <WholeWordText style={styles.noticeTitle}>
+            Security Notice
+          </WholeWordText>
           <Text style={styles.noticeText}>
             Auto-lock helps protect your wallet when you&apos;re not actively
             using the app. The timeout is based on user activity - navigation,
