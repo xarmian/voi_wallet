@@ -91,6 +91,7 @@ jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
 }));
 jest.mock('react-native-safe-area-context', () => ({
+  SafeAreaProvider: ({ children }: React.PropsWithChildren) => children,
   SafeAreaView: ({ children }: { children: React.ReactNode }) => children,
 }));
 jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));

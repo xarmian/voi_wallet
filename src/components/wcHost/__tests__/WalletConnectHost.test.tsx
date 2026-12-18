@@ -27,6 +27,14 @@ import WalletConnectHost from '../WalletConnectHost';
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
 );
+// Jest never sends the native inset event that lets the provider render children.
+jest.mock('react-native-safe-area-context', () => ({
+  ...jest.requireActual('react-native-safe-area-context'),
+  initialWindowMetrics: {
+    insets: { top: 24, bottom: 16, left: 0, right: 0 },
+    frame: { x: 0, y: 0, width: 390, height: 844 },
+  },
+}));
 let mockLocked = false;
 let mockDraw = {
   authChecked: true,
