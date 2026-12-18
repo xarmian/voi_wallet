@@ -101,7 +101,7 @@ function SettingToggle({
           true: theme.colors.primary,
         }}
         hitSlop={{ top: 7, bottom: 7, left: 4, right: 4 }}
-        thumbColor={value ? theme.colors.buttonText : theme.colors.textMuted}
+        thumbColor={theme.colors.buttonText}
         ios_backgroundColor={theme.colors.glassBorder}
       />
     </View>
