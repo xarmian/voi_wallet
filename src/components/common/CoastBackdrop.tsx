@@ -105,13 +105,21 @@ const Landscape = memo(function Landscape({
       <G transform={world ? 'scale(1 1.73)' : undefined}>
         <Rect width="390" height="253" fill={fill('air')} />
         <G opacity={world ? c.land : 1}>
-          <Ellipse cx={sunX} cy={sunY} rx="176" ry="154" fill={fill('halo')} />
+          <Ellipse
+            cx={sunX}
+            cy={sunY}
+            rx="176"
+            ry="154"
+            fill={fill('halo')}
+            opacity={world ? c.sunOpacity : undefined}
+          />
           <Ellipse
             cx={sunX}
             cy={sunY}
             rx={world ? 54 : radius}
             ry={world ? 31 : radius}
             fill={c.sun}
+            opacity={world ? c.sunOpacity : undefined}
           />
           {c.stars > 0 && (
             <G opacity={c.stars} fill="white">
