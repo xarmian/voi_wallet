@@ -109,12 +109,17 @@ const createStyles = (theme: Theme) =>
       paddingBottom: BOTTOM_INSET + theme.spacing.sm,
       paddingHorizontal: theme.spacing.md,
       backgroundColor: theme.colors.warning,
+      borderTopWidth: 1,
+      borderTopColor: theme.glassLevels[2].highlight,
+      borderTopLeftRadius: theme.borderRadius.lg,
+      borderTopRightRadius: theme.borderRadius.lg,
+      ...theme.shadows.md,
     },
     row: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
-      gap: theme.spacing.xs,
+      gap: theme.spacing.sm,
     },
     // The banner is filled with theme.colors.warning, so its icon and text use
     // the ink chosen for that fill. A theme text colour could lose contrast.
@@ -122,7 +127,8 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.onWarning,
     },
     text: {
-      fontSize: 13,
+      ...theme.typography.bodySmall,
+      flexShrink: 1,
       fontWeight: '600',
       color: theme.colors.onWarning,
       textAlign: 'center',

@@ -265,3 +265,15 @@ describe('OfflineBanner', () => {
     expect(speak).toHaveBeenCalledTimes(2);
   });
 });
+
+it('keeps the offline message on the highlighted warning bar', async () => {
+  mockCurrent = OFFLINE;
+  const view = await render(<OfflineBanner />);
+  await settle();
+  expect(
+    view.getByText("You're offline — balances may be out of date")
+  ).toBeTruthy();
+  expect(view.getByTestId('offline-banner')).toHaveStyle({
+    borderTopColor: lightTheme.glassLevels[2].highlight,
+  });
+});

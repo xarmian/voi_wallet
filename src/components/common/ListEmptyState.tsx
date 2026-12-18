@@ -8,6 +8,7 @@
 
 import React from 'react';
 import { StyleProp, StyleSheet, Text, View, ViewStyle } from 'react-native';
+import { GlassSurface } from '@/components/common/GlassSurface';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
@@ -17,7 +18,7 @@ interface ListEmptyStateProps {
   /** Ionicons glyph rendered above the title. */
   icon?: React.ComponentProps<typeof Ionicons>['name'];
   iconSize?: number;
-  /** Icon color (defaults to the theme muted text color). */
+  /** Icon color (defaults to the secondary text color). */
   iconColor?: string;
   title: string;
   subtitle?: string;
@@ -41,32 +42,46 @@ export const ListEmptyState: React.FC<ListEmptyStateProps> = ({
   const { theme } = useTheme();
 
   return (
-    <View style={[styles.container, style]} testID={testID}>
+    <GlassSurface
+      level={2}
+      noBlur
+      style={[styles.container, style]}
+      testID={testID}
+    >
       {!!icon && (
-        <Ionicons
-          name={icon}
-          size={iconSize}
-          color={iconColor ?? theme.colors.textMuted}
-        />
+        <View style={styles.iconTile}>
+          <Ionicons
+            name={icon}
+            size={iconSize}
+            color={iconColor ?? theme.colors.textSecondary}
+          />
+        </View>
       )}
       <Text style={styles.title}>{title}</Text>
       {!!subtitle && <Text style={styles.subtitle}>{subtitle}</Text>}
       {action}
-    </View>
+    </GlassSurface>
   );
 };
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
+    iconTile: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: theme.spacing.sm,
+      borderRadius: theme.borderRadius.lg,
+      backgroundColor: theme.colors.primaryLight,
+    },
     container: {
+      borderRadius: theme.borderRadius.xl,
       alignItems: 'center',
       justifyContent: 'center',
       paddingVertical: theme.spacing.xl,
       paddingHorizontal: theme.spacing.xl,
     },
     title: {
-      fontSize: 20,
-      fontWeight: '600',
+      ...theme.typography.heading2,
       color: theme.colors.text,
       marginTop: theme.spacing.md,
       marginBottom: theme.spacing.xs,
@@ -74,7 +89,7 @@ const createStyles = (theme: Theme) =>
     },
     subtitle: {
       fontSize: 16,
-      color: theme.colors.textMuted,
+      color: theme.colors.textSecondary,
       textAlign: 'center',
       lineHeight: 22,
       paddingHorizontal: theme.spacing.md,
