@@ -22,6 +22,7 @@ jest.mock('expo-file-system', () => ({
     get exists() {
       return mockExists();
     }
+    size = 1024;
     create() {}
     async write() {}
   },

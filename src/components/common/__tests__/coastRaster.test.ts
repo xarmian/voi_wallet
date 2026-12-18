@@ -9,6 +9,7 @@ import {
 } from '../coastRaster';
 
 const mockExists = jest.fn(() => false);
+const mockSize = jest.fn(() => 1024);
 const mockCreate = jest.fn();
 const mockWrite = jest.fn(async () => {});
 const mockDelete = jest.fn();
@@ -22,6 +23,9 @@ jest.mock('expo-file-system', () => ({
     }
     get exists() {
       return mockExists();
+    }
+    get size() {
+      return mockSize();
     }
     create = mockCreate;
     write = mockWrite;
@@ -61,6 +65,12 @@ it('treats a failed filesystem lookup as a miss', () => {
   });
   expect(getRasterUri(key)).toBeUndefined();
   expect(mockExists).toHaveBeenCalledTimes(1);
+});
+
+it('treats an empty PNG left by an interrupted write as a miss', () => {
+  mockExists.mockImplementationOnce(() => true);
+  mockSize.mockImplementationOnce(() => 0);
+  expect(getRasterUri(key)).toBeUndefined();
 });
 
 it('reuses an existing versioned PNG on the first lookup without capturing', () => {

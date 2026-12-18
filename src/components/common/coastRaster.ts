@@ -29,7 +29,8 @@ export function getRasterUri(key: string): string | undefined {
   if (!uris.has(key)) {
     try {
       const file = rasterFile(key);
-      uris.set(key, file.exists ? file.uri : undefined);
+      // An empty file means a write was interrupted; capture again.
+      uris.set(key, file.exists && file.size > 0 ? file.uri : undefined);
     } catch {
       uris.set(key, undefined);
     }
