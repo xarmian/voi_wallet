@@ -12,6 +12,8 @@ import {
   foundAccountsNeedExistingPin,
   onboardingNeedsSecuritySetup,
   ORPHAN_PIN_UNVERIFIABLE_MESSAGE,
+  STRICT_READ_TIMEOUT_MS,
+  withStrictReadTimeout,
 } from '../orphanPin';
 
 jest.mock('../AccountSecureStorage', () => ({
@@ -130,6 +132,34 @@ beforeEach(() => {
     .mockResolvedValue(false);
 });
 afterEach(() => jest.restoreAllMocks());
+
+describe('withStrictReadTimeout', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('returns the value of a read that takes 3000 ms', async () => {
+    const read = withStrictReadTimeout(
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 3000))
+    );
+    jest.advanceTimersByTime(3000);
+    await expect(read).resolves.toBe(false);
+  });
+
+  it('rejects a stalled read exactly at the timeout', async () => {
+    const read = withStrictReadTimeout(new Promise<never>(() => {}));
+    const onReject = jest.fn();
+    void read.catch(onReject);
+
+    await jest.advanceTimersByTimeAsync(STRICT_READ_TIMEOUT_MS - 1);
+    expect(onReject).not.toHaveBeenCalled();
+    await jest.advanceTimersByTimeAsync(1);
+    await expect(read).rejects.toThrow('orphan PIN strict read timed out');
+  });
+});
 
 it('HEADLINE: a strict secret probe failure must never fail open and delete the PIN', async () => {
   jest
@@ -460,7 +490,7 @@ it.each(['hasKeyBearingAccountStrict', 'readAccountListStrict'] as const)(
       const settled = expect(run).rejects.toThrow(
         ORPHAN_PIN_UNVERIFIABLE_MESSAGE
       );
-      await jest.advanceTimersByTimeAsync(1500);
+      await jest.advanceTimersByTimeAsync(STRICT_READ_TIMEOUT_MS);
       await settled;
       expect(AccountSecureStorage.deletePin).not.toHaveBeenCalled();
     } finally {
@@ -553,7 +583,7 @@ describe('onboardingNeedsSecuritySetup (TASK-417)', () => {
         const settled = expect(onboardingNeedsSecuritySetup()).rejects.toThrow(
           'timed out'
         );
-        await jest.advanceTimersByTimeAsync(1500);
+        await jest.advanceTimersByTimeAsync(STRICT_READ_TIMEOUT_MS);
         await settled;
       } finally {
         jest.useRealTimers();
@@ -846,7 +876,7 @@ describe('foundAccountsNeedExistingPin', () => {
       const settled = expect(foundAccountsNeedExistingPin()).resolves.toBe(
         false
       );
-      await jest.advanceTimersByTimeAsync(1500);
+      await jest.advanceTimersByTimeAsync(STRICT_READ_TIMEOUT_MS);
       await settled;
     } finally {
       jest.useRealTimers();

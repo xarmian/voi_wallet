@@ -11,12 +11,13 @@ import { reconcileCrossStoreHalfState } from '@/services/wallet/crossStoreReconc
 export const ORPHAN_PIN_UNVERIFIABLE_MESSAGE =
   "We couldn't verify your wallet's security state. Please restart the app.";
 
-const STRICT_READ_TIMEOUT_MS = 1500;
+export const STRICT_READ_TIMEOUT_MS = 10_000;
 
-// TASK-413: bound a strict READ so a wedged store can't leave the submit
-// spinning with Back hidden; the abandoned read is harmless. Mutations
-// (reconcile repairs, deletePin) are never bounded: an abandoned deletePin
-// that lands late could race a retry that has already set a new PIN.
+// TASK-413: This bound only releases a submit stuck spinning with Back hidden
+// when the store is wedged. Keep it well above a slow but healthy keystore
+// read on a loaded low-end device, where 1.5 seconds was too short.
+// Abandoning a read is harmless. Never bound mutations (reconcile repairs,
+// deletePin) because a late deletePin could race a retry that set a new PIN.
 export const withStrictReadTimeout = <T>(promise: Promise<T>): Promise<T> =>
   new Promise<T>((resolve, reject) => {
     const timer = setTimeout(
