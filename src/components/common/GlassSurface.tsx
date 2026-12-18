@@ -1,9 +1,9 @@
 import React from 'react';
-import { StyleSheet, View, type ViewProps } from 'react-native';
+import { Platform, StyleSheet, View, type ViewProps } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { blurIntensity } from '@/constants/themes';
 import { useTheme } from '@/contexts/ThemeContext';
-import { SafeBlurView } from './SafeBlurView';
+import { SafeBlurView, useBlurMounted } from './SafeBlurView';
 
 export const glassLevelByVariant = {
   light: 1,
@@ -40,6 +40,11 @@ export function GlassSurface({
 }: GlassSurfaceProps) {
   const { theme } = useTheme();
   const material = theme.glassLevels[level];
+  const blurMounted = useBlurMounted({ blur, disabled: noBlur });
+  const defaultFill =
+    Platform.OS === 'android' && !blurMounted
+      ? material.solidFill
+      : material.fill;
   const edge = edgeColor ?? material.border;
   return (
     <View {...props} style={[styles.surface, style]}>
@@ -66,7 +71,7 @@ export function GlassSurface({
           style={[
             StyleSheet.absoluteFill,
             {
-              backgroundColor: fill ?? material.fill,
+              backgroundColor: fill ?? defaultFill,
               borderRadius: StyleSheet.flatten(style)?.borderRadius,
               borderWidth: 1,
               borderColor: edge,
