@@ -56,6 +56,7 @@ beforeEach(() => {
 
 afterEach(() => {
   jest.restoreAllMocks();
+  jest.useRealTimers();
 });
 
 it('keys the colors independently of property order', () => {
@@ -121,6 +122,65 @@ it('shares one capture, publishing only after the base64 write completes', async
   __resetCoastRasterForTests();
   mockExists.mockReturnValueOnce(true);
   expect(getRasterUri(key)).toBe(uri);
+});
+
+it('allows a second capture after waiting four seconds for a silent SVG', () => {
+  jest.useFakeTimers();
+  captureRaster(key, svg);
+  jest.advanceTimersByTime(3999);
+  captureRaster(key, svg);
+  expect(toDataURL).toHaveBeenCalledTimes(1);
+  jest.advanceTimersByTime(1);
+  captureRaster(key, svg);
+  expect(toDataURL).toHaveBeenCalledTimes(2);
+});
+
+it('publishes only once when the first callback arrives after the retry succeeds', async () => {
+  jest.useFakeTimers();
+  const listener = jest.fn();
+  subscribe(listener);
+  captureRaster(key, svg);
+  jest.advanceTimersByTime(4000);
+  captureRaster(key, svg);
+  expect(toDataURL).toHaveBeenCalledTimes(2);
+  await toDataURL.mock.calls[1][0]('cG5n');
+  const uri = getRasterUri(key);
+  expect(uri).toBeDefined();
+  expect(listener).toHaveBeenCalledTimes(1);
+  await toDataURL.mock.calls[0][0]('cG5n');
+  expect(getRasterUri(key)).toBe(uri);
+  expect(listener).toHaveBeenCalledTimes(1);
+});
+
+it('protects the temporary file while the retry is writing', async () => {
+  jest.useFakeTimers();
+  captureRaster(key, svg);
+  jest.advanceTimersByTime(4000);
+  captureRaster(key, svg);
+  expect(toDataURL).toHaveBeenCalledTimes(2);
+  const writing = toDataURL.mock.calls[1][0]('cG5n');
+  jest.advanceTimersByTime(4000);
+  captureRaster(key, svg);
+  expect(toDataURL).toHaveBeenCalledTimes(2);
+  await toDataURL.mock.calls[0][0]('cG5n');
+  await writing;
+  expect(mockWrite).toHaveBeenCalledTimes(1);
+  expect(mockMove).toHaveBeenCalledTimes(1);
+});
+
+it('blocks further captures for the session if the retry fails to write', async () => {
+  jest.useFakeTimers();
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  captureRaster(key, svg);
+  jest.advanceTimersByTime(4000);
+  captureRaster(key, svg);
+  expect(toDataURL).toHaveBeenCalledTimes(2);
+  mockWrite.mockRejectedValueOnce(new Error('write failed'));
+  await toDataURL.mock.calls[1][0]('cG5n');
+  expect(getRasterUri(key)).toBeUndefined();
+  jest.advanceTimersByTime(4000);
+  captureRaster(key, svg);
+  expect(toDataURL).toHaveBeenCalledTimes(2);
 });
 
 it('writes a temporary file and moves it over the cached PNG only when complete', async () => {

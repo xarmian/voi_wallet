@@ -3,9 +3,10 @@ import type Svg from 'react-native-svg';
 import type { Theme } from '@/constants/themes';
 
 const CAPTURE_VERSION = '1';
+const CAPTURE_TIMEOUT_MS = 4000;
 const uris = new Map<string, string | undefined>();
-// Both pending and failed captures block retries for this session.
-const attempted = new Set<string>();
+const inFlight = new Map<string, number | 'writing'>();
+const failed = new Set<string>();
 const listeners = new Set<() => void>();
 
 export function rasterKey(backdrop: Theme['backdrop']): string {
@@ -45,10 +46,23 @@ export function subscribe(listener: () => void) {
 }
 
 export function captureRaster(key: string, svg: Svg) {
-  if (getRasterUri(key) || attempted.has(key)) return;
-  attempted.add(key);
+  if (getRasterUri(key) || failed.has(key)) return;
+
+  // Android can wait forever for an SVG that never draws. Only the wait for
+  // the callback can expire, since all writes for a key share a temporary file.
+  const pending = inFlight.get(key);
+  const now = Date.now();
+  if (
+    pending === 'writing' ||
+    (pending !== undefined && now - pending < CAPTURE_TIMEOUT_MS)
+  )
+    return;
+  inFlight.set(key, now);
 
   svg.toDataURL(async (base64) => {
+    if (inFlight.get(key) !== now) return;
+    inFlight.set(key, 'writing');
+
     // Write beside the cached PNG and move it into place once complete, so an
     // interrupted write never leaves a partial PNG under the name later launches read.
     const temp = new File(Paths.cache, `${rasterName(key)}.tmp`);
@@ -60,6 +74,7 @@ export function captureRaster(key: string, svg: Svg) {
       await temp.move(file, { overwrite: true });
       uris.set(key, file.uri);
     } catch {
+      failed.add(key);
       try {
         temp.delete();
       } catch {
@@ -67,6 +82,8 @@ export function captureRaster(key: string, svg: Svg) {
       }
       console.warn('Failed to cache coast backdrop');
       return;
+    } finally {
+      inFlight.delete(key);
     }
     listeners.forEach((listener) => listener());
   });
@@ -74,6 +91,7 @@ export function captureRaster(key: string, svg: Svg) {
 
 export function __resetCoastRasterForTests() {
   uris.clear();
-  attempted.clear();
+  inFlight.clear();
+  failed.clear();
   listeners.clear();
 }
