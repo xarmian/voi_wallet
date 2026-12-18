@@ -1,5 +1,22 @@
-import React, { memo, useId } from 'react';
-import { StyleSheet } from 'react-native';
+import React, {
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+import {
+  type LayoutRectangle,
+  Platform,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+} from 'react-native';
+import { NavigationContext } from '@react-navigation/native';
+import { Image } from 'expo-image';
 import Svg, {
   Circle,
   Defs,
@@ -13,19 +30,29 @@ import Svg, {
 } from 'react-native-svg';
 import type { Theme } from '@/constants/themes';
 import { useTheme } from '@/contexts/ThemeContext';
+import {
+  captureRaster,
+  getRasterUri,
+  rasterKey,
+  subscribe,
+} from './coastRaster';
 
 type CoastProps = {
   variant: 'world' | 'hero' | 'wide' | 'small';
   fit?: 'stretch' | 'slice';
 };
 
+type LandscapeProps = CoastProps & { colors: Theme['backdrop']; birds: string };
+
 export const CoastBackdrop = memo(function CoastBackdrop({
   variant,
   fit = 'stretch',
 }: CoastProps) {
   const { theme } = useTheme();
+  const raster = Platform.OS === 'android' && variant === 'world';
+  const Scene = raster ? AndroidWorld : Landscape;
   return (
-    <Landscape
+    <Scene
       variant={variant}
       fit={fit}
       colors={theme.backdrop}
@@ -34,13 +61,85 @@ export const CoastBackdrop = memo(function CoastBackdrop({
   );
 });
 
-// Only changes to the crop or colors need a new SVG tree.
+function useScreenFocused() {
+  const navigation = useContext(NavigationContext);
+  const subscribeFocus = useCallback(
+    (listener: () => void) => {
+      if (!navigation) return () => {};
+      const removeFocus = navigation.addListener('focus', listener);
+      const removeBlur = navigation.addListener('blur', listener);
+      return () => {
+        removeFocus();
+        removeBlur();
+      };
+    },
+    [navigation]
+  );
+  return useSyncExternalStore(
+    subscribeFocus,
+    () => navigation?.isFocused() ?? true
+  );
+}
+
+// Tab and stack screens stop above the tab bar (about 89% of the window height),
+// so the bar is set low enough to include them while still skipping small sheets.
+const CAPTURE_MIN_FRACTION = 0.75;
+
+function AndroidWorld(props: LandscapeProps) {
+  const key = rasterKey(props.colors);
+  const uri = useSyncExternalStore(subscribe, () => getRasterUri(key));
+  const focused = useScreenFocused();
+  const svgRef = useRef<Svg>(null);
+  const { width, height } = useWindowDimensions();
+  const [layout, setLayout] = useState<LayoutRectangle>();
+  const fullSize =
+    layout &&
+    layout.width >= width * CAPTURE_MIN_FRACTION &&
+    layout.height >= height * CAPTURE_MIN_FRACTION;
+
+  useEffect(() => {
+    if (uri || !focused || !fullSize) return;
+    function capture() {
+      if (svgRef.current) captureRaster(key, svgRef.current);
+      timer = setTimeout(capture, 2000);
+    }
+    let timer = setTimeout(capture, 1000);
+    return () => clearTimeout(timer);
+  }, [key, uri, focused, fullSize]);
+
+  if (uri) {
+    return (
+      <Image
+        source={{ uri }}
+        style={StyleSheet.absoluteFill}
+        contentFit="fill"
+        cachePolicy="memory"
+        transition={null}
+        pointerEvents="none"
+        accessible={false}
+      />
+    );
+  }
+
+  return (
+    <View
+      style={StyleSheet.absoluteFill}
+      pointerEvents="none"
+      onLayout={(event) => setLayout(event.nativeEvent.layout)}
+    >
+      <Landscape {...props} svgRef={svgRef} />
+    </View>
+  );
+}
+
+// Bump CAPTURE_VERSION in coastRaster.ts whenever this drawing changes.
 const Landscape = memo(function Landscape({
   variant,
   fit,
   colors: c,
   birds,
-}: CoastProps & { colors: Theme['backdrop']; birds: string }) {
+  svgRef,
+}: LandscapeProps & { svgRef?: React.Ref<Svg> }) {
   const id = useId().replace(/[^a-zA-Z0-9]/g, '');
   const fill = (name: string) => `url(#coast${id}-${name})`;
   const world = variant === 'world';
@@ -53,6 +152,7 @@ const Landscape = memo(function Landscape({
 
   return (
     <Svg
+      ref={svgRef}
       width="100%"
       height="100%"
       style={world ? StyleSheet.absoluteFill : undefined}

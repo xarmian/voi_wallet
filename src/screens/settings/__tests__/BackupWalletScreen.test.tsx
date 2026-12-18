@@ -40,6 +40,8 @@ jest.mock('@/components/common/GlassButton', () => {
 });
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({ goBack: jest.fn() }),
+  // The Android backdrop reads screen focus from this context (none here).
+  NavigationContext: require('react').createContext(undefined),
 }));
 let mockAccounts: { type: string }[] = [{ type: 'rekeyed' }];
 jest.mock('@/store/walletStore', () => ({
