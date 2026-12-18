@@ -2410,19 +2410,13 @@ const createStyles = (theme: Theme) =>
       marginBottom: theme.spacing.lg,
     },
     nftTokenDetails: {
-      backgroundColor:
-        theme.mode === 'dark'
-          ? 'rgba(255, 255, 255, 0.1)'
-          : 'rgba(255, 255, 255, 0.4)',
+      backgroundColor: theme.colors.insetFill,
       borderRadius: theme.borderRadius.md,
       padding: theme.spacing.md,
       flexDirection: 'row',
       alignItems: 'flex-start',
       borderWidth: 1,
-      borderColor:
-        theme.mode === 'dark'
-          ? 'rgba(255, 255, 255, 0.15)'
-          : 'rgba(255, 255, 255, 0.5)',
+      borderColor: theme.colors.insetBorder,
     },
     nftTokenImage: {
       width: 80,

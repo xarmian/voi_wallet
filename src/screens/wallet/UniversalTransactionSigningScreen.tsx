@@ -2324,8 +2324,7 @@ const createStyles = (theme: Theme) =>
       flex: 1,
     },
     feeBlockedContainer: {
-      backgroundColor:
-        theme.mode === 'light' ? 'rgba(255,59,48,0.1)' : 'rgba(255,69,58,0.15)',
+      backgroundColor: theme.colors.transactionAlert,
       borderWidth: 1,
       borderColor: theme.colors.error + '40',
       borderRadius: theme.borderRadius.lg,

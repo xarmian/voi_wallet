@@ -79,6 +79,10 @@ export interface Theme {
     error: string;
     danger: string;
     scrim: string;
+    controlBackdrop: string;
+    insetFill: string;
+    insetBorder: string;
+    transactionAlert: string;
     info: string;
     statusBar: 'light-content' | 'dark-content';
     tabIconActive: string;
@@ -334,6 +338,13 @@ export const wallpaper = {
   clear: 'transparent',
 } as const;
 
+// Camera controls and modal scrims keep the same contrast in either mode.
+export const scrims = {
+  medium: 'rgba(0, 0, 0, 0.5)',
+  strong: 'rgba(0, 0, 0, 0.6)',
+  heavy: 'rgba(0, 0, 0, 0.7)',
+} as const;
+
 const lightEdge = {
   border: '#ffffffa6',
   highlight: '#ffffffed',
@@ -392,6 +403,10 @@ export const lightTheme: Theme = {
     error: '#a91b38',
     danger: '#DC2626',
     scrim: '#000000',
+    controlBackdrop: 'rgba(255, 255, 255, 0.85)',
+    insetFill: 'rgba(255, 255, 255, 0.4)',
+    insetBorder: 'rgba(255, 255, 255, 0.5)',
+    transactionAlert: 'rgba(255,59,48,0.1)',
     info: '#2047c2',
     tabIconActive: '#244bd6',
     tabIconInactive: '#425876',
@@ -485,6 +500,10 @@ export const darkTheme: Theme = {
     error: '#ffadbc',
     danger: '#EF4444',
     scrim: '#000000',
+    controlBackdrop: 'rgba(40, 40, 50, 0.9)',
+    insetFill: 'rgba(255, 255, 255, 0.1)',
+    insetBorder: 'rgba(255, 255, 255, 0.15)',
+    transactionAlert: 'rgba(255,69,58,0.15)',
     info: '#a1c4ff',
     tabIconActive: '#a1c4ff',
     tabIconInactive: '#b6c7e6',
