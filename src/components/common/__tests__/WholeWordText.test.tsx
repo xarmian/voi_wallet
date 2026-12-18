@@ -38,12 +38,22 @@ describe('splitsWord', () => {
     { parts: ['Wallet ', 'Locked'], source: null, split: false },
     { parts: ['Air-', 'gapped'], source: null, split: false },
     { parts: ['Voi Netw…'], source: 'Voi Network', split: false },
+    {
+      parts: ['Checking statu', 's…'],
+      source: 'Checking status…',
+      split: true,
+    },
+    {
+      parts: ['Checking ', 'status…'],
+      source: 'Checking status…',
+      split: false,
+    },
     { parts: ['日本', '語'], source: '日本語', split: false },
     { parts: ['ありが', 'とう'], source: 'ありがとう', split: false },
     { parts: ['Wait…', 'done'], source: 'Wait…done', split: false },
     { parts: ['Привет', 'мир'], source: 'Приветмир', split: true },
     { parts: ['Voi Net', 'wo…'], source: 'Voi Network', split: false },
-    { parts: ['Voi Net', 'wo…'], source: null, split: false },
+    { parts: ['Voi Net', 'wo…'], source: null, split: true },
     { parts: ['Other', 'text'], source: 'Wallet Locked', split: false },
   ])('checks $parts against $source', ({ parts, source, split }) => {
     expect(splitsWord(lines(...parts), source)).toBe(split);
@@ -176,6 +186,21 @@ it('reads nested text as one source and resets when the nested text changes', as
   expect(label().props.maxFontSizeMultiplier).toBe(2.55);
   await rerender(title('Other'));
   expect(label().props.maxFontSizeMultiplier).toBeUndefined();
+  await rerender(title('Other'));
+  expect(label().props.maxFontSizeMultiplier).toBeUndefined();
+});
+
+it('reads a nested WholeWordText as part of the source', async () => {
+  const title = (name: string) => (
+    <WholeWordText testID="label">
+      To: <WholeWordText>{name}</WholeWordText>
+    </WholeWordText>
+  );
+  const { rerender } = await render(title('Wallet Locked'));
+  await fireEvent(label(), 'textLayout', {
+    nativeEvent: { lines: lines('To: Wallet Locke', 'd') },
+  });
+  expect(label().props.maxFontSizeMultiplier).toBe(2.55);
   await rerender(title('Other'));
   expect(label().props.maxFontSizeMultiplier).toBeUndefined();
 });

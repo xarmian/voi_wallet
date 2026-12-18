@@ -4,7 +4,7 @@ import { useEnlargedText } from '@/hooks/useEnlargedText';
 
 /**
  * The text a `Text` lays out: its string and number children, including those
- * of nested `Text` elements, in order. `null` when a child is anything else.
+ * of nested `Text` and `WholeWordText` elements, in order. `null` when a child is anything else.
  */
 function textContent(children: React.ReactNode): string | null {
   if (
@@ -27,7 +27,7 @@ function textContent(children: React.ReactNode): string | null {
     return text;
   }
   if (React.isValidElement<{ children?: React.ReactNode }>(children)) {
-    if (children.type !== Text) return null;
+    if (children.type !== Text && children.type !== WholeWordText) return null;
     return textContent(children.props.children);
   }
   return null;
@@ -53,7 +53,6 @@ export function splitsWord(
   let cursor = 0;
   for (let i = 0; i < lines.length; i++) {
     const { text } = lines[i];
-    if (i === lines.length - 1 && text.endsWith('…')) return false;
 
     if (source !== null) {
       // Some layouts omit whitespace at the end of a line.
