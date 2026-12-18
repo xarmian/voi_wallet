@@ -6,6 +6,7 @@ import { ErrorStateView } from '@/components/common/ErrorStateView';
  * the batch claim transaction.
  */
 
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import React, {
   useState,
   useCallback,
@@ -126,6 +127,7 @@ export default function ClaimAllConfirmationScreen() {
 
 function ClaimAllConfirmation() {
   const styles = useThemedStyles(createStyles);
+  const { scrollY } = useHeaderFrost();
   const { theme } = useTheme();
   const themeColors = useThemeColors();
   const navigation = useNavigation<NavigationProp>();
@@ -552,6 +554,7 @@ function ClaimAllConfirmation() {
     <NFTBackground>
       <SafeAreaView style={styles.container} edges={['top']}>
         <UniversalHeader
+          scrollY={scrollY}
           title="Claim All Tokens"
           showBackButton
           onBackPress={() => navigation.goBack()}
@@ -560,11 +563,15 @@ function ClaimAllConfirmation() {
         />
 
         <KeyboardAwareScrollView
+          onScroll={(event) => {
+            scrollY.set(event.nativeEvent.contentOffset.y);
+          }}
+          scrollEventThrottle={16}
           style={styles.scrollView}
           contentContainerStyle={styles.scrollContent}
         >
           {/* Summary Card */}
-          <GlassCard variant="medium" padding="lg" style={styles.summaryCard}>
+          <GlassCard variant="medium" padding="md" style={styles.summaryCard}>
             <Text style={styles.summaryTitle}>
               Claiming {items.length} Token{items.length > 1 ? 's' : ''}
             </Text>
@@ -597,7 +604,7 @@ function ClaimAllConfirmation() {
           </GlassCard>
 
           {/* Recipient Selection */}
-          <GlassCard variant="light" padding="md" style={styles.recipientCard}>
+          <GlassCard variant="medium" padding="md" style={styles.recipientCard}>
             <View style={styles.recipientToggle}>
               <Text style={styles.recipientLabel}>Send to myself</Text>
               <Switch
@@ -607,7 +614,7 @@ function ClaimAllConfirmation() {
                   false: theme.colors.border,
                   true: theme.colors.primary,
                 }}
-                thumbColor="white"
+                thumbColor={theme.colors.buttonText}
               />
             </View>
 
@@ -731,26 +738,27 @@ function ClaimAllConfirmation() {
             />
           )}
           {/* Fee Estimate */}
-          <View style={styles.feeContainer}>
-            <Text style={styles.feeLabel}>Estimated Max Fee</Text>
-            <Text style={styles.feeValue}>
-              {(estimatedFee / 1_000_000).toFixed(6)} VOI
-            </Text>
-          </View>
+          <GlassCard variant="medium" style={styles.feeCard}>
+            <View style={styles.feeContainer}>
+              <Text style={styles.feeLabel}>Estimated Max Fee</Text>
+              <Text style={styles.feeValue}>
+                {(estimatedFee / 1_000_000).toFixed(6)} VOI
+              </Text>
+            </View>
 
-          {/* Warning */}
-          <View style={styles.warningContainer}>
-            <Ionicons
-              name="information-circle"
-              size={20}
-              color={theme.colors.warning}
-            />
-            <Text style={styles.warningText}>
-              All tokens will be claimed in a single atomic transaction. If any
-              claim fails, the entire transaction will be reverted.
-            </Text>
-          </View>
-
+            {/* Warning */}
+            <View style={styles.warningContainer}>
+              <Ionicons
+                name="information-circle"
+                size={20}
+                color={theme.colors.warning}
+              />
+              <Text style={styles.warningText}>
+                All tokens will be claimed in a single atomic transaction. If
+                any claim fails, the entire transaction will be reverted.
+              </Text>
+            </View>
+          </GlassCard>
           {/* Claim Button */}
           <GlassButton
             label={
@@ -828,20 +836,18 @@ const createStyles = (theme: Theme) =>
       marginBottom: 16,
     },
     summaryTitle: {
-      fontSize: 18,
-      fontWeight: '600',
+      ...theme.typography.heading3,
       color: theme.colors.text,
-      marginBottom: 16,
-      textAlign: 'center',
+      marginBottom: theme.spacing.sm,
     },
-    tokenList: {
-      gap: 12,
-    },
+    tokenList: { gap: theme.spacing.xs },
     tokenRow: {
+      flexWrap: 'wrap',
+      rowGap: theme.spacing.sm,
       flexDirection: 'row',
       alignItems: 'center',
       paddingVertical: 8,
-      borderBottomWidth: 1,
+      borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: theme.colors.border,
     },
     tokenImage: {
@@ -859,29 +865,32 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
       marginRight: 12,
     },
-    tokenInfo: {
-      flex: 1,
-    },
+    tokenInfo: { flexGrow: 1, flexShrink: 1, flexBasis: 112 },
     tokenName: {
-      fontSize: 15,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '500',
       color: theme.colors.text,
     },
     tokenCount: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginTop: 2,
     },
     tokenAmount: {
+      flexShrink: 1,
+      marginLeft: 'auto',
+      paddingLeft: theme.spacing.sm,
       alignItems: 'flex-end',
     },
     amountText: {
-      fontSize: 15,
+      textAlign: 'right',
+      fontVariant: ['tabular-nums'],
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
     },
     symbolText: {
-      fontSize: 11,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginTop: 2,
     },
@@ -889,27 +898,32 @@ const createStyles = (theme: Theme) =>
       marginBottom: 16,
     },
     recipientToggle: {
+      minHeight: 44,
+      gap: theme.spacing.sm,
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
     },
     recipientLabel: {
-      fontSize: 16,
+      flexShrink: 1,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.text,
       fontWeight: '500',
     },
     customRecipientContainer: {
       marginTop: 16,
       paddingTop: 16,
-      borderTopWidth: 1,
+      borderTopWidth: StyleSheet.hairlineWidth,
       borderTopColor: theme.colors.border,
     },
     inputLabel: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginBottom: 8,
     },
     inputWrapper: {
+      borderColor: theme.colors.inputBorder,
+      borderWidth: 1,
       flexDirection: 'row',
       alignItems: 'center',
       backgroundColor: theme.colors.surface,
@@ -919,7 +933,7 @@ const createStyles = (theme: Theme) =>
       flex: 1,
       paddingHorizontal: 16,
       paddingVertical: 12,
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.text,
     },
     inputButtonsContainer: {
@@ -928,28 +942,37 @@ const createStyles = (theme: Theme) =>
       paddingRight: 8,
     },
     inputButton: {
-      padding: 8,
+      minWidth: 44,
+      minHeight: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
     },
     inputLoader: {
       position: 'absolute',
       right: 50,
     },
     errorText: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.error,
       marginTop: 6,
     },
     postQuantumNotice: {
+      backgroundColor: theme.glassLevels[2].fill,
+      borderWidth: 1,
+      borderColor: theme.glassLevels[2].border,
+      borderTopColor: theme.glassLevels[2].highlight,
+      borderRadius: theme.borderRadius.lg,
+      padding: theme.spacing.md,
       textAlign: 'center',
       marginBottom: theme.spacing.sm,
     },
     resolvedText: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.success,
       marginTop: 6,
     },
     addressText: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginTop: 6,
     },
@@ -959,22 +982,17 @@ const createStyles = (theme: Theme) =>
       marginTop: 6,
     },
     searchStatusText: {
-      fontSize: 12,
-      color: theme.colors.primary,
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.primaryDark,
       marginLeft: 6,
     },
     searchResults: {
-      marginTop: 8,
-      backgroundColor:
-        theme.mode === 'dark'
-          ? 'rgba(30, 30, 40, 0.9)'
-          : 'rgba(255, 255, 255, 0.85)',
-      borderRadius: theme.borderRadius.md,
+      marginTop: theme.spacing.sm,
+      backgroundColor: theme.colors.surfaceElevated,
       borderWidth: 1,
-      borderColor:
-        theme.mode === 'dark'
-          ? 'rgba(255, 255, 255, 0.15)'
-          : 'rgba(255, 255, 255, 0.5)',
+      borderColor: theme.glassLevels[2].border,
+      borderTopColor: theme.glassLevels[2].highlight,
+      borderRadius: theme.borderRadius.lg,
       overflow: 'hidden',
     },
     searchResultItem: {
@@ -982,7 +1000,7 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
       paddingVertical: 10,
       paddingHorizontal: 12,
-      borderBottomWidth: 1,
+      borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: theme.colors.border,
     },
     searchResultItemLast: {
@@ -1005,53 +1023,59 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
     },
     searchResultFallbackText: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
     },
     searchResultContent: {
       flex: 1,
     },
     searchResultName: {
-      fontSize: 15,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '500',
       color: theme.colors.text,
     },
     searchResultAddress: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginTop: 2,
     },
+    feeCard: { marginBottom: theme.spacing.sm },
     feeContainer: {
+      flexWrap: 'wrap',
+      columnGap: theme.spacing.sm,
+      rowGap: theme.spacing.xs,
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
-      paddingHorizontal: 4,
-      marginBottom: 16,
     },
     feeLabel: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
     },
     feeValue: {
-      fontSize: 14,
+      textAlign: 'right',
+      marginLeft: 'auto',
+      flexShrink: 1,
+      fontVariant: ['tabular-nums'],
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.text,
-      fontWeight: '500',
+      fontWeight: '700',
     },
     warningContainer: {
       flexDirection: 'row',
       alignItems: 'flex-start',
-      backgroundColor: theme.colors.warning + '15',
+      backgroundColor: theme.colors.warningLight,
       borderRadius: theme.borderRadius.md,
-      padding: 12,
-      marginBottom: 24,
+      padding: theme.spacing.md,
+      marginTop: theme.spacing.md,
       gap: 10,
     },
     warningText: {
       flex: 1,
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.warning,
-      lineHeight: 18,
+      lineHeight: theme.typography.body.lineHeight,
     },
     claimButton: {
       marginTop: 8,

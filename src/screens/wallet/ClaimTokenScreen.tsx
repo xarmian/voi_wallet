@@ -6,6 +6,7 @@ import { ErrorStateView } from '@/components/common/ErrorStateView';
  * Supports sending to self or a custom recipient address.
  */
 
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import React, {
   useState,
   useCallback,
@@ -119,6 +120,7 @@ export default function ClaimTokenScreen() {
 
 function ClaimToken() {
   const styles = useThemedStyles(createStyles);
+  const { scrollY } = useHeaderFrost();
   const { theme } = useTheme();
   const themeColors = useThemeColors();
   const navigation = useNavigation<NavigationProp>();
@@ -514,6 +516,7 @@ function ClaimToken() {
     <NFTBackground>
       <SafeAreaView style={styles.container} edges={['top']}>
         <UniversalHeader
+          scrollY={scrollY}
           title="Claim Token"
           showBackButton
           onBackPress={() => navigation.goBack()}
@@ -522,11 +525,15 @@ function ClaimToken() {
         />
 
         <KeyboardAwareScrollView
+          onScroll={(event) => {
+            scrollY.set(event.nativeEvent.contentOffset.y);
+          }}
+          scrollEventThrottle={16}
           style={styles.scrollView}
           contentContainerStyle={styles.scrollContent}
         >
           {/* Token Info Card */}
-          <GlassCard variant="medium" padding="lg" style={styles.tokenCard}>
+          <GlassCard variant="medium" padding="md" style={styles.tokenCard}>
             <View style={styles.tokenHeader}>
               {normalizedImageUrl && !imageError ? (
                 <Image
@@ -589,7 +596,7 @@ function ClaimToken() {
           </GlassCard>
 
           {/* Recipient Selection */}
-          <GlassCard variant="light" padding="md" style={styles.recipientCard}>
+          <GlassCard variant="medium" padding="md" style={styles.recipientCard}>
             <View style={styles.recipientToggle}>
               <Text style={styles.recipientLabel}>Send to myself</Text>
               <Switch
@@ -599,7 +606,7 @@ function ClaimToken() {
                   false: theme.colors.border,
                   true: theme.colors.primary,
                 }}
-                thumbColor="white"
+                thumbColor={theme.colors.buttonText}
               />
             </View>
 
@@ -723,13 +730,14 @@ function ClaimToken() {
             />
           )}
           {/* Fee Estimate */}
-          <View style={styles.feeContainer}>
-            <Text style={styles.feeLabel}>Estimated Fee</Text>
-            <Text style={styles.feeValue}>
-              {(estimatedFee / 1_000_000).toFixed(6)} VOI
-            </Text>
-          </View>
-
+          <GlassCard variant="medium" style={styles.feeCard}>
+            <View style={styles.feeContainer}>
+              <Text style={styles.feeLabel}>Estimated Fee</Text>
+              <Text style={styles.feeValue}>
+                {(estimatedFee / 1_000_000).toFixed(6)} VOI
+              </Text>
+            </View>
+          </GlassCard>
           {/* Claim Button */}
           <GlassButton
             label={isClaiming ? 'Claiming...' : 'Claim Tokens'}
@@ -790,7 +798,7 @@ const createStyles = (theme: Theme) =>
       marginRight: 16,
     },
     placeholderIcon: {
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
     },
     tokenInfo: {
       flex: 1,
@@ -800,6 +808,7 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
     },
     tokenName: {
+      flexShrink: 1,
       fontSize: 20,
       fontWeight: '600',
       color: theme.colors.text,
@@ -808,45 +817,53 @@ const createStyles = (theme: Theme) =>
       marginLeft: 6,
     },
     tokenSymbol: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginTop: 2,
     },
     amountContainer: {
       alignItems: 'center',
       paddingVertical: 20,
-      borderTopWidth: 1,
+      borderTopWidth: StyleSheet.hairlineWidth,
       borderTopColor: theme.colors.border,
-      borderBottomWidth: 1,
+      borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: theme.colors.border,
       marginBottom: 16,
     },
     amountLabel: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginBottom: 8,
     },
     amount: {
+      textAlign: 'center',
+      fontVariant: ['tabular-nums'],
       fontSize: 36,
       fontWeight: '700',
       color: theme.colors.text,
     },
     amountSymbol: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginTop: 4,
     },
     ownerInfo: {
+      flexWrap: 'wrap',
+      columnGap: theme.spacing.sm,
+      rowGap: theme.spacing.xs,
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
     },
     ownerLabel: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
     },
     ownerAddress: {
-      fontSize: 14,
+      marginLeft: 'auto',
+      textAlign: 'right',
+      flexShrink: 1,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.text,
       fontWeight: '500',
     },
@@ -854,27 +871,32 @@ const createStyles = (theme: Theme) =>
       marginBottom: 16,
     },
     recipientToggle: {
+      minHeight: 44,
+      gap: theme.spacing.sm,
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
     },
     recipientLabel: {
-      fontSize: 16,
+      flexShrink: 1,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.text,
       fontWeight: '500',
     },
     customRecipientContainer: {
       marginTop: 16,
       paddingTop: 16,
-      borderTopWidth: 1,
+      borderTopWidth: StyleSheet.hairlineWidth,
       borderTopColor: theme.colors.border,
     },
     inputLabel: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginBottom: 8,
     },
     inputWrapper: {
+      borderColor: theme.colors.inputBorder,
+      borderWidth: 1,
       flexDirection: 'row',
       alignItems: 'center',
       backgroundColor: theme.colors.surface,
@@ -884,7 +906,7 @@ const createStyles = (theme: Theme) =>
       flex: 1,
       paddingHorizontal: 16,
       paddingVertical: 12,
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.text,
     },
     inputButtonsContainer: {
@@ -893,28 +915,37 @@ const createStyles = (theme: Theme) =>
       paddingRight: 8,
     },
     inputButton: {
-      padding: 8,
+      minWidth: 44,
+      minHeight: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
     },
     inputLoader: {
       position: 'absolute',
       right: 50,
     },
     errorText: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.error,
       marginTop: 6,
     },
     postQuantumNotice: {
+      backgroundColor: theme.glassLevels[2].fill,
+      borderWidth: 1,
+      borderColor: theme.glassLevels[2].border,
+      borderTopColor: theme.glassLevels[2].highlight,
+      borderRadius: theme.borderRadius.lg,
+      padding: theme.spacing.md,
       textAlign: 'center',
       marginBottom: theme.spacing.sm,
     },
     resolvedText: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.success,
       marginTop: 6,
     },
     addressText: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginTop: 6,
     },
@@ -924,22 +955,17 @@ const createStyles = (theme: Theme) =>
       marginTop: 6,
     },
     searchStatusText: {
-      fontSize: 12,
-      color: theme.colors.primary,
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.primaryDark,
       marginLeft: 6,
     },
     searchResults: {
-      marginTop: 8,
-      backgroundColor:
-        theme.mode === 'dark'
-          ? 'rgba(30, 30, 40, 0.9)'
-          : 'rgba(255, 255, 255, 0.85)',
-      borderRadius: theme.borderRadius.md,
+      marginTop: theme.spacing.sm,
+      backgroundColor: theme.colors.surfaceElevated,
       borderWidth: 1,
-      borderColor:
-        theme.mode === 'dark'
-          ? 'rgba(255, 255, 255, 0.15)'
-          : 'rgba(255, 255, 255, 0.5)',
+      borderColor: theme.glassLevels[2].border,
+      borderTopColor: theme.glassLevels[2].highlight,
+      borderRadius: theme.borderRadius.lg,
       overflow: 'hidden',
     },
     searchResultItem: {
@@ -947,7 +973,7 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
       paddingVertical: 10,
       paddingHorizontal: 12,
-      borderBottomWidth: 1,
+      borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: theme.colors.border,
     },
     searchResultItemLast: {
@@ -970,38 +996,44 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
     },
     searchResultFallbackText: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
     },
     searchResultContent: {
       flex: 1,
     },
     searchResultName: {
-      fontSize: 15,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '500',
       color: theme.colors.text,
     },
     searchResultAddress: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginTop: 2,
     },
+    feeCard: { marginBottom: theme.spacing.sm },
     feeContainer: {
+      flexWrap: 'wrap',
+      columnGap: theme.spacing.sm,
+      rowGap: theme.spacing.xs,
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
-      paddingHorizontal: 4,
-      marginBottom: 24,
     },
     feeLabel: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
     },
     feeValue: {
-      fontSize: 14,
+      textAlign: 'right',
+      marginLeft: 'auto',
+      flexShrink: 1,
+      fontVariant: ['tabular-nums'],
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.text,
-      fontWeight: '500',
+      fontWeight: '700',
     },
     claimButton: {
       marginTop: 8,

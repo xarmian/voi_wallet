@@ -6,6 +6,7 @@
  * sent to recovery. Opened while another network is active, they offer the
  * switch first.
  */
+import { lightTheme } from '@/constants/themes';
 import React from 'react';
 import {
   Alert,
@@ -324,3 +325,45 @@ describe.each(screens)(
     });
   }
 );
+
+it('reviews grouped totals, recipient, fee and atomic claim before opening signing', async () => {
+  mockParams.items = [
+    item,
+    { ...item, owner: makeAddress(3), amount: '5', ownerBalance: '5' },
+  ];
+  const view = await shown(All);
+  for (const value of [
+    'Claiming 2 Tokens',
+    'Token',
+    'from 2 sources',
+    '6',
+    'T',
+    'Send to myself',
+    'Estimated Max Fee',
+  ]) {
+    expect(view.getByText(value)).toBeVisible();
+  }
+  const warning =
+    'All tokens will be claimed in a single atomic transaction. If any claim fails, the entire transaction will be reverted.';
+  expect(view.getByText(warning)).toBeVisible();
+  expect(view.queryByText('Recipient Address')).toBeNull();
+  const claim = () => view.getByText('Claim 2 Tokens');
+  expect(claim()).toBeEnabled();
+  await fireEvent(view.getByRole('switch'), 'valueChange', false);
+  expect(view.getByText('Recipient Address')).toBeVisible();
+  expect(claim()).toBeDisabled();
+  await fireEvent.press(claim());
+  expect(mockNavigate).not.toHaveBeenCalled();
+  await fireEvent(view.getByRole('switch'), 'valueChange', true);
+  await view.findByText(`${(Arc.groupCost(group()) / 1e6).toFixed(6)} VOI`);
+  expect(claim()).toBeEnabled();
+  await fireEvent.press(claim());
+  expect(mockNavigate).toHaveBeenCalledWith(
+    'UniversalTransactionSigning',
+    expect.objectContaining({ account: mockAccount, title: 'Claim 2 Tokens' })
+  );
+  expect(view.getByText(warning)).toHaveStyle({
+    fontSize: lightTheme.typography.body.fontSize,
+    color: lightTheme.colors.warning,
+  });
+});
