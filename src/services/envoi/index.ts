@@ -143,21 +143,13 @@ export class EnvoiService {
           };
         }
 
-        // Cache the result
+        // Cache the result. A name found for an address is not cached as
+        // that name's address: only getAddress decides what a name resolves to.
         this.cache.namesByAddress.set(address, {
           data: nameInfo,
           timestamp: Date.now(),
           isLoading: false,
         });
-
-        // Also cache reverse lookup if name exists
-        if (nameInfo?.name) {
-          this.cache.addressesByName.set(nameInfo.name, {
-            data: nameInfo,
-            timestamp: Date.now(),
-            isLoading: false,
-          });
-        }
 
         results.set(address, nameInfo);
       }
@@ -249,8 +241,7 @@ export class EnvoiService {
 
       const data = await response.json();
       const results = Array.isArray(data?.results) ? data.results : [];
-      const entry =
-        results.find((item: any) => item?.address === address) || results[0];
+      const entry = results.find((item: any) => item?.address === address);
 
       if (!entry) {
         this.cache.namesByAddress.set(address, {
@@ -263,25 +254,18 @@ export class EnvoiService {
 
       const nameInfo: EnvoiNameInfo = {
         name: entry.name || '',
-        address: entry.address || address,
+        address,
         avatar: entry.metadata?.avatar,
         bio: entry.metadata?.bio,
         socialLinks: entry.metadata,
       };
 
+      // Not cached as the name's address: only getAddress decides that.
       this.cache.namesByAddress.set(address, {
         data: nameInfo,
         timestamp: Date.now(),
         isLoading: false,
       });
-
-      if (nameInfo.name) {
-        this.cache.addressesByName.set(nameInfo.name, {
-          data: nameInfo,
-          timestamp: Date.now(),
-          isLoading: false,
-        });
-      }
 
       return nameInfo;
     } catch (error) {
@@ -365,17 +349,16 @@ export class EnvoiService {
       const data = await response.json();
 
       const results = Array.isArray(data?.results) ? data.results : [];
-      const entry =
-        results.find(
-          (item: any) => (item?.name || '').toLowerCase() === normalizedName
-        ) || results[0];
+      const entry = results.find(
+        (item: any) => (item?.name || '').toLowerCase() === normalizedName
+      );
 
       if (!entry?.address) {
         throw new EnvoiApiError('Address not found for Envoi name');
       }
 
       const nameInfo: EnvoiNameInfo = {
-        name: entry.name || normalizedName,
+        name: entry.name,
         address: entry.address || '',
         avatar: entry.metadata?.avatar,
         bio: entry.metadata?.bio,
