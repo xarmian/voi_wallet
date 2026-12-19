@@ -8,11 +8,12 @@ import { act, renderHook, waitFor } from '@testing-library/react-native';
 import { AuthProvider, useAuth } from '../AuthContext';
 import { AccountSecureStorage } from '@/services/secure';
 import { SessionKeyVault } from '@/services/secure/SessionKeyVault';
+import { MultiAccountWalletService } from '@/services/wallet';
 
 jest.mock('@/services/wallet', () => ({
   MultiAccountWalletService: {
-    hasWalletWithAccountsStrict: async () => false,
-    hasKeyBearingAccountStrict: async () => false,
+    hasWalletWithAccountsStrict: jest.fn(),
+    hasKeyBearingAccountStrict: jest.fn(),
   },
 }));
 jest.mock('@/services/wallet/crossStoreReconcile', () => ({
@@ -24,7 +25,7 @@ jest.mock('@/services/wallet/postUnlockSweep', () => ({
 jest.mock('@/services/secure', () => ({
   AccountSecureStorage: {
     readWipeIntentStrict: async () => false,
-    hasPinStrict: async () => false,
+    hasPinStrict: jest.fn(),
     isBiometricEnabled: async () => false,
     getPinTimeout: async () => 5,
     setupPin: jest.fn(async () => {}),
@@ -61,6 +62,16 @@ jest.mock('expo-local-authentication', () => ({
 }));
 
 const TEST_PIN = '246810';
+
+beforeEach(() => {
+  jest
+    .mocked(MultiAccountWalletService.hasWalletWithAccountsStrict)
+    .mockResolvedValue(false);
+  jest
+    .mocked(MultiAccountWalletService.hasKeyBearingAccountStrict)
+    .mockResolvedValue(false);
+  jest.mocked(AccountSecureStorage.hasPinStrict).mockResolvedValue(false);
+});
 
 afterEach(() => {
   SessionKeyVault.clear();
@@ -100,4 +111,28 @@ it('fills the vault and starts a session with setupPin followed by unlock', asyn
   });
   expect(SessionKeyVault.isUnlocked()).toBe(true);
   expect(result.current.authState.sessionId).toBe('test-session-id');
+});
+
+it('locks a key-bearing wallet on recheck after setup unlock fails', async () => {
+  const result = await setupFirstPin();
+  jest
+    .mocked(MultiAccountWalletService.hasWalletWithAccountsStrict)
+    .mockResolvedValue(true);
+  jest
+    .mocked(MultiAccountWalletService.hasKeyBearingAccountStrict)
+    .mockResolvedValue(true);
+  jest.mocked(AccountSecureStorage.hasPinStrict).mockResolvedValue(true);
+  jest.mocked(AccountSecureStorage.verifyPin).mockResolvedValueOnce(false);
+
+  await act(async () => {
+    expect(await result.current.unlock(TEST_PIN)).toBe(false);
+    await result.current.recheckAuthState();
+  });
+
+  expect(result.current.authState).toMatchObject({
+    isLocked: true,
+    isAuthenticated: false,
+    sessionId: null,
+  });
+  expect(SessionKeyVault.isUnlocked()).toBe(false);
 });

@@ -157,6 +157,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
   // before the re-render; this ref is checked and set in the same tick.
   const submittingRef = useRef(false);
   const mountedRef = useRef(true);
+  const lockedDuringSetupRef = useRef(false);
   const createCommitted = useRef(false);
   const createFinished = useRef(false);
   // Set once authSetupPin has committed in THIS screen session, so a retry after
@@ -379,15 +380,26 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
     });
   }, [source, mnemonicSecretId, navigation]);
 
+  React.useEffect(() => {
+    let wasUnlocked = AppLockSignal.isUnlocked();
+    return AppLockSignal.subscribe(() => {
+      const unlocked = AppLockSignal.isUnlocked();
+      if (wasUnlocked && !unlocked) lockedDuringSetupRef.current = true;
+      wasUnlocked = unlocked;
+    });
+  }, []);
+
   // The setup session has no sessionId and an empty vault. Once a PIN is set,
   // enter Main with a real unlocked session or let AuthContext lock the wallet.
+  // Never undo a lock that landed during setup. Recheck instead of unlocking.
   const startSessionFromSetup = async () => {
     try {
       if (
+        !lockedDuringSetupRef.current &&
         committedSecretRef.current &&
         (await unlock(
           committedSecretRef.current.secret,
-          () => mountedRef.current
+          () => mountedRef.current && !lockedDuringSetupRef.current
         ))
       ) {
         return;
