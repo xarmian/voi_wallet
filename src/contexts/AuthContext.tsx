@@ -923,9 +923,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       //    above: a lock that landed during this check's awaits (inactivity,
       //    background, explicit) flipped the state and cleared the vault, so
       //    that session stays locked and is not resurrected.
-      //  - The vault is filled: Restore's onboarding recheck clears it first,
-      //    and first-time PIN setup never fills it (the unlock that follows
-      //    does), so both land locked.
+      //  - The vault is filled. Restore clears it before its onboarding recheck
+      //    and lands locked. First-time PIN setup itself never fills the vault.
+      //    Onboarding then calls unlock to start the session, or rechecks and
+      //    lands locked if unlock fails.
       //  - The vault epoch is the one this check started under: the change
       //    rotates the vault BEFORE it rechecks, so a legitimate kept session
       //    has an unchanged epoch, and a clear and refill during this check's

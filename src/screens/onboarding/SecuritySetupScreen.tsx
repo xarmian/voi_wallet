@@ -119,7 +119,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
   // hasPin=false in context, and lock()/inactivity/background auto-lock would no-op
   // until the NEXT launch. AuthContext.setupPin delegates to the same atomic
   // AccountSecureStorage.setupPin and then updates hasPin.
-  const { setupPin: authSetupPin } = useAuth();
+  const { setupPin: authSetupPin, unlock, recheckAuthState } = useAuth();
   const styles = useThemedStyles(createStyles);
   const { scrollY } = useHeaderFrost();
   const [mode, setMode] = useState<SecretSource>('pin');
@@ -379,11 +379,39 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
     });
   }, [source, mnemonicSecretId, navigation]);
 
+  // The setup session has no sessionId and an empty vault. Once a PIN is set,
+  // enter Main with a real unlocked session or let AuthContext lock the wallet.
+  const startSessionFromSetup = async () => {
+    try {
+      if (
+        committedSecretRef.current &&
+        (await unlock(
+          committedSecretRef.current.secret,
+          () => mountedRef.current
+        ))
+      ) {
+        return;
+      }
+    } catch {
+      // A rejected unlock needs the same lock check as a refused unlock.
+    } finally {
+      committedSecretRef.current = null;
+      setPin('');
+      setConfirmPin('');
+    }
+
+    try {
+      await recheckAuthState();
+    } catch {
+      console.warn('Failed to recheck authentication after security setup');
+    }
+  };
+
   const finishCreate = async () => {
     setSetupStep('Finalizing...');
     await useWalletStore.getState().refresh();
     clearAccountSecret(mnemonicSecretId);
-    committedSecretRef.current = null;
+    await startSessionFromSetup();
     createFinished.current = true;
     submittingRef.current = false;
     if (addingAccount) {
@@ -812,7 +840,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
       }
       setSetupStep('Finalizing...');
       await useWalletStore.getState().refresh();
-      committedSecretRef.current = null;
+      await startSessionFromSetup();
       // Done: drop the in-flight guard before leaving so beforeRemove can't
       // block this navigation.
       submittingRef.current = false;
