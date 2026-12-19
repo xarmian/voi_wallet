@@ -3,7 +3,7 @@ import {
   useTabBarInset,
 } from '@/components/navigation/TabBarInsets';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import React, { useEffect, useRef, Suspense } from 'react';
+import React, { useEffect, useMemo, useRef, Suspense } from 'react';
 import {
   NavigationContainer,
   NavigatorScreenParams,
@@ -93,6 +93,7 @@ import { FABRadialMenu } from '@/components/navigation/FABRadialMenu';
 import { FAB_SIZE } from '@/components/navigation/fabGeometry';
 import { useUpdateStore } from '@/store/updateStore';
 import { initializeServices } from './serviceBootstrap';
+import { buildNavigationTheme } from './navigationTheme';
 import { setRootNavigation } from './networkSwitchNavigation';
 import { visibleTabs } from './tabVisibility';
 import { useRemoteSignerReady } from './useRemoteSignerReady';
@@ -1478,6 +1479,8 @@ function NavigationActivityWrapper() {
 }
 
 export default function AppNavigator() {
+  const { theme } = useTheme();
+  const navigationTheme = useMemo(() => buildNavigationTheme(theme), [theme]);
   const navigationRef = useRef<any>(null);
   const initializationRef = useRef<boolean>(false);
   // Holds the teardown produced by the async initializeServices() below. The
@@ -1551,6 +1554,7 @@ export default function AppNavigator() {
       <AuthProvider>
         <NavigationContainer
           ref={navigationRef}
+          theme={navigationTheme}
           linking={linkingConfig}
           documentTitle={{ enabled: false }}
         >
