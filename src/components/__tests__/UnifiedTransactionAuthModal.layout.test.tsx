@@ -7,8 +7,19 @@
  */
 import React from 'react';
 import { StyleSheet } from 'react-native';
-import { render } from '@testing-library/react-native';
+import { fireEvent, render } from '@testing-library/react-native';
 import type { TestInstance } from 'test-renderer';
+
+let mockFontScale = 1;
+jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
+  __esModule: true,
+  default: () => ({
+    width: 375,
+    height: 667,
+    scale: 2,
+    fontScale: mockFontScale,
+  }),
+}));
 
 jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
@@ -36,7 +47,8 @@ function scrollAncestor(node: TestInstance) {
   return null;
 }
 
-function renderSheet() {
+function renderSheet(fontScale = 1) {
+  mockFontScale = fontScale;
   const controller = {
     getState: () => ({
       state: 'authenticating',
@@ -73,6 +85,43 @@ test('the transaction PIN sheet title shrinks to stay centered on one line', asy
   expect(style.flex).toBe(1);
   expect(style.minWidth).toBe(0);
   expect(style.textAlign).toBe('center');
+  const header = title.parent!;
+  expect(StyleSheet.flatten(header.props.style).flexWrap).toBeUndefined();
+  expect(header.children).toHaveLength(3);
+});
+
+test('the enlarged transaction PIN sheet title fills a line below Cancel', async () => {
+  const view = await renderSheet(3);
+  const title = view.getByText('Authenticate');
+  expect(title.props.numberOfLines).toBeUndefined();
+  expect(title.props.adjustsFontSizeToFit).toBeUndefined();
+  expect(title.props.minimumFontScale).toBeUndefined();
+  expect(title.props.accessibilityRole).toBe('header');
+  expect(StyleSheet.flatten(title.props.style)).toMatchObject({
+    width: '100%',
+    textAlign: 'center',
+    marginHorizontal: 0,
+  });
+
+  const header = title.parent!;
+  const row = StyleSheet.flatten(header.props.style);
+  expect(row.flexWrap).toBe('wrap');
+  expect(row.rowGap).toBeGreaterThan(0);
+  expect(header.children).toEqual([view.getByText('Cancel').parent, title]);
+});
+
+test('WholeWordText reduces the enlarged transaction PIN message when a word splits', async () => {
+  const view = await renderSheet(3);
+  const message = view.getByText('Authenticate to complete this transaction');
+  await fireEvent(message, 'textLayout', {
+    nativeEvent: {
+      lines: [
+        { text: 'Authentica' },
+        { text: 'te to complete this transaction' },
+      ],
+    },
+  });
+  expect(message.props.maxFontSizeMultiplier).toBeLessThan(3);
 });
 
 test('the PIN error and keypad scroll together below Cancel after one wrong PIN', async () => {

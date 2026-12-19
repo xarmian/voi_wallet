@@ -25,6 +25,7 @@ import { Ionicons } from '@/components/common/Ionicons';
 import WholeWordText from '@/components/common/WholeWordText';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
+import { FIT_ONE_LINE, useEnlargedText } from '@/hooks/useEnlargedText';
 import { useTheme } from '@/contexts/ThemeContext';
 import { Theme, scrims, wallpaper } from '@/constants/themes';
 import { KEYPAD_DIGIT_MAX_FONT_SIZE_MULTIPLIER } from '@/constants/accessibility';
@@ -64,6 +65,7 @@ export default function SignerAuthModal({
   const { theme } = useTheme();
   const covered = useCoverPaused();
   const styles = useThemedStyles(createStyles);
+  const enlarged = useEnlargedText();
 
   const [pin, setPin] = useState('');
   const coverEpoch = useRef(0);
@@ -423,7 +425,7 @@ export default function SignerAuthModal({
       <View style={styles.overlay}>
         <View style={styles.container}>
           {/* Header */}
-          <View style={styles.header}>
+          <View style={[styles.header, enlarged && styles.headerWrapped]}>
             <TouchableOpacity
               style={styles.cancelButton}
               onPress={() => {
@@ -433,17 +435,14 @@ export default function SignerAuthModal({
             >
               <Text style={styles.cancelText}>Cancel</Text>
             </TouchableOpacity>
-            {/* The title stays on one line and shrinks slightly before truncating so large text never splits the word. */}
             <WholeWordText
-              style={styles.title}
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.8}
+              style={[styles.title, enlarged && styles.titleEnlarged]}
+              {...(!enlarged && { ...FIT_ONE_LINE, minimumFontScale: 0.8 })}
               accessibilityRole="header"
             >
               Authenticate
             </WholeWordText>
-            <View style={styles.placeholder} />
+            {!enlarged && <View style={styles.placeholder} />}
           </View>
 
           {/* Scrolls so very large text on a short window never pushes the sheet's top off screen. */}
@@ -462,7 +461,7 @@ export default function SignerAuthModal({
               />
             </View>
 
-            <Text style={styles.message}>{getMessage()}</Text>
+            <WholeWordText style={styles.message}>{getMessage()}</WholeWordText>
 
             {isVerifying && (
               <ActivityIndicator
@@ -474,7 +473,9 @@ export default function SignerAuthModal({
 
             {!isPassphrase && renderPinDots()}
 
-            {error && <Text style={styles.error}>{error}</Text>}
+            {error && (
+              <WholeWordText style={styles.error}>{error}</WholeWordText>
+            )}
 
             {isPassphrase ? renderPassphraseInput() : numberPad}
           </ScrollView>
@@ -512,6 +513,11 @@ const createStyles = (theme: Theme) =>
       borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: theme.colors.border,
     },
+    // Give the enlarged title its own line so Cancel cannot squeeze it.
+    headerWrapped: {
+      flexWrap: 'wrap',
+      rowGap: theme.spacing.xs,
+    },
     cancelButton: {
       minWidth: 44,
       minHeight: 44,
@@ -527,6 +533,11 @@ const createStyles = (theme: Theme) =>
       fontSize: 17,
       fontWeight: '600',
       color: theme.colors.text,
+    },
+    titleEnlarged: {
+      flex: 0,
+      width: '100%',
+      marginHorizontal: 0,
     },
     placeholder: {
       width: 60,
