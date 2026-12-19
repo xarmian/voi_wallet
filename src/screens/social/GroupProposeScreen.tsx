@@ -1,4 +1,4 @@
-import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
+import { TabBarKeyboardSpacer } from '@/components/navigation/TabBarInsets';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { ProposalFields } from './GroupProposalFields';
 import type algosdk from 'algosdk';
@@ -7,9 +7,11 @@ import {
   KeyboardAvoidingView,
   Platform,
   ScrollView,
+  StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
+  View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
@@ -17,6 +19,7 @@ import UniversalHeader from '@/components/common/UniversalHeader';
 import NetworkBadge from '@/components/network/NetworkBadge';
 import { GlassButton } from '@/components/common/GlassButton';
 import { groupStyles } from '@/components/social/GroupDetails';
+import type { Theme } from '@/constants/themes';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import {
   blockTime,
@@ -63,14 +66,13 @@ const assetKey = (a: AssetBalance) =>
     ? 'arc-' + (a.contractId ?? a.assetId)
     : 'asa-' + a.assetId;
 function Propose({ group, address, ready }: GroupProps) {
-  const tabBar = useTabBarLayout();
   const { top } = useSafeAreaInsets();
   const row = useGroupThread(group);
   const { finished, retry } = useGroupRead(group, ready);
   const { balance, failed, retry: retryBalance } = useGroupBalance(row, ready);
   const reason = useApprovalReason(row, address, ready);
   const signal = usePaymentSignal();
-  const styles = useThemedStyles(groupStyles);
+  const styles = useThemedStyles(createStyles);
   const navigation = useNavigation<GroupNavigation>();
   const search = useRecipientSearch();
   const [choice, setChoice] = useState('voi');
@@ -301,7 +303,7 @@ function Propose({ group, address, ready }: GroupProps) {
       >
         <ScrollView
           keyboardShouldPersistTaps="handled"
-          contentContainerStyle={tabBar.content(styles.content)}
+          contentContainerStyle={styles.content}
         >
           {row?.proposals.some(
             (p) => p.view.kind !== 'change' && p.status === 'waiting'
@@ -438,14 +440,28 @@ function Propose({ group, address, ready }: GroupProps) {
           ) : !balance ? (
             <Text style={styles.muted}>Loading...</Text>
           ) : null}
+        </ScrollView>
+        <View testID="propose-footer" style={styles.footer}>
           <GlassButton
             label="Review"
             disabled={!valid || busy}
             loading={busy}
             onPress={() => void review()}
           />
-        </ScrollView>
+        </View>
+        <TabBarKeyboardSpacer />
       </KeyboardAvoidingView>
     </>
   );
 }
+
+const createStyles = (theme: Theme) =>
+  StyleSheet.create({
+    ...groupStyles(theme),
+    footer: {
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.colors.border,
+      paddingHorizontal: theme.spacing.md,
+      paddingVertical: theme.spacing.sm,
+    },
+  });

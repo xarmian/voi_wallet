@@ -1,4 +1,4 @@
-import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
+import { TabBarKeyboardSpacer } from '@/components/navigation/TabBarInsets';
 import { SocialRowButton } from '@/components/social/SocialListRow';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import React, { useState } from 'react';
@@ -6,6 +6,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   ScrollView,
+  StyleSheet,
   Text,
   View,
 } from 'react-native';
@@ -15,6 +16,7 @@ import UniversalHeader from '@/components/common/UniversalHeader';
 import { GlassButton } from '@/components/common/GlassButton';
 import NetworkBadge from '@/components/network/NetworkBadge';
 import { groupStyles } from '@/components/social/GroupDetails';
+import type { Theme } from '@/constants/themes';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import {
   GroupRoute,
@@ -34,8 +36,7 @@ export default function GroupChangeScreen() {
 }
 
 function ChangeMembers(props: GroupProps) {
-  const tabBar = useTabBarLayout();
-  const styles = useThemedStyles(groupStyles);
+  const styles = useThemedStyles(createStyles);
   const { top } = useSafeAreaInsets();
   const navigation = useNavigation<GroupNavigation>();
   const form = useGroupChange(props);
@@ -62,7 +63,7 @@ function ChangeMembers(props: GroupProps) {
         keyboardVerticalOffset={top}
       >
         <ScrollView
-          contentContainerStyle={tabBar.content(styles.content)}
+          contentContainerStyle={styles.content}
           keyboardShouldPersistTaps="handled"
         >
           {form.waitingChange && (
@@ -211,14 +212,28 @@ function ChangeMembers(props: GroupProps) {
               onPress={form.retry}
             />
           )}
+        </ScrollView>
+        <View testID="change-footer" style={styles.footer}>
           <GlassButton
             label="Review"
             loading={busy}
             disabled={!form.valid}
             onPress={() => void form.review()}
           />
-        </ScrollView>
+        </View>
+        <TabBarKeyboardSpacer />
       </KeyboardAvoidingView>
     </>
   );
 }
+
+const createStyles = (theme: Theme) =>
+  StyleSheet.create({
+    ...groupStyles(theme),
+    footer: {
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.colors.border,
+      paddingHorizontal: theme.spacing.md,
+      paddingVertical: theme.spacing.sm,
+    },
+  });
