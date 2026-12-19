@@ -4,7 +4,7 @@
 
 Voi Wallet is an open-source, non-custodial mobile wallet for Algorand and Voi. You can use the same address on both networks and switch between them in the app.
 
-**Version 0.3.1** · [App Store](https://apps.apple.com/us/app/voi-wallet/id6752960399) · [Google Play](https://play.google.com/store/apps/details?id=com.voinetwork.wallet) · [getvoi.app](https://getvoi.app)
+**Version 0.3.2** · [App Store](https://apps.apple.com/us/app/voi-wallet/id6752960399) · [Google Play](https://play.google.com/store/apps/details?id=com.voinetwork.wallet) · [getvoi.app](https://getvoi.app)
 
 ## 🌟 Features
 
