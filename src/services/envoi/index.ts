@@ -143,21 +143,13 @@ export class EnvoiService {
           };
         }
 
-        // Cache the result
+        // Cache the result. A name found for an address is not cached as
+        // that name's address: only getAddress decides what a name resolves to.
         this.cache.namesByAddress.set(address, {
           data: nameInfo,
           timestamp: Date.now(),
           isLoading: false,
         });
-
-        // Also cache reverse lookup if name exists
-        if (nameInfo?.name) {
-          this.cache.addressesByName.set(nameInfo.name, {
-            data: nameInfo,
-            timestamp: Date.now(),
-            isLoading: false,
-          });
-        }
 
         results.set(address, nameInfo);
       }
@@ -268,19 +260,12 @@ export class EnvoiService {
         socialLinks: entry.metadata,
       };
 
+      // Not cached as the name's address: only getAddress decides that.
       this.cache.namesByAddress.set(address, {
         data: nameInfo,
         timestamp: Date.now(),
         isLoading: false,
       });
-
-      if (nameInfo.name) {
-        this.cache.addressesByName.set(nameInfo.name, {
-          data: nameInfo,
-          timestamp: Date.now(),
-          isLoading: false,
-        });
-      }
 
       return nameInfo;
     } catch (error) {

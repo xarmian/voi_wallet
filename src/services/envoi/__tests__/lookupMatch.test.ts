@@ -65,6 +65,29 @@ describe('EnvoiService.getAddress', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    ['getName', (address: string) => envoi.getName(address)],
+    ['getNames', (address: string) => envoi.getNames([address])],
+  ])(
+    'asks the forward lookup for a name that %s found for an address',
+    async (_label, reverseLookup) => {
+      fetchMock
+        .mockResolvedValueOnce(
+          respond([{ name: 'alice.voi', address: addressB }])
+        )
+        .mockResolvedValueOnce(
+          respond([{ name: 'alice.voi', address: addressA }])
+        );
+
+      await reverseLookup(addressB);
+      await expect(envoi.getAddress('alice.voi')).resolves.toMatchObject({
+        name: 'alice.voi',
+        address: addressA,
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    }
+  );
+
   it('selects the queried name case-insensitively after an unrelated result', async () => {
     const match = { name: 'alice.voi', address: addressA };
     fetchMock.mockResolvedValue(
