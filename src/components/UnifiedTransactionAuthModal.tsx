@@ -15,7 +15,11 @@ import {
 import { Ionicons } from '@/components/common/Ionicons';
 import WholeWordText from '@/components/common/WholeWordText';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
-import { FIT_ONE_LINE, useEnlargedText } from '@/hooks/useEnlargedText';
+import {
+  FIT_ONE_LINE,
+  ROW_ITEM,
+  useEnlargedText,
+} from '@/hooks/useEnlargedText';
 import { useTheme } from '@/contexts/ThemeContext';
 import { Theme, scrims, wallpaper } from '@/constants/themes';
 import { KEYPAD_DIGIT_MAX_FONT_SIZE_MULTIPLIER } from '@/constants/accessibility';
@@ -1336,8 +1340,10 @@ const createStyles = (theme: Theme) =>
       ...theme.typography.body,
       color: theme.colors.primaryDark,
     },
+    // ROW_ITEM, not flex: 1, so the title gives back its full-row width when the
+    // text size goes back down with the sheet open.
     bottomSheetTitle: {
-      flex: 1,
+      ...ROW_ITEM,
       minWidth: 0,
       textAlign: 'center',
       marginHorizontal: theme.spacing.xs,
@@ -1346,7 +1352,7 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.text,
     },
     bottomSheetTitleEnlarged: {
-      flex: 0,
+      flexGrow: 0,
       width: '100%',
       marginHorizontal: 0,
     },

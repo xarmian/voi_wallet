@@ -82,7 +82,8 @@ test('the transaction PIN sheet title shrinks to stay centered on one line', asy
   expect(title.props.accessibilityRole).toBe('header');
 
   const style = StyleSheet.flatten(title.props.style);
-  expect(style.flex).toBe(1);
+  expect(style.flexGrow).toBe(1);
+  expect(style.width).toBe(0);
   expect(style.minWidth).toBe(0);
   expect(style.textAlign).toBe('center');
   const header = title.parent!;
@@ -98,6 +99,7 @@ test('the enlarged transaction PIN sheet title fills a line below Cancel', async
   expect(title.props.minimumFontScale).toBeUndefined();
   expect(title.props.accessibilityRole).toBe('header');
   expect(StyleSheet.flatten(title.props.style)).toMatchObject({
+    flexGrow: 0,
     width: '100%',
     textAlign: 'center',
     marginHorizontal: 0,
