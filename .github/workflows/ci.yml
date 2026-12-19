@@ -11,12 +11,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
-    name: Lint & unit tests
+  lint:
+    name: Lint
     runs-on: ubuntu-latest
-    # A normal run takes about 10-18 minutes. The cap makes a hung run fail
-    # fast instead of holding the check for GitHub's 6-hour default.
-    timeout-minutes: 30
+    # Installing dependencies, linting, and checking the baseline and ratchet
+    # normally take about 3-5 minutes.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -76,8 +76,106 @@ jobs:
             echo "Base $RATCHET_BASE has no lint-baseline.json — nothing to ratchet against. Skipping."
           fi
 
+  unit:
+    name: Unit tests (${{ matrix.shard }}/3)
+    runs-on: ubuntu-latest
+    # Each shard runs a third of the test files. Estimate 5-10 minutes per
+    # shard based on a third of the full test time plus installation.
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # --json writes the run summary to the file and keeps the usual report
+      # in the log. The summary is the shard's proof that it ran.
       - name: Unit tests
-        run: npm test -- --ci
+        run: npm test -- --ci --shard=${{ matrix.shard }}/3 --json --outputFile=jest-shard-${{ matrix.shard }}.json
+
+      - name: Upload shard summary
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-summary-${{ matrix.shard }}
+          path: jest-shard-${{ matrix.shard }}.json
+          # Long enough for "Re-run failed jobs" days later, which re-checks
+          # summaries from shards that passed and did not run again.
+          retention-days: 7
+          if-no-files-found: error
+          # A re-run of this shard replaces its earlier summary.
+          overwrite: true
+
+  test:
+    name: Lint & unit tests
+    needs: [lint, unit]
+    if: always()
+    runs-on: ubuntu-latest
+    # The required check normally takes under a minute once lint and all three
+    # shards finish: it checks their results and each shard's summary.
+    timeout-minutes: 5
+    steps:
+      - name: Check lint and unit test results
+        env:
+          LINT_RESULT: ${{ needs.lint.result }}
+          UNIT_RESULT: ${{ needs.unit.result }}
+        run: |
+          echo "Lint: $LINT_RESULT"
+          echo "Unit tests: $UNIT_RESULT"
+          if [ "$LINT_RESULT" != "success" ] || [ "$UNIT_RESULT" != "success" ]; then
+            exit 1
+          fi
+
+      - name: Download shard summaries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: unit-summary-*
+          path: unit-summaries
+          merge-multiple: true
+
+      # Don't rely on the matrix result alone: require a passing summary from
+      # each of the three shards, each with at least one test suite.
+      - name: Check every shard ran and passed
+        run: |
+          node - <<'EOF'
+          const fs = require('fs');
+          const dir = 'unit-summaries';
+          const expected = ['jest-shard-1.json', 'jest-shard-2.json', 'jest-shard-3.json'];
+          const found = fs.existsSync(dir) ? fs.readdirSync(dir) : [];
+          const missing = expected.filter((f) => !found.includes(f));
+          if (missing.length > 0) {
+            console.error(`Missing shard summaries: ${missing.join(', ')}`);
+            process.exit(1);
+          }
+          let suites = 0;
+          let tests = 0;
+          for (const f of expected) {
+            const r = JSON.parse(fs.readFileSync(`${dir}/${f}`, 'utf8'));
+            console.log(
+              `${f}: success=${r.success} suites=${r.numTotalTestSuites} ` +
+                `failedSuites=${r.numFailedTestSuites} tests=${r.numTotalTests} failedTests=${r.numFailedTests}`,
+            );
+            if (
+              r.success !== true ||
+              !(r.numTotalTestSuites > 0) ||
+              r.numFailedTestSuites !== 0 ||
+              r.numFailedTests !== 0
+            ) {
+              process.exit(1);
+            }
+            suites += r.numTotalTestSuites;
+            tests += r.numTotalTests;
+          }
+          console.log(`All three shards passed: ${suites} suites, ${tests} tests.`);
+          EOF
 
   typecheck:
     name: Typecheck
