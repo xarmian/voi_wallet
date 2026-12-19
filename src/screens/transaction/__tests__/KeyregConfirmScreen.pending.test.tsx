@@ -11,7 +11,8 @@
 
 import React from 'react';
 import { Alert } from 'react-native';
-import { act, fireEvent, render } from '@testing-library/react-native';
+import { act, render } from '@testing-library/react-native';
+import { holdApproval } from '@/__tests__/fixtures/holdApproval';
 import KeyregConfirmScreen from '../KeyregConfirmScreen';
 import {
   TransactionMaybeSubmittedError,
@@ -45,17 +46,22 @@ let mockOnComplete: ((success: boolean, result?: unknown) => void) | null;
 jest.mock('@/components/UnifiedTransactionAuthModal', () => ({
   __esModule: true,
   default: ({
+    visible,
     onComplete,
   }: {
+    visible: boolean;
     onComplete: (success: boolean, result?: unknown) => void;
   }) => {
-    mockOnComplete = onComplete;
+    mockOnComplete = visible ? onComplete : null;
     return null;
   },
 }));
 // The real module builds a network client on load.
 jest.mock('@/utils/address', () => ({
   formatAddress: (address: string) => address,
+}));
+jest.mock('@/contexts/ThemeContext', () => ({
+  useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
 }));
 jest.mock('@/hooks/useThemedStyles', () => ({
   useThemedStyles: (create: (theme: unknown) => unknown) =>
@@ -88,7 +94,8 @@ afterEach(() => {
 
 const complete = async (success: boolean, result: unknown) => {
   const view = await render(<KeyregConfirmScreen />);
-  await fireEvent.press(view.getAllByText('Go Offline').at(-1)!);
+  await holdApproval(view.getAllByText('Go Offline').at(-1)!);
+  expect(mockOnComplete).not.toBeNull();
   await act(async () => {
     mockOnComplete!(success, result);
   });

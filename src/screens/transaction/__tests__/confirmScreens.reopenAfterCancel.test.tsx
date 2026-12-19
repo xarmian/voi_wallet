@@ -8,6 +8,7 @@ import React from 'react';
 import { act, fireEvent, render } from '@testing-library/react-native';
 import { formatAddress } from '@/utils/address';
 import { makeAddress } from '@/__tests__/fixtures/algorand';
+import { holdApproval } from '@/__tests__/fixtures/holdApproval';
 import * as AuthModal from '@/components/UnifiedTransactionAuthModal';
 
 const mockAddress = makeAddress(1);
@@ -156,6 +157,36 @@ const settle = () =>
   });
 
 it.each([
+  {
+    Screen: KeyregConfirmScreen,
+    params: { address: mockAddress, isOnline: true },
+    confirm: 'Go Online',
+  },
+  {
+    Screen: KeyregConfirmScreen,
+    params: { address: mockAddress, isOnline: false },
+    confirm: 'Go Offline',
+  },
+  {
+    Screen: AppCallConfirmScreen,
+    params: { senderAddress: mockAddress, appId: 123 },
+    confirm: 'Execute',
+  },
+])(
+  'keeps authentication closed on a short press of $confirm',
+  async ({ Screen, params, confirm }) => {
+    mockBiometricEnabled = true;
+    mockParams = params;
+    const modal = jest.spyOn(AuthModal, 'default');
+    const view = await render(<Screen />);
+    await fireEvent.press(view.getAllByText(confirm).at(-1)!);
+    await settle();
+    expect(modal.mock.calls.at(-1)![0].visible).toBe(false);
+    expect(modal.mock.calls.at(-1)![0].request).toBeNull();
+  }
+);
+
+it.each([
   [
     'key registration',
     KeyregConfirmScreen,
@@ -175,7 +206,7 @@ it.each([
     const view = await render(<Screen />);
 
     for (let attempt = 1; attempt <= 3; attempt += 1) {
-      await fireEvent.press(view.getAllByText(confirm).at(-1)!);
+      await holdApproval(view.getAllByText(confirm).at(-1)!);
       await settle();
       expect({
         attempt,
@@ -201,7 +232,7 @@ it.each([
     mockParams = { address: mockAddress, isOnline };
     const view = await render(<KeyregConfirmScreen />);
     expect(modal.mock.calls.at(-1)![0].visible).toBe(false);
-    await fireEvent.press(view.getAllByText(confirm).at(-1)!);
+    await holdApproval(view.getAllByText(confirm).at(-1)!);
     await settle();
     expect(modal.mock.calls.at(-1)![0]).toMatchObject({
       visible: true,
@@ -212,22 +243,23 @@ it.each([
 );
 
 it.each([
-  { enabled: true, method: 'claim(uint64,uint64)byte[]', suffix: ' (claim)' },
-  { enabled: false, method: undefined, suffix: '' },
+  { enabled: true, method: 'claim(uint64,uint64)byte[]' },
+  { enabled: false, method: undefined },
 ])(
   'opens app call authentication after confirmation with biometrics enabled = $enabled',
-  async ({ enabled, method, suffix }) => {
+  async ({ enabled, method }) => {
     mockBiometricEnabled = enabled;
     const modal = jest.spyOn(AuthModal, 'default');
     mockParams = { senderAddress: mockAddress, appId: 123, method };
     const view = await render(<AppCallConfirmScreen />);
     expect(modal.mock.calls.at(-1)![0].visible).toBe(false);
-    await fireEvent.press(view.getAllByText('Execute').at(-1)!);
+    if (method) expect(view.getByText('claim')).toBeTruthy();
+    await holdApproval(view.getByText('Execute'));
     await settle();
     expect(modal.mock.calls.at(-1)![0]).toMatchObject({
       visible: true,
       biometricOnOpen: enabled,
-      message: `Authenticate to call app 123${suffix}`,
+      message: 'Authenticate to call app 123',
     });
   }
 );

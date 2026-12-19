@@ -1,5 +1,5 @@
 import React from 'react';
-import { render } from '@testing-library/react-native';
+import { act, render } from '@testing-library/react-native';
 import UnifiedTransactionAuthModal from '../UnifiedTransactionAuthModal';
 
 jest.mock('@/contexts/ThemeContext', () => ({
@@ -32,6 +32,7 @@ async function open({
   const idle = {
     state: 'idle',
     biometricAvailable: false,
+    requiresBiometric: false,
     isLedgerFlow: false,
     isRemoteSignerFlow: false,
     pinAttempts: 0,
@@ -56,6 +57,7 @@ async function open({
         ...idle,
         state: 'authenticating',
         biometricAvailable,
+        requiresBiometric: biometricAvailable,
         isLedgerFlow,
       });
     }),
@@ -78,6 +80,8 @@ async function open({
   return {
     view,
     authenticate: controller.authenticateWithBiometrics,
+    update: (changes: Partial<typeof state>) =>
+      act(() => publish({ ...state, ...changes })),
     show: (visible: boolean) => view.rerender(modal(visible)),
   };
 }
@@ -110,6 +114,17 @@ it('keeps the PIN keypad available after a failed biometric attempt without retr
   await show(true);
   expect(view.getByText('5')).toBeEnabled();
   expect(authenticate).toHaveBeenCalledTimes(1);
+});
+
+it('keeps PIN entry active without retrying when the controller invalidates biometrics', async () => {
+  const { view, authenticate, update } = await open();
+  await expect(authenticate.mock.results[0].value).resolves.toBe(false);
+  expect(view.getByLabelText('Use biometrics')).toBeEnabled();
+  await update({ biometricAvailable: false, requiresBiometric: false });
+  expect(view.queryByLabelText('Use biometrics')).toBeNull();
+  await update({ state: 'authenticating', pinAttempts: 1 });
+  expect(authenticate).toHaveBeenCalledTimes(1);
+  expect(view.getByText('5')).toBeEnabled();
 });
 
 it('starts biometrics once more after closing and reopening', async () => {

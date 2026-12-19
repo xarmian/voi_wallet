@@ -10,6 +10,7 @@ import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { GlassCard } from '@/components/common/GlassCard';
+import { HoldToApproveButton } from '@/components/common/HoldToApproveButton';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import UnifiedTransactionAuthModal from '@/components/UnifiedTransactionAuthModal';
 import { useTransactionAuthController } from '@/services/auth/transactionAuthController';
@@ -433,13 +434,15 @@ function AppCallConfirmContent() {
             <Text style={styles.cancelButtonText}>Cancel</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity
+          <HoldToApproveButton
+            accessibilityLabel="Execute"
             style={[styles.confirmButton, !account && styles.disabledButton]}
-            onPress={handleConfirm}
+            onConfirm={handleConfirm}
+            holdKey={params}
             disabled={!account}
           >
             <Text style={styles.confirmButtonText}>Execute</Text>
-          </TouchableOpacity>
+          </HoldToApproveButton>
         </View>
 
         {/* Auth Modal */}
@@ -451,7 +454,7 @@ function AppCallConfirmContent() {
           onCancel={handleAuthCancel}
           title="Confirm Application Call"
           biometricOnOpen={authState.biometricEnabled}
-          message={`Authenticate to call app ${params.appId}${parsedMethod ? ` (${parsedMethod.name})` : ''}`}
+          message={`Authenticate to call app ${params.appId}`}
         />
       </SafeAreaView>
     </NFTBackground>
