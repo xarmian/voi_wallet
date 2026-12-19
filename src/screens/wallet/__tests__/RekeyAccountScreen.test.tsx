@@ -25,6 +25,8 @@ import React from 'react';
 import { expectNoticeSurface } from '@/components/common/__tests__/expectNoticeSurface';
 import { render, fireEvent, act, waitFor } from '@testing-library/react-native';
 import algosdk from 'algosdk';
+import * as addressUtils from '@/utils/address';
+import { makeAddress } from '@/__tests__/fixtures/algorand';
 import { AccountType } from '@/types/wallet';
 import { darkTheme, lightTheme } from '@/constants/themes';
 import { FILL_INK_THEME } from '@/__tests__/fixtures/fillInkTheme';
@@ -88,7 +90,16 @@ const mockGetPrivateKey = jest.fn(async (_id: string): Promise<Uint8Array> => {
   throw new Error('no key');
 });
 let mockFocused = true;
-let mockAuthState = { isAuthenticated: true, isLocked: false };
+const mockAuthState = {
+  isAuthenticated: true,
+  isLocked: false,
+  biometricEnabled: true,
+};
+let mockAuthProps: {
+  visible: boolean;
+  biometricOnOpen?: boolean;
+  message?: string;
+};
 
 function mockUseWalletStore(selector: (state: unknown) => unknown) {
   return selector(mockWalletState);
@@ -180,9 +191,7 @@ jest.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({ authState: mockAuthState }),
 }));
 
-jest.mock('@/utils/address', () => ({
-  formatAddress: (address: string) => address,
-}));
+jest.mock('@/services/envoi', () => ({}));
 
 let mockTheme = lightTheme;
 jest.mock('@/contexts/ThemeContext', () => ({
@@ -250,17 +259,15 @@ jest.mock('@/components/UnifiedTransactionAuthModal', () => {
   const { View, Text, Pressable } = require('react-native');
   return {
     __esModule: true,
-    default: ({
-      visible,
-      request,
-      onComplete,
-      onCancel,
-    }: {
-      visible: boolean;
-      request: Record<string, any> | null;
-      onComplete: (success: boolean, result?: unknown) => void;
-      onCancel: () => void;
-    }) => {
+    default: (
+      props: typeof mockAuthProps & {
+        request: Record<string, any> | null;
+        onComplete: (success: boolean, result?: unknown) => void;
+        onCancel: () => void;
+      }
+    ) => {
+      mockAuthProps = props;
+      const { visible, request, onComplete, onCancel } = props;
       if (visible) mockLastRequest = request;
       return visible ? (
         <View>
@@ -361,6 +368,7 @@ async function startRekeyToInFlight(
   await fireEvent.press(screen.getByText('Rekey Account'));
   // handleProceed shows the "Confirm Rekey Operation" alert; confirming it is
   // what calls handleStartRekey → setIsProcessing(true) + opens the modal.
+  expect(mockAuthProps.visible).toBe(false);
   await pressAlertButton('Continue');
   expect(screen.getByTestId('auth-modal-open')).toBeTruthy();
 }
@@ -375,7 +383,8 @@ beforeEach(() => {
   mockGetPrivateKey.mockReset();
   mockGetPrivateKey.mockRejectedValue(new Error('no key'));
   mockFocused = true;
-  mockAuthState = { isAuthenticated: true, isLocked: false };
+  mockAuthState.isLocked = false;
+  mockAuthState.biometricEnabled = true;
   mockAuthError = new Error('TransactionPool.Remember: overspend');
   mockFalconState = 'idle';
   mockSignerMode = false;
@@ -405,6 +414,28 @@ it.each(['android', 'ios'] as const)(
     await settle();
     expect(avoidingView.mock.contexts.at(-1)).toMatchObject({
       props: { behavior: os === 'ios' ? 'padding' : 'height' },
+    });
+  }
+);
+
+it.each([true, false])(
+  'opens rekey authentication after confirmation with biometrics enabled = %s',
+  async (enabled) => {
+    mockAuthState.biometricEnabled = enabled;
+    const from = makeAddress(1);
+    const to = makeAddress(2);
+    mockWalletState.wallet.accounts = [
+      { ...mockSourceAccount, address: from },
+      { ...mockTargetAccount, address: to },
+    ];
+    const screen = await render(<RekeyAccountScreen />);
+    await settle();
+    expect(mockAuthProps.visible).toBe(false);
+    await startRekeyToInFlight(screen);
+    expect(mockAuthProps).toMatchObject({
+      visible: true,
+      biometricOnOpen: enabled,
+      message: `Authenticate to rekey ${addressUtils.formatAddress(from)} to ${addressUtils.formatAddress(to)}`,
     });
   }
 );
@@ -784,7 +815,7 @@ describe('RekeyAccountScreen — own-key targets and controllers (TASK-425 U3)',
 
   it('re-probes custody when the app unlocks', async () => {
     mockWalletState.wallet = { accounts: [mockSourceAccount, retained] };
-    mockAuthState = { isAuthenticated: true, isLocked: true };
+    mockAuthState.isLocked = true;
     // Locked: the custody read fails.
     mockProbe.mockRejectedValue(new Error('vault locked'));
     const screen = await render(<RekeyAccountScreen />);
@@ -792,7 +823,7 @@ describe('RekeyAccountScreen — own-key targets and controllers (TASK-425 U3)',
     expect(screen.queryByText('Retained Key')).toBeNull();
 
     mockProbe.mockResolvedValue(true);
-    mockAuthState = { isAuthenticated: true, isLocked: false };
+    mockAuthState.isLocked = false;
     await screen.rerender(<RekeyAccountScreen />);
     await settle();
 
@@ -1122,7 +1153,13 @@ describe('RekeyAccountScreen — upgrade to a post-quantum key', () => {
     ]) {
       expect(body).toContain(point);
     }
+    expect(mockAuthProps.visible).toBe(false);
     await pressAlertButton('Upgrade');
+    expect(mockAuthProps).toMatchObject({
+      visible: true,
+      biometricOnOpen: true,
+      message: 'Authenticate to upgrade SOURCE_ADDR to a post-quantum key',
+    });
 
     expect(mockLastRequest).toEqual(
       expect.objectContaining({
@@ -1229,7 +1266,13 @@ describe('RekeyAccountScreen — removing a rekey to a post-quantum key', () => 
     const proceed = () => screen.getAllByText('Remove Rekey').at(-1)!;
     await waitFor(() => expect(proceed()).toBeEnabled());
     await fireEvent.press(proceed());
+    expect(mockAuthProps.visible).toBe(false);
     await pressAlertButton('Remove Rekey');
+    expect(mockAuthProps).toMatchObject({
+      visible: true,
+      biometricOnOpen: true,
+      message: 'Authenticate to remove the rekey from SOURCE_ADDR',
+    });
     expect(mockLastRequest).toEqual(
       expect.objectContaining({
         type: 'rekey_reverse',
@@ -1670,6 +1713,9 @@ describe('RekeyAccountScreen: proceed label ink', () => {
 
 it('shows the entire formatted target and the wallet warning on glass', async () => {
   // The formatter stub returns all 58 characters to exercise wrapping.
+  jest
+    .spyOn(addressUtils, 'formatAddress')
+    .mockImplementation((value) => value);
   const address = algosdk.encodeAddress(new Uint8Array(32).fill(7));
   mockWalletState.wallet.accounts = [
     mockSourceAccount,

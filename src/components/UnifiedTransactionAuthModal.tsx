@@ -46,7 +46,11 @@ interface UnifiedTransactionAuthModalProps {
   onCancel: () => void;
   title?: string;
   message?: string;
-  /** Set only by the review screen's explicit Sign with biometrics tap. */
+  /**
+   * Set by a review screen once the person has made its deliberate confirm
+   * gesture (a hold or a confirm tap), so biometrics start from that act and
+   * never from an open the person did not cause.
+   */
   biometricOnOpen?: boolean;
   formatErrorMessage?: (error: Error) => string | undefined;
 }
@@ -174,6 +178,7 @@ export default function UnifiedTransactionAuthModal({
         } else if (
           controller.getState().state === 'authenticating' &&
           !controller.getState().isRemoteSignerFlow &&
+          !controller.getState().isLedgerFlow &&
           biometricOnOpen &&
           controller.getState().biometricAvailable
         ) {

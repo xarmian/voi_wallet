@@ -37,6 +37,9 @@ jest.mock('@/services/transactions/arc200', () => ({}));
 jest.mock('@/hooks/useArc200Confirmation', () => ({
   useArc200Confirmation: () => ({}),
 }));
+jest.mock('@/contexts/AuthContext', () => ({
+  useAuth: () => ({ authState: { biometricEnabled: false } }),
+}));
 jest.mock('@/services/auth/transactionAuthController', () => ({
   useTransactionAuthController: () => ({ cleanup: jest.fn() }),
 }));

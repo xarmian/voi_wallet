@@ -10,9 +10,11 @@ import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { GlassCard } from '@/components/common/GlassCard';
+import { HoldToApproveButton } from '@/components/common/HoldToApproveButton';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import UnifiedTransactionAuthModal from '@/components/UnifiedTransactionAuthModal';
 import { useTransactionAuthController } from '@/services/auth/transactionAuthController';
+import { useAuth } from '@/contexts/AuthContext';
 import { UnifiedTransactionRequest } from '@/services/transactions/unifiedSigner';
 import { formatAddress } from '@/utils/address';
 import { useWalletStore } from '@/store/walletStore';
@@ -58,11 +60,13 @@ function KeyregConfirmContent() {
   const route = useRoute<KeyregConfirmScreenRouteProp>();
   const params = route.params;
   const styles = useThemedStyles(createStyles);
+  const confirmLabel = params.isOnline ? 'Go Online' : 'Go Offline';
   const { scrollY, onScroll } = useHeaderFrost();
   const colors = useThemeColors();
 
   const { wallet } = useWalletStore();
   const authController = useTransactionAuthController();
+  const { authState } = useAuth();
 
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [currentRequest, setCurrentRequest] =
@@ -255,7 +259,7 @@ function KeyregConfirmContent() {
                     : styles.offlineStatusText,
                 ]}
               >
-                {params.isOnline ? 'Go Online' : 'Go Offline'}
+                {confirmLabel}
               </Text>
             </View>
           </View>
@@ -366,15 +370,15 @@ function KeyregConfirmContent() {
             <Text style={styles.cancelButtonText}>Cancel</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity
+          <HoldToApproveButton
+            accessibilityLabel={confirmLabel}
             style={[styles.confirmButton, !account && styles.disabledButton]}
-            onPress={handleConfirm}
+            onConfirm={handleConfirm}
+            holdKey={params}
             disabled={!account}
           >
-            <Text style={styles.confirmButtonText}>
-              {params.isOnline ? 'Go Online' : 'Go Offline'}
-            </Text>
-          </TouchableOpacity>
+            <Text style={styles.confirmButtonText}>{confirmLabel}</Text>
+          </HoldToApproveButton>
         </View>
 
         {/* Auth Modal */}
@@ -385,7 +389,8 @@ function KeyregConfirmContent() {
           onComplete={handleAuthComplete}
           onCancel={handleAuthCancel}
           title={params.isOnline ? 'Confirm Go Online' : 'Confirm Go Offline'}
-          message="Authenticate to sign this key registration transaction"
+          biometricOnOpen={authState.biometricEnabled}
+          message={`Authenticate to go ${params.isOnline ? 'online' : 'offline'} with ${formatAddress(params.address)}`}
         />
       </SafeAreaView>
     </NFTBackground>

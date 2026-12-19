@@ -109,6 +109,24 @@ type RekeyLookup =
 
 const NO_ACCOUNTS: AccountMetadata[] = [];
 
+function rekeyAuthMessage(request: UnifiedTransactionRequest | null): string {
+  const fallback = 'Authenticate to confirm the rekey transaction';
+  if (!request?.rekeyParams) return fallback;
+
+  const { fromAddress, rekeyToAddress, postQuantumUpgrade } =
+    request.rekeyParams;
+  const from = formatAddress(fromAddress);
+  if (request.type === 'rekey_reverse') {
+    return `Authenticate to remove the rekey from ${from}`;
+  }
+  if (postQuantumUpgrade) {
+    return `Authenticate to upgrade ${from} to a post-quantum key`;
+  }
+  return rekeyToAddress
+    ? `Authenticate to rekey ${from} to ${formatAddress(rekeyToAddress)}`
+    : fallback;
+}
+
 export default function RekeyAccountScreen() {
   const tabBar = useTabBarLayout();
   const route = useRoute<RekeyAccountScreenRouteProp>();
@@ -2033,7 +2051,8 @@ export default function RekeyAccountScreen() {
           onComplete={handleAuthComplete}
           onCancel={handleAuthCancel}
           title="Confirm Rekey"
-          message="Authenticate to confirm the rekey transaction"
+          biometricOnOpen={authState.biometricEnabled}
+          message={rekeyAuthMessage(currentRequest)}
         />
 
         {/* Airgap Verification Flow Modal */}

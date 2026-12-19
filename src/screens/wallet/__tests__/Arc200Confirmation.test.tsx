@@ -10,6 +10,7 @@ import {
 import { render, fireEvent, act } from '@testing-library/react-native';
 import algosdk from 'algosdk';
 import { makeAddress, SUGGESTED_PARAMS } from '@/__tests__/fixtures/algorand';
+import { formatAddress } from '@/utils/address';
 import { Arc200TransactionService as Arc } from '@/services/transactions/arc200';
 import { TransactionService } from '@/services/transactions';
 import { getNavigationCallbacks } from '@/services/navigation/callbackRegistry';
@@ -68,6 +69,10 @@ const mockNavigate = jest.fn();
 const mockReplace = jest.fn();
 const mockGoBack = jest.fn();
 const mockDispatch = jest.fn();
+let mockBiometricEnabled = false;
+jest.mock('@/contexts/AuthContext', () => ({
+  useAuth: () => ({ authState: { biometricEnabled: mockBiometricEnabled } }),
+}));
 let mockAuthProps: any;
 let mockRequest: any;
 const mockAccount = { id: 'a', address: makeAddress(1) };
@@ -843,6 +848,32 @@ describe('send failure callback outcome', () => {
     expect(params.errorMessage).toContain("doesn't have enough balance");
   });
 });
+
+it.each([true, false])(
+  'opens Send authentication after the hold with biometrics enabled = %s',
+  async (enabled) => {
+    mockBiometricEnabled = enabled;
+    mockParams = {
+      fromAccount: mockAccount,
+      recipient: makeAddress(2),
+      recipientName: 'Savings',
+      amount: '2.5',
+      assetSymbol: 'VOI',
+      estimatedFee: 1000,
+    };
+    const view = await render(<Send />);
+    expect(mockAuthProps.visible).toBe(false);
+    await activateApproval(view.getByText('Confirm & Send'));
+    expect(mockAuthProps).toMatchObject({
+      visible: true,
+      biometricOnOpen: enabled,
+      message: `Authenticate to send 2.5 VOI to ${formatAddress(makeAddress(2))}`,
+    });
+    // The name passed in with the request (a payment link's label) stays out
+    // of the system authentication prompt.
+    expect(mockAuthProps.message).not.toContain('Savings');
+  }
+);
 
 it('requires a completed hold before opening authorization and preserves Cancel', async () => {
   jest.useFakeTimers();

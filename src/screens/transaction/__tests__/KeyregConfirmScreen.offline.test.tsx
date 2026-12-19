@@ -11,7 +11,8 @@
  */
 
 import React from 'react';
-import { fireEvent, render } from '@testing-library/react-native';
+import { render } from '@testing-library/react-native';
+import { holdApproval } from '@/__tests__/fixtures/holdApproval';
 import KeyregConfirmScreen from '../KeyregConfirmScreen';
 
 const ADDRESS = 'OFFLINEACCOUNT';
@@ -29,6 +30,9 @@ jest.mock('@/store/walletStore', () => ({
     wallet: { accounts: [{ id: 'acct', address: 'OFFLINEACCOUNT' }] },
   }),
 }));
+jest.mock('@/contexts/AuthContext', () => ({
+  useAuth: () => ({ authState: { biometricEnabled: false } }),
+}));
 jest.mock('@/services/auth/transactionAuthController', () => ({
   useTransactionAuthController: () => ({ cleanup: jest.fn() }),
 }));
@@ -45,6 +49,9 @@ jest.mock('@/components/UnifiedTransactionAuthModal', () => ({
 // The real module builds a network client on load.
 jest.mock('@/utils/address', () => ({
   formatAddress: (address: string) => address,
+}));
+jest.mock('@/contexts/ThemeContext', () => ({
+  useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
 }));
 jest.mock('@/hooks/useThemedStyles', () => ({
   useThemedStyles: (create: (theme: unknown) => unknown) =>
@@ -73,7 +80,7 @@ beforeEach(() => {
 const confirmGoOffline = async () => {
   const view = await render(<KeyregConfirmScreen />);
   // The status badge carries the same label; the confirm button is last.
-  await fireEvent.press(view.getAllByText('Go Offline').at(-1)!);
+  await holdApproval(view.getAllByText('Go Offline').at(-1)!);
   return mockModalRequest as {
     type: string;
     keyregParams: Record<string, unknown>;
@@ -97,7 +104,7 @@ it('builds the go-online request with goOffline false', async () => {
     selkey: 'Ag',
   };
   const view = await render(<KeyregConfirmScreen />);
-  await fireEvent.press(view.getAllByText('Go Online').at(-1)!);
+  await holdApproval(view.getAllByText('Go Online').at(-1)!);
   const request = mockModalRequest as { keyregParams: Record<string, unknown> };
 
   expect(request.keyregParams.goOffline).toBe(false);

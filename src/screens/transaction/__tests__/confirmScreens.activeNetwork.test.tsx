@@ -6,6 +6,7 @@
 
 import React from 'react';
 import { act, fireEvent, render } from '@testing-library/react-native';
+import { holdApproval } from '@/__tests__/fixtures/holdApproval';
 import KeyregConfirmScreen from '../KeyregConfirmScreen';
 import AppCallConfirmScreen from '../AppCallConfirmScreen';
 import AppInfoModal from '../../app/AppInfoModal';
@@ -54,6 +55,9 @@ jest.mock('@/services/network', () => ({
 }));
 jest.mock('@/hooks/useTransactionFeeEstimate', () => ({
   useTransactionFeeEstimate: () => undefined,
+}));
+jest.mock('@/contexts/AuthContext', () => ({
+  useAuth: () => ({ authState: { biometricEnabled: false } }),
 }));
 jest.mock('@/services/auth/transactionAuthController', () => ({
   useTransactionAuthController: () => ({ cleanup: jest.fn() }),
@@ -104,7 +108,7 @@ describe('KeyregConfirm', () => {
     mockActive = ALGO;
     mockParams = { address: ADDRESS, isOnline: false };
     const view = await render(<KeyregConfirmScreen />);
-    await fireEvent.press(view.getAllByText('Go Offline').at(-1)!);
+    await holdApproval(view.getAllByText('Go Offline').at(-1)!);
     expect(mockModalRequest?.networkId).toBe(ALGO);
   });
 
@@ -128,7 +132,7 @@ describe('AppCallConfirm', () => {
     mockActive = ALGO;
     mockParams = { senderAddress: ADDRESS, appId: 123 };
     const view = await render(<AppCallConfirmScreen />);
-    await fireEvent.press(view.getByText('Execute'));
+    await holdApproval(view.getByText('Execute'));
     expect(mockModalRequest?.networkId).toBe(ALGO);
   });
 
