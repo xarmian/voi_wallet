@@ -247,6 +247,55 @@ export async function noteFee(
   );
   return quote.total;
 }
+
+function errorMessage(error: unknown): string {
+  return error &&
+    typeof error === 'object' &&
+    'message' in error &&
+    typeof error.message === 'string'
+    ? error.message
+    : '';
+}
+
+export function errorDetails(error: unknown): string {
+  const message = errorMessage(error);
+  const cause =
+    error && typeof error === 'object' && 'cause' in error
+      ? error.cause
+      : undefined;
+  const causeMessage = cause instanceof Error ? errorMessage(cause) : '';
+  const name =
+    typeof error === 'object' &&
+    error !== null &&
+    typeof error.constructor === 'function'
+      ? error.constructor.name
+      : '';
+  const text = typeof error === 'string' ? error : '';
+  let reason = message || text || name || 'Unknown error';
+  if (causeMessage && causeMessage !== message) reason += ` (${causeMessage})`;
+  return reason.length > 200 ? reason.slice(0, 197) + '...' : reason;
+}
+
+function paymentErrorMessage(error: unknown) {
+  const message = errorMessage(error);
+  if (/locked|session unavailable/i.test(message))
+    return 'Your wallet is locked. Unlock it and try again.';
+  if (/Group signing key or history unavailable/i.test(message))
+    return "This group isn't ready on this device yet. Try again in a moment.";
+  if (/signing key|software key/i.test(message)) return approvalCopy.changed;
+  if (/no longer available|already|Group changed|not joined/i.test(message))
+    return 'This proposal is no longer available.';
+  if (/waiting for confirmation/i.test(message))
+    return 'Waiting for confirmation.';
+  if (
+    /check your connection|timed out|network request failed|failed to fetch|network error|ECONN|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ENETUNREACH|getaddrinfo|unable to connect|internet connection appears to be offline/i.test(
+      message
+    )
+  )
+    return 'Check your connection and try again.';
+  return `Something went wrong. Nothing was approved or sent.\n\nDetails: ${errorDetails(error)}`;
+}
+
 export function paymentError(
   error: unknown,
   feeChanged?: (fee: bigint) => void
@@ -273,19 +322,7 @@ export function paymentError(
     Alert.alert('Group payment', error.message);
     return;
   }
-  const message = error instanceof Error ? error.message : '';
-  Alert.alert(
-    'Group payment',
-    /locked|session unavailable/i.test(message)
-      ? 'Your wallet is locked. Unlock it and try again.'
-      : /signing key|software key/i.test(message)
-        ? approvalCopy.changed
-        : /no longer available|already|Group changed|not joined/i.test(message)
-          ? 'This proposal is no longer available.'
-          : /waiting for confirmation/i.test(message)
-            ? 'Waiting for confirmation.'
-            : 'Check your connection and try again.'
-  );
+  Alert.alert('Group payment', paymentErrorMessage(error));
 }
 
 export function useProposalWindow(

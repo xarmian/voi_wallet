@@ -154,7 +154,11 @@ export async function laterCreation(recipient = ring, round = 30, intra = 2) {
   return { create, tx, invite };
 }
 
-export function update(create: Awaited<ReturnType<typeof created>>, seed = 11) {
+export function update(
+  create: Awaited<ReturnType<typeof created>>,
+  seed = 11,
+  sender = a
+) {
   const {
     note: { receiver: group },
     list: { members },
@@ -172,7 +176,7 @@ export function update(create: Awaited<ReturnType<typeof created>>, seed = 11) {
         keys: members.map((m) => m.chatKey),
       },
       group,
-      a.addr,
+      sender.addr,
       next,
       nonce
     ),
@@ -180,7 +184,7 @@ export function update(create: Awaited<ReturnType<typeof created>>, seed = 11) {
   return {
     fields,
     next,
-    txn: (signer = a, intra = 1) =>
-      payment(encodeNote(fields), group, a.addr, signer, 21, intra),
+    txn: (signer = sender, intra = 1) =>
+      payment(encodeNote(fields), group, sender.addr, signer, 21, intra),
   };
 }
