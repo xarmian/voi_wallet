@@ -13,6 +13,7 @@ import { GlassCard } from '@/components/common/GlassCard';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import UnifiedTransactionAuthModal from '@/components/UnifiedTransactionAuthModal';
 import { useTransactionAuthController } from '@/services/auth/transactionAuthController';
+import { useAuth } from '@/contexts/AuthContext';
 import { UnifiedTransactionRequest } from '@/services/transactions/unifiedSigner';
 import { formatAddress } from '@/utils/address';
 import { useWalletStore, useActiveAccount } from '@/store/walletStore';
@@ -68,6 +69,7 @@ function AppCallConfirmContent() {
   const { wallet } = useWalletStore();
   const activeAccount = useActiveAccount();
   const authController = useTransactionAuthController();
+  const { authState } = useAuth();
 
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [currentRequest, setCurrentRequest] =
@@ -448,7 +450,8 @@ function AppCallConfirmContent() {
           onComplete={handleAuthComplete}
           onCancel={handleAuthCancel}
           title="Confirm Application Call"
-          message="Authenticate to sign this application call transaction"
+          biometricOnOpen={authState.biometricEnabled}
+          message={`Authenticate to call app ${params.appId}${parsedMethod ? ` (${parsedMethod.name})` : ''}`}
         />
       </SafeAreaView>
     </NFTBackground>

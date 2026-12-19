@@ -13,6 +13,7 @@ import { GlassCard } from '@/components/common/GlassCard';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import UnifiedTransactionAuthModal from '@/components/UnifiedTransactionAuthModal';
 import { useTransactionAuthController } from '@/services/auth/transactionAuthController';
+import { useAuth } from '@/contexts/AuthContext';
 import { UnifiedTransactionRequest } from '@/services/transactions/unifiedSigner';
 import { formatAddress } from '@/utils/address';
 import { useWalletStore } from '@/store/walletStore';
@@ -63,6 +64,7 @@ function KeyregConfirmContent() {
 
   const { wallet } = useWalletStore();
   const authController = useTransactionAuthController();
+  const { authState } = useAuth();
 
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [currentRequest, setCurrentRequest] =
@@ -385,7 +387,8 @@ function KeyregConfirmContent() {
           onComplete={handleAuthComplete}
           onCancel={handleAuthCancel}
           title={params.isOnline ? 'Confirm Go Online' : 'Confirm Go Offline'}
-          message="Authenticate to sign this key registration transaction"
+          biometricOnOpen={authState.biometricEnabled}
+          message={`Authenticate to go ${params.isOnline ? 'online' : 'offline'} with ${formatAddress(params.address)}`}
         />
       </SafeAreaView>
     </NFTBackground>

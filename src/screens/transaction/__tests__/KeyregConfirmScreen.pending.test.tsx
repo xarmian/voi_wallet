@@ -33,6 +33,9 @@ jest.mock('@/store/walletStore', () => ({
     wallet: { accounts: [{ id: 'acct', address: 'OFFLINEACCOUNT' }] },
   }),
 }));
+jest.mock('@/contexts/AuthContext', () => ({
+  useAuth: () => ({ authState: { biometricEnabled: false } }),
+}));
 jest.mock('@/services/auth/transactionAuthController', () => ({
   useTransactionAuthController: () => ({ cleanup: jest.fn() }),
 }));

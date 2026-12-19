@@ -22,6 +22,7 @@ import { getEnvoi, EnvoiNameInfo } from '@/services/envoi';
 import UnifiedTransactionAuthModal from '@/components/UnifiedTransactionAuthModal';
 import TransactionVerification from '@/components/ledger/TransactionVerification';
 import { useTransactionAuthController } from '@/services/auth/transactionAuthController';
+import { useAuth } from '@/contexts/AuthContext';
 import { UnifiedTransactionRequest } from '@/services/transactions/unifiedSigner';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import NetworkBadge from '@/components/network/NetworkBadge';
@@ -169,6 +170,7 @@ export default function TransactionConfirmationScreen() {
 
   // Use the unified auth controller
   const authController = useTransactionAuthController();
+  const { authState } = useAuth();
 
   // Display-only: resolves the recipient's Envoi profile for the header. Does
   // NOT feed anything that is signed or confirmed (the transaction is built from
@@ -492,6 +494,7 @@ export default function TransactionConfirmationScreen() {
           }
           onCancel={handleAuthCancel}
           title="Authorize Transaction"
+          biometricOnOpen={authState.biometricEnabled}
           message={`Authenticate to send ${params.amount} ${params.assetSymbol} to ${getDisplayName()}`}
         />
       </SafeAreaView>

@@ -6,8 +6,15 @@
 
 import React from 'react';
 import { act, fireEvent, render } from '@testing-library/react-native';
+import { formatAddress } from '@/utils/address';
+import { makeAddress } from '@/__tests__/fixtures/algorand';
+import * as AuthModal from '@/components/UnifiedTransactionAuthModal';
 
-const ADDRESS = 'OWNADDRESS';
+const mockAddress = makeAddress(1);
+let mockBiometricEnabled = false;
+jest.mock('@/contexts/AuthContext', () => ({
+  useAuth: () => ({ authState: { biometricEnabled: mockBiometricEnabled } }),
+}));
 let mockParams: Record<string, unknown>;
 
 jest.mock('@react-navigation/native', () => ({
@@ -17,12 +24,12 @@ jest.mock('@react-navigation/native', () => ({
 jest.mock('@/store/walletStore', () => ({
   useWalletStore: () => ({
     wallet: {
-      accounts: [{ id: 'acct', address: 'OWNADDRESS', type: 'standard' }],
+      accounts: [{ id: 'acct', address: mockAddress, type: 'standard' }],
     },
   }),
   useActiveAccount: () => ({
     id: 'acct',
-    address: 'OWNADDRESS',
+    address: mockAddress,
     type: 'standard',
   }),
   getRekeyStateStrict: jest.fn(),
@@ -68,7 +75,7 @@ jest.mock('@/services/secure/keyManager', () => ({
   SecureKeyManager: {
     getPrivateKey: jest.fn(),
     getSigningInfo: jest.fn(async () => ({
-      signingAddress: 'OWNADDRESS',
+      signingAddress: mockAddress,
       signingAccountId: 'acct',
     })),
     getLedgerSigningInfo: jest.fn(async () => null),
@@ -77,7 +84,7 @@ jest.mock('@/services/secure/keyManager', () => ({
 jest.mock('@/services/wallet', () => ({
   MultiAccountWalletService: {
     getAllAccounts: jest.fn(async () => [
-      { id: 'acct', address: 'OWNADDRESS', type: 'standard' },
+      { id: 'acct', address: mockAddress, type: 'standard' },
     ]),
   },
 }));
@@ -112,9 +119,7 @@ jest.mock('@/components/remoteSigner', () => ({
   AnimatedQRScanner: () => null,
 }));
 
-jest.mock('@/utils/address', () => ({
-  formatAddress: (address: string) => address,
-}));
+jest.mock('@/services/envoi', () => ({}));
 jest.mock('@/utils/haptics', () => ({ hapticNotify: jest.fn() }));
 jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
@@ -138,6 +143,7 @@ import KeyregConfirmScreen from '../KeyregConfirmScreen';
 import AppCallConfirmScreen from '../AppCallConfirmScreen';
 
 beforeEach(() => {
+  mockBiometricEnabled = false;
   jest.spyOn(console, 'log').mockImplementation(() => {});
 });
 afterEach(() => {
@@ -153,13 +159,13 @@ it.each([
   [
     'key registration',
     KeyregConfirmScreen,
-    { address: ADDRESS, isOnline: false },
+    { address: mockAddress, isOnline: false },
     'Go Offline',
   ],
   [
     'app call',
     AppCallConfirmScreen,
-    { senderAddress: ADDRESS, appId: 123 },
+    { senderAddress: mockAddress, appId: 123 },
     'Execute',
   ],
 ])(
@@ -181,5 +187,47 @@ it.each([
       await settle();
       expect(view.queryByText('5')).toBeNull();
     }
+  }
+);
+
+it.each([
+  { enabled: true, isOnline: true, confirm: 'Go Online' },
+  { enabled: false, isOnline: false, confirm: 'Go Offline' },
+])(
+  'opens key registration authentication after $confirm with biometrics enabled = $enabled',
+  async ({ enabled, isOnline, confirm }) => {
+    mockBiometricEnabled = enabled;
+    const modal = jest.spyOn(AuthModal, 'default');
+    mockParams = { address: mockAddress, isOnline };
+    const view = await render(<KeyregConfirmScreen />);
+    expect(modal.mock.calls.at(-1)![0].visible).toBe(false);
+    await fireEvent.press(view.getAllByText(confirm).at(-1)!);
+    await settle();
+    expect(modal.mock.calls.at(-1)![0]).toMatchObject({
+      visible: true,
+      biometricOnOpen: enabled,
+      message: `Authenticate to ${confirm.toLowerCase()} with ${formatAddress(mockAddress)}`,
+    });
+  }
+);
+
+it.each([
+  { enabled: true, method: 'claim(uint64,uint64)byte[]', suffix: ' (claim)' },
+  { enabled: false, method: undefined, suffix: '' },
+])(
+  'opens app call authentication after confirmation with biometrics enabled = $enabled',
+  async ({ enabled, method, suffix }) => {
+    mockBiometricEnabled = enabled;
+    const modal = jest.spyOn(AuthModal, 'default');
+    mockParams = { senderAddress: mockAddress, appId: 123, method };
+    const view = await render(<AppCallConfirmScreen />);
+    expect(modal.mock.calls.at(-1)![0].visible).toBe(false);
+    await fireEvent.press(view.getAllByText('Execute').at(-1)!);
+    await settle();
+    expect(modal.mock.calls.at(-1)![0]).toMatchObject({
+      visible: true,
+      biometricOnOpen: enabled,
+      message: `Authenticate to call app 123${suffix}`,
+    });
   }
 );
