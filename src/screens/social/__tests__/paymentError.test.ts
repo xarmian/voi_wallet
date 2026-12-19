@@ -20,6 +20,11 @@ it.each([
   'Network Error',
   'ECONNRESET',
   'ETIMEDOUT',
+  'getaddrinfo ENOTFOUND mainnet-api.voi.nodely.dev',
+  'EAI_AGAIN',
+  'ENETUNREACH',
+  'Unable to connect to the server',
+  'The Internet connection appears to be offline.',
 ])('shows the connection alert for %s', (message) => {
   paymentError(Error(message));
   expect(Alert.alert).toHaveBeenCalledWith(
@@ -96,5 +101,5 @@ it('uses only the message, a thrown string or the constructor name for non-Error
   expect(errorDetails(new TypeError())).toBe('TypeError');
   expect(errorDetails(null)).toBe('Unknown error');
   expect(errorDetails('Node refused')).toBe('Node refused');
-  expect(errorDetails('')).toBe('String');
+  expect(errorDetails('')).toBe('Unknown error');
 });

@@ -265,7 +265,11 @@ export function errorDetails(error: unknown): string {
       : undefined;
   const causeMessage = cause instanceof Error ? errorMessage(cause) : '';
   const name =
-    typeof error?.constructor === 'function' ? error.constructor.name : '';
+    typeof error === 'object' &&
+    error !== null &&
+    typeof error.constructor === 'function'
+      ? error.constructor.name
+      : '';
   const text = typeof error === 'string' ? error : '';
   let reason = message || text || name || 'Unknown error';
   if (causeMessage && causeMessage !== message) reason += ` (${causeMessage})`;
@@ -284,7 +288,7 @@ function paymentErrorMessage(error: unknown) {
   if (/waiting for confirmation/i.test(message))
     return 'Waiting for confirmation.';
   if (
-    /timed out|network request failed|failed to fetch|network error|ECONN|ETIMEDOUT/i.test(
+    /timed out|network request failed|failed to fetch|network error|ECONN|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ENETUNREACH|getaddrinfo|unable to connect|internet connection appears to be offline/i.test(
       message
     )
   )
