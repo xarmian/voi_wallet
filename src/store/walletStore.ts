@@ -35,7 +35,10 @@ import { NetworkService } from '../services/network';
 import { NetworkId } from '../types/network';
 import { getEnvoi, EnvoiNameInfo } from '../services/envoi';
 import { MimirApiService, Arc200TokenMetadata } from '../services/mimir';
-import { dedupeTransactions } from '@/utils/transactions';
+import {
+  dedupeTransactions,
+  sortTransactionsNewestFirst,
+} from '@/utils/transactions';
 import {
   AssetSortBy,
   AssetSortOrder,
@@ -476,6 +479,49 @@ const createInitialAccountState = (): AccountUIState => ({
     isLoadingMore: false,
   },
 });
+
+function mergeTransactionPage(
+  latest: AccountUIState,
+  scope: string,
+  page: {
+    transactions: TransactionInfo[];
+    nextToken?: string;
+    hasMore: boolean;
+  }
+): AccountUIState | undefined {
+  const all = scope === ALL_TRANSACTIONS_SCOPE;
+  const current = all
+    ? latest.transactionsPagination
+    : latest.assetTransactionsPagination?.[scope];
+
+  let pagination;
+  let recentTransactions = latest.recentTransactions;
+  if (latest.recentTransactionsScope !== scope) {
+    // The page no longer belongs to the visible list. Only stop its spinner.
+    if (!current?.isLoadingMore) return;
+    pagination = { ...current, isLoadingMore: false };
+  } else {
+    recentTransactions = sortTransactionsNewestFirst(
+      dedupeTransactions([...recentTransactions, ...page.transactions])
+    );
+    pagination = {
+      nextToken: page.nextToken,
+      hasMore: page.hasMore,
+      isLoadingMore: false,
+    };
+  }
+
+  return all
+    ? { ...latest, recentTransactions, transactionsPagination: pagination }
+    : {
+        ...latest,
+        recentTransactions,
+        assetTransactionsPagination: {
+          ...latest.assetTransactionsPagination,
+          [scope]: pagination,
+        },
+      };
+}
 
 // Helper functions for persistent balance cache
 const BALANCE_CACHE_KEY = '@voi_wallet_balance_cache_v2'; // v2: Network-aware caching
@@ -1704,6 +1750,7 @@ export const useWalletStore = create<WalletState>()(
               recentTransactions: dedupedTransactions,
               recentTransactionsScope: ALL_TRANSACTIONS_SCOPE,
               isTransactionsLoading: false,
+              transactionsPagination: { hasMore: true, isLoadingMore: false },
             },
           },
         });
@@ -1876,8 +1923,12 @@ export const useWalletStore = create<WalletState>()(
         const assetKey = assetTransactionsScope(assetId, isArc200);
         const pagination = accountState.assetTransactionsPagination?.[assetKey];
 
-        // Don't load more if already loading or no more data
-        if (!pagination?.hasMore || pagination?.isLoadingMore) {
+        // A page must never supersede a full load of the shared list.
+        if (
+          accountState.isTransactionsLoading ||
+          !pagination?.hasMore ||
+          pagination.isLoadingMore
+        ) {
           return;
         }
 
@@ -1919,39 +1970,14 @@ export const useWalletStore = create<WalletState>()(
           pagination.nextToken
         );
 
-        // Deduplicate transactions by ID
-        const existingIds = new Set(
-          accountState.recentTransactions.map((tx) => tx.id)
-        );
-        const newTransactions = result.transactions.filter(
-          (tx) => !existingIds.has(tx.id)
-        );
-
-        // Append new transactions to existing ones and deduplicate
-        const updatedTransactions = dedupeTransactions([
-          ...accountState.recentTransactions,
-          ...newTransactions,
-        ]);
-
         if (!isLatestTransactionsRequest(accountId, requestToken)) return;
+        const latest = get().accountStates[accountId];
+        if (!latest) return;
+        const updated = mergeTransactionPage(latest, assetKey, result);
+        if (!updated) return;
 
         set({
-          accountStates: {
-            ...get().accountStates,
-            [accountId]: {
-              ...get().accountStates[accountId],
-              recentTransactions: updatedTransactions,
-              recentTransactionsScope: assetKey,
-              assetTransactionsPagination: {
-                ...get().accountStates[accountId]?.assetTransactionsPagination,
-                [assetKey]: {
-                  nextToken: result.nextToken,
-                  hasMore: result.hasMore,
-                  isLoadingMore: false,
-                },
-              },
-            },
-          },
+          accountStates: { ...get().accountStates, [accountId]: updated },
         });
       } catch (error) {
         const { accountStates } = get();
@@ -2111,8 +2137,9 @@ export const useWalletStore = create<WalletState>()(
         const accountState =
           accountStates[accountId] || createInitialAccountState();
 
-        // Don't load more if already loading or no more data
+        // A page must never supersede a full load of the shared list.
         if (
+          accountState.isTransactionsLoading ||
           !accountState.transactionsPagination?.hasMore ||
           accountState.transactionsPagination?.isLoadingMore
         ) {
@@ -2150,36 +2177,17 @@ export const useWalletStore = create<WalletState>()(
           accountState.transactionsPagination?.nextToken
         );
 
-        // Deduplicate transactions by ID
-        const existingIds = new Set(
-          accountState.recentTransactions.map((tx) => tx.id)
-        );
-        const newTransactions = result.transactions.filter(
-          (tx) => !existingIds.has(tx.id)
-        );
-
-        // Append new transactions to existing ones and ensure uniqueness
-        const updatedTransactions = dedupeTransactions([
-          ...accountState.recentTransactions,
-          ...newTransactions,
-        ]);
-
         if (!isLatestTransactionsRequest(accountId, requestToken)) return;
+        const latest = get().accountStates[accountId];
+        if (!latest) return;
+        const updated = mergeTransactionPage(latest, ALL_TRANSACTIONS_SCOPE, {
+          ...result,
+          hasMore: !!result.nextToken,
+        });
+        if (!updated) return;
 
         set({
-          accountStates: {
-            ...get().accountStates,
-            [accountId]: {
-              ...get().accountStates[accountId],
-              recentTransactions: updatedTransactions,
-              recentTransactionsScope: ALL_TRANSACTIONS_SCOPE,
-              transactionsPagination: {
-                nextToken: result.nextToken,
-                hasMore: !!result.nextToken,
-                isLoadingMore: false,
-              },
-            },
-          },
+          accountStates: { ...get().accountStates, [accountId]: updated },
         });
       } catch (error) {
         const { accountStates } = get();
