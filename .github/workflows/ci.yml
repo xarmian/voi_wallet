@@ -107,7 +107,9 @@ jobs:
         with:
           name: unit-summary-${{ matrix.shard }}
           path: jest-shard-${{ matrix.shard }}.json
-          retention-days: 1
+          # Long enough for "Re-run failed jobs" days later, which re-checks
+          # summaries from shards that passed and did not run again.
+          retention-days: 7
           if-no-files-found: error
           # A re-run of this shard replaces its earlier summary.
           overwrite: true
