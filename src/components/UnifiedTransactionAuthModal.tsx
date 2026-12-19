@@ -13,6 +13,7 @@ import {
   ScrollView,
 } from 'react-native';
 import { Ionicons } from '@/components/common/Ionicons';
+import WholeWordText from '@/components/common/WholeWordText';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useTheme } from '@/contexts/ThemeContext';
 import { Theme, scrims, wallpaper } from '@/constants/themes';
@@ -1148,7 +1149,16 @@ export default function UnifiedTransactionAuthModal({
                 >
                   <Text style={styles.bottomSheetCancelText}>Cancel</Text>
                 </TouchableOpacity>
-                <Text style={styles.bottomSheetTitle}>Authenticate</Text>
+                {/* The title stays on one line and shrinks slightly before truncating so large text never splits the word. */}
+                <WholeWordText
+                  style={styles.bottomSheetTitle}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.8}
+                  accessibilityRole="header"
+                >
+                  Authenticate
+                </WholeWordText>
                 <View style={styles.bottomSheetPlaceholder} />
               </View>
               {/* Scrolls so very large text on a short window never pushes the sheet's top off screen. */}
@@ -1313,6 +1323,10 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.primaryDark,
     },
     bottomSheetTitle: {
+      flex: 1,
+      minWidth: 0,
+      textAlign: 'center',
+      marginHorizontal: theme.spacing.xs,
       fontSize: 17,
       fontWeight: '600',
       color: theme.colors.text,

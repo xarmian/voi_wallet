@@ -36,7 +36,7 @@ function scrollAncestor(node: TestInstance) {
   return null;
 }
 
-test('the PIN error and keypad scroll together below Cancel after one wrong PIN', async () => {
+function renderSheet() {
   const controller = {
     getState: () => ({
       state: 'authenticating',
@@ -50,7 +50,7 @@ test('the PIN error and keypad scroll together below Cancel after one wrong PIN'
     }),
     subscribe: () => () => {},
   };
-  const view = await render(
+  return render(
     <UnifiedTransactionAuthModal
       visible
       controller={controller as never}
@@ -59,7 +59,24 @@ test('the PIN error and keypad scroll together below Cancel after one wrong PIN'
       onCancel={jest.fn()}
     />
   );
+}
 
+test('the transaction PIN sheet title shrinks to stay centered on one line', async () => {
+  const view = await renderSheet();
+  const title = view.getByText('Authenticate');
+  expect(title.props.numberOfLines).toBe(1);
+  expect(title.props.adjustsFontSizeToFit).toBe(true);
+  expect(title.props.minimumFontScale).toBe(0.8);
+  expect(title.props.accessibilityRole).toBe('header');
+
+  const style = StyleSheet.flatten(title.props.style);
+  expect(style.flex).toBe(1);
+  expect(style.minWidth).toBe(0);
+  expect(style.textAlign).toBe('center');
+});
+
+test('the PIN error and keypad scroll together below Cancel after one wrong PIN', async () => {
+  const view = await renderSheet();
   const scroll = scrollAncestor(view.getByText(/Incorrect PIN/));
   expect(scroll).not.toBeNull();
   expect(scrollAncestor(view.getByText('1'))).toBe(scroll);

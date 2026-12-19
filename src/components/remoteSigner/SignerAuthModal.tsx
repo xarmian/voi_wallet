@@ -22,6 +22,7 @@ import {
   Platform,
 } from 'react-native';
 import { Ionicons } from '@/components/common/Ionicons';
+import WholeWordText from '@/components/common/WholeWordText';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -432,7 +433,16 @@ export default function SignerAuthModal({
             >
               <Text style={styles.cancelText}>Cancel</Text>
             </TouchableOpacity>
-            <Text style={styles.title}>Authenticate</Text>
+            {/* The title stays on one line and shrinks slightly before truncating so large text never splits the word. */}
+            <WholeWordText
+              style={styles.title}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.8}
+              accessibilityRole="header"
+            >
+              Authenticate
+            </WholeWordText>
             <View style={styles.placeholder} />
           </View>
 
@@ -510,6 +520,10 @@ const createStyles = (theme: Theme) =>
     },
     cancelText: { ...theme.typography.body, color: theme.colors.primaryDark },
     title: {
+      flex: 1,
+      minWidth: 0,
+      textAlign: 'center',
+      marginHorizontal: theme.spacing.xs,
       fontSize: 17,
       fontWeight: '600',
       color: theme.colors.text,
