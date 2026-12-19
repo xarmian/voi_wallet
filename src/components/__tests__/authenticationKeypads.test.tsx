@@ -1,6 +1,7 @@
 import React from 'react';
 import { AppState, StyleSheet } from 'react-native';
 import { render, fireEvent, within } from '@testing-library/react-native';
+import { PinKeypad } from '../common/PinKeypad';
 import LockScreen from '@/screens/auth/LockScreen';
 import UnifiedAuthModal from '../UnifiedAuthModal';
 import UnifiedTransactionAuthModal from '../UnifiedTransactionAuthModal';
@@ -10,6 +11,11 @@ import { authenticateAsync } from 'expo-local-authentication';
 
 const mockUnlock = jest.fn(async () => true);
 const mockBiometric = jest.fn(async () => false);
+let mockHeight = 840;
+jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
+  __esModule: true,
+  default: () => ({ width: 360, height: mockHeight, scale: 3, fontScale: 1 }),
+}));
 jest.mock('@/services/wipe', () => ({ wipeAllLocalData: jest.fn() }));
 jest.mock('@/services/wipe/notices', () => ({}));
 jest.mock('@/hooks/useCoverPaused', () => ({ useCoverPaused: () => false }));
@@ -89,6 +95,22 @@ beforeEach(() => {
 });
 afterEach(() => {
   AppState.currentState = initialState;
+  mockHeight = 840;
+});
+
+it.each([
+  [600, 55],
+  [640, 55],
+  [720, 64],
+  [740, 67],
+  [840, 79],
+  [915, 79],
+])('sizes the keypad for a %i dp window height', async (height, side) => {
+  mockHeight = height;
+  const view = await render(<PinKeypad />);
+  expect(view.getByTestId('pin-keypad')).toHaveStyle({
+    maxWidth: 3 * side + 40,
+  });
 });
 
 it.each([
@@ -137,7 +159,9 @@ it.each([
     }
     const pad = within(view.getByTestId('pin-keypad'));
     for (const digit of '0123456789') {
-      const key = StyleSheet.flatten(pad.getByText(digit).parent!.props.style);
+      const label = pad.getByText(digit);
+      expect(label).toHaveStyle({ fontSize: 31, lineHeight: 36 });
+      const key = StyleSheet.flatten(label.parent!.props.style);
       expect(key.aspectRatio ?? key.width / key.height).toBe(1);
       expect(key.minWidth ?? key.width).toBeGreaterThanOrEqual(44);
     }

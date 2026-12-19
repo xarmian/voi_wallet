@@ -8,7 +8,8 @@ export function PinKeypad({ children }: React.PropsWithChildren) {
   const { theme } = useTheme();
   const { height } = useWindowDimensions();
   // Grow from a compact four-row panel at 640 dp to full size at 840 dp.
-  const side = Math.max(46, Math.min(66, 46 + Math.floor((height - 640) / 10)));
+  const progress = Math.max(0, Math.min(1, (height - 640) / 200));
+  const side = 55 + Math.floor(progress * (79 - 55));
   return (
     <GlassSurface
       level={1}
@@ -61,8 +62,8 @@ export const pinStyles = (theme: Theme) =>
       borderRadius: theme.borderRadius.md,
     },
     keypadButtonText: {
-      fontSize: 26,
-      lineHeight: 30,
+      fontSize: 31,
+      lineHeight: 36,
       includeFontPadding: false,
       fontWeight: '500',
       fontVariant: ['tabular-nums'],
