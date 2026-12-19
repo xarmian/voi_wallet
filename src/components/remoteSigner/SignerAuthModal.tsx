@@ -12,6 +12,7 @@ import { isCovered } from '@/utils/lockCover';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Modal,
+  ScrollView,
   View,
   Text,
   StyleSheet,
@@ -435,8 +436,14 @@ export default function SignerAuthModal({
             <View style={styles.placeholder} />
           </View>
 
-          {/* Content */}
-          <View style={styles.content}>
+          {/* Scrolls so very large text on a short window never pushes the sheet's top off screen. */}
+          <ScrollView
+            style={styles.scroll}
+            contentContainerStyle={styles.content}
+            keyboardShouldPersistTaps="handled"
+            bounces={false}
+            alwaysBounceVertical={false}
+          >
             <View style={styles.iconContainer}>
               <Ionicons
                 name="lock-closed-outline"
@@ -460,7 +467,7 @@ export default function SignerAuthModal({
             {error && <Text style={styles.error}>{error}</Text>}
 
             {isPassphrase ? renderPassphraseInput() : numberPad}
-          </View>
+          </ScrollView>
         </View>
       </View>
     </Modal>
@@ -476,6 +483,7 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'flex-end',
     },
     container: {
+      maxHeight: '90%',
       backgroundColor: theme.glassLevels[3].fill,
       borderColor: theme.glassLevels[3].border,
       borderWidth: 1,
@@ -508,6 +516,10 @@ const createStyles = (theme: Theme) =>
     },
     placeholder: {
       width: 60,
+    },
+    scroll: {
+      flexGrow: 0,
+      flexShrink: 1,
     },
     content: {
       alignItems: 'center',

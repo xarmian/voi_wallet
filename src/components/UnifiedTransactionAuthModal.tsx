@@ -1151,7 +1151,14 @@ export default function UnifiedTransactionAuthModal({
                 <Text style={styles.bottomSheetTitle}>Authenticate</Text>
                 <View style={styles.bottomSheetPlaceholder} />
               </View>
-              <View style={styles.bottomSheetContent}>
+              {/* Scrolls so very large text on a short window never pushes the sheet's top off screen. */}
+              <ScrollView
+                style={styles.bottomSheetScroll}
+                contentContainerStyle={styles.bottomSheetContent}
+                keyboardShouldPersistTaps="handled"
+                bounces={false}
+                alwaysBounceVertical={false}
+              >
                 <View style={styles.bottomSheetIconContainer}>
                   <Ionicons
                     name="lock-closed-outline"
@@ -1180,7 +1187,7 @@ export default function UnifiedTransactionAuthModal({
                 ) : null}
                 {renderPinDots()}
                 {renderKeypad()}
-              </View>
+              </ScrollView>
             </>
           ) : (
             // Original centered modal for Ledger, Remote Signer, and other states
@@ -1276,6 +1283,7 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'flex-end',
     },
     bottomSheetContainer: {
+      maxHeight: '90%',
       backgroundColor: theme.glassLevels[3].fill,
       borderColor: theme.glassLevels[3].border,
       borderWidth: 1,
@@ -1311,6 +1319,10 @@ const createStyles = (theme: Theme) =>
     },
     bottomSheetPlaceholder: {
       width: 60,
+    },
+    bottomSheetScroll: {
+      flexGrow: 0,
+      flexShrink: 1,
     },
     bottomSheetContent: {
       alignItems: 'center',
