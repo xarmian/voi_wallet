@@ -288,7 +288,7 @@ function paymentErrorMessage(error: unknown) {
   if (/waiting for confirmation/i.test(message))
     return 'Waiting for confirmation.';
   if (
-    /timed out|network request failed|failed to fetch|network error|ECONN|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ENETUNREACH|getaddrinfo|unable to connect|internet connection appears to be offline/i.test(
+    /check your connection|timed out|network request failed|failed to fetch|network error|ECONN|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ENETUNREACH|getaddrinfo|unable to connect|internet connection appears to be offline/i.test(
       message
     )
   )

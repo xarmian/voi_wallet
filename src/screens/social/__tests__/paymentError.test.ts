@@ -25,6 +25,7 @@ it.each([
   'ENETUNREACH',
   'Unable to connect to the server',
   'The Internet connection appears to be offline.',
+  "Couldn't check everyone's chat keys. Check your connection and try again. Nothing was sent.",
 ])('shows the connection alert for %s', (message) => {
   paymentError(Error(message));
   expect(Alert.alert).toHaveBeenCalledWith(
