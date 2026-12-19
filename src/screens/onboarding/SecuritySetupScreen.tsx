@@ -43,7 +43,10 @@ import { GlassCard } from '@/components/common/GlassCard';
 import { GlassButton } from '@/components/common/GlassButton';
 import { GlassInput } from '@/components/common/GlassInput';
 import { PassphraseStrengthMeter } from '@/components/common/PassphraseStrengthMeter';
-import type { SecretSource } from '@/services/secure/SessionKeyVault';
+import {
+  SessionKeyVault,
+  type SecretSource,
+} from '@/services/secure/SessionKeyVault';
 import { redactAddress, redactError } from '@/utils/logRedaction';
 import {
   dropPhraseResolution,
@@ -169,6 +172,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
     secret: string;
     mode: SecretSource;
   } | null>(null);
+  const vaultEpochAtCommitRef = useRef<number | null>(null);
   // Set once the existing secret was removed here; the screen then only sets
   // a new one.
   const secretRemovedRef = useRef(false);
@@ -211,6 +215,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
     return () => {
       mountedRef.current = false;
       committedSecretRef.current = null;
+      vaultEpochAtCommitRef.current = null;
     };
   }, []);
 
@@ -270,6 +275,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
       // credential, even when the outcome is unknown: drop it, so the next
       // Continue checks the secret again, which fails closed without one.
       committedSecretRef.current = null;
+      vaultEpochAtCommitRef.current = null;
       if (mountedRef.current) {
         setPin('');
         setConfirmPin('');
@@ -338,6 +344,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
     setSetupStep(`Setting up ${secretLabel}...`);
     await authSetupPin(pin, mode);
     committedSecretRef.current = { secret: pin, mode };
+    vaultEpochAtCommitRef.current = SessionKeyVault.currentEpoch();
 
     // Store biometric preference. When the user opts into biometrics at
     // onboarding, capture the just-set PIN behind the write-time auth gate
@@ -372,6 +379,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
       if (wasUnlocked && !unlocked && !createCommitted.current) {
         clearAccountSecret(mnemonicSecretId);
         committedSecretRef.current = null;
+        vaultEpochAtCommitRef.current = null;
         setPin('');
         setConfirmPin('');
         if (!submittingRef.current) navigation.goBack();
@@ -389,18 +397,22 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
     });
   }, []);
 
-  // The setup session has no sessionId and an empty vault. Once a PIN is set,
-  // enter Main with a real unlocked session or let AuthContext lock the wallet.
-  // Never undo a lock that landed during setup. Recheck instead of unlocking.
+  const lockedSinceCommit = () =>
+    lockedDuringSetupRef.current ||
+    vaultEpochAtCommitRef.current === null ||
+    SessionKeyVault.currentEpoch() !== vaultEpochAtCommitRef.current;
+
+  // Skip or refuse the unlock and recheck auth if a lock lands after the
+  // secret is committed (lock signal transition or vault epoch change) or
+  // the screen loses focus during verification.
   const startSessionFromSetup = async () => {
+    const isCurrent = () =>
+      mountedRef.current && !lockedSinceCommit() && navigation.isFocused();
     try {
       if (
-        !lockedDuringSetupRef.current &&
         committedSecretRef.current &&
-        (await unlock(
-          committedSecretRef.current.secret,
-          () => mountedRef.current && !lockedDuringSetupRef.current
-        ))
+        !lockedSinceCommit() &&
+        (await unlock(committedSecretRef.current.secret, isCurrent))
       ) {
         return;
       }
@@ -408,6 +420,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
       // A rejected unlock needs the same lock check as a refused unlock.
     } finally {
       committedSecretRef.current = null;
+      vaultEpochAtCommitRef.current = null;
       setPin('');
       setConfirmPin('');
     }
@@ -582,6 +595,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
           return;
         }
         committedSecretRef.current = { secret: pin, mode };
+        vaultEpochAtCommitRef.current = SessionKeyVault.currentEpoch();
       } else if (!committed) {
         if (addingAccount) {
           // TASK-522: this wallet already holds accounts, so a PIN found now
@@ -834,6 +848,9 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
           }
         }
 
+        if (successCount === 0 && failedCount > 0) {
+          throw new Error('No accounts were imported');
+        }
         if (successCount > 0) accountAdded = true;
         if (failedCount > 0) {
           Alert.alert(

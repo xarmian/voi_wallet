@@ -19,6 +19,8 @@ import { act, fireEvent } from '@testing-library/react-native';
 import { Alert } from 'react-native';
 import { AccountSecureStorage } from '@/services/secure';
 import { AppLockSignal } from '@/services/secure/appLockState';
+import { SessionKeyVault } from '@/services/secure/SessionKeyVault';
+import { MultiAccountWalletService } from '@/services/wallet';
 import { storeMnemonicSecret } from '@/utils/accountQRParser';
 
 const TEST_PIN = '246810';
@@ -29,6 +31,7 @@ beforeEach(() => {
 
 afterEach(() => {
   AppLockSignal.setUnlocked(false);
+  SessionKeyVault.clear();
 });
 
 function renderPhrase(params: Record<string, unknown> = {}) {
@@ -49,15 +52,23 @@ function expectUnlockBefore(leave: jest.Mock, secret = TEST_PIN) {
 }
 
 it('unlocks a phrase import before navigating to Main', async () => {
+  let current: boolean | undefined;
+  mockUnlock.mockImplementationOnce(
+    async (_secret, isCurrent: () => boolean) => {
+      current = isCurrent();
+      return current;
+    }
+  );
   const { screen, navigation } = await renderPhrase();
   await submitPin(screen, TEST_PIN);
 
+  expect(current).toBe(true);
   expect(navigation.navigate).toHaveBeenCalledWith('Main');
   expectUnlockBefore(navigation.navigate);
   expect(screen.getByPlaceholderText('Enter PIN').props.value).toBe('');
   expect(screen.getByPlaceholderText('Confirm PIN').props.value).toBe('');
   const isCurrent = mockUnlock.mock.calls[0][1];
-  expect(isCurrent()).toBe(true);
+  expect(isCurrent()).toBe(false);
   await screen.unmount();
   expect(isCurrent()).toBe(false);
 });
@@ -80,25 +91,48 @@ it('rechecks before Main when the wallet locks during phrase import', async () =
   expect(screen.getByPlaceholderText('Confirm PIN').props.value).toBe('');
 });
 
-it('invalidates an in-flight unlock and rechecks before Main on lock', async () => {
-  let current: boolean | undefined;
-  mockUnlock.mockImplementationOnce(
-    async (_secret, isCurrent: () => boolean) => {
-      AppLockSignal.setUnlocked(false);
-      current = isCurrent();
-      return current;
-    }
-  );
+it('rechecks before Main when an already locked wallet locks again during import', async () => {
+  AppLockSignal.setUnlocked(false);
+  mockImportStandardAccount.mockImplementationOnce(async () => {
+    AppLockSignal.setUnlocked(false);
+    SessionKeyVault.clear();
+    return { address: 'FAKEADDRESS' };
+  });
   const { screen, navigation } = await renderPhrase();
   await submitPin(screen, TEST_PIN);
 
-  expect(current).toBe(false);
+  expect(mockUnlock).toHaveBeenCalledTimes(0);
   expect(mockRecheckAuthState).toHaveBeenCalledTimes(1);
   expect(navigation.navigate).toHaveBeenCalledWith('Main');
   expect(mockRecheckAuthState.mock.invocationCallOrder[0]).toBeLessThan(
     navigation.navigate.mock.invocationCallOrder[0]
   );
 });
+
+it.each(['lock', 'vault epoch change', 'focus loss'])(
+  'invalidates an in-flight unlock and rechecks before Main on %s',
+  async (event) => {
+    const { screen, navigation } = await renderPhrase();
+    let current: boolean | undefined;
+    mockUnlock.mockImplementationOnce(
+      async (_secret, isCurrent: () => boolean) => {
+        if (event === 'lock') AppLockSignal.setUnlocked(false);
+        else if (event === 'vault epoch change') SessionKeyVault.clear();
+        else navigation.isFocused.mockReturnValue(false);
+        current = isCurrent();
+        return current;
+      }
+    );
+    await submitPin(screen, TEST_PIN);
+
+    expect(current).toBe(false);
+    expect(mockRecheckAuthState).toHaveBeenCalledTimes(1);
+    expect(navigation.navigate).toHaveBeenCalledWith('Main');
+    expect(mockRecheckAuthState.mock.invocationCallOrder[0]).toBeLessThan(
+      navigation.navigate.mock.invocationCallOrder[0]
+    );
+  }
+);
 
 it('rechecks when the wallet locks before retrying create finalization', async () => {
   mockRefresh.mockRejectedValueOnce(new Error('refresh failed'));
@@ -195,8 +229,8 @@ it.each(['returns false', 'rejects', 'and recheck both reject'])(
   }
 );
 
-it.each(['qr', 'watch', 'ledger'])('unlocks %s before Main', async (source) => {
-  const { screen, navigation } = await renderScreen({
+function renderAccountSetup(source: string) {
+  return renderScreen({
     source,
     accounts:
       source === 'ledger'
@@ -215,11 +249,38 @@ it.each(['qr', 'watch', 'ledger'])('unlocks %s before Main', async (source) => {
             },
           ],
   });
+}
+
+it.each(['qr', 'watch', 'ledger'])('unlocks %s before Main', async (source) => {
+  const { screen, navigation } = await renderAccountSetup(source);
   await submitPin(screen, TEST_PIN);
 
   expect(navigation.navigate).toHaveBeenCalledWith('Main');
   expectUnlockBefore(navigation.navigate);
 });
+
+it.each(['qr', 'watch'])(
+  'stays in setup when every %s account import fails',
+  async (source) => {
+    const importAccount =
+      source === 'qr'
+        ? mockImportStandardAccount
+        : jest.mocked(MultiAccountWalletService.addWatchAccount);
+    importAccount.mockRejectedValueOnce(new Error('import failed'));
+    const { screen, navigation } = await renderAccountSetup(source);
+    await submitPin(screen, TEST_PIN);
+
+    expect(importAccount).toHaveBeenCalledTimes(1);
+    expect(Alert.alert).toHaveBeenCalledWith(
+      'Error',
+      expect.stringContaining('No accounts were imported')
+    );
+    expect(mockUnlock).not.toHaveBeenCalled();
+    expect(mockRecheckAuthState).not.toHaveBeenCalled();
+    expect(navigation.navigate).not.toHaveBeenCalled();
+    expect(navigation.reset).not.toHaveBeenCalled();
+  }
+);
 
 it('unlocks with the verified existing PIN', async () => {
   jest.mocked(AccountSecureStorage.hasPinStrict).mockResolvedValue(true);

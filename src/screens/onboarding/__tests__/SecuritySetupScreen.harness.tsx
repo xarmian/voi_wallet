@@ -203,6 +203,7 @@ type BeforeRemove = (e: { preventDefault: () => void }) => void;
 function makeNavigation() {
   let beforeRemove: BeforeRemove[] = [];
   return {
+    isFocused: jest.fn(() => true),
     navigate: jest.fn(),
     goBack: jest.fn(),
     setOptions: jest.fn(),

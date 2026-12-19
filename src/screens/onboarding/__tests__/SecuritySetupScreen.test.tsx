@@ -1196,10 +1196,10 @@ describe('TASK-522: a QR watch-to-full upgrade through PIN setup', () => {
     await screen.unmount();
   });
 
-  it('a failed watch delete imports nothing for that account and warns', async () => {
+  it('stays in setup when the only watch upgrade fails to delete', async () => {
     mockDeleteAccount.mockRejectedValue(new Error('delete failed'));
     const secretId = storeMnemonicSecret(FAKE_MNEMONIC);
-    const { screen } = await renderScreen({
+    const { screen, navigation } = await renderScreen({
       source: 'qr',
       addingAccount: true,
       accounts: [upgradeAccount(secretId)],
@@ -1209,9 +1209,11 @@ describe('TASK-522: a QR watch-to-full upgrade through PIN setup', () => {
 
     expect(mockImportStandardAccount).not.toHaveBeenCalled();
     expect(Alert.alert).toHaveBeenCalledWith(
-      'Import Warning',
-      '0 accounts imported successfully. 1 accounts failed to import.'
+      'Error',
+      'Your PIN is set, but the account was not added: No accounts were imported'
     );
+    expect(navigation.reset).not.toHaveBeenCalled();
+    expect(navigation.navigate).not.toHaveBeenCalled();
     await screen.unmount();
   });
 
