@@ -22,8 +22,14 @@ import {
   Platform,
 } from 'react-native';
 import { Ionicons } from '@/components/common/Ionicons';
+import WholeWordText from '@/components/common/WholeWordText';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
+import {
+  FIT_ONE_LINE,
+  ROW_ITEM,
+  useEnlargedText,
+} from '@/hooks/useEnlargedText';
 import { useTheme } from '@/contexts/ThemeContext';
 import { Theme, scrims, wallpaper } from '@/constants/themes';
 import { KEYPAD_DIGIT_MAX_FONT_SIZE_MULTIPLIER } from '@/constants/accessibility';
@@ -63,6 +69,7 @@ export default function SignerAuthModal({
   const { theme } = useTheme();
   const covered = useCoverPaused();
   const styles = useThemedStyles(createStyles);
+  const enlarged = useEnlargedText();
 
   const [pin, setPin] = useState('');
   const coverEpoch = useRef(0);
@@ -422,7 +429,7 @@ export default function SignerAuthModal({
       <View style={styles.overlay}>
         <View style={styles.container}>
           {/* Header */}
-          <View style={styles.header}>
+          <View style={[styles.header, enlarged && styles.headerWrapped]}>
             <TouchableOpacity
               style={styles.cancelButton}
               onPress={() => {
@@ -432,8 +439,14 @@ export default function SignerAuthModal({
             >
               <Text style={styles.cancelText}>Cancel</Text>
             </TouchableOpacity>
-            <Text style={styles.title}>Authenticate</Text>
-            <View style={styles.placeholder} />
+            <WholeWordText
+              style={[styles.title, enlarged && styles.titleEnlarged]}
+              {...(!enlarged && { ...FIT_ONE_LINE, minimumFontScale: 0.8 })}
+              accessibilityRole="header"
+            >
+              Authenticate
+            </WholeWordText>
+            {!enlarged && <View style={styles.placeholder} />}
           </View>
 
           {/* Scrolls so very large text on a short window never pushes the sheet's top off screen. */}
@@ -452,7 +465,7 @@ export default function SignerAuthModal({
               />
             </View>
 
-            <Text style={styles.message}>{getMessage()}</Text>
+            <WholeWordText style={styles.message}>{getMessage()}</WholeWordText>
 
             {isVerifying && (
               <ActivityIndicator
@@ -464,7 +477,9 @@ export default function SignerAuthModal({
 
             {!isPassphrase && renderPinDots()}
 
-            {error && <Text style={styles.error}>{error}</Text>}
+            {error && (
+              <WholeWordText style={styles.error}>{error}</WholeWordText>
+            )}
 
             {isPassphrase ? renderPassphraseInput() : numberPad}
           </ScrollView>
@@ -502,6 +517,11 @@ const createStyles = (theme: Theme) =>
       borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: theme.colors.border,
     },
+    // Give the enlarged title its own line so Cancel cannot squeeze it.
+    headerWrapped: {
+      flexWrap: 'wrap',
+      rowGap: theme.spacing.xs,
+    },
     cancelButton: {
       minWidth: 44,
       minHeight: 44,
@@ -509,10 +529,21 @@ const createStyles = (theme: Theme) =>
       paddingHorizontal: theme.spacing.sm,
     },
     cancelText: { ...theme.typography.body, color: theme.colors.primaryDark },
+    // ROW_ITEM, not flex: 1, so the title gives back its full-row width when the
+    // text size goes back down with the sheet open.
     title: {
+      ...ROW_ITEM,
+      minWidth: 0,
+      textAlign: 'center',
+      marginHorizontal: theme.spacing.xs,
       fontSize: 17,
       fontWeight: '600',
       color: theme.colors.text,
+    },
+    titleEnlarged: {
+      flexGrow: 0,
+      width: '100%',
+      marginHorizontal: 0,
     },
     placeholder: {
       width: 60,

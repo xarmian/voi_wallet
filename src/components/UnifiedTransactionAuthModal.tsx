@@ -13,7 +13,13 @@ import {
   ScrollView,
 } from 'react-native';
 import { Ionicons } from '@/components/common/Ionicons';
+import WholeWordText from '@/components/common/WholeWordText';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
+import {
+  FIT_ONE_LINE,
+  ROW_ITEM,
+  useEnlargedText,
+} from '@/hooks/useEnlargedText';
 import { useTheme } from '@/contexts/ThemeContext';
 import { Theme, scrims, wallpaper } from '@/constants/themes';
 import { KEYPAD_DIGIT_MAX_FONT_SIZE_MULTIPLIER } from '@/constants/accessibility';
@@ -69,6 +75,7 @@ export default function UnifiedTransactionAuthModal({
   const { theme } = useTheme();
   const covered = useCoverPaused();
   const styles = useThemedStyles(createStyles);
+  const enlarged = useEnlargedText();
   const [authState, setAuthState] = useState<TransactionAuthState_Interface>(
     controller.getState()
   );
@@ -1141,15 +1148,29 @@ export default function UnifiedTransactionAuthModal({
           {useBottomSheet ? (
             // Bottom sheet header for PIN entry
             <>
-              <View style={styles.bottomSheetHeader}>
+              <View
+                style={[
+                  styles.bottomSheetHeader,
+                  enlarged && styles.bottomSheetHeaderWrapped,
+                ]}
+              >
                 <TouchableOpacity
                   style={styles.bottomSheetCancelButton}
                   onPress={handleCancel}
                 >
                   <Text style={styles.bottomSheetCancelText}>Cancel</Text>
                 </TouchableOpacity>
-                <Text style={styles.bottomSheetTitle}>Authenticate</Text>
-                <View style={styles.bottomSheetPlaceholder} />
+                <WholeWordText
+                  style={[
+                    styles.bottomSheetTitle,
+                    enlarged && styles.bottomSheetTitleEnlarged,
+                  ]}
+                  {...(!enlarged && { ...FIT_ONE_LINE, minimumFontScale: 0.8 })}
+                  accessibilityRole="header"
+                >
+                  Authenticate
+                </WholeWordText>
+                {!enlarged && <View style={styles.bottomSheetPlaceholder} />}
               </View>
               {/* Scrolls so very large text on a short window never pushes the sheet's top off screen. */}
               <ScrollView
@@ -1166,7 +1187,9 @@ export default function UnifiedTransactionAuthModal({
                     color={theme.colors.primaryDark}
                   />
                 </View>
-                <Text style={styles.bottomSheetMessage}>{message}</Text>
+                <WholeWordText style={styles.bottomSheetMessage}>
+                  {message}
+                </WholeWordText>
                 {isVerifying && (
                   <ActivityIndicator
                     size="small"
@@ -1175,15 +1198,15 @@ export default function UnifiedTransactionAuthModal({
                   />
                 )}
                 {authState.isLocked ? (
-                  <Text style={styles.bottomSheetError}>
+                  <WholeWordText style={styles.bottomSheetError}>
                     Too many attempts. Try again in 30 seconds.
-                  </Text>
+                  </WholeWordText>
                 ) : authState.pinAttempts > 0 ? (
-                  <Text style={styles.bottomSheetError}>
+                  <WholeWordText style={styles.bottomSheetError}>
                     Incorrect PIN.{' '}
                     {authState.maxPinAttempts - authState.pinAttempts} attempts
                     remaining.
-                  </Text>
+                  </WholeWordText>
                 ) : null}
                 {renderPinDots()}
                 {renderKeypad()}
@@ -1302,6 +1325,11 @@ const createStyles = (theme: Theme) =>
       borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: theme.colors.border,
     },
+    // Give the enlarged title its own line so Cancel cannot squeeze it.
+    bottomSheetHeaderWrapped: {
+      flexWrap: 'wrap',
+      rowGap: theme.spacing.xs,
+    },
     bottomSheetCancelButton: {
       minWidth: 44,
       minHeight: 44,
@@ -1312,10 +1340,21 @@ const createStyles = (theme: Theme) =>
       ...theme.typography.body,
       color: theme.colors.primaryDark,
     },
+    // ROW_ITEM, not flex: 1, so the title gives back its full-row width when the
+    // text size goes back down with the sheet open.
     bottomSheetTitle: {
+      ...ROW_ITEM,
+      minWidth: 0,
+      textAlign: 'center',
+      marginHorizontal: theme.spacing.xs,
       fontSize: 17,
       fontWeight: '600',
       color: theme.colors.text,
+    },
+    bottomSheetTitleEnlarged: {
+      flexGrow: 0,
+      width: '100%',
+      marginHorizontal: 0,
     },
     bottomSheetPlaceholder: {
       width: 60,

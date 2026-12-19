@@ -13,6 +13,8 @@ it.each([
   'screens/settings/ExperimentalFeaturesScreen',
   'screens/wallet/TransactionDetailScreen',
   'screens/wallet/RekeyAccountScreen',
+  'components/UnifiedTransactionAuthModal',
+  'components/remoteSigner/SignerAuthModal',
 ])('%s imports WholeWordText', (file) => {
   const source = readFileSync(
     join(__dirname, '../../..', file + '.tsx'),
