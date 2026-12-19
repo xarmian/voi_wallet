@@ -369,6 +369,16 @@ export default function TransactionConfirmationScreen() {
     return formatAddress(params.recipient);
   };
 
+  // The system authentication prompt names the recipient only by what its
+  // address resolves to (its group or Envoi name) or the shortened address. A
+  // name passed in with the request, such as a payment link's label, is shown
+  // on this screen but never in the system prompt.
+  const getPromptRecipient = () => {
+    if (sendingToGroup) return groupName;
+    if (envoiProfile?.name) return envoiProfile.name;
+    return formatAddress(params.recipient);
+  };
+
   const getTotalAmount = () => {
     // For ARC-72 NFT transfers, don't show a total since it's not meaningful
     if (params.assetType === 'arc72') {
@@ -495,7 +505,7 @@ export default function TransactionConfirmationScreen() {
           onCancel={handleAuthCancel}
           title="Authorize Transaction"
           biometricOnOpen={authState.biometricEnabled}
-          message={`Authenticate to send ${params.amount} ${params.assetSymbol} to ${getDisplayName()}`}
+          message={`Authenticate to send ${params.amount} ${params.assetSymbol} to ${getPromptRecipient()}`}
         />
       </SafeAreaView>
     </NFTBackground>

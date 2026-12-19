@@ -10,6 +10,7 @@ import {
 import { render, fireEvent, act } from '@testing-library/react-native';
 import algosdk from 'algosdk';
 import { makeAddress, SUGGESTED_PARAMS } from '@/__tests__/fixtures/algorand';
+import { formatAddress } from '@/utils/address';
 import { Arc200TransactionService as Arc } from '@/services/transactions/arc200';
 import { TransactionService } from '@/services/transactions';
 import { getNavigationCallbacks } from '@/services/navigation/callbackRegistry';
@@ -866,8 +867,11 @@ it.each([true, false])(
     expect(mockAuthProps).toMatchObject({
       visible: true,
       biometricOnOpen: enabled,
-      message: 'Authenticate to send 2.5 VOI to Savings',
+      message: `Authenticate to send 2.5 VOI to ${formatAddress(makeAddress(2))}`,
     });
+    // The name passed in with the request (a payment link's label) stays out
+    // of the system authentication prompt.
+    expect(mockAuthProps.message).not.toContain('Savings');
   }
 );
 
