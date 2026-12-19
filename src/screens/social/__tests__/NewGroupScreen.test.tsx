@@ -7,11 +7,13 @@ import {
   KeyboardAvoidingView,
   Platform,
   ScrollView,
+  StyleSheet,
 } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import Toast from 'react-native-toast-message';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ThemeProvider } from '@/contexts/ThemeContext';
+import { lightTheme } from '@/constants/themes';
 import { useWalletStore } from '@/store/walletStore';
 import { useNetworkStore } from '@/store/networkStore';
 import { useExperimentalStore } from '@/store/experimentalStore';
@@ -229,8 +231,11 @@ function tree(Screen: React.ComponentType, top = 0) {
     </SafeAreaProvider>
   );
 }
-async function mount() {
-  await render(tree(NewGroupScreen));
+async function mount(inTabs = false) {
+  const group = tree(NewGroupScreen);
+  await render(
+    inTabs ? <TabBarInsets bottom={34}>{group}</TabBarInsets> : group
+  );
 }
 const press = (label: string) => fireEvent.press(screen.getByLabelText(label));
 const pick = (name: string) => fireEvent.press(screen.getByText(name));
@@ -243,9 +248,9 @@ const search = (query: string) =>
     screen.getByPlaceholderText('Address or Envoi name'),
     query
   );
-async function details(n = 2) {
+async function details(n = 2, inTabs = false) {
   if (n > 4) useFriendsStore.setState({ friends });
-  await mount();
+  await mount(inTabs);
   for (const f of friends.slice(0, n - 1)) await pick(f.envoiName);
   await press('Next');
 }
@@ -289,6 +294,35 @@ it.each([
   expect(props.enabled).not.toBe(false);
   expect(props).toMatchObject({ behavior, keyboardVerticalOffset: 40 });
   await expectTabKeyboardSpacer(110);
+});
+function detailsScrollView() {
+  let scroll = screen.getByLabelText('Group name');
+  while (scroll.type !== 'RCTScrollView') scroll = scroll.parent!;
+  return scroll;
+}
+it('keeps Create group in a footer after the details scroll view in tabs', async () => {
+  await details(2, true);
+  const scroll = detailsScrollView();
+  expect(scroll).not.toContainElement(create());
+  const footer = screen.getByTestId('new-group-footer');
+  expect(footer).toContainElement(create());
+  const siblings = scroll.parent!.children;
+  expect(siblings[siblings.indexOf(scroll) + 1]).toBe(footer);
+});
+it('clears the tab bar below Create group only while the keyboard is hidden', async () => {
+  await details(2, true);
+  await expectTabKeyboardSpacer(110);
+});
+it('keeps the tab inset out of the details scroll padding', async () => {
+  await details(2, true);
+  const content = StyleSheet.flatten(
+    detailsScrollView().props.contentContainerStyle
+  );
+  expect(content.paddingBottom).toBe(lightTheme.spacing.xxl);
+});
+it('reserves no space below Create group outside tabs', async () => {
+  await details();
+  await expectTabKeyboardSpacer(0);
 });
 it('opens New group only from an empty search and checks pending again on focus', async () => {
   const v = await render(tree(NewMessageScreen));

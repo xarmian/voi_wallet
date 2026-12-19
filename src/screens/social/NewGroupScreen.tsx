@@ -1,7 +1,4 @@
-import {
-  TabBarKeyboardSpacer,
-  useTabBarLayout,
-} from '@/components/navigation/TabBarInsets';
+import { TabBarKeyboardSpacer } from '@/components/navigation/TabBarInsets';
 import { ApprovalStepper } from './GroupProposalFields';
 import React, { useEffect, useRef, useState } from 'react';
 import {
@@ -62,7 +59,6 @@ function Draft({
   account: AccountMetadata;
   ready: boolean;
 }) {
-  const tabBar = useTabBarLayout();
   const navigation = useNavigation<GroupNavigation>();
   const [details, setDetails] = useState(false);
   const [raw, setRaw] = useState('');
@@ -109,77 +105,92 @@ function Draft({
         keyboardVerticalOffset={safeTop}
       >
         {details ? (
-          <ScrollView
-            keyboardShouldPersistTaps="handled"
-            contentContainerStyle={tabBar.content(styles.content)}
-          >
-            <GlassSurface level={2} style={styles.section}>
-              <Text style={styles.name}>Group name</Text>
-              <TextInput
-                accessibilityLabel="Group name"
-                placeholder="Add a name"
-                placeholderTextColor={theme.colors.textMuted}
-                style={styles.input}
-                value={raw}
-                editable={!busy}
-                onChangeText={setRaw}
-                autoCorrect={false}
-              />
-              <Text style={styles.detail}>
-                {chars} / {MAX_NAME_CHARACTERS}
-              </Text>
-              {raw !== '' && !valid && (
-                <Text
-                  accessibilityLiveRegion="polite"
-                  style={styles.validation}
-                >
-                  {tooLong
-                    ? 'This name is too long.'
-                    : 'Use letters, numbers or emoji.'}
+          <>
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={styles.content}
+            >
+              <GlassSurface level={2} style={styles.section}>
+                <Text style={styles.name}>Group name</Text>
+                <TextInput
+                  accessibilityLabel="Group name"
+                  placeholder="Add a name"
+                  placeholderTextColor={theme.colors.textMuted}
+                  style={styles.input}
+                  value={raw}
+                  editable={!busy}
+                  onChangeText={setRaw}
+                  autoCorrect={false}
+                />
+                <Text style={styles.detail}>
+                  {chars} / {MAX_NAME_CHARACTERS}
                 </Text>
-              )}
-            </GlassSurface>
-            <GlassSurface level={2} style={styles.section}>
-              <Text style={styles.name}>How many must approve?</Text>
-              <ApprovalStepper k={k} n={n} setEdited={setEdited} busy={busy} />
-              <Text
-                style={styles.detail}
-              >{`${k} of ${n} people must approve anything the group does with its funds. Members can change this later, if enough of them approve.`}</Text>
-              {k === n && (
-                <GroupWarning>
-                  {
-                    "Everyone must approve. If one person loses their key, the group's funds are locked for good."
-                  }
-                </GroupWarning>
-              )}
-              {k === 1 && (
-                <GroupWarning>
-                  Any one person can act for the group alone.
-                </GroupWarning>
-              )}
-            </GlassSurface>
-            <Text style={styles.detail}>
-              Everyone you invite can read this chat from the start, even before
-              they join. Who is in the group is visible on the blockchain.
-            </Text>
-            <GroupWarning>
-              {'Funds in a group move only when enough members approve.'}
-            </GroupWarning>
-            <Fee
-              account={account.address}
-              count={n}
-              bytes={Math.min(MAX_NAME_BYTES, Math.max(1, bytes))}
-            />
-            <GlassButton
-              label={
-                opening ? 'Opening...' : busy ? 'Preparing...' : 'Create group'
-              }
-              disabled={!valid || !members.valid || busy || leaving}
-              onPress={() =>
-                void start({ name, threshold: k, members: members.accounts })
-              }
-            />
-          </ScrollView>
+                {raw !== '' && !valid && (
+                  <Text
+                    accessibilityLiveRegion="polite"
+                    style={styles.validation}
+                  >
+                    {tooLong
+                      ? 'This name is too long.'
+                      : 'Use letters, numbers or emoji.'}
+                  </Text>
+                )}
+              </GlassSurface>
+              <GlassSurface level={2} style={styles.section}>
+                <Text style={styles.name}>How many must approve?</Text>
+                <ApprovalStepper
+                  k={k}
+                  n={n}
+                  setEdited={setEdited}
+                  busy={busy}
+                />
+                <Text
+                  style={styles.detail}
+                >{`${k} of ${n} people must approve anything the group does with its funds. Members can change this later, if enough of them approve.`}</Text>
+                {k === n && (
+                  <GroupWarning>
+                    {
+                      "Everyone must approve. If one person loses their key, the group's funds are locked for good."
+                    }
+                  </GroupWarning>
+                )}
+                {k === 1 && (
+                  <GroupWarning>
+                    Any one person can act for the group alone.
+                  </GroupWarning>
+                )}
+              </GlassSurface>
+              <Text style={styles.detail}>
+                Everyone you invite can read this chat from the start, even
+                before they join. Who is in the group is visible on the
+                blockchain.
+              </Text>
+              <GroupWarning>
+                {'Funds in a group move only when enough members approve.'}
+              </GroupWarning>
+              <Fee
+                account={account.address}
+                count={n}
+                bytes={Math.min(MAX_NAME_BYTES, Math.max(1, bytes))}
+              />
+            </ScrollView>
+            <View testID="new-group-footer" style={styles.footer}>
+              <GlassButton
+                label={
+                  opening
+                    ? 'Opening...'
+                    : busy
+                      ? 'Preparing...'
+                      : 'Create group'
+                }
+                disabled={!valid || !members.valid || busy || leaving}
+                onPress={() =>
+                  void start({ name, threshold: k, members: members.accounts })
+                }
+              />
+            </View>
+            <TabBarKeyboardSpacer />
+          </>
         ) : (
           <Picker
             search={search}
@@ -372,7 +383,7 @@ function Picker({
         )}
         {!query && results}
       </ScrollView>
-      <View style={styles.footer}>
+      <View style={[styles.footer, styles.pickerFooter]}>
         {problem && (
           <ScrollView
             style={styles.notice}
@@ -475,7 +486,11 @@ const createStyles = (theme: Theme) =>
     footer: {
       borderTopWidth: StyleSheet.hairlineWidth,
       borderTopColor: theme.colors.border,
-      padding: theme.spacing.md,
+      paddingHorizontal: theme.spacing.md,
+      paddingVertical: theme.spacing.sm,
+    },
+    pickerFooter: {
+      paddingVertical: theme.spacing.md,
       gap: theme.spacing.sm,
       maxHeight: '50%',
     },

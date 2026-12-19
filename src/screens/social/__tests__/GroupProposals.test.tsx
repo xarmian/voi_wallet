@@ -10,13 +10,16 @@ import type { MemberAlert } from '@/services/messaging/groups/members';
 
 import React from 'react';
 import { AccountType, LedgerUserRejectedError } from '@/types/wallet';
-import { Alert, KeyboardAvoidingView } from 'react-native';
+import { Alert, KeyboardAvoidingView, StyleSheet } from 'react-native';
 import algosdk from 'algosdk';
 import * as pqFees from '@/services/transactions/pqFees';
 import { proposalBytes } from '@/services/messaging/groups/groupKeys';
 import { FALCON_FEE_MULTIPLIER } from '@/services/secure/falcon/postQuantum';
 import { MessageFeeChangedError } from '@/services/messaging/types';
-import { act, fireEvent, render } from '@testing-library/react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { expectTabKeyboardSpacer } from '@/__tests__/fixtures/expectTabKeyboardSpacer';
+import { TabBarInsets } from '@/components/navigation/TabBarInsets';
+import { lightTheme } from '@/constants/themes';
 import { ThemeProvider } from '@/contexts/ThemeContext';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import {
@@ -663,10 +666,59 @@ function change(next = smaller): AnyState {
     change: rawList(next),
   };
 }
-function editMembers() {
+function editMembers(inTabs = false) {
   const Screen = require('../GroupChangeScreen').default;
-  return mount(<Screen />);
+  return mount(
+    inTabs ? (
+      <TabBarInsets bottom={34}>
+        <Screen />
+      </TabBarInsets>
+    ) : (
+      <Screen />
+    )
+  );
 }
+describe.each([
+  {
+    footerId: 'propose-footer',
+    open: () => {
+      const Screen = require('../GroupProposeScreen').default;
+      return mount(
+        <TabBarInsets bottom={34}>
+          <Screen />
+        </TabBarInsets>
+      );
+    },
+  },
+  { footerId: 'change-footer', open: () => editMembers(true) },
+])('$footerId in tabs', ({ footerId, open }) => {
+  function formScrollView() {
+    let scroll = screen.getByText('Window');
+    while (scroll.type !== 'RCTScrollView') scroll = scroll.parent!;
+    return scroll;
+  }
+  it('keeps Review in a footer after the form scroll view', async () => {
+    await open();
+    const scroll = formScrollView();
+    const review = screen.getByLabelText('Review');
+    expect(scroll).not.toContainElement(review);
+    const footer = screen.getByTestId(footerId);
+    expect(footer).toContainElement(review);
+    const siblings = scroll.parent!.children;
+    expect(siblings[siblings.indexOf(scroll) + 1]).toBe(footer);
+  });
+  it('clears the tab bar below Review only while the keyboard is hidden', async () => {
+    await open();
+    await expectTabKeyboardSpacer(110);
+  });
+  it('keeps the tab inset out of the form scroll padding', async () => {
+    await open();
+    const content = StyleSheet.flatten(
+      formScrollView().props.contentContainerStyle
+    );
+    expect(content.paddingBottom).toBe(lightTheme.spacing.xxl);
+  });
+});
 it('keeps Review enabled through three unchanged polls and quotes a new alert chat key', async () => {
   jest.useFakeTimers();
   const Screen = require('../GroupChangeScreen').default;
