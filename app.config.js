@@ -15,6 +15,17 @@ const withAsyncStorageReadErrorKeepsKey = require('./plugins/withAsyncStorageRea
 // version also moves the OTA runtime channel.
 const { version: APP_VERSION } = require('./package.json');
 
+const APP_ICON = './assets/app-icon.png';
+const SPLASH = {
+  image: './assets/splash-light.png',
+  resizeMode: 'contain',
+  backgroundColor: '#B6D6FF',
+  dark: {
+    image: './assets/splash-dark.png',
+    backgroundColor: '#091634',
+  },
+};
+
 // R8 keep rules for Android release builds (TASK-209 / PLAN-267).
 //
 // These live here rather than in a custom config plugin because
@@ -143,7 +154,7 @@ export default {
     "slug": "voi-wallet",
     "version": APP_VERSION,
     "orientation": "portrait",
-    "icon": "./assets/voi_wallet_logo.png",
+    "icon": APP_ICON,
     "userInterfaceStyle": "automatic",
     "experiments": {
       "reactCompiler": true
@@ -159,15 +170,7 @@ export default {
     "runtimeVersion": {
       "policy": "appVersion"
     },
-    "splash": {
-      "image": "./assets/voi_wallet_logo.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#FFFFFF",
-      "dark": {
-        "image": "./assets/voi_wallet_logo.png",
-        "backgroundColor": "#000000"
-      }
-    },
+    "splash": SPLASH,
     "assetBundlePatterns": [
       "**/*"
     ],
@@ -176,16 +179,8 @@ export default {
       "jsEngine": "hermes",
       "bundleIdentifier": IS_DEV ? "com.voinetwork.wallet.dev" : "com.voinetwork.wallet",
       "buildNumber": "32",
-      "icon": "./assets/voi_wallet_logo.png",
-      "splash": {
-        "image": "./assets/voi_wallet_logo.png",
-        "resizeMode": "contain",
-        "backgroundColor": "#FFFFFF",
-        "dark": {
-          "image": "./assets/voi_wallet_logo.png",
-          "backgroundColor": "#000000"
-        }
-      },
+      "icon": APP_ICON,
+      "splash": SPLASH,
       "associatedDomains": ["applinks:www.getvoi.app"],
       "infoPlist": {
         "CFBundleURLTypes": [
@@ -203,8 +198,9 @@ export default {
     },
     "android": {
       "adaptiveIcon": {
-        "foregroundImage": "./assets/voi_wallet_logo.png",
-        "backgroundColor": "#FFFFFF"
+        "foregroundImage": "./assets/adaptive-icon-foreground.png",
+        "backgroundImage": "./assets/adaptive-icon-background.png",
+        "backgroundColor": "#B6D6FF"
       },
       "jsEngine": "hermes",
       "predictiveBackGestureEnabled": false,
@@ -305,6 +301,10 @@ export default {
             extraProguardRules: ANDROID_PROGUARD_RULES,
           },
         },
+      ],
+      [
+        "expo-splash-screen",
+        { ...SPLASH, imageWidth: 288 }
       ],
       [
         "expo-notifications",
