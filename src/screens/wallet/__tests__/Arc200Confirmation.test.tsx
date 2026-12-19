@@ -74,6 +74,8 @@ jest.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({ authState: { biometricEnabled: mockBiometricEnabled } }),
 }));
 let mockAuthProps: any;
+let mockVerificationProps: any;
+let mockProfileCardProps: any;
 let mockRequest: any;
 const mockAccount = { id: 'a', address: makeAddress(1) };
 jest.mock('@react-navigation/native', () => ({
@@ -123,10 +125,14 @@ jest.mock(
   '@/components/ledger/TransactionVerification',
   () =>
     function MockVerification(p: any) {
+      mockVerificationProps = p;
       return <MockText>{(p.fee / 1e6).toFixed(6)} VOI</MockText>;
     }
 );
-jest.mock('@/components/envoi/EnvoiProfileCard', () => () => null);
+jest.mock('@/components/envoi/EnvoiProfileCard', () => (p: any) => {
+  mockProfileCardProps = p;
+  return null;
+});
 let mockEnvoiName: { name: string; address: string } | null;
 beforeEach(() => {
   mockEnvoiName = null;
@@ -909,6 +915,11 @@ it.each([
       message: `Authenticate to send 2.5 VOI to ${expectedRecipient}`,
     });
     expect(mockAuthProps.message).not.toContain('imposter.voi');
+    // The recipient label and the profile card show the same thing.
+    expect(mockVerificationProps.recipientLabel).toBe(expectedRecipient);
+    expect(mockProfileCardProps.envoiProfile).toEqual(
+      address === makeAddress(2) ? { name, address } : null
+    );
   }
 );
 
