@@ -43,7 +43,10 @@ import { GlassCard } from '@/components/common/GlassCard';
 import { GlassButton } from '@/components/common/GlassButton';
 import { GlassInput } from '@/components/common/GlassInput';
 import { PassphraseStrengthMeter } from '@/components/common/PassphraseStrengthMeter';
-import type { SecretSource } from '@/services/secure/SessionKeyVault';
+import {
+  SessionKeyVault,
+  type SecretSource,
+} from '@/services/secure/SessionKeyVault';
 import { redactAddress, redactError } from '@/utils/logRedaction';
 import {
   dropPhraseResolution,
@@ -119,7 +122,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
   // hasPin=false in context, and lock()/inactivity/background auto-lock would no-op
   // until the NEXT launch. AuthContext.setupPin delegates to the same atomic
   // AccountSecureStorage.setupPin and then updates hasPin.
-  const { setupPin: authSetupPin } = useAuth();
+  const { setupPin: authSetupPin, unlock, recheckAuthState } = useAuth();
   const styles = useThemedStyles(createStyles);
   const { scrollY } = useHeaderFrost();
   const [mode, setMode] = useState<SecretSource>('pin');
@@ -157,6 +160,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
   // before the re-render; this ref is checked and set in the same tick.
   const submittingRef = useRef(false);
   const mountedRef = useRef(true);
+  const lockedDuringSetupRef = useRef(false);
   const createCommitted = useRef(false);
   const createFinished = useRef(false);
   // Set once authSetupPin has committed in THIS screen session, so a retry after
@@ -168,6 +172,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
     secret: string;
     mode: SecretSource;
   } | null>(null);
+  const vaultEpochAtCommitRef = useRef<number | null>(null);
   // Set once the existing secret was removed here; the screen then only sets
   // a new one.
   const secretRemovedRef = useRef(false);
@@ -210,6 +215,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
     return () => {
       mountedRef.current = false;
       committedSecretRef.current = null;
+      vaultEpochAtCommitRef.current = null;
     };
   }, []);
 
@@ -269,6 +275,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
       // credential, even when the outcome is unknown: drop it, so the next
       // Continue checks the secret again, which fails closed without one.
       committedSecretRef.current = null;
+      vaultEpochAtCommitRef.current = null;
       if (mountedRef.current) {
         setPin('');
         setConfirmPin('');
@@ -337,6 +344,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
     setSetupStep(`Setting up ${secretLabel}...`);
     await authSetupPin(pin, mode);
     committedSecretRef.current = { secret: pin, mode };
+    vaultEpochAtCommitRef.current = SessionKeyVault.currentEpoch();
 
     // Store biometric preference. When the user opts into biometrics at
     // onboarding, capture the just-set PIN behind the write-time auth gate
@@ -371,6 +379,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
       if (wasUnlocked && !unlocked && !createCommitted.current) {
         clearAccountSecret(mnemonicSecretId);
         committedSecretRef.current = null;
+        vaultEpochAtCommitRef.current = null;
         setPin('');
         setConfirmPin('');
         if (!submittingRef.current) navigation.goBack();
@@ -379,11 +388,55 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
     });
   }, [source, mnemonicSecretId, navigation]);
 
+  React.useEffect(() => {
+    let wasUnlocked = AppLockSignal.isUnlocked();
+    return AppLockSignal.subscribe(() => {
+      const unlocked = AppLockSignal.isUnlocked();
+      if (wasUnlocked && !unlocked) lockedDuringSetupRef.current = true;
+      wasUnlocked = unlocked;
+    });
+  }, []);
+
+  const lockedSinceCommit = () =>
+    lockedDuringSetupRef.current ||
+    vaultEpochAtCommitRef.current === null ||
+    SessionKeyVault.currentEpoch() !== vaultEpochAtCommitRef.current;
+
+  // Skip or refuse the unlock and recheck auth if a lock lands after the
+  // secret is committed (lock signal transition or vault epoch change) or
+  // the screen loses focus during verification.
+  const startSessionFromSetup = async () => {
+    const isCurrent = () =>
+      mountedRef.current && !lockedSinceCommit() && navigation.isFocused();
+    try {
+      if (
+        committedSecretRef.current &&
+        !lockedSinceCommit() &&
+        (await unlock(committedSecretRef.current.secret, isCurrent))
+      ) {
+        return;
+      }
+    } catch {
+      // A rejected unlock needs the same lock check as a refused unlock.
+    } finally {
+      committedSecretRef.current = null;
+      vaultEpochAtCommitRef.current = null;
+      setPin('');
+      setConfirmPin('');
+    }
+
+    try {
+      await recheckAuthState();
+    } catch {
+      console.warn('Failed to recheck authentication after security setup');
+    }
+  };
+
   const finishCreate = async () => {
     setSetupStep('Finalizing...');
     await useWalletStore.getState().refresh();
     clearAccountSecret(mnemonicSecretId);
-    committedSecretRef.current = null;
+    await startSessionFromSetup();
     createFinished.current = true;
     submittingRef.current = false;
     if (addingAccount) {
@@ -542,6 +595,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
           return;
         }
         committedSecretRef.current = { secret: pin, mode };
+        vaultEpochAtCommitRef.current = SessionKeyVault.currentEpoch();
       } else if (!committed) {
         if (addingAccount) {
           // TASK-522: this wallet already holds accounts, so a PIN found now
@@ -794,6 +848,9 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
           }
         }
 
+        if (successCount === 0 && failedCount > 0) {
+          throw new Error('No accounts were imported');
+        }
         if (successCount > 0) accountAdded = true;
         if (failedCount > 0) {
           Alert.alert(
@@ -812,7 +869,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
       }
       setSetupStep('Finalizing...');
       await useWalletStore.getState().refresh();
-      committedSecretRef.current = null;
+      await startSessionFromSetup();
       // Done: drop the in-flight guard before leaving so beforeRemove can't
       // block this navigation.
       submittingRef.current = false;
