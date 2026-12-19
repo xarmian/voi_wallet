@@ -152,6 +152,7 @@ jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
 }));
 const mockNavigate = jest.fn();
 jest.mock('@react-navigation/native', () => ({
+  useIsFocused: () => true,
   useNavigation: () => ({ navigate: mockNavigate, dispatch: jest.fn() }),
   CommonActions: { navigate: jest.fn() },
   NavigationContext: require('react').createContext(undefined),
