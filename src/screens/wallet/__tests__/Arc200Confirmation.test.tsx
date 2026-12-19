@@ -127,12 +127,16 @@ jest.mock(
     }
 );
 jest.mock('@/components/envoi/EnvoiProfileCard', () => () => null);
+let mockEnvoiName: { name: string; address: string } | null;
+beforeEach(() => {
+  mockEnvoiName = null;
+});
 jest.mock('@/services/envoi', () => ({
   __esModule: true,
   getEnvoi: () => require('@/services/envoi').EnvoiService.forNetwork(),
   EnvoiService: {
     forNetwork: () => ({
-      getName: async () => null,
+      getName: async () => mockEnvoiName,
       configureForNetwork: jest.fn(),
     }),
   },
@@ -872,6 +876,39 @@ it.each([true, false])(
     // The name passed in with the request (a payment link's label) stays out
     // of the system authentication prompt.
     expect(mockAuthProps.message).not.toContain('Savings');
+  }
+);
+
+it.each([
+  {
+    name: 'imposter.voi',
+    address: makeAddress(3),
+    expectedRecipient: formatAddress(makeAddress(2)),
+  },
+  {
+    name: 'friend.voi',
+    address: makeAddress(2),
+    expectedRecipient: 'friend.voi',
+  },
+])(
+  'uses $name in the Send prompt only if its address matches the recipient',
+  async ({ name, address, expectedRecipient }) => {
+    mockEnvoiName = { name, address };
+    mockParams = {
+      fromAccount: mockAccount,
+      recipient: makeAddress(2),
+      amount: '2.5',
+      assetSymbol: 'VOI',
+      estimatedFee: 1000,
+    };
+    const view = await render(<Send />);
+    await act(async () => {});
+    await activateApproval(view.getByText('Confirm & Send'));
+    expect(mockAuthProps).toMatchObject({
+      visible: true,
+      message: `Authenticate to send 2.5 VOI to ${expectedRecipient}`,
+    });
+    expect(mockAuthProps.message).not.toContain('imposter.voi');
   }
 );
 

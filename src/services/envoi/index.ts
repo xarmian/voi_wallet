@@ -249,8 +249,7 @@ export class EnvoiService {
 
       const data = await response.json();
       const results = Array.isArray(data?.results) ? data.results : [];
-      const entry =
-        results.find((item: any) => item?.address === address) || results[0];
+      const entry = results.find((item: any) => item?.address === address);
 
       if (!entry) {
         this.cache.namesByAddress.set(address, {
@@ -263,7 +262,7 @@ export class EnvoiService {
 
       const nameInfo: EnvoiNameInfo = {
         name: entry.name || '',
-        address: entry.address || address,
+        address,
         avatar: entry.metadata?.avatar,
         bio: entry.metadata?.bio,
         socialLinks: entry.metadata,
@@ -365,17 +364,16 @@ export class EnvoiService {
       const data = await response.json();
 
       const results = Array.isArray(data?.results) ? data.results : [];
-      const entry =
-        results.find(
-          (item: any) => (item?.name || '').toLowerCase() === normalizedName
-        ) || results[0];
+      const entry = results.find(
+        (item: any) => (item?.name || '').toLowerCase() === normalizedName
+      );
 
       if (!entry?.address) {
         throw new EnvoiApiError('Address not found for Envoi name');
       }
 
       const nameInfo: EnvoiNameInfo = {
-        name: entry.name || normalizedName,
+        name: entry.name,
         address: entry.address || '',
         avatar: entry.metadata?.avatar,
         bio: entry.metadata?.bio,

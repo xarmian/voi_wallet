@@ -358,13 +358,17 @@ export default function TransactionConfirmationScreen() {
     setCurrentRequest(null);
   };
 
+  // Use a profile only for the address it was resolved for.
+  const recipientProfile =
+    envoiProfile?.address === params.recipient ? envoiProfile : null;
+
   const getDisplayName = () => {
     if (sendingToGroup) return groupName;
     if (params.recipientName) {
       return params.recipientName;
     }
-    if (envoiProfile?.name) {
-      return envoiProfile.name;
+    if (recipientProfile?.name) {
+      return recipientProfile.name;
     }
     return formatAddress(params.recipient);
   };
@@ -375,7 +379,7 @@ export default function TransactionConfirmationScreen() {
   // on this screen but never in the system prompt.
   const getPromptRecipient = () => {
     if (sendingToGroup) return groupName;
-    if (envoiProfile?.name) return envoiProfile.name;
+    if (recipientProfile?.name) return recipientProfile.name;
     return formatAddress(params.recipient);
   };
 
@@ -431,7 +435,7 @@ export default function TransactionConfirmationScreen() {
               name={params.recipientName}
               group={sendingToGroup ? { name: groupName } : undefined}
               caution={caution}
-              envoiProfile={envoiProfile}
+              envoiProfile={recipientProfile}
               isLoading={isLoadingProfile}
             />
           </GlassSurface>
