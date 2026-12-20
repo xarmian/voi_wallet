@@ -1,5 +1,5 @@
 /**
- * The three screens that search Envoi names say so when a search fails,
+ * The two screens that search Envoi names say so when a search fails,
  * instead of that the name doesn't exist, and only the newest search decides
  * what they show.
  */
@@ -8,17 +8,13 @@ import { View as MockView } from 'react-native';
 import { act, fireEvent, render, within } from '@testing-library/react-native';
 import AddFriendScreen from '../social/AddFriendScreen';
 import NewMessageScreen from '../social/NewMessageScreen';
-import AccountSearchScreen from '../wallet/AccountSearchScreen';
 
 const mockSearchNames = jest.fn();
-const mockGetName = jest.fn();
 jest.mock('@/services/envoi', () => {
   const service = {
     searchNames: (pattern: string) => mockSearchNames(pattern),
-    getName: (address: string) => mockGetName(address),
   };
   return {
-    getEnvoi: () => service,
     EnvoiService: { forNetwork: () => service },
   };
 });
@@ -32,7 +28,6 @@ jest.mock('@/store/friendsStore', () => {
     initialize: () => {},
     getFriend: () => null,
     addFriend: async () => ({}),
-    removeFriend: async () => {},
   };
   return {
     useFriendsStore: (select: (s: typeof state) => unknown) => select(state),
@@ -84,15 +79,9 @@ jest.mock('@/components/common/NFTBackground', () => ({
     <MockView>{children}</MockView>
   ),
 }));
-jest.mock('@/components/common/BlurredContainer', () => ({
-  BlurredContainer: ({ children }: { children: React.ReactNode }) => (
-    <MockView>{children}</MockView>
-  ),
-}));
 
 const FAILED = "Couldn't Search Names";
 const failure = new Error('network down');
-const ADDRESS = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAY5HFKQ';
 const DEBOUNCE_MS = 400;
 
 const match = (name: string) => ({ name, address: `ADDR-${name}` });
@@ -125,7 +114,6 @@ beforeEach(() => {
   jest.useFakeTimers();
   mockRouteParams = undefined;
   mockSearchNames.mockReset();
-  mockGetName.mockReset().mockResolvedValue(null);
   jest.spyOn(console, 'error').mockImplementation(() => {});
 });
 afterEach(() => {
@@ -139,12 +127,6 @@ describe.each([
     Screen: AddFriendScreen,
     placeholder: 'Enter Envoi name',
     noResults: /No Envoi names match your search/,
-  },
-  {
-    name: 'Account Search',
-    Screen: AccountSearchScreen,
-    placeholder: 'Address or Envoi name',
-    noResults: /couldn't find any accounts/,
   },
   {
     name: 'New Message',
@@ -307,30 +289,6 @@ describe('Add Friend', () => {
 
     await type(view, 'Enter Envoi name', '');
     expect(field().props.value).toBe('');
-  });
-});
-
-describe('Account Search', () => {
-  const placeholder = 'Address or Envoi name';
-
-  it('still shows an address whose name lookup found nothing', async () => {
-    const view = await render(<AccountSearchScreen />);
-    await search(view, placeholder, ADDRESS);
-
-    expect(view.getByText(ADDRESS)).toBeTruthy();
-    expect(view.queryByText(FAILED)).toBeNull();
-    expect(mockSearchNames).not.toHaveBeenCalled();
-  });
-
-  it('stops at a search that ends after the screen is gone', async () => {
-    const pending = deferred<unknown[]>();
-    mockSearchNames.mockReturnValueOnce(pending.promise);
-    const view = await render(<AccountSearchScreen />);
-    await search(view, placeholder, 'bob');
-    await view.unmount();
-
-    await act(async () => pending.resolve([match('bob.voi')]));
-    expect(mockGetName).not.toHaveBeenCalled();
   });
 });
 

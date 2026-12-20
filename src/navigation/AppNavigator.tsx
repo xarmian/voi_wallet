@@ -101,7 +101,6 @@ import { useRemoteSignerReady } from './useRemoteSignerReady';
 // Import TransactionHistoryScreen directly to avoid async-require issues in EAS builds
 import TransactionHistoryScreen from '@/screens/wallet/TransactionHistoryScreen';
 import AccountInfoScreen from '@/screens/wallet/AccountInfoScreen';
-import AccountSearchScreen from '@/screens/wallet/AccountSearchScreen';
 import VerifyBackupScreen from '@/screens/wallet/VerifyBackupScreen';
 import FriendsScreen from '@/screens/social/FriendsScreen';
 import AddFriendScreen from '@/screens/social/AddFriendScreen';
@@ -495,8 +494,7 @@ export type WalletStackParamList = {
         accountId?: string;
       }
     | undefined;
-  AccountInfo: { address?: string } | undefined;
-  AccountSearch: undefined;
+  AccountInfo: undefined;
   ClaimableTokens:
     { pendingRefresh?: boolean; claimedItemIds?: string[] } | undefined;
   /** Réti staking: the validator list and the active account's stakes. */
@@ -750,10 +748,6 @@ function WalletStackNavigator() {
           component={ClaimAllConfirmationScreen}
         />
         <WalletStack.Screen name="AccountInfo" component={AccountInfoScreen} />
-        <WalletStack.Screen
-          name="AccountSearch"
-          component={AccountSearchScreen}
-        />
         <WalletStack.Screen
           name="VerifyBackup"
           component={VerifyBackupScreen}
