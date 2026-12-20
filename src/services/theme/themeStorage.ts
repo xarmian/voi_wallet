@@ -54,10 +54,12 @@ function serialPickWrite<T>(write: () => Promise<T>): Promise<T> {
   return run;
 }
 
+// The default captures the caller's epoch at call time, before the queue wait.
 export async function saveNFTTheme(
   nftData: NFTThemeData,
   preferredMode: 'light' | 'dark' = 'light',
-  backgroundImageEnabled = true
+  backgroundImageEnabled = true,
+  epoch: number = wipeEpoch()
 ): Promise<void> {
   const storedTheme: StoredNFTTheme = {
     nftData,
@@ -65,9 +67,24 @@ export async function saveNFTTheme(
     preferredMode,
     backgroundImageEnabled,
   };
-  await serialPickWrite(() =>
-    AsyncStorage.setItem(NFT_THEME_STORAGE_KEY, JSON.stringify(storedTheme))
-  );
+  await serialPickWrite(async () => {
+    if (wipedSince(epoch)) return;
+    await AsyncStorage.setItem(
+      NFT_THEME_STORAGE_KEY,
+      JSON.stringify(storedTheme)
+    );
+  });
+}
+
+/** Restore through the pick queue with the caller's wipe epoch, like every other pick writer. */
+export function restoreNFTThemePick(
+  serialized: string,
+  epoch: number
+): Promise<void> {
+  return serialPickWrite(async () => {
+    if (wipedSince(epoch)) return;
+    await AsyncStorage.setItem(NFT_THEME_STORAGE_KEY, serialized);
+  });
 }
 
 /**
@@ -195,7 +212,8 @@ export async function loadBackgroundImageEnabled(
  * the stored pick, so the toggle survives a relaunch.
  */
 export async function saveBackgroundImageEnabled(
-  enabled: boolean
+  enabled: boolean,
+  epoch: number = wipeEpoch()
 ): Promise<void> {
   try {
     await serialPickWrite(async () => {
@@ -203,9 +221,7 @@ export async function saveBackgroundImageEnabled(
         NFT_THEME_BACKGROUND_ENABLED_KEY,
         enabled ? 'true' : 'false'
       );
-      // A wipe removes the stored pick; a read begun before or during one must
-      // not write it back. No await between the check and the write.
-      const epoch = wipeEpoch();
+      // The caller's epoch covers both the queue wait and the pick read.
       const stored = await loadNFTTheme();
       if (wipedSince(epoch) || !stored) return;
       await AsyncStorage.setItem(

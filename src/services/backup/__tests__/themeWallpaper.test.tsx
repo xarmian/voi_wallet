@@ -6,7 +6,9 @@ import {
   key,
   legacy,
   nftData,
+  pick,
 } from '@/services/theme/__tests__/wallpaperFixtures';
+import { runWipeResets, wipeEpoch } from '@/services/wipe/gate';
 import {
   loadNFTTheme,
   saveNFTTheme,
@@ -23,6 +25,40 @@ beforeEach(async () => {
   await AsyncStorage.clear();
 });
 afterEach(() => jest.restoreAllMocks());
+
+async function settingsWithPick() {
+  const settings = await collectSettings();
+  settings.theme.nftTheme = pick as unknown as BackupNFTTheme;
+  settings.theme.selectedPaletteIndex = 2;
+  return settings;
+}
+
+it('restores other settings but skips a pick from before a wipe', async () => {
+  const settings = await settingsWithPick();
+  const epoch = wipeEpoch();
+  runWipeResets();
+  await restoreSettings(settings, epoch);
+  expect(await AsyncStorage.getItem(key + '_palette_index')).toBe('2');
+  expect(await AsyncStorage.getItem(key)).toBeNull();
+});
+
+it('skips the pick when a wipe starts during the settings batch', async () => {
+  const settings = await settingsWithPick();
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  jest.mocked(AsyncStorage.multiSet).mockImplementationOnce(async (pairs) => {
+    await hold;
+    await AsyncStorage.multiSet(pairs);
+  });
+  const restoring = restoreSettings(settings);
+  expect(AsyncStorage.multiSet).toHaveBeenCalledTimes(1);
+  runWipeResets();
+  release();
+  await restoring;
+  expect(await AsyncStorage.getItem(key)).toBeNull();
+});
 
 it('restores all six legacy preferences and displays the image with base colors', async () => {
   const error = jest.spyOn(console, 'error').mockImplementation(() => {});

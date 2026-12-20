@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   loadNFTTheme,
+  restoreNFTThemePick,
   saveBackgroundImageEnabled,
   saveNFTTheme,
 } from '../themeStorage';
@@ -8,12 +9,84 @@ import {
   closeWipeWindow,
   openWipeWindow,
   runWipeResets,
+  wipeEpoch,
 } from '@/services/wipe/gate';
 import { key, legacy, pick, nftData } from './wallpaperFixtures';
 
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
 );
+
+beforeEach(async () => {
+  await AsyncStorage.clear();
+});
+
+async function holdPickQueue() {
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  jest.mocked(AsyncStorage.setItem).mockReturnValueOnce(hold);
+  const first = saveNFTTheme(nftData);
+  await Promise.resolve();
+  expect(AsyncStorage.setItem).toHaveBeenCalledWith(key, expect.any(String));
+  return { first, release };
+}
+
+it('skips a queued pick when a wipe starts while it waits', async () => {
+  const { first, release } = await holdPickQueue();
+  const saving = saveNFTTheme(nftData);
+  runWipeResets();
+  await AsyncStorage.removeItem(key);
+  release();
+  await Promise.all([first, saving]);
+  expect(await AsyncStorage.getItem(key)).toBeNull();
+});
+
+it('skips a pick saved with an epoch captured before a wipe', async () => {
+  const epoch = wipeEpoch();
+  runWipeResets();
+  await saveNFTTheme(nftData, 'light', true, epoch);
+  expect(await AsyncStorage.getItem(key)).toBeNull();
+});
+
+it("uses the caller's epoch for a queued background toggle", async () => {
+  await AsyncStorage.setItem(key, JSON.stringify(pick));
+  const { first, release } = await holdPickQueue();
+  const toggling = saveBackgroundImageEnabled(false);
+  runWipeResets();
+  // The sweep removes the pick after the queued read sees the old value.
+  jest.mocked(AsyncStorage.getItem).mockImplementationOnce(async () => {
+    const [[, value]] = await AsyncStorage.multiGet([key]);
+    await AsyncStorage.removeItem(key);
+    return value;
+  });
+  release();
+  await Promise.all([first, toggling]);
+  expect(await AsyncStorage.getItem(key + '_background_enabled')).toBe('false');
+  expect(await AsyncStorage.getItem(key)).toBeNull();
+});
+
+it('restores the exact serialized pick without a wipe', async () => {
+  const serialized = JSON.stringify(pick, null, 2);
+  await restoreNFTThemePick(serialized, wipeEpoch());
+  expect(await AsyncStorage.getItem(key)).toBe(serialized);
+});
+
+it('skips a restored pick with an epoch captured before a wipe', async () => {
+  const epoch = wipeEpoch();
+  runWipeResets();
+  await restoreNFTThemePick(JSON.stringify(pick), epoch);
+  expect(await AsyncStorage.getItem(key)).toBeNull();
+});
+
+it('saves a pick with the default epoch without a wipe', async () => {
+  await saveNFTTheme(nftData);
+  expect(await loadNFTTheme()).toEqual({
+    ...pick,
+    timestamp: expect.any(Number),
+  });
+});
 
 it.each([
   ['legacy', legacy],
