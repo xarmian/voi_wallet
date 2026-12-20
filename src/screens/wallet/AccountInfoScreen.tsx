@@ -10,9 +10,8 @@ import {
   RefreshControl,
   ActivityIndicator,
   Dimensions,
-  TouchableOpacity,
 } from 'react-native';
-import { useNavigation, RouteProp, useRoute } from '@react-navigation/native';
+import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Ionicons } from '@/components/common/Ionicons';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -52,7 +51,6 @@ import {
 } from '@/utils/accountKeyType';
 import { redactError } from '@/utils/logRedaction';
 import type { AssetBalance } from '@/types/wallet';
-import { getNameProvider } from '@/services/names';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { BalanceRefreshIndicator } from '@/components/common/BalanceRefreshIndicator';
 import Animated from 'react-native-reanimated';
@@ -61,11 +59,6 @@ import { GlassSurface } from '@/components/common/GlassSurface';
 import NativeTokenIcon from '@/components/common/NativeTokenIcon';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import { useTheme } from '@/contexts/ThemeContext';
-
-type AccountInfoScreenRouteProp = RouteProp<
-  WalletStackParamList,
-  'AccountInfo'
->;
 
 interface AssetDistribution {
   name: string;
@@ -208,7 +201,6 @@ export default function AccountInfoScreen() {
     key: string;
     mimir: MimirKeyType;
   } | null>(null);
-  const route = useRoute<AccountInfoScreenRouteProp>();
   const navigation =
     useNavigation<NativeStackNavigationProp<WalletStackParamList>>();
   const styles = useThemedStyles(createStyles);
@@ -216,20 +208,13 @@ export default function AccountInfoScreen() {
   const { theme } = useTheme();
 
   const activeAccount = useActiveAccount();
-
-  // Use route param address if provided, otherwise use active account
-  const routeParams = route.params as { address?: string } | undefined;
-  const displayAddress = routeParams?.address || activeAccount?.address;
-  const isOwnAccount =
-    !routeParams?.address || routeParams.address === activeAccount?.address;
+  const displayAddress = activeAccount?.address;
   // The active account's balance on the active network.
   const {
-    balance: activeBalance,
+    balance: accountBalance,
     isLoading: isBalanceLoading,
     isRefreshingStale,
   } = useActiveAccountBalance();
-  // Another account's profile must not show the active account's holdings.
-  const accountBalance = isOwnAccount ? activeBalance : undefined;
   const currentNetworkConfig = useCurrentNetworkConfig();
   const currentNetwork = useCurrentNetwork();
   const availableNetworks = useAvailableNetworks();
@@ -237,49 +222,11 @@ export default function AccountInfoScreen() {
   const hasMimir = Boolean(currentNetworkConfig.capabilities.mimir);
   const readKey = `${displayAddress ?? ''}:${currentNetwork}`;
 
-  // For viewing other accounts, we need to fetch their Envoi name separately
   const {
     nameInfo: envoiNameInfo,
     isLoading: isEnvoiLoading,
     reload: reloadEnvoiName,
   } = useAccountEnvoiName(activeAccount?.id || '');
-
-  const [otherAccountEnvoiInfo, setOtherAccountEnvoiInfo] = useState<any>(null);
-  const [isLoadingOtherAccountEnvoi, setIsLoadingOtherAccountEnvoi] =
-    useState(false);
-
-  // Load Envoi info for other accounts
-  useEffect(() => {
-    if (!isOwnAccount && displayAddress) {
-      let canceled = false;
-      const loadOtherAccountEnvoi = async () => {
-        setIsLoadingOtherAccountEnvoi(true);
-        setOtherAccountEnvoiInfo(null);
-        try {
-          const nameProvider = getNameProvider(currentNetwork);
-
-          const info = (await nameProvider?.getName(displayAddress)) ?? null;
-          if (canceled) return;
-          setOtherAccountEnvoiInfo(info);
-        } catch (error) {
-          console.error('Failed to load Envoi info for other account:', error);
-        } finally {
-          if (!canceled) setIsLoadingOtherAccountEnvoi(false);
-        }
-      };
-      loadOtherAccountEnvoi();
-      return () => {
-        canceled = true;
-      };
-    } else {
-      setOtherAccountEnvoiInfo(null);
-    }
-  }, [isOwnAccount, displayAddress, currentNetwork]);
-
-  const displayEnvoiInfo = isOwnAccount ? envoiNameInfo : otherAccountEnvoiInfo;
-  const displayEnvoiLoading = isOwnAccount
-    ? isEnvoiLoading
-    : isLoadingOtherAccountEnvoi;
 
   const loadAccountBalance = useWalletStore(
     (state) => state.loadAccountBalance
@@ -440,10 +387,6 @@ export default function AccountInfoScreen() {
     getAssetsUsdValue,
   ]);
 
-  const navigateToMyAccount = () => {
-    navigation.navigate('AccountInfo', {});
-  };
-
   const getConsensusStatus = (accountInfo: any) => {
     if (!accountInfo) return 'Unknown';
     return accountInfo.status === 'Online'
@@ -489,18 +432,14 @@ export default function AccountInfoScreen() {
   };
 
   const onRefresh = async () => {
-    if (!displayAddress) return;
+    if (!activeAccount || !displayAddress) return;
 
     setRefreshing(true);
-    if (isOwnAccount && activeAccount) {
-      await Promise.allSettled([
-        loadAccountBalance(activeAccount.id, true),
-        reloadEnvoiName(),
-        loadAccountInfo(),
-      ]);
-    } else {
-      await loadAccountInfo();
-    }
+    await Promise.allSettled([
+      loadAccountBalance(activeAccount.id, true),
+      reloadEnvoiName(),
+      loadAccountInfo(),
+    ]);
     setRefreshing(false);
   };
 
@@ -509,7 +448,7 @@ export default function AccountInfoScreen() {
       loadAccountInfo();
       void loadAccountAge(displayAddress, currentNetwork);
       if (hasMimir) void loadMimirKeyType(displayAddress, currentNetwork);
-      if (isOwnAccount && activeAccount) {
+      if (activeAccount) {
         reloadEnvoiName();
         loadAccountBalance(activeAccount.id);
       }
@@ -518,7 +457,6 @@ export default function AccountInfoScreen() {
     displayAddress,
     currentNetwork,
     hasMimir,
-    isOwnAccount,
     activeAccount,
     loadAccountInfo,
     loadAccountAge,
@@ -610,27 +548,11 @@ export default function AccountInfoScreen() {
       <SafeAreaView style={styles.container} edges={['top']}>
         <UniversalHeader
           scrollY={scrollY}
-          title={isOwnAccount ? 'Account Information' : 'User Profile'}
+          title="Account Information"
           showBackButton
           onBackPress={() => navigation.goBack()}
           showAccountSelector={false}
           onAccountSelectorPress={() => {}}
-          rightAction={
-            !isOwnAccount ? (
-              <TouchableOpacity
-                style={styles.searchButton}
-                onPress={navigateToMyAccount}
-                accessibilityRole="button"
-                accessibilityLabel="Show my account info"
-              >
-                <Ionicons
-                  name="person"
-                  size={24}
-                  color={theme.colors.primaryDark}
-                />
-              </TouchableOpacity>
-            ) : undefined
-          }
         />
 
         <Animated.ScrollView
@@ -651,40 +573,34 @@ export default function AccountInfoScreen() {
             <EnvoiProfileCard
               embedded
               address={displayAddress}
-              name={displayEnvoiInfo?.name}
-              envoiProfile={displayEnvoiInfo}
-              isLoading={displayEnvoiLoading}
-              title={isOwnAccount ? 'Account Information' : 'User Profile'}
+              name={envoiNameInfo?.name}
+              envoiProfile={envoiNameInfo}
+              isLoading={isEnvoiLoading}
+              title="Account Information"
               showVerifiedBadge={false}
             />
 
             {/* Account Stats */}
             <View style={styles.statsContainer}>
-              {isOwnAccount && (
-                <>
-                  <View style={styles.portfolio}>
-                    <View style={styles.statLabelRow}>
-                      <Text style={[styles.statLabel, styles.statLabelInRow]}>
-                        Total Portfolio
-                      </Text>
-                      {isRefreshingStale && <BalanceRefreshIndicator />}
-                    </View>
-                    {renderBalanceStat(
-                      totalValue,
-                      styles.portfolioValue,
-                      FIT_ONE_LINE
-                    )}
-                  </View>
+              <View style={styles.portfolio}>
+                <View style={styles.statLabelRow}>
+                  <Text style={[styles.statLabel, styles.statLabelInRow]}>
+                    Total Portfolio
+                  </Text>
+                  {isRefreshingStale && <BalanceRefreshIndicator />}
+                </View>
+                {renderBalanceStat(
+                  totalValue,
+                  styles.portfolioValue,
+                  FIT_ONE_LINE
+                )}
+              </View>
 
-                  <View style={[styles.statCard, styles.dividedStat]}>
-                    <Text style={styles.statLabel}>Total Assets</Text>
-                    {/* The native token plus every held asset. */}
-                    {renderBalanceStat(
-                      1 + (accountBalance?.assets?.length ?? 0)
-                    )}
-                  </View>
-                </>
-              )}
+              <View style={[styles.statCard, styles.dividedStat]}>
+                <Text style={styles.statLabel}>Total Assets</Text>
+                {/* The native token plus every held asset. */}
+                {renderBalanceStat(1 + (accountBalance?.assets?.length ?? 0))}
+              </View>
 
               <View style={styles.statCard}>
                 <Text style={styles.statLabel}>Account Age</Text>
@@ -1118,14 +1034,6 @@ const createStyles = (theme: Theme) =>
     backButton: {
       padding: theme.spacing.xs,
       borderRadius: theme.borderRadius.sm,
-    },
-    searchButton: {
-      width: 44,
-      height: 44,
-      alignItems: 'center',
-      justifyContent: 'center',
-      backgroundColor: theme.glassLevels[1].fill,
-      borderRadius: theme.borderRadius.pill,
     },
     headerTitle: {
       fontSize: 18,

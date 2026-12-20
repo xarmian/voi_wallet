@@ -1,18 +1,15 @@
 // The portfolio total and asset count on Account Info: a spinner before the
 // balance loads, a dash when it failed, and a zero only when it loaded as one.
-// Another account's profile shows no figure from the active account's balance.
+// The profile follows the active account when it changes.
 import React from 'react';
 import { act, render, within } from '@testing-library/react-native';
 import AccountInfoScreen from '../AccountInfoScreen';
 import EnvoiProfileCard from '@/components/envoi/EnvoiProfileCard';
-import { getNetworkConfig } from '@/services/network/config';
-import { getNameProvider } from '@/services/names';
 import { formatCurrency } from '@/utils/formatting';
 
 const mockAccount = { id: 'a', address: 'A'.repeat(58), type: 'standard' };
 const mockOtherAccount = { ...mockAccount, id: 'b', address: 'B'.repeat(58) };
 let mockActiveAccount = mockAccount;
-let mockRouteParams: { address?: string } = {};
 let mockBalanceView: Record<string, unknown>;
 // Stable across renders, as the stores' values are.
 const mockWalletState = {
@@ -20,7 +17,7 @@ const mockWalletState = {
   loadAccountBalance: jest.fn(),
 };
 const mockNetworks = ['algorand-mainnet'];
-let mockNetwork = 'algorand-mainnet';
+const mockNetwork = 'algorand-mainnet';
 const mockEnvoiName = { nameInfo: null, isLoading: false, reload: jest.fn() };
 
 jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
@@ -29,7 +26,6 @@ jest.mock('react-native-safe-area-context', () => ({
   initialWindowMetrics: null,
 }));
 jest.mock('@react-navigation/native', () => ({
-  useRoute: () => ({ params: mockRouteParams }),
   useNavigation: () => ({ goBack: jest.fn(), navigate: jest.fn() }),
 }));
 jest.mock('@/contexts/ThemeContext', () => ({
@@ -62,11 +58,6 @@ jest.mock('@/services/network', () => ({
 jest.mock('@/services/mimir', () => ({
   MimirApiService: { forNetwork: () => null },
 }));
-jest.mock('@/services/names', () => ({
-  __esModule: true,
-  getActiveNameProvider: () => null,
-  getNameProvider: jest.fn(() => null),
-}));
 jest.mock('@/components/envoi/EnvoiProfileCard', () => ({
   __esModule: true,
   default: jest.fn(() => null),
@@ -88,9 +79,7 @@ jest.mock('@/components/common/UniversalHeader', () => ({
 }));
 
 beforeEach(() => {
-  mockNetwork = 'algorand-mainnet';
   mockActiveAccount = mockAccount;
-  mockRouteParams = {};
 });
 
 const show = async (view: Record<string, unknown>) => {
@@ -202,66 +191,31 @@ const holdings = {
     },
   ],
 };
-const balanceCards = [
-  'Total Portfolio',
-  'Total Assets',
-  'Network Breakdown',
-  'Asset Distribution',
-];
-const balanceFigures = [formatCurrency(16), '3.00 ALGO', /^ALGO \(/, /GOLD/];
-type Screen = Awaited<ReturnType<typeof show>>['screen'];
-const expectBalanceShown = (screen: Screen) => {
-  for (const text of [...balanceCards, ...balanceFigures])
+it("shows the active account's balance cards and figures", async () => {
+  const { screen } = await show({ balance: holdings });
+  for (const text of [
+    'Total Portfolio',
+    'Total Assets',
+    'Network Breakdown',
+    'Asset Distribution',
+    formatCurrency(16),
+    '3.00 ALGO',
+    /^ALGO \(/,
+    /GOLD/,
+  ])
     expect(screen.queryAllByText(text)).not.toHaveLength(0);
-};
-const expectNoBalance = (screen: Screen) => {
-  for (const text of [...balanceCards, ...balanceFigures])
-    expect(screen.queryAllByText(text)).toHaveLength(0);
-  expect(screen.getByText('Account Age')).toBeTruthy();
-};
-
-it("shows none of the active account's holdings on another account's profile", async () => {
-  mockRouteParams = { address: mockOtherAccount.address };
-  const { screen } = await show({ balance: holdings });
-  expectNoBalance(screen);
 });
 
-it.each([
-  ['is loading', { isLoading: true }],
-  ['failed to load', { error: 'offline' }],
-])(
-  "shows no spinner or dash on another account's profile when the active balance %s",
-  async (_state, view) => {
-    mockRouteParams = { address: mockOtherAccount.address };
-    const { screen } = await show(view);
-    // The key type card, headed by the network's name, has its own spinner.
-    const { name } = getNetworkConfig('algorand-mainnet');
-    const otherCards = screen
-      .getAllByTestId('card')
-      .filter((node) => within(node).queryByText(name) === null);
-    expect(otherCards.map(spinners)).toEqual(otherCards.map(() => 0));
-    expect(screen.queryAllByText('—')).toHaveLength(0);
-    expectNoBalance(screen);
-  }
-);
+it('shows the new address when the active account changes', async () => {
+  const { screen } = await show({});
+  const profileAddress = () =>
+    jest.mocked(EnvoiProfileCard).mock.calls.at(-1)?.[0].address;
+  expect(profileAddress()).toBe(mockAccount.address);
 
-it.each([
-  ['no address', {}],
-  ["the active account's address", { address: mockAccount.address }],
-])('shows the active balance when opened with %s', async (_route, params) => {
-  mockRouteParams = params;
-  const { screen } = await show({ balance: holdings });
-  expectBalanceShown(screen);
-});
-
-it('drops the figures when the viewed account stops being the active one', async () => {
-  mockRouteParams = { address: mockAccount.address };
-  const { screen } = await show({ balance: holdings });
-  expectBalanceShown(screen);
   mockActiveAccount = mockOtherAccount;
   await screen.rerender(<AccountInfoScreen />);
-  await act(async () => {});
-  expectNoBalance(screen);
+  expect(profileAddress()).toBe(mockOtherAccount.address);
+  expect(profileAddress()).not.toBe(mockAccount.address);
 });
 
 it('groups the portfolio, asset count and age on the active profile', async () => {
@@ -274,20 +228,4 @@ it('groups the portfolio, asset count and age on the active profile', async () =
   expect(within(profile).getByText('Total Assets')).toBeTruthy();
   expect(within(profile).getByText('Total Portfolio')).toBeTruthy();
   expect(within(profile).getByText(formatCurrency(16))).toBeTruthy();
-});
-
-it('looks up another profile on the active network after a switch', async () => {
-  mockRouteParams = { address: mockOtherAccount.address };
-  const { screen } = await show({});
-  expect(getNameProvider).toHaveBeenCalledWith('algorand-mainnet');
-  mockNetwork = 'voi-mainnet';
-  await screen.rerender(<AccountInfoScreen />);
-  expect(getNameProvider).toHaveBeenLastCalledWith('voi-mainnet');
-});
-
-it('keeps age alone when viewing another profile', async () => {
-  mockRouteParams = { address: mockOtherAccount.address };
-  const { screen } = await show({ balance: holdings });
-  expect(screen.getByText('Unable to determine')).toBeTruthy();
-  expectNoBalance(screen);
 });
