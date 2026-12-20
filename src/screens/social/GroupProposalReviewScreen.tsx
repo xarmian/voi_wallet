@@ -350,7 +350,13 @@ function Review({ group, address, ready }: GroupProps) {
     <>
       <UniversalHeader
         scrollY={scrollY}
-        title={change ? 'Review change' : 'Review payment'}
+        title={
+          change
+            ? 'Review change'
+            : source
+              ? 'Review payment'
+              : 'Review proposal'
+        }
         showBackButton
         showAccountSelector={false}
         onBackPress={() => navigation.goBack()}
