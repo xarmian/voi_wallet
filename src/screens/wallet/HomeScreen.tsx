@@ -103,6 +103,7 @@ import {
   toErrorAlert,
 } from '@/utils/errorMapping';
 import { useConnectivity } from '@/hooks/useConnectivity';
+import { useHomeBalanceAutoRefresh } from '@/hooks/useHomeBalanceAutoRefresh';
 import {
   refreshCrossNetworkTotal,
   useCrossNetworkTotal,
@@ -523,6 +524,7 @@ export default function HomeScreen() {
   // React Compiler's inferred deps match the manual list — the mismatch made it
   // skip compiling (auto-memoizing) this entire component.
   const activeAccountId = activeAccount?.id;
+  useHomeBalanceAutoRefresh(activeAccountId, appMode !== 'signer');
   // An account can be left with no balance, no error and no load to bring one
   // (its state was rebuilt while its result was dropped), which would show as
   // loading for good. Load it; a failure sets an error, which ends this. A load

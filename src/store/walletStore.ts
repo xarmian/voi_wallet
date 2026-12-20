@@ -35,7 +35,10 @@ import { NetworkService } from '../services/network';
 import { NetworkId } from '../types/network';
 import { getEnvoi, EnvoiNameInfo } from '../services/envoi';
 import { MimirApiService, Arc200TokenMetadata } from '../services/mimir';
-import { dedupeTransactions } from '@/utils/transactions';
+import {
+  dedupeTransactions,
+  sortTransactionsNewestFirst,
+} from '@/utils/transactions';
 import {
   AssetSortBy,
   AssetSortOrder,
@@ -106,6 +109,39 @@ const isLatestTransactionsRequest = (
   accountId: string,
   token: number
 ): boolean => transactionsRequestSeq.get(accountId) === token;
+
+/**
+ * Full transaction loads that hold the account's newest token but have not yet
+ * raised `isTransactionsLoading` (they resolve the account first). A load-more
+ * started in that gap would take a newer token and discard the full load.
+ */
+const pendingFullTransactionsLoads = new Map<string, number>();
+
+const beginFullTransactionsRequest = (accountId: string): number => {
+  const token = nextTransactionsRequest(accountId);
+  pendingFullTransactionsLoads.set(accountId, token);
+  return token;
+};
+
+const endPendingFullTransactionsLoad = (accountId: string, token: number) => {
+  if (pendingFullTransactionsLoads.get(accountId) === token)
+    pendingFullTransactionsLoads.delete(accountId);
+};
+
+/**
+ * A full load owns the shared list: raised flag, or still resolving the account
+ * with the newest token.
+ */
+const isFullTransactionsLoadActive = (
+  accountId: string,
+  isTransactionsLoading: boolean
+): boolean => {
+  if (isTransactionsLoading) return true;
+  const pending = pendingFullTransactionsLoads.get(accountId);
+  return (
+    pending !== undefined && isLatestTransactionsRequest(accountId, pending)
+  );
+};
 
 /** Move every per-account request token on, so no in-flight load can commit. */
 const supersedeAll = (seq: Map<string, number>) => {
@@ -476,6 +512,49 @@ const createInitialAccountState = (): AccountUIState => ({
     isLoadingMore: false,
   },
 });
+
+function mergeTransactionPage(
+  latest: AccountUIState,
+  scope: string,
+  page: {
+    transactions: TransactionInfo[];
+    nextToken?: string;
+    hasMore: boolean;
+  }
+): AccountUIState | undefined {
+  const all = scope === ALL_TRANSACTIONS_SCOPE;
+  const current = all
+    ? latest.transactionsPagination
+    : latest.assetTransactionsPagination?.[scope];
+
+  let pagination;
+  let recentTransactions = latest.recentTransactions;
+  if (latest.recentTransactionsScope !== scope) {
+    // The page no longer belongs to the visible list. Only stop its spinner.
+    if (!current?.isLoadingMore) return;
+    pagination = { ...current, isLoadingMore: false };
+  } else {
+    recentTransactions = sortTransactionsNewestFirst(
+      dedupeTransactions([...recentTransactions, ...page.transactions])
+    );
+    pagination = {
+      nextToken: page.nextToken,
+      hasMore: page.hasMore,
+      isLoadingMore: false,
+    };
+  }
+
+  return all
+    ? { ...latest, recentTransactions, transactionsPagination: pagination }
+    : {
+        ...latest,
+        recentTransactions,
+        assetTransactionsPagination: {
+          ...latest.assetTransactionsPagination,
+          [scope]: pagination,
+        },
+      };
+}
 
 // Helper functions for persistent balance cache
 const BALANCE_CACHE_KEY = '@voi_wallet_balance_cache_v2'; // v2: Network-aware caching
@@ -1663,7 +1742,7 @@ export const useWalletStore = create<WalletState>()(
           return;
         }
 
-        requestToken = nextTransactionsRequest(accountId);
+        requestToken = beginFullTransactionsRequest(accountId);
 
         // Resolve account fresh from service (repairs missing addresses if needed)
         const account = await MultiAccountWalletService.getAccount(accountId);
@@ -1673,6 +1752,8 @@ export const useWalletStore = create<WalletState>()(
         // this stale snapshot would strand the UI in a spinner (this request's
         // own response is dropped by the guard further down).
         if (!isLatestTransactionsRequest(accountId, requestToken)) return;
+        // Its loading flag is raised just below, with no await in between.
+        endPendingFullTransactionsLoad(accountId, requestToken);
         const currentState = get().accountStates[accountId] ?? accountState;
 
         set({
@@ -1704,10 +1785,13 @@ export const useWalletStore = create<WalletState>()(
               recentTransactions: dedupedTransactions,
               recentTransactionsScope: ALL_TRANSACTIONS_SCOPE,
               isTransactionsLoading: false,
+              transactionsPagination: { hasMore: true, isLoadingMore: false },
             },
           },
         });
       } catch (error) {
+        // A failure before the flag was raised must not keep blocking pages.
+        endPendingFullTransactionsLoad(accountId, requestToken);
         // A superseded request must not blame the view that replaced it.
         if (
           requestToken &&
@@ -1768,7 +1852,7 @@ export const useWalletStore = create<WalletState>()(
           return;
         }
 
-        requestToken = nextTransactionsRequest(accountId);
+        requestToken = beginFullTransactionsRequest(accountId);
 
         // Resolve account fresh from service
         const account = await MultiAccountWalletService.getAccount(accountId);
@@ -1778,6 +1862,8 @@ export const useWalletStore = create<WalletState>()(
         // this stale snapshot would strand the UI in a spinner (this request's
         // own response is dropped by the guard further down).
         if (!isLatestTransactionsRequest(accountId, requestToken)) return;
+        // Its loading flag is raised just below, with no await in between.
+        endPendingFullTransactionsLoad(accountId, requestToken);
         const currentState = get().accountStates[accountId] ?? accountState;
 
         set({
@@ -1830,6 +1916,8 @@ export const useWalletStore = create<WalletState>()(
           },
         });
       } catch (error) {
+        // A failure before the flag was raised must not keep blocking pages.
+        endPendingFullTransactionsLoad(accountId, requestToken);
         // A superseded request must not blame the view that replaced it.
         if (
           requestToken &&
@@ -1876,8 +1964,15 @@ export const useWalletStore = create<WalletState>()(
         const assetKey = assetTransactionsScope(assetId, isArc200);
         const pagination = accountState.assetTransactionsPagination?.[assetKey];
 
-        // Don't load more if already loading or no more data
-        if (!pagination?.hasMore || pagination?.isLoadingMore) {
+        // A page must never supersede a full load of the shared list.
+        if (
+          isFullTransactionsLoadActive(
+            accountId,
+            accountState.isTransactionsLoading
+          ) ||
+          !pagination?.hasMore ||
+          pagination.isLoadingMore
+        ) {
           return;
         }
 
@@ -1919,39 +2014,14 @@ export const useWalletStore = create<WalletState>()(
           pagination.nextToken
         );
 
-        // Deduplicate transactions by ID
-        const existingIds = new Set(
-          accountState.recentTransactions.map((tx) => tx.id)
-        );
-        const newTransactions = result.transactions.filter(
-          (tx) => !existingIds.has(tx.id)
-        );
-
-        // Append new transactions to existing ones and deduplicate
-        const updatedTransactions = dedupeTransactions([
-          ...accountState.recentTransactions,
-          ...newTransactions,
-        ]);
-
         if (!isLatestTransactionsRequest(accountId, requestToken)) return;
+        const latest = get().accountStates[accountId];
+        if (!latest) return;
+        const updated = mergeTransactionPage(latest, assetKey, result);
+        if (!updated) return;
 
         set({
-          accountStates: {
-            ...get().accountStates,
-            [accountId]: {
-              ...get().accountStates[accountId],
-              recentTransactions: updatedTransactions,
-              recentTransactionsScope: assetKey,
-              assetTransactionsPagination: {
-                ...get().accountStates[accountId]?.assetTransactionsPagination,
-                [assetKey]: {
-                  nextToken: result.nextToken,
-                  hasMore: result.hasMore,
-                  isLoadingMore: false,
-                },
-              },
-            },
-          },
+          accountStates: { ...get().accountStates, [accountId]: updated },
         });
       } catch (error) {
         const { accountStates } = get();
@@ -2020,7 +2090,7 @@ export const useWalletStore = create<WalletState>()(
           return;
         }
 
-        requestToken = nextTransactionsRequest(accountId);
+        requestToken = beginFullTransactionsRequest(accountId);
 
         // Resolve account fresh from service
         const account = await MultiAccountWalletService.getAccount(accountId);
@@ -2030,6 +2100,8 @@ export const useWalletStore = create<WalletState>()(
         // this stale snapshot would strand the UI in a spinner (this request's
         // own response is dropped by the guard further down).
         if (!isLatestTransactionsRequest(accountId, requestToken)) return;
+        // Its loading flag is raised just below, with no await in between.
+        endPendingFullTransactionsLoad(accountId, requestToken);
         const currentState = get().accountStates[accountId] ?? accountState;
 
         set({
@@ -2072,6 +2144,8 @@ export const useWalletStore = create<WalletState>()(
           },
         });
       } catch (error) {
+        // A failure before the flag was raised must not keep blocking pages.
+        endPendingFullTransactionsLoad(accountId, requestToken);
         // A superseded request must not blame the view that replaced it.
         if (
           requestToken &&
@@ -2111,8 +2185,12 @@ export const useWalletStore = create<WalletState>()(
         const accountState =
           accountStates[accountId] || createInitialAccountState();
 
-        // Don't load more if already loading or no more data
+        // A page must never supersede a full load of the shared list.
         if (
+          isFullTransactionsLoadActive(
+            accountId,
+            accountState.isTransactionsLoading
+          ) ||
           !accountState.transactionsPagination?.hasMore ||
           accountState.transactionsPagination?.isLoadingMore
         ) {
@@ -2150,36 +2228,17 @@ export const useWalletStore = create<WalletState>()(
           accountState.transactionsPagination?.nextToken
         );
 
-        // Deduplicate transactions by ID
-        const existingIds = new Set(
-          accountState.recentTransactions.map((tx) => tx.id)
-        );
-        const newTransactions = result.transactions.filter(
-          (tx) => !existingIds.has(tx.id)
-        );
-
-        // Append new transactions to existing ones and ensure uniqueness
-        const updatedTransactions = dedupeTransactions([
-          ...accountState.recentTransactions,
-          ...newTransactions,
-        ]);
-
         if (!isLatestTransactionsRequest(accountId, requestToken)) return;
+        const latest = get().accountStates[accountId];
+        if (!latest) return;
+        const updated = mergeTransactionPage(latest, ALL_TRANSACTIONS_SCOPE, {
+          ...result,
+          hasMore: !!result.nextToken,
+        });
+        if (!updated) return;
 
         set({
-          accountStates: {
-            ...get().accountStates,
-            [accountId]: {
-              ...get().accountStates[accountId],
-              recentTransactions: updatedTransactions,
-              recentTransactionsScope: ALL_TRANSACTIONS_SCOPE,
-              transactionsPagination: {
-                nextToken: result.nextToken,
-                hasMore: !!result.nextToken,
-                isLoadingMore: false,
-              },
-            },
-          },
+          accountStates: { ...get().accountStates, [accountId]: updated },
         });
       } catch (error) {
         const { accountStates } = get();
