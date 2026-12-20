@@ -43,6 +43,7 @@ interface EnvoiProfileCardProps {
   title?: string;
   showVerifiedBadge?: boolean;
   embedded?: boolean;
+  showFullAddress?: boolean;
 }
 
 // Social network logos keep their brand colors in both themes.
@@ -245,6 +246,7 @@ export default function EnvoiProfileCard({
   title = 'Sending to',
   showVerifiedBadge = true,
   embedded = false,
+  showFullAddress = false,
 }: EnvoiProfileCardProps) {
   const styles = useThemedStyles(createStyles);
   const themeColors = useThemeColors();
@@ -400,7 +402,9 @@ export default function EnvoiProfileCard({
             onPress={copyAddressToClipboard}
             style={styles.addressContainer}
           >
-            <Text style={styles.profileAddress}>{formatAddress(address)}</Text>
+            <Text style={styles.profileAddress} selectable={showFullAddress}>
+              {showFullAddress ? address : formatAddress(address)}
+            </Text>
             <Ionicons
               name="copy-outline"
               size={14}

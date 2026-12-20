@@ -9,6 +9,7 @@ import React from 'react';
 import { StyleSheet } from 'react-native';
 import { render, within } from '@testing-library/react-native';
 
+import { makeAddress } from '@/__tests__/fixtures/algorand';
 import { lightTheme } from '@/constants/themes';
 import { formatAddress } from '@/utils/address';
 import EnvoiProfileCard from '../EnvoiProfileCard';
@@ -111,4 +112,15 @@ it('does not limit an address shown as the name', async () => {
   const { props } = await renderName();
 
   expect(props.maxFontSizeMultiplier).toBeUndefined();
+});
+
+it('keeps the short address by default for a named profile', async () => {
+  const address = makeAddress(22);
+  const view = await render(
+    <EnvoiProfileCard address={address} name="alice.voi" />
+  );
+  expect(
+    view.getByText(address.slice(0, 6) + '...' + address.slice(-4))
+  ).toBeTruthy();
+  expect(view.queryByText(address)).toBeNull();
 });

@@ -33,7 +33,7 @@ import {
 import { MultiAccountWalletService } from '../services/wallet';
 import { NetworkService } from '../services/network';
 import { NetworkId } from '../types/network';
-import { getEnvoi, EnvoiNameInfo } from '../services/envoi';
+import { getActiveNameProvider, type NameInfo } from '../services/names';
 import { MimirApiService, Arc200TokenMetadata } from '../services/mimir';
 import {
   dedupeTransactions,
@@ -315,7 +315,7 @@ interface AccountUIState {
    * (filtered-out) rows as an empty list forever.
    */
   transactionsLoadScope: string | null;
-  envoiName?: EnvoiNameInfo | null;
+  envoiName?: NameInfo | null;
   isEnvoiLoading: boolean;
   // Pagination state for transactions
   transactionsPagination?: {
@@ -2444,9 +2444,9 @@ export const useWalletStore = create<WalletState>()(
           },
         });
 
-        const envoiService = getEnvoi();
+        const nameProvider = getActiveNameProvider();
         const envoiName =
-          (await envoiService?.getName(account.address)) ?? null;
+          (await nameProvider?.getName(account.address)) ?? null;
         if (wipedSince(epoch)) return;
 
         const nextAvatarUrl = envoiName?.avatar ?? undefined;
@@ -2572,9 +2572,9 @@ export const useWalletStore = create<WalletState>()(
         set({ accountStates: updatedStates });
 
         // Batch resolve names
-        const envoiService = getEnvoi();
+        const nameProvider = getActiveNameProvider();
         const addresses = accountsToLoad.map((acc) => acc.address);
-        const results = (await envoiService?.getNames(addresses)) ?? new Map();
+        const results = (await nameProvider?.getNames(addresses)) ?? new Map();
 
         console.log('[WalletStore] loadEnvoiNamesBatch results', {
           count: results.size,
@@ -3463,7 +3463,7 @@ const envoiNameCache = new Map<
   {
     accountState: AccountUIState;
     result: {
-      nameInfo: EnvoiNameInfo | null;
+      nameInfo: NameInfo | null;
       isLoading: boolean;
       reload: () => Promise<void>;
     };

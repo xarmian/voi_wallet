@@ -6,7 +6,7 @@ import { act, render, within } from '@testing-library/react-native';
 import AccountInfoScreen from '../AccountInfoScreen';
 import EnvoiProfileCard from '@/components/envoi/EnvoiProfileCard';
 import { getNetworkConfig } from '@/services/network/config';
-import { EnvoiService } from '@/services/envoi';
+import { getNameProvider } from '@/services/names';
 import { formatCurrency } from '@/utils/formatting';
 
 const mockAccount = { id: 'a', address: 'A'.repeat(58), type: 'standard' };
@@ -62,10 +62,10 @@ jest.mock('@/services/network', () => ({
 jest.mock('@/services/mimir', () => ({
   MimirApiService: { forNetwork: () => null },
 }));
-jest.mock('@/services/envoi', () => ({
+jest.mock('@/services/names', () => ({
   __esModule: true,
-  getEnvoi: () => null,
-  EnvoiService: { forNetwork: jest.fn(() => null) },
+  getActiveNameProvider: () => null,
+  getNameProvider: jest.fn(() => null),
 }));
 jest.mock('@/components/envoi/EnvoiProfileCard', () => ({
   __esModule: true,
@@ -279,10 +279,10 @@ it('groups the portfolio, asset count and age on the active profile', async () =
 it('looks up another profile on the active network after a switch', async () => {
   mockRouteParams = { address: mockOtherAccount.address };
   const { screen } = await show({});
-  expect(EnvoiService.forNetwork).toHaveBeenCalledWith('algorand-mainnet');
+  expect(getNameProvider).toHaveBeenCalledWith('algorand-mainnet');
   mockNetwork = 'voi-mainnet';
   await screen.rerender(<AccountInfoScreen />);
-  expect(EnvoiService.forNetwork).toHaveBeenLastCalledWith('voi-mainnet');
+  expect(getNameProvider).toHaveBeenLastCalledWith('voi-mainnet');
 });
 
 it('keeps age alone when viewing another profile', async () => {

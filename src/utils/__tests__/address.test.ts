@@ -1,24 +1,12 @@
 import algosdk from 'algosdk';
 
-// --- Mock BOTH services so ONLY the pure address logic runs. ---------------
-// No live Envoi resolution, no live network calls. isFeatureAvailable /
-// isValidNameFormat are pure synchronous gates we can steer per-test; the
-// getName/getAddress resolvers exist but we never exercise real resolution.
-jest.mock('@/services/network', () => {
-  const instance = { isFeatureAvailable: jest.fn(() => false) };
-  return { NetworkService: { getInstance: () => instance } };
-});
+import { getActiveNameProvider, getNameProvider } from '@/services/names';
+import { NfdNameService } from '@/services/names/nfd';
 
-jest.mock('@/services/envoi', () => {
-  const instance = { getName: jest.fn(), getAddress: jest.fn() };
-  return {
-    __esModule: true,
-    getEnvoi: jest.fn(() => instance),
-    EnvoiService: {
-      isValidNameFormat: jest.fn(() => false),
-    },
-  };
-});
+jest.mock('@/services/names', () => ({
+  getActiveNameProvider: jest.fn(),
+  getNameProvider: jest.fn(),
+}));
 
 import {
   formatAddress,
@@ -28,20 +16,20 @@ import {
   isLikelyEnvoiName,
   clearFormatCache,
 } from '../address';
-import { NetworkService } from '@/services/network';
-const networkService = NetworkService.getInstance();
-import { EnvoiService, getEnvoi } from '@/services/envoi';
+const envoiInstance = {
+  getName: jest.fn(),
+  getAddress: jest.fn(),
+  isValidNameFormat: jest.fn(),
+  getNames: jest.fn(),
+  getAvatarUrl: jest.fn(),
+  searchNames: jest.fn(),
+  unresolvedMessage: 'Name not found',
+};
 
-const mockNetwork = networkService as unknown as {
-  isFeatureAvailable: jest.Mock;
-};
-const mockEnvoi = EnvoiService as unknown as {
-  isValidNameFormat: jest.Mock;
-};
-const envoiInstance = getEnvoi() as unknown as {
-  getName: jest.Mock;
-  getAddress: jest.Mock;
-};
+function enableEnvoi() {
+  jest.mocked(getNameProvider).mockReturnValue(envoiInstance);
+  jest.mocked(getActiveNameProvider).mockReturnValue(envoiInstance);
+}
 
 // A fixed, known-valid 58-char Algorand address. Truncations below are
 // hand-computed from the base32 string, NOT read back from the function.
@@ -58,8 +46,9 @@ beforeEach(() => {
   // clearMocks (jest config) wipes call data but NOT implementations, so we
   // re-pin the default gates every test to avoid leakage between tests.
   clearFormatCache();
-  mockNetwork.isFeatureAvailable.mockReset().mockReturnValue(false);
-  mockEnvoi.isValidNameFormat.mockReset().mockReturnValue(false);
+  jest.mocked(getNameProvider).mockReturnValue(null);
+  jest.mocked(getActiveNameProvider).mockReturnValue(null);
+  envoiInstance.isValidNameFormat.mockReset().mockReturnValue(false);
   envoiInstance.getName.mockReset();
   envoiInstance.getAddress.mockReset();
 });
@@ -217,7 +206,7 @@ describe('formatAddressWithName (Envoi feature OFF => pure formatting)', () => {
   });
 
   it('short-circuits invalid input before any feature/service check', async () => {
-    mockNetwork.isFeatureAvailable.mockReturnValue(true); // even if enabled...
+    enableEnvoi(); // even if enabled...
     const res = await formatAddressWithName('not-an-address');
     expect(res).toMatchObject({
       displayText: 'not-an-address',
@@ -232,7 +221,7 @@ describe('formatAddressWithName (Envoi feature OFF => pure formatting)', () => {
 describe('formatAddressWithName (Envoi feature ON, resolver mocked)', () => {
   it('uses the resolved Envoi name as the display text', async () => {
     const addr = genAddr();
-    mockNetwork.isFeatureAvailable.mockReturnValue(true);
+    enableEnvoi();
     envoiInstance.getName.mockResolvedValue({
       name: 'carol.voi',
       address: addr,
@@ -249,7 +238,7 @@ describe('formatAddressWithName (Envoi feature ON, resolver mocked)', () => {
 
   it('falls back to truncation when the resolver returns no name', async () => {
     const addr = genAddr();
-    mockNetwork.isFeatureAvailable.mockReturnValue(true);
+    enableEnvoi();
     envoiInstance.getName.mockResolvedValue(null);
 
     const res = await formatAddressWithName(addr);
@@ -290,7 +279,6 @@ describe('resolveAddressOrName (pure / short-circuit branches only)', () => {
   });
 
   it('returns null for a non-address when Envoi is disabled', async () => {
-    mockNetwork.isFeatureAvailable.mockReturnValue(false);
     await expect(resolveAddressOrName('nope')).resolves.toBeNull();
     expect(envoiInstance.getAddress).not.toHaveBeenCalled();
   });
@@ -304,23 +292,44 @@ describe('isLikelyEnvoiName (branch logic only)', () => {
   });
 
   it('is false whenever the Envoi feature is disabled', () => {
-    mockNetwork.isFeatureAvailable.mockReturnValue(false);
-    mockEnvoi.isValidNameFormat.mockReturnValue(true); // would-be name...
+    envoiInstance.isValidNameFormat.mockReturnValue(true); // would-be name...
     expect(isLikelyEnvoiName('alice.voi')).toBe(false); // ...still false
   });
 
   it('is false for a valid address even when the feature is enabled', () => {
-    mockNetwork.isFeatureAvailable.mockReturnValue(true);
+    enableEnvoi();
     expect(isLikelyEnvoiName(KNOWN)).toBe(false);
   });
 
   it('defers to Envoi name-format check when the feature is enabled', () => {
-    mockNetwork.isFeatureAvailable.mockReturnValue(true);
+    enableEnvoi();
 
-    mockEnvoi.isValidNameFormat.mockReturnValue(true);
+    envoiInstance.isValidNameFormat.mockReturnValue(true);
     expect(isLikelyEnvoiName('alice.voi')).toBe(true);
 
-    mockEnvoi.isValidNameFormat.mockReturnValue(false);
+    envoiInstance.isValidNameFormat.mockReturnValue(false);
     expect(isLikelyEnvoiName('alice.voi')).toBe(false);
   });
+});
+
+it('resolves Algorand names to the deposit account using the selected network', async () => {
+  const fetchImpl = jest.fn().mockResolvedValue({
+    status: 200,
+    ok: true,
+    json: async () => ({
+      name: 'alice.algo',
+      state: 'owned',
+      depositAccount: KNOWN,
+    }),
+  });
+  const nfd = new NfdNameService('https://example.com', fetchImpl);
+  jest
+    .mocked(getNameProvider)
+    .mockImplementation((id) => (id === 'algorand-mainnet' ? nfd : null));
+  expect(isLikelyEnvoiName('alice.algo', 'algorand-mainnet')).toBe(true);
+  expect(isLikelyEnvoiName('alice.voi', 'algorand-mainnet')).toBe(false);
+  await expect(
+    resolveAddressOrName('alice.algo', 'algorand-mainnet')
+  ).resolves.toBe(KNOWN);
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
 });

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Text, StyleSheet } from 'react-native';
 import WholeWordText from '@/components/common/WholeWordText';
-import { getEnvoi, EnvoiNameInfo } from '@/services/envoi';
+import { getActiveNameProvider, type NameInfo } from '@/services/names';
 import { formatAddressSync, formatAddress } from '@/utils/address';
 
 interface TransactionAddressDisplayProps {
@@ -21,7 +21,7 @@ export default function TransactionAddressDisplay({
   nameStyle,
   showDirection = true,
 }: TransactionAddressDisplayProps) {
-  const [nameInfo, setNameInfo] = useState<EnvoiNameInfo | null>(null);
+  const [nameInfo, setNameInfo] = useState<NameInfo | null>(null);
 
   useEffect(() => {
     let mounted = true;
@@ -30,8 +30,8 @@ export default function TransactionAddressDisplay({
       if (!address) return;
 
       try {
-        const envoiService = getEnvoi();
-        const result = (await envoiService?.getName(address)) ?? null;
+        const nameProvider = getActiveNameProvider();
+        const result = (await nameProvider?.getName(address)) ?? null;
 
         if (mounted) {
           setNameInfo(result);

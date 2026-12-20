@@ -1,4 +1,6 @@
 import React from 'react';
+import { StyleSheet } from 'react-native';
+import { lightTheme, darkTheme } from '@/constants/themes';
 import { render } from '@testing-library/react-native';
 import { makeAddress } from '@/__tests__/fixtures/algorand';
 import TransactionConfirmationScreen from '../TransactionConfirmationScreen';
@@ -8,6 +10,7 @@ const ALGO = 'algorand-mainnet';
 const mockParams = {
   networkId: VOI,
   recipient: makeAddress(2),
+  recipientName: undefined as string | undefined,
   amount: '1',
   assetSymbol: 'VOI',
   estimatedFee: 1000,
@@ -22,7 +25,7 @@ jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({}),
 }));
 jest.mock('@/store/networkStore', () => ({
-  useCurrentNetwork: () => 'voi-mainnet',
+  useCurrentNetwork: () => mockParams.networkId,
 }));
 jest.mock('@/store/experimentalStore', () => ({
   useIsMessagingEnabled: () => false,
@@ -31,7 +34,10 @@ jest.mock('@/screens/social/useMessagingSession', () => ({
   useMessagingSession: () => null,
 }));
 jest.mock('@/store/groupsStore', () => ({ useGroupThread: () => null }));
-jest.mock('@/services/envoi', () => ({ getEnvoi: () => null }));
+const mockGetActiveNameProvider = jest.fn();
+jest.mock('@/services/names', () => ({
+  getActiveNameProvider: () => mockGetActiveNameProvider(),
+}));
 jest.mock('@/services/network', () => ({}));
 jest.mock('@/services/transactions/arc200', () => ({}));
 jest.mock('@/hooks/useArc200Confirmation', () => ({
@@ -45,7 +51,12 @@ jest.mock('@/services/auth/transactionAuthController', () => ({
 }));
 jest.mock('@/components/UnifiedTransactionAuthModal', () => () => null);
 jest.mock('@/components/ledger/TransactionVerification', () => () => null);
-jest.mock('@/components/envoi/EnvoiProfileCard', () => () => null);
+jest.mock('@/components/account/AccountAvatar', () => () => null);
+jest.mock('@/store/walletStore', () => ({
+  useWalletStore: (selector: (state: unknown) => unknown) =>
+    selector({ wallet: null }),
+}));
+jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn() }));
 jest.mock('@/components/common/UniversalHeader', () => () => null);
 jest.mock('@/components/common/ErrorStateView', () => ({
   ErrorStateView: () => null,
@@ -60,15 +71,19 @@ jest.mock('@/components/common/NFTBackground', () => ({
 jest.mock('react-native-safe-area-context', () => ({
   SafeAreaView: ({ children }: { children: React.ReactNode }) => children,
 }));
+let mockTheme = lightTheme;
 jest.mock('@/contexts/ThemeContext', () => ({
-  useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
+  useTheme: () => ({ theme: mockTheme }),
 }));
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
 );
 
 beforeEach(() => {
+  mockTheme = lightTheme;
+  mockGetActiveNameProvider.mockReturnValue(null);
   mockParams.networkId = VOI;
+  mockParams.recipientName = undefined;
   mockParams.requestNetworkId = ALGO;
   mockParams.assetId = undefined;
   mockParams.requestAssetId = undefined;
@@ -128,3 +143,37 @@ it.each([undefined, ALGO])(
     expect(view.queryByText(/This request was made for/)).toBeNull();
   }
 );
+
+it.each([
+  [ALGO, 'alice.algo', darkTheme],
+  [VOI, 'alice.voi', lightTheme],
+] as const)(
+  'shows the entire selectable recipient address with a name on %s',
+  async (networkId, name, theme) => {
+    mockTheme = theme;
+    mockParams.networkId = networkId;
+    mockGetActiveNameProvider.mockReturnValue({
+      getName: async (address: string) => ({ name, address }),
+    });
+    const view = await render(<TransactionConfirmationScreen />);
+    expect(await view.findByText(name)).toBeTruthy();
+    expect(mockParams.recipient).toHaveLength(58);
+    const address = view.getByText(mockParams.recipient);
+    expect(StyleSheet.flatten(address.props.style)).toMatchObject({
+      fontFamily: 'monospace',
+      color: theme.colors.textSecondary,
+      flexShrink: 1,
+    });
+    expect(address.props.selectable).toBe(true);
+    expect(address.props.numberOfLines).toBeUndefined();
+    expect(view.getByText('Confirm & Send')).toBeEnabled();
+  }
+);
+
+it('keeps the full address for a resolved name when reverse lookup finds no profile', async () => {
+  mockParams.networkId = ALGO;
+  mockParams.recipientName = 'alice.algo';
+  const view = await render(<TransactionConfirmationScreen />);
+  expect(view.getByText('alice.algo')).toBeTruthy();
+  expect(view.getByText(mockParams.recipient).props.selectable).toBe(true);
+});

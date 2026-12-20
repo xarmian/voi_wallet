@@ -1,6 +1,9 @@
 import algosdk from 'algosdk';
-import { EnvoiService, getEnvoi, EnvoiNameInfo } from '@/services/envoi';
-import { NetworkService } from '@/services/network';
+import {
+  getActiveNameProvider,
+  getNameProvider,
+  type NameInfo,
+} from '@/services/names';
 import { getActiveNetworkId } from '@/services/network/activeNetwork';
 import type { NetworkId } from '@/types/network';
 
@@ -9,7 +12,7 @@ const formatCache = new Map<
   string,
   {
     address: string;
-    nameInfo: EnvoiNameInfo | null;
+    nameInfo: NameInfo | null;
     result: FormattedAddress;
   }
 >();
@@ -22,7 +25,7 @@ export interface FormattedAddress {
 }
 
 /**
- * Format an address with Envoi name if available
+ * Format an address with its name if available
  * Returns a stable object reference to prevent React re-renders
  */
 export const formatAddressWithName = async (
@@ -48,12 +51,7 @@ export const formatAddressWithName = async (
     };
   }
 
-  // Try to get name from Envoi if it's enabled on current network
-  let nameInfo: EnvoiNameInfo | null = null;
-  if (NetworkService.getInstance().isFeatureAvailable('envoi')) {
-    const envoiService = getEnvoi();
-    nameInfo = (await envoiService?.getName(address)) ?? null;
-  }
+  const nameInfo = (await getActiveNameProvider()?.getName(address)) ?? null;
 
   // Check cache for stable reference
   const cacheKey = `${address}-${showFullAddress}-${prefixLength}-${suffixLength}`;
@@ -95,7 +93,7 @@ export const formatAddressWithName = async (
  */
 export const formatAddressSync = (
   address: string,
-  nameInfo: EnvoiNameInfo | null = null,
+  nameInfo: NameInfo | null = null,
   options: {
     showFullAddress?: boolean;
     prefixLength?: number;
@@ -151,7 +149,7 @@ export const formatAddress = (
 };
 
 /**
- * Resolve an input that could be either an address or Envoi name
+ * Resolve an input that could be either an address or a name
  * Returns the resolved address or null if invalid. Names resolve on
  * `networkId` (the active network unless given).
  */
@@ -170,24 +168,12 @@ export const resolveAddressOrName = async (
     return trimmed;
   }
 
-  // If it looks like an Envoi name and Envoi is enabled, try to resolve it
-  if (
-    EnvoiService.isValidNameFormat(trimmed) &&
-    NetworkService.getInstance(networkId).isFeatureAvailable('envoi')
-  ) {
-    const envoiService = EnvoiService.forNetwork(networkId);
-    const nameInfo = (await envoiService?.getAddress(trimmed)) ?? null;
-    return nameInfo?.address || null;
-  }
-
-  return null;
+  const provider = getNameProvider(networkId);
+  if (!provider?.isValidNameFormat(trimmed)) return null;
+  return (await provider.getAddress(trimmed))?.address ?? null;
 };
 
-/**
- * Check if an input looks like an Envoi name rather than an address
- * Only returns true if Envoi is enabled on `networkId` (the active network
- * unless given)
- */
+/** Check whether the network's name service recognizes the input format. */
 export const isLikelyEnvoiName = (
   input: string,
   networkId: NetworkId = getActiveNetworkId()
@@ -196,20 +182,9 @@ export const isLikelyEnvoiName = (
     return false;
   }
 
-  // If Envoi is not enabled on that network, no input can be an Envoi name
-  if (!NetworkService.getInstance(networkId).isFeatureAvailable('envoi')) {
-    return false;
-  }
-
   const trimmed = input.trim();
-
-  // If it's a valid address, it's not a name
-  if (algosdk.isValidAddress(trimmed)) {
-    return false;
-  }
-
-  // Check if it matches Envoi name format
-  return EnvoiService.isValidNameFormat(trimmed);
+  if (algosdk.isValidAddress(trimmed)) return false;
+  return getNameProvider(networkId)?.isValidNameFormat(trimmed) ?? false;
 };
 
 /**
