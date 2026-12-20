@@ -22,11 +22,14 @@ const BATCH_SIZE = 20;
 // - tag characters are invisible, so only the three subdivision flags Unicode
 //   defines (England, Scotland, Wales) may carry them;
 // - joined (ZWJ) sequences are refused: an undefined join shows as the
-//   separate emoji, so it would look like the unjoined name.
+//   separate emoji, so it would look like the unjoined name;
+// - regional-indicator flags are refused: several codes show the same flag
+//   (the US Outlying Islands and the US, for example), depending on the
+//   platform.
 const ASCII = '[a-z0-9]';
 const PICT = String.raw`(?=\p{Emoji})(?:\p{Emoji_Modifier_Base}\p{Emoji_Modifier}|(?=\p{Emoji_Presentation})\p{Extended_Pictographic}|(?!\p{Emoji_Presentation})\p{Extended_Pictographic}\uFE0F)`;
 const TAG_FLAG = String.raw`\u{1F3F4}\u{E0067}\u{E0062}(?:\u{E0065}\u{E006E}\u{E0067}|\u{E0073}\u{E0063}\u{E0074}|\u{E0077}\u{E006C}\u{E0073})\u{E007F}`;
-const EMOJI = String.raw`(?:${TAG_FLAG}|${PICT}|\p{Regional_Indicator}{2}|[0-9#*]\uFE0F\u20E3)`;
+const EMOJI = String.raw`(?:${TAG_FLAG}|${PICT}|[0-9#*]\uFE0F\u20E3)`;
 const UNIT = `(?:${EMOJI}|${ASCII})`;
 const LABEL = `${UNIT}{1,27}`;
 const NFD_NAME = new RegExp(String.raw`^(?:${LABEL}\.)?${LABEL}\.algo$`, 'u');
