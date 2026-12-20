@@ -33,6 +33,7 @@ import {
 import { useTheme } from '@/contexts/ThemeContext';
 import { useEnlargedText, wordFitMultiplier } from '@/hooks/useEnlargedText';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
+import { useWallpaperLabelStyle } from '@/hooks/useWallpaperLabelStyle';
 import { Theme } from '@/constants/themes';
 import { safeDappText, stripDappText } from '@/utils/signingSummary';
 
@@ -58,6 +59,7 @@ export default function SessionsScreen({ navigation }: Props) {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const { theme } = useTheme();
   const styles = useThemedStyles(createStyles);
+  const labelStyle = useWallpaperLabelStyle();
   const { scrollY, onScroll } = useHeaderFrost();
   const { width: windowWidth } = useWindowDimensions();
   const enlarged = useEnlargedText();
@@ -248,7 +250,7 @@ export default function SessionsScreen({ navigation }: Props) {
           {sessions.length > 0 ? (
             <>
               <Text
-                style={styles.sectionTitle}
+                style={[styles.sectionTitle, labelStyle]}
                 maxFontSizeMultiplier={
                   enlarged
                     ? wordFitMultiplier(

@@ -16,6 +16,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { useNavigation } from '@react-navigation/native';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
+import { useWallpaperLabelStyle } from '@/hooks/useWallpaperLabelStyle';
 import { Theme } from '@/constants/themes';
 import { GlassCard } from '@/components/common/GlassCard';
 import { useAccounts } from '@/store/walletStore';
@@ -51,6 +52,7 @@ export default function BackupWalletScreen() {
   const tabBar = useTabBarLayout();
   const navigation = useNavigation();
   const styles = useThemedStyles(createStyles);
+  const labelStyle = useWallpaperLabelStyle();
   const colors = useThemeColors();
   const accounts = useAccounts();
 
@@ -371,7 +373,7 @@ export default function BackupWalletScreen() {
           </GlassCard>
 
           {/* Backup Details */}
-          <Text style={styles.sectionTitle}>Backup Details</Text>
+          <Text style={[styles.sectionTitle, labelStyle]}>Backup Details</Text>
           <GlassCard variant="medium" style={styles.card}>
             <View style={styles.includeRow}>
               <Ionicons
@@ -510,7 +512,9 @@ export default function BackupWalletScreen() {
         </GlassCard>
 
         {/* What's Included */}
-        <Text style={styles.sectionTitle}>What&apos;s Included</Text>
+        <Text style={[styles.sectionTitle, labelStyle]}>
+          What&apos;s Included
+        </Text>
         <GlassCard variant="medium" style={styles.card}>
           <View style={styles.includeRow}>
             <Ionicons name="wallet" size={20} color={colors.primaryDark} />

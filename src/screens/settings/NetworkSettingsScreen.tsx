@@ -28,6 +28,7 @@ import { ThemedSwitch } from '@/components/common/ThemedSwitch';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import Animated from 'react-native-reanimated';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
+import { useWallpaperLabelStyle } from '@/hooks/useWallpaperLabelStyle';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -102,6 +103,7 @@ export default function NetworkSettingsScreen() {
     (state) => state.setEnabled
   );
   const { scrollY, onScroll } = useHeaderFrost();
+  const labelStyle = useWallpaperLabelStyle();
   const styles = useMemo(() => createStyles(theme), [theme]);
 
   const [refreshing, setRefreshing] = useState(false);
@@ -276,7 +278,7 @@ export default function NetworkSettingsScreen() {
               />
             </View>
           </GlassSurface>
-          <Text style={styles.sectionTitle}>Custom networks</Text>
+          <Text style={[styles.sectionTitle, labelStyle]}>Custom networks</Text>
           <GlassSurface level={2} style={styles.group}>
             {customNetworks.map((cfg) => (
               <TouchableOpacity
