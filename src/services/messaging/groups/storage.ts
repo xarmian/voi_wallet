@@ -338,6 +338,19 @@ export function readGroup(group: string) {
   return serialize(GROUP_PREFIX + group, () => load(group));
 }
 
+/** Another account may have synced this group while the query was in flight. */
+export function rewindGroupCursor(group: string, expectedId: number) {
+  const path = GROUP_PREFIX + group;
+  return serialize(path, async (epoch) => {
+    const file = await readGroupFile(group);
+    if (!file) return emptyCursor();
+    if (file.cursor.id !== expectedId) return file.cursor;
+    file.cursor = { ...file.cursor, id: null };
+    await write(path, file, epoch);
+    return file.cursor;
+  });
+}
+
 const order = (a: ChatKeyPosition, b: ChatKeyPosition) =>
   a.round - b.round || a.intra - b.intra;
 function merge<T extends GroupNote>(existing: T[], incoming: T[]) {

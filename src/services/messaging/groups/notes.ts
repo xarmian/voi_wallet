@@ -229,6 +229,23 @@ interface MimirNote {
   timestamp: number;
   note: string;
 }
+
+export async function newestNoteId(receiver: string): Promise<number | null> {
+  const client = getSupabaseClient();
+  if (!client) return null;
+  const { data, error } = await withMessagingDeadline(
+    client
+      .schema('voiwallet')
+      .from('group_notes')
+      .select('id')
+      .eq('receiver', receiver)
+      .order('id', { ascending: false })
+      .limit(1),
+    'newest group note id (MIMIR)'
+  );
+  return error ? null : (data?.[0]?.id ?? null);
+}
+
 function drain(receiver: string, id: number | null) {
   const client = getSupabaseClient();
   if (!client) throw Error('MIMIR unavailable');

@@ -142,6 +142,7 @@ const mockPage = jest.fn<
   [string, number, number]
 >();
 export const page = mockPage;
+export const newest = jest.fn();
 const mockClient = jest.fn();
 export const client = mockClient;
 jest.mock('@/services/supabase', () => ({
@@ -162,8 +163,20 @@ beforeEach(() => {
   mockClient.mockReturnValue({
     schema: (name: string) => ({
       from: (table: string) => ({
-        select: () => ({
+        select: (columns: string) => ({
           eq: (field: string, r: string) => ({
+            order: (order: string, options: { ascending: boolean }) => ({
+              limit: (n: number) => {
+                if (
+                  [name, table, columns, field, order].join('/') !==
+                    'voiwallet/group_notes/id/receiver/id' ||
+                  options.ascending !== false ||
+                  n !== 1
+                )
+                  throw Error('Invalid query');
+                return newest(r);
+              },
+            }),
             gt: (id: string, after: number) => ({
               order: (order: string) => ({
                 limit: (n: number) => {
@@ -181,6 +194,7 @@ beforeEach(() => {
       }),
     }),
   });
+  newest.mockReset().mockResolvedValue({ data: [] });
   mockPage.mockReset().mockImplementation(async (r, after, n) => ({
     data: rows.filter((x) => x.receiver === r && x.id > after).slice(0, n),
   }));

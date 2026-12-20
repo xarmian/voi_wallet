@@ -4,6 +4,7 @@ import {
   disk,
   lastRound,
   message,
+  newest,
   page,
   readSigner,
   row,
@@ -277,6 +278,16 @@ afterEach(() => {
   resetOfflineGate();
   jest.useRealTimers();
   jest.restoreAllMocks();
+});
+
+it('checks group cursors only on a pull to refresh', async () => {
+  await joined();
+  await start();
+  await state().refresh();
+  expect(newest).not.toHaveBeenCalled();
+  await state().refresh({ recheck: true });
+  expect(newest.mock.calls).toEqual([[group]]);
+  expect(searches()).toBe(3);
 });
 
 it('clears all readable state and zeroes keys during a sync, then reopens saved messages', async () => {

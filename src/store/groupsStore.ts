@@ -54,7 +54,7 @@ interface GroupsState {
   stopInbox(): void;
   openGroup(group: string, monitorAlerts?: boolean): Promise<void>;
   closeGroup(group: string): void;
-  refresh(): Promise<void>;
+  refresh(options?: { recheck?: boolean }): Promise<void>;
   openUnknownInvites(): Promise<void>;
   openInvite(group: string): ReturnType<typeof GroupService.openInvite>;
   quote(group: string): ReturnType<typeof GroupService.prepareSend>;
@@ -106,7 +106,7 @@ const known = () =>
     ...useFriendsStore.getState().friends.map((f) => f.address),
   ]);
 
-type Request = 'poll' | 'refresh' | 'unknown' | 'thread';
+type Request = 'poll' | 'refresh' | 'recheck' | 'unknown' | 'thread';
 type Timer = ReturnType<typeof setInterval>;
 interface Owner {
   account: string;
@@ -397,7 +397,8 @@ async function sync(o: Owner, request: Request, group?: string) {
       const opened: Record<string, ReturnType<typeof details>> = {};
       const result = await GroupService.syncAccount(ring, {
         known: known(),
-        refresh: request === 'refresh' || !!group,
+        refresh: request === 'recheck',
+        forceDiscovery: request === 'refresh' || !!group,
         includeUnknown: request === 'unknown',
         deferDiscovery,
         alertRead,
@@ -666,9 +667,9 @@ export const useGroupsStore = create<GroupsState>(() => ({
       owner.focus = undefined;
     }
   },
-  async refresh() {
+  async refresh({ recheck = false } = {}) {
     const o = adopt();
-    if (o) await requestSync(o, 'refresh');
+    if (o) await requestSync(o, recheck ? 'recheck' : 'refresh');
   },
   async openUnknownInvites() {
     const o = adopt();

@@ -20,6 +20,7 @@ import { submissionStatus, startSubmission } from './submit';
 import { readAuthAddress, type ChatKeyPosition } from '../chatKeyRecords';
 import { isEarlier } from '../chatKeys';
 import { withMessagingDeadline } from '../requestDeadline';
+import { isImpossibleCursor } from '../syncCursor';
 import { turnTaker } from '../turnTaker';
 import { decodeNote } from './codec';
 import { readGroupFile, sameCreate } from './groupFile';
@@ -32,6 +33,7 @@ import {
   findKeyUpdates,
   findNotes,
   GroupSearchCut,
+  newestNoteId,
   readNewNotes,
 } from './notes';
 import {
@@ -49,6 +51,7 @@ import {
   readAccountGroups,
   readBlocked,
   readGroup,
+  rewindGroupCursor,
   saveGroup,
   trimUpdates,
   type ReadCursor,
@@ -80,6 +83,7 @@ interface Options {
   known?: ReadonlySet<string>;
   includeUnknown?: boolean;
   refresh?: boolean;
+  forceDiscovery?: boolean;
   deferDiscovery?: boolean;
   focusedGroup?: () => string | undefined;
   onGroup?: (live: OpenGroup, local: LocalGroup) => void;
@@ -91,6 +95,10 @@ interface Candidate {
   tx: Transaction;
 }
 const initial = { id: null, round: null };
+async function needsRewind(receiver: string, id: number) {
+  const newest = await newestNoteId(receiver).catch(() => null);
+  return isImpossibleCursor(id, newest);
+}
 const auth = (a: string) =>
   withMessagingDeadline(readAuthAddress(a, { fresh: true }), 'group signer');
 const position = ({ round, intra }: ChatKeyPosition) => ({ round, intra });
@@ -1054,7 +1062,11 @@ class Reader {
     ]);
   }
 
-  async syncGroup(group: string, alertRead?: Options['alertRead']) {
+  async syncGroup(
+    group: string,
+    alertRead?: Options['alertRead'],
+    refresh = false
+  ) {
     const { account, check } = this.session;
     const creates = this.deferredCreates.get(group);
     if (creates) {
@@ -1140,11 +1152,17 @@ class Reader {
       this.histories.set(live, notes);
       for (const n of notes) held.add(n.txId);
     };
-    await readNewNotes(
-      group,
-      saved?.file.cursor ?? initial,
-      save,
-      (batch, cursor) => save(batch, cursor, true)
+    let start = saved?.file.cursor ?? initial;
+    if (refresh && start.id) {
+      const rewind = await needsRewind(group, start.id);
+      check(live);
+      if (rewind) {
+        start = await rewindGroupCursor(group, start.id);
+        check(live);
+      }
+    }
+    await readNewNotes(group, start, save, (batch, cursor) =>
+      save(batch, cursor, true)
     );
     check(live);
     const previousKeyCount = live.keys.length;
@@ -1388,6 +1406,7 @@ async function sync(ring: GroupRing, options: Options, full: boolean) {
         let discover =
           full ||
           options.refresh ||
+          options.forceDiscovery ||
           options.includeUnknown ||
           !data.discovered ||
           pendingCreations.has(account);
@@ -1395,6 +1414,23 @@ async function sync(ring: GroupRing, options: Options, full: boolean) {
           // Reading new invites would commit their cursor without examining them.
           data.discovered = false;
           discover = false;
+        } else if (!full && options.refresh && data.invites.id) {
+          // Refresh already searches the indexer for invites. Only replay the
+          // incremental feed when it needs a new starting point.
+          const rewind = await needsRewind(account, data.invites.id);
+          check();
+          if (rewind) {
+            data.invites = { ...data.invites, id: null };
+            try {
+              await readNewNotes(account, data.invites, async (_, cursor) => {
+                check();
+                data.invites = cursor;
+              });
+            } catch {
+              // Discovery can still run, and the next poll can retry the read.
+              check();
+            }
+          }
         } else if (!discover) {
           await readNewNotes(account, data.invites, async (notes, cursor) => {
             check();
@@ -1455,7 +1491,11 @@ async function sync(ring: GroupRing, options: Options, full: boolean) {
           if (priority > i) joined.splice(i, 0, ...joined.splice(priority, 1));
           const results = await Promise.allSettled(
             joined.slice(i, i + 4).map(async (g) => {
-              const live = await reader.syncGroup(g, options.alertRead);
+              const live = await reader.syncGroup(
+                g,
+                options.alertRead,
+                options.refresh
+              );
               check(live);
               const local = data.groups[g];
               if (

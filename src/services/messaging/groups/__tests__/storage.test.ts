@@ -362,6 +362,17 @@ it('keeps 1,000 unknown notes of 4,096 bytes under 400 KB and shows the line aft
   expect((await GroupService.syncGroup(ring, group)).unknown).toBe(true);
 });
 
+it('leaves a group cursor advanced by a concurrent save alone', async () => {
+  const { create, group, note } = await fixture();
+  await storage.saveGroup(create.note, [], [], cursor);
+  const next = { id: 2, round: 25 };
+  await Promise.all([
+    storage.saveGroup(create.note, [], [note], next),
+    storage.rewindGroupCursor(group, cursor.id),
+  ]);
+  expect((await storage.readGroup(group))?.file.cursor).toEqual(next);
+});
+
 it('serializes concurrent appends and writes the chunk before its cursor', async () => {
   const { create, group, note, distinct } = await fixture();
   await Promise.all([

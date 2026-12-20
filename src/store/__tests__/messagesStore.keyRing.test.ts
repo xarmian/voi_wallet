@@ -50,20 +50,29 @@ let mockMimirUp = true;
 let mockDuringFetch: () => unknown = () => {};
 /** Where each fetch from MIMIR started: after an id, or at the newest row. */
 let mockFetches: (number | 'newest')[] = [];
+const mockNewest = jest.fn();
 jest.mock('@/services/supabase', () => ({
   getSupabaseClient: () => {
     let afterId: number | undefined;
     let beforeRound = Infinity;
     let limit = 0;
     const query: Record<string, unknown> = {};
+    const clauses: Record<string, unknown[]> = {};
     for (const method of 'schema from select or order'.split(' '))
-      query[method] = () => query;
+      query[method] = (...args: unknown[]) => {
+        clauses[method] = args;
+        return query;
+      };
     query.gt = (_column: string, id: number) => ((afterId = id), query);
     query.lt = (_column: string, round: number) => (
       (beforeRound = round),
       query
     );
-    query.limit = (rows: number) => ((limit = rows), query);
+    query.limit = (rows: number) => {
+      if (clauses.select[0] === 'id') return mockNewest(clauses, rows);
+      limit = rows;
+      return query;
+    };
     query.then = async (resolve: (result: unknown) => void) => {
       const after = afterId;
       mockFetches.push(after ?? 'newest');
@@ -271,6 +280,7 @@ beforeEach(async () => {
   mockAuth = undefined;
   mockHasFriendKey = true;
   mockFetches = [];
+  mockNewest.mockReset().mockResolvedValue({ data: [{ id: 120 }] });
   mockRecordReads = 0;
   mockDuringRecords = () => {};
   mockGetPrivateKey.mockImplementation(async (id) =>
@@ -285,6 +295,99 @@ beforeEach(async () => {
   await restart();
 });
 afterEach(() => jest.restoreAllMocks());
+
+describe('rechecking the saved message cursor', () => {
+  const high = 9_000_000_000;
+  const saved = { cursor: high, keys: [oldKey.pk], floor: high };
+  const refresh = () =>
+    store().fetchAllThreads(ME.addr, undefined, { recheck: true });
+  beforeEach(async () => {
+    await AsyncStorage.setItem(SYNC_KEY, JSON.stringify(saved));
+    await restart();
+  });
+
+  it('saves the rewind and clamps the unread floor before fetching new messages', async () => {
+    mockRows = [await received(121, oldKey)];
+    let before;
+    mockDuringFetch = async () => {
+      before = await savedSync();
+    };
+    await refresh();
+    expect(mockNewest).toHaveBeenCalledTimes(1);
+    expect(mockNewest).toHaveBeenCalledWith(
+      {
+        schema: ['voiwallet'],
+        from: ['messages'],
+        select: ['id'],
+        or: [`sender.eq.${ME.addr},receiver.eq.${ME.addr}`],
+        order: ['id', { ascending: false }],
+      },
+      1
+    );
+    expect(before).toEqual({ ...saved, cursor: 0, floor: 120 });
+    expect(mockFetches).toEqual([0]);
+    expect(texts()).toEqual(['message 121']);
+    expect(store().threads[FRIEND.addr].unreadCount).toBe(1);
+    expect(await savedSync()).toEqual({ ...saved, cursor: 121, floor: 120 });
+  });
+
+  it('polls from the saved cursor without checking the newest id', async () => {
+    await sync();
+    expect(mockNewest).not.toHaveBeenCalled();
+    expect(mockFetches).toEqual([high]);
+    expect(await savedSync()).toEqual(saved);
+  });
+
+  it('runs a refresh requested during a poll after that poll finishes', async () => {
+    await Promise.all([sync(), refresh()]);
+    expect(mockFetches).toEqual([high, 0]);
+    expect(mockNewest).toHaveBeenCalledTimes(1);
+  });
+
+  it('discards a recheck if the wallet locks during the query', async () => {
+    mockNewest.mockImplementationOnce(async () => {
+      lock();
+      return { data: [{ id: 120 }] };
+    });
+    await refresh();
+    expect(mockFetches).toEqual([]);
+    expect(await savedSync()).toEqual(saved);
+  });
+
+  it.each(['offline', 'empty'])(
+    'keeps syncing when the newest id query is %s',
+    async (result) => {
+      if (result === 'offline')
+        mockNewest.mockRejectedValueOnce(Error('offline'));
+      else mockNewest.mockResolvedValueOnce({ data: [] });
+      await refresh();
+      expect(mockNewest).toHaveBeenCalledTimes(1);
+      expect(mockFetches).toEqual([high]);
+      expect(await savedSync()).toEqual(saved);
+      expect(store().lastError).toBeNull();
+    }
+  );
+
+  it('keeps a cursor below the newest id', async () => {
+    const valid = { cursor: 100, keys: saved.keys };
+    await AsyncStorage.setItem(SYNC_KEY, JSON.stringify(valid));
+    await restart();
+    await refresh();
+    expect(mockNewest).toHaveBeenCalledTimes(1);
+    expect(mockFetches).toEqual([100]);
+    expect(await savedSync()).toEqual(valid);
+  });
+
+  it('leaves a lower unread floor alone when rewinding', async () => {
+    await AsyncStorage.setItem(
+      SYNC_KEY,
+      JSON.stringify({ ...saved, floor: 80 })
+    );
+    await restart();
+    await refresh();
+    expect(await savedSync()).toEqual({ ...saved, cursor: 0, floor: 80 });
+  });
+});
 
 describe('a lock while messages are fetched', () => {
   it.each([null, 1])(
