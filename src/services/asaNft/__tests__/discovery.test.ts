@@ -1,3 +1,4 @@
+import algosdk from 'algosdk';
 import {
   fetchOwnedAsaNfts,
   fetchArc69Metadata,
@@ -42,6 +43,7 @@ const account = (...assets: ReturnType<typeof holding>[]) => ({
 const getAccountInfo = jest.fn();
 const getAssetInfo = jest.fn();
 const getAssetConfigTransactions = jest.fn();
+const getManagerAssetConfigTransactions = jest.fn();
 const originalFetch = global.fetch;
 const ipfs = jest.fn();
 const documentResponse = () => ({
@@ -63,13 +65,19 @@ beforeEach(() => {
   jest.useFakeTimers();
   __resetAsaNftForTests();
   __resetPeraAssetMetadataForTests();
-  const service = { getAccountInfo, getAssetInfo, getAssetConfigTransactions };
+  const service = {
+    getAccountInfo,
+    getAssetInfo,
+    getAssetConfigTransactions,
+    getManagerAssetConfigTransactions,
+  };
   jest
     .mocked(NetworkService.getInstance)
     .mockReturnValue(service as unknown as NetworkService);
   getAccountInfo.mockReset().mockResolvedValue(account(holding(2001)));
   getAssetInfo.mockReset().mockImplementation(async (id: number) => asset(id));
   getAssetConfigTransactions.mockReset();
+  getManagerAssetConfigTransactions.mockReset();
   global.fetch = ipfs.mockReset().mockResolvedValue(documentResponse());
   details.clear();
   tiers = [];
@@ -299,6 +307,63 @@ const tx = {
   ),
 };
 const note = (id = 2004) => fetchArc69Metadata(network, id);
+const manager = algosdk.encodeAddress(new Uint8Array(32).fill(7));
+it('reads the manager history newest first and stops at the first page with an ARC-69 note', async () => {
+  getAssetInfo.mockResolvedValue(
+    asset(2004, { manager: algosdk.decodeAddress(manager) })
+  );
+  getManagerAssetConfigTransactions.mockResolvedValue({
+    transactions: [tx, ...Array(49).fill({ round: 1, intraRoundOffset: 0 })],
+    nextToken: 'n1',
+  });
+  expect(await note()).toEqual({ description: 'Season 2' });
+  expect(getManagerAssetConfigTransactions).toHaveBeenCalledTimes(1);
+  expect(getManagerAssetConfigTransactions).toHaveBeenCalledWith(
+    manager,
+    2004,
+    undefined
+  );
+  expect(getAssetConfigTransactions).not.toHaveBeenCalled();
+});
+it('falls back to the asset history when the asset has no manager', async () => {
+  getAssetConfigTransactions.mockResolvedValue({ transactions: [tx] });
+  expect(await note()).toEqual({ description: 'Season 2' });
+  expect(getAssetInfo).toHaveBeenCalledWith(2004);
+  expect(getAssetConfigTransactions).toHaveBeenCalledWith(2004, undefined);
+  expect(getManagerAssetConfigTransactions).not.toHaveBeenCalled();
+});
+it('ignores manager transactions for another asset', async () => {
+  const service = jest
+    .requireActual<typeof import('@/services/network')>('@/services/network')
+    .NetworkService.getInstance(network);
+  request.mockResolvedValueOnce({
+    ok: true,
+    status: 200,
+    statusText: '',
+    json: async () => ({
+      transactions: [
+        { 'asset-config-transaction': { 'asset-id': 2005 }, note: tx.note },
+        {
+          'asset-config-transaction': { 'asset-id': 2004 },
+          'confirmed-round': 12,
+        },
+      ],
+      'next-token': 'n2',
+    }),
+  });
+  const page = await service.getManagerAssetConfigTransactions(
+    manager,
+    2004,
+    'a+b='
+  );
+  expect(page).toEqual({
+    transactions: [{ round: 12, intraRoundOffset: 0 }],
+    nextToken: 'n2',
+  });
+  expect(request.mock.calls[0][0]).toContain(
+    `/v2/accounts/${manager}/transactions?asset-id=2004&tx-type=acfg&limit=50&next=a%2Bb%3D`
+  );
+});
 it('loads an ARC-69 note once per asset and caches it', async () => {
   getAssetConfigTransactions.mockResolvedValue({
     transactions: [tx],
@@ -306,18 +371,24 @@ it('loads an ARC-69 note once per asset and caches it', async () => {
   });
   await Promise.all([note(), note()]);
   expect(await note()).toEqual({ description: 'Season 2' });
+  expect(getAssetInfo).toHaveBeenCalledTimes(1);
   expect(getAssetConfigTransactions).toHaveBeenCalledTimes(1);
 });
 it('follows indexer pages up to the page cap', async () => {
-  getAssetConfigTransactions
-    .mockResolvedValue({ transactions: Array(50).fill(tx), nextToken: 'n2' })
+  getAssetInfo.mockResolvedValue(asset(2004, { manager }));
+  getManagerAssetConfigTransactions
+    .mockResolvedValueOnce({ transactions: [], nextToken: 'n1' })
     .mockResolvedValueOnce({
-      transactions: Array(50).fill({ round: 1, intraRoundOffset: 0 }),
-      nextToken: 'n1',
-    });
-  expect(await note()).toEqual({ description: 'Season 2' });
-  expect(getAssetConfigTransactions).toHaveBeenCalledTimes(3);
-  expect(getAssetConfigTransactions).toHaveBeenNthCalledWith(2, 2004, 'n1');
+      transactions: [{ ...tx, note: 'e30=' }],
+      nextToken: 'n2',
+    })
+    .mockResolvedValue({ transactions: [], nextToken: 'n3' });
+  expect(await note()).toBeNull();
+  expect(getManagerAssetConfigTransactions.mock.calls).toEqual([
+    [manager, 2004, undefined],
+    [manager, 2004, 'n1'],
+    [manager, 2004, 'n2'],
+  ]);
 });
 it('runs one indexer lookup per network at a time', async () => {
   let active = 0,

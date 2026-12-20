@@ -325,15 +325,27 @@ export function fetchArc69Metadata(
 ): Promise<Arc69Metadata | null> {
   return stateFor(networkId).notes.get(assetId, async () => {
     const service = NetworkService.getInstance(networkId);
+    const asset = await service.getAssetInfo(assetId);
+    const manager = asset?.params?.manager?.toString();
     const transactions: ConfigTransaction[] = [];
     let next: string | undefined;
     for (let i = 0; i < ASA_NFT.MAX_NOTE_PAGES; i++) {
-      const page = await service.getAssetConfigTransactions(assetId, next);
+      const page = manager
+        ? await service.getManagerAssetConfigTransactions(
+            manager,
+            assetId,
+            next
+          )
+        : await service.getAssetConfigTransactions(assetId, next);
       transactions.push(...page.transactions);
-      if (!page.nextToken || page.transactions.length < ASA_NFT.NOTE_PAGE_LIMIT)
-        break;
+      // Account history is newest first. Filtering can leave a short page.
+      if (manager) {
+        const metadata = latestArc69(transactions);
+        if (metadata) return metadata;
+      } else if (page.transactions.length < ASA_NFT.NOTE_PAGE_LIMIT) break;
+      if (!page.nextToken) break;
       next = page.nextToken;
     }
-    return latestArc69(transactions);
+    return manager ? null : latestArc69(transactions);
   });
 }

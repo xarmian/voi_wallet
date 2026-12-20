@@ -1,3 +1,4 @@
+import algosdk from 'algosdk';
 import { DEFAULT_NETWORK_ID } from '@/services/network/config';
 import { VoiPriceService, VoiPriceError } from '@/services/price';
 import { MimirApiService, MimirApiError } from '@/services/mimir';
@@ -61,6 +62,24 @@ describe('HTTP deadlines cover the response body (TASK-440 #9)', () => {
     ).rejects.toMatchObject({ name: 'AbortError' });
     await jest.advanceTimersByTimeAsync(15000);
     await assertion;
+  });
+  it('the ARC-69 manager lookup rejects when the response body stalls', async () => {
+    const manager = algosdk.encodeAddress(new Uint8Array(32).fill(7));
+    const assertion = expect(
+      NetworkService.getInstance(
+        DEFAULT_NETWORK_ID
+      ).getManagerAssetConfigTransactions(manager, 2004)
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    await jest.advanceTimersByTimeAsync(15000);
+    await assertion;
+  });
+  it('rejects an invalid manager before requesting transactions', async () => {
+    await expect(
+      NetworkService.getInstance(
+        DEFAULT_NETWORK_ID
+      ).getManagerAssetConfigTransactions(ADDRESS, 2004)
+    ).rejects.toThrow('Invalid manager address');
+    expect(fetchMock).not.toHaveBeenCalled();
   });
   it('maps asset configuration pages and encodes their cursor', async () => {
     fetchMock.mockResolvedValueOnce({

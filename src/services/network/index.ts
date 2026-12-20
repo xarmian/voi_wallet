@@ -2039,25 +2039,55 @@ export class NetworkService {
     );
   }
 
-  async getAssetConfigTransactions(
+  getAssetConfigTransactions(assetId: number, next?: string) {
+    return this.assetConfigPage(assetId, next);
+  }
+
+  async getManagerAssetConfigTransactions(
+    manager: string,
     assetId: number,
     next?: string
+  ) {
+    if (!algosdk.isValidAddress(manager))
+      throw new Error('Invalid manager address');
+    return this.assetConfigPage(assetId, next, manager);
+  }
+
+  private async assetConfigPage(
+    assetId: number,
+    next?: string,
+    manager?: string
   ): Promise<{ transactions: ConfigTransaction[]; nextToken?: string }> {
+    const path = manager
+      ? `accounts/${encodeURIComponent(manager)}/transactions?asset-id=${assetId}&`
+      : `assets/${assetId}/transactions?`;
     const cursor = next ? '&next=' + encodeURIComponent(next) : '';
     const response = await this.indexerSearchGet(
-      `${this.config.indexer.url}/v2/assets/${assetId}/transactions?tx-type=acfg&limit=${ASA_NFT.NOTE_PAGE_LIMIT}${cursor}`
+      `${this.config.indexer.url}/v2/${path}tx-type=acfg&limit=${ASA_NFT.NOTE_PAGE_LIMIT}${cursor}`
     );
     if (!response.ok)
       throw new Error('Asset configuration history unavailable');
     const page = await response.json();
     if (!Array.isArray(page?.transactions))
       throw new Error('Invalid asset configuration history');
+    const transactions: {
+      'asset-config-transaction'?: { 'asset-id'?: number };
+      'confirmed-round'?: number;
+      'intra-round-offset'?: number;
+      note?: unknown;
+    }[] = page.transactions;
     return {
-      transactions: page.transactions.map((tx: Record<string, unknown>) => ({
-        round: Number(tx['confirmed-round'] ?? 0),
-        intraRoundOffset: Number(tx['intra-round-offset'] ?? 0),
-        note: typeof tx.note === 'string' ? tx.note : undefined,
-      })),
+      transactions: transactions
+        .filter(
+          (tx) =>
+            !manager ||
+            tx?.['asset-config-transaction']?.['asset-id'] === assetId
+        )
+        .map((tx) => ({
+          round: Number(tx['confirmed-round'] ?? 0),
+          intraRoundOffset: Number(tx['intra-round-offset'] ?? 0),
+          note: typeof tx.note === 'string' ? tx.note : undefined,
+        })),
       nextToken:
         typeof page['next-token'] === 'string' ? page['next-token'] : undefined,
     };
