@@ -294,7 +294,10 @@ function SendForm() {
         setNote('');
         setIsNoteReadOnly(false);
         setResolvedName(null);
-        // A new request without a valid recipient must clear the previous target.
+        // The resolved address is what Send actually sends to: clear it with
+        // the field, or the previous request's address stays the target until
+        // the debounced resolver catches up. Clearing it also re-runs the
+        // resolver when the new request names the same recipient.
         setRecipientAddress('');
         setNameResolutionError(null);
         setEstimatedFee(0);
@@ -306,8 +309,8 @@ function SendForm() {
       const recipient =
         routeParams.recipient && canonicalAddress(routeParams.recipient);
       if (recipient) {
+        // The debounced resolver sets the send target from this input.
         setRecipientInput(recipient);
-        setRecipientAddress(recipient);
       }
       if (routeParams.amount && /^\d+$/.test(routeParams.amount)) {
         // routeParams.amount is RAW base units. Resolve the asset's real
@@ -1036,7 +1039,7 @@ function SendForm() {
 
   const handleSearchResultSelect = (result: NameSearchResult) => {
     const address = canonicalAddress(result.address);
-    setRecipientInput(address ?? result.name);
+    setRecipientInput(result.name);
     setResolvedName(result.name);
     setRecipientAddress(address ?? result.address);
     setNameResolutionError(null);

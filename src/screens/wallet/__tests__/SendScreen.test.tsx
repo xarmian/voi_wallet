@@ -860,7 +860,7 @@ describe('SendScreen: a new payment request replaces the previous one', () => {
     mockRouteParams = { recipient: RECIPIENT_A, amount: '100000' };
     const screen = await render(<SendScreen />);
     await settle();
-    // Let the debounce window for the first link pass.
+    // Let the debounced recipient resolver settle on link 1's address.
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 600));
     });
@@ -878,25 +878,25 @@ describe('SendScreen: a new payment request replaces the previous one', () => {
         .filter((c) => c[0] === 'TransactionConfirmation')
         .map((c) => (c[1] as { recipient: string }).recipient);
 
-    // The second link prefills both fields immediately.
+    // Link 2 arrives; Send is pressed before the resolver's debounce runs.
     await deliver(screen, { recipient: RECIPIENT_B, amount: '100000' });
     await pressSend();
-    expect(confirmedRecipients()).toEqual([RECIPIENT_B]);
+    expect(confirmedRecipients()).not.toContain(RECIPIENT_A);
 
-    // The target stays the same after the debounce window.
+    // Once the resolver has run, Send goes to link 2's recipient.
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 600));
     });
     await settle();
     await pressSend();
-    expect(confirmedRecipients()).toEqual([RECIPIENT_B, RECIPIENT_B]);
+    expect(confirmedRecipients()).toEqual([RECIPIENT_B]);
   });
 
-  it('ignores a typed recipient that resolves after a new link arrives', async () => {
+  it("never sends to the previous link's recipient when its resolution finishes late", async () => {
     mockActiveAccount = { id: 'a1', address: 'ADDR_VOI', type: 'standard' };
     mockBalances[VOI] = bal(VOI, 5_000_000n, 900_000n);
     mockAlgodAmounts = { [VOI]: 5_000_000n, [ALGO]: 3_000_000n };
-    // Typed input still goes through the debounced resolver.
+    // Link 1's recipient resolves only when the test says so.
     const lateA = makeDeferred<string>();
     jest
       .mocked(require('@/utils/address').resolveAddressOrName)
@@ -904,20 +904,17 @@ describe('SendScreen: a new payment request replaces the previous one', () => {
         input === RECIPIENT_A ? lateA.promise : Promise.resolve(input)
       );
 
-    mockRouteParams = { amount: '100000' };
+    mockRouteParams = { recipient: RECIPIENT_A, amount: '100000' };
     const screen = await render(<SendScreen />);
-    await fireEvent.changeText(
-      screen.getByPlaceholderText(RECIPIENT_PLACEHOLDER),
-      RECIPIENT_A
-    );
+    await settle();
+    // The debounce fires and link 1's resolution starts, still pending.
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 600));
     });
     await settle();
-    expect(resolveAddressOrName).toHaveBeenCalledWith(RECIPIENT_A, VOI);
 
     await deliver(screen, { recipient: RECIPIENT_B, amount: '100000' });
-    // The old lookup finishes after the link replaced the input.
+    // Link 1's resolution finishes after link 2 arrived.
     await act(async () => {
       lateA.resolve(RECIPIENT_A);
     });
@@ -946,7 +943,7 @@ describe('SendScreen: a new payment request replaces the previous one', () => {
     expect(confirmedRecipients()).toEqual([RECIPIENT_B]);
   });
 
-  it('keeps the recipient when the new link names the same one', async () => {
+  it('re-resolves the recipient when the new link names the same one', async () => {
     mockActiveAccount = { id: 'a1', address: 'ADDR_VOI', type: 'standard' };
     mockBalances[VOI] = bal(VOI, 5_000_000n, 900_000n);
     mockAlgodAmounts = { [VOI]: 5_000_000n, [ALGO]: 3_000_000n };
@@ -967,7 +964,7 @@ describe('SendScreen: a new payment request replaces the previous one', () => {
     });
     await settle();
 
-    // Prefilling the same address keeps Send connected to its target.
+    // The address is resolved again, so Send is not left without a target.
     const send = mockButtonPress.get('Send Transaction');
     expect(send).toBeDefined();
     await act(async () => {
@@ -1516,7 +1513,9 @@ describe('canonical send recipients', () => {
     expect(view.getByPlaceholderText('Enter address').props.value).toBe(
       canonical
     );
-    expect(resolver).not.toHaveBeenCalled();
+    // The prefill hands the resolver the canonical spelling, never the link's.
+    expect(resolver).toHaveBeenCalledWith(canonical, VOI);
+    expect(resolver).not.toHaveBeenCalledWith(alternatives[0], VOI);
   });
 
   it('settles after resolving a typed non-canonical address and confirms the canonical recipient', async () => {
