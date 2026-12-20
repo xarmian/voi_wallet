@@ -4,6 +4,9 @@
  * again right before its own submit. The input balance reads 0 only when it
  * loaded as 0.
  */
+import { expectPinnedAction } from '@/__tests__/fixtures/mockKeyboardAwareScrollView';
+import { TabBarInsets } from '@/components/navigation/TabBarInsets';
+import { lightTheme } from '@/constants/themes';
 import React from 'react';
 import {
   Alert,
@@ -62,7 +65,8 @@ jest.mock('@react-navigation/native', () => ({
   CommonActions: { reset: (state: unknown) => ({ type: 'RESET', state }) },
 }));
 jest.mock('@/hooks/useThemedStyles', () => ({
-  useThemedStyles: () => new Proxy({}, { get: () => ({}) }),
+  useThemedStyles: (factory: (theme: typeof lightTheme) => unknown) =>
+    factory(require('@/constants/themes').lightTheme),
   useThemeColors: () => ({}),
 }));
 jest.mock('@/store/walletStore', () => ({
@@ -119,11 +123,8 @@ jest.mock('@/services/swap', () => ({
   },
 }));
 jest.mock('@/components/common/UniversalHeader', () => () => null);
-jest.mock(
-  '@/components/common/KeyboardAwareScrollView',
-  () =>
-    ({ children }: { children: React.ReactNode }) =>
-      children
+jest.mock('@/components/common/KeyboardAwareScrollView', () =>
+  require('@/__tests__/fixtures/mockKeyboardAwareScrollView')
 );
 jest.mock('@/components/swap/TokenSelector', () => ({
   TokenSelector: () => null,
@@ -145,8 +146,12 @@ jest.mock('@/components/common/NFTBackground', () => ({
 }));
 jest.mock('@/components/common/GlassCard', () => ({ GlassCard: MockView }));
 jest.mock('@/components/common/GlassButton', () => ({
-  GlassButton: (p: { onPress: () => void; label: string }) => (
-    <MockTouchableOpacity onPress={p.onPress}>
+  GlassButton: (p: {
+    onPress: () => void;
+    label: string;
+    disabled: boolean;
+  }) => (
+    <MockTouchableOpacity onPress={p.onPress} disabled={p.disabled}>
       <MockText>{p.label}</MockText>
     </MockTouchableOpacity>
   ),
@@ -205,6 +210,50 @@ async function reviewed() {
   const onSuccess = getNavigationCallbacks(params.callbackId)!.onSuccess!;
   return { view, params, onSuccess };
 }
+
+it('pins Review Swap and disables it before a quote and during submission', async () => {
+  const view = await render(
+    <TabBarInsets bottom={34}>
+      <SwapScreen />
+    </TabBarInsets>
+  );
+  const review = () => view.getByText('Review Swap');
+  expectPinnedAction(
+    view.getByText(/Powered by/),
+    view.getByTestId('swap-footer'),
+    review(),
+    lightTheme.spacing.xl
+  );
+  expect(review()).toBeDisabled();
+  await fireEvent.changeText(view.getByPlaceholderText('0.0'), '1');
+  await act(async () => {
+    jest.advanceTimersByTime(400);
+  });
+  expect(review()).toBeEnabled();
+  await fireEvent.press(review());
+  expect(mockNavigate).toHaveBeenCalledWith(
+    'UniversalTransactionSigning',
+    expect.objectContaining({ title: 'Confirm Swap' })
+  );
+  const { callbackId } = mockNavigate.mock.calls[0][1];
+  let finish!: () => void;
+  mockSubmit.mockReturnValueOnce(
+    new Promise<void>((resolve) => {
+      finish = resolve;
+    }).then(() => ({ txId: 'TX', confirmed: true }))
+  );
+  await act(async () => {
+    void getNavigationCallbacks(callbackId)!.onSuccess!({
+      signedTransactions: ['AQ=='],
+      lapseEpoch: lapseEpoch(),
+    });
+  });
+  expect(review()).toBeDisabled();
+  await fireEvent.press(review());
+  expect(mockNavigate).toHaveBeenCalledTimes(1);
+  expect(mockSubmit).toHaveBeenCalledTimes(1);
+  await act(async () => finish());
+});
 
 it('swaps on the active network, with no network picker', async () => {
   useNetworkStore.setState({ currentNetwork: ALGO });

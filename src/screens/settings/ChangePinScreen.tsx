@@ -338,7 +338,37 @@ export default function ChangePinScreen() {
         scrollEventThrottle={16}
         onScroll={(event) => scrollY.set(event.nativeEvent.contentOffset.y)}
         style={styles.scrollView}
-        contentContainerStyle={tabBar.content(styles.content)}
+        contentContainerStyle={styles.content}
+        footer={
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel={
+              currentStep === 'confirm'
+                ? isInitialSetup
+                  ? 'Set'
+                  : 'Update'
+                : 'Next'
+            }
+            accessibilityState={{ busy: isSubmitting }}
+            style={[styles.nextButton, { opacity: canProceed ? 1 : 0.5 }]}
+            onPress={handleNext}
+            disabled={!canProceed}
+          >
+            {isSubmitting ? (
+              <ActivityIndicator size="small" color={theme.colors.buttonText} />
+            ) : (
+              <Text style={styles.nextButtonText}>
+                {currentStep === 'confirm'
+                  ? isInitialSetup
+                    ? 'Set'
+                    : 'Update'
+                  : 'Next'}
+              </Text>
+            )}
+          </TouchableOpacity>
+        }
+        footerStyle={styles.footer}
+        footerTestID="change-pin-footer"
       >
         <View style={styles.progressContainer}>
           <Text style={styles.progressText}>Step {getProgress()}</Text>
@@ -416,33 +446,6 @@ export default function ChangePinScreen() {
             />
           )}
         </View>
-
-        <TouchableOpacity
-          accessibilityRole="button"
-          accessibilityLabel={
-            currentStep === 'confirm'
-              ? isInitialSetup
-                ? 'Set'
-                : 'Update'
-              : 'Next'
-          }
-          accessibilityState={{ busy: isSubmitting }}
-          style={[styles.nextButton, { opacity: canProceed ? 1 : 0.5 }]}
-          onPress={handleNext}
-          disabled={!canProceed}
-        >
-          {isSubmitting ? (
-            <ActivityIndicator size="small" color={theme.colors.buttonText} />
-          ) : (
-            <Text style={styles.nextButtonText}>
-              {currentStep === 'confirm'
-                ? isInitialSetup
-                  ? 'Set'
-                  : 'Update'
-                : 'Next'}
-            </Text>
-          )}
-        </TouchableOpacity>
       </KeyboardAwareScrollView>
     </CoastSafeArea>
   );
@@ -460,6 +463,12 @@ const createStyles = (theme: Theme) =>
     },
     scrollView: {
       flex: 1,
+    },
+    footer: {
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.colors.border,
+      paddingHorizontal: theme.spacing.lg,
+      paddingTop: theme.spacing.sm,
     },
     content: {
       flexGrow: 1,

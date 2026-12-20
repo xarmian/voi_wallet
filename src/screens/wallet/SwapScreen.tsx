@@ -933,7 +933,22 @@ function SwapForm() {
             scrollY.set(event.nativeEvent.contentOffset.y);
           }}
           scrollEventThrottle={16}
-          contentContainerStyle={tabBar.content(styles.scrollContent)}
+          contentContainerStyle={styles.scrollContent}
+          footer={
+            <GlassButton
+              variant="primary"
+              label="Review Swap"
+              icon="swap-horizontal"
+              loading={isSwapping}
+              disabled={isSwapDisabled()}
+              onPress={handleReviewSwap}
+              fullWidth
+              glow
+              size="lg"
+            />
+          }
+          footerStyle={styles.footer}
+          footerTestID="swap-footer"
         >
           {/* Balance load failure for the selected network. Shown only while
               there is still no balance: a stale-refresh failure over a balance
@@ -1123,20 +1138,6 @@ function SwapForm() {
               </Text>
             </NoticeSurface>
           )}
-
-          {/* Review Swap Button */}
-          <GlassButton
-            variant="primary"
-            label="Review Swap"
-            icon="swap-horizontal"
-            loading={isSwapping}
-            disabled={isSwapDisabled()}
-            onPress={handleReviewSwap}
-            fullWidth
-            glow
-            size="lg"
-          />
-
           {/* Powered by swap provider */}
           <View style={styles.poweredByContainer}>
             <Text style={styles.poweredByText}>Powered by </Text>
@@ -1221,6 +1222,12 @@ const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
       flex: 1,
+    },
+    footer: {
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.colors.border,
+      paddingHorizontal: theme.spacing.md,
+      paddingVertical: theme.spacing.sm,
     },
     scrollContent: {
       paddingHorizontal: theme.spacing.md,

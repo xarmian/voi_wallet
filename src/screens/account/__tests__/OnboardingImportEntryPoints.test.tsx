@@ -1,5 +1,9 @@
 /** TASK-417: screen contracts, with the strict onboarding decision mocked at
  * its module boundary, plus real strict-reader regressions. Only fake secrets. */
+import {
+  expectPinnedAction,
+  formScroll,
+} from '@/__tests__/fixtures/mockKeyboardAwareScrollView';
 import React from 'react';
 import { expectTabKeyboardSpacer } from '@/__tests__/fixtures/expectTabKeyboardSpacer';
 import { Alert, KeyboardAvoidingView, Platform } from 'react-native';
@@ -76,9 +80,11 @@ jest.mock('react-native-safe-area-context', () => ({
   SafeAreaView: require('react-native').View,
 }));
 jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
-jest.mock('@/components/common/KeyboardAwareScrollView', () => ({
-  __esModule: true,
-  default: require('react-native').ScrollView,
+jest.mock('@/components/common/KeyboardAwareScrollView', () =>
+  require('@/__tests__/fixtures/mockKeyboardAwareScrollView')
+);
+jest.mock('react-native-keyboard-aware-scroll-view', () => ({
+  KeyboardAwareScrollView: require('react-native').ScrollView,
 }));
 jest.mock('@/utils/clipboard', () => ({ getFromClipboard: jest.fn() }));
 jest.mock('@/components/account/AccountAvatar', () => () => null);
@@ -585,6 +591,60 @@ async function renderWatch(isOnboarding?: boolean) {
 async function submitWatch(screen: Awaited<ReturnType<typeof render>>) {
   await fireEvent.press(screen.getAllByText('Add Watch Account').at(-1)!);
 }
+
+it('pins Add Watch Account, requires a valid address and ignores presses while adding', async () => {
+  let finish!: () => void;
+  mockAddWatchAccount.mockReturnValueOnce(
+    new Promise<void>((resolve) => {
+      finish = resolve;
+    })
+  );
+  const view = await render(
+    <TabBarInsets bottom={34}>
+      <AddWatchAccountScreen />
+    </TabBarInsets>
+  );
+  const input = view.getByPlaceholderText('Enter address (58 characters)');
+  const add = () => view.getByRole('button', { name: 'Add Watch Account' });
+  expectPinnedAction(
+    input,
+    view.getByTestId('add-watch-account-footer'),
+    add(),
+    undefined
+  );
+  expect(add()).toBeDisabled();
+  await fireEvent.changeText(input, WATCH_ADDRESS);
+  expect(add()).toBeEnabled();
+  await act(async () => {
+    void fireEvent.press(add());
+  });
+  expect(add()).toBeDisabled();
+  await fireEvent.press(add());
+  expect(mockAddWatchAccount).toHaveBeenCalledTimes(1);
+  expect(mockAddWatchAccount).toHaveBeenCalledWith(
+    expect.objectContaining({ address: WATCH_ADDRESS })
+  );
+  await act(async () => finish());
+});
+
+it('keeps Add Watch Account inline during onboarding outside tabs', async () => {
+  // Exercise the real wrapper because the shared mock always separates the footer.
+  const module = '@/components/common/KeyboardAwareScrollView';
+  jest.replaceProperty(
+    jest.requireMock(module),
+    'default',
+    jest.requireActual(module).default
+  );
+  const view = await renderWatch(true);
+  const scroll = formScroll(
+    view.getByPlaceholderText('Enter address (58 characters)')
+  );
+  expect(scroll).toContainElement(
+    view.getByRole('button', { name: 'Add Watch Account' })
+  );
+  expect(view.queryByTestId('add-watch-account-footer')).toBeNull();
+  expect(view.queryByTestId('tab-keyboard-spacer')).toBeNull();
+});
 
 describe('watch onboarding decision', () => {
   it('routes an orphan PIN to SecuritySetup with one watch account', async () => {

@@ -3,6 +3,8 @@
 // there: that would let a PIN be set without the current one.
 
 import { expectPrivacyProps } from '@/__tests__/fixtures/expectPrivacyProps';
+import { expectPinnedAction } from '@/__tests__/fixtures/mockKeyboardAwareScrollView';
+import { TabBarInsets } from '@/components/navigation/TabBarInsets';
 import React from 'react';
 import { Alert } from 'react-native';
 import { act, fireEvent, render } from '@testing-library/react-native';
@@ -37,25 +39,15 @@ jest.mock('@/contexts/AuthContext', () => ({
 jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
 }));
-jest.mock('@/hooks/useThemedStyles', () => ({
-  useThemedStyles: () => ({}),
-  useThemeColors: () => ({}),
-}));
 jest.mock('react-native-safe-area-context', () => {
   const { View } = require('react-native');
   return { SafeAreaView: View };
 });
 jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
 jest.mock('@/components/common/UniversalHeader', () => () => null);
-jest.mock('@/components/common/KeyboardAwareScrollView', () => {
-  const { View } = require('react-native');
-  return {
-    __esModule: true,
-    default: ({ children }: { children: React.ReactNode }) => (
-      <View>{children}</View>
-    ),
-  };
-});
+jest.mock('@/components/common/KeyboardAwareScrollView', () =>
+  require('@/__tests__/fixtures/mockKeyboardAwareScrollView')
+);
 jest.mock('@/components/common/PassphraseStrengthMeter', () => ({
   PassphraseStrengthMeter: () => null,
 }));
@@ -138,6 +130,42 @@ async function type(view: View, placeholder: string, text: string) {
     fireEvent.changeText(view.getByPlaceholderText(placeholder), text);
   });
 }
+
+it('pins Next, requires a valid PIN and blocks a second verification while busy', async () => {
+  jest
+    .mocked(AccountSecureStorage.getCredentialSource)
+    .mockResolvedValueOnce('pin');
+  const view = await render(
+    <TabBarInsets bottom={34}>
+      <ChangePinScreen />
+    </TabBarInsets>
+  );
+  const input = await view.findByPlaceholderText('••••••');
+  const next = () => view.getByRole('button', { name: 'Next' });
+  expectPinnedAction(
+    input,
+    view.getByTestId('change-pin-footer'),
+    next(),
+    undefined
+  );
+  expect(next()).toBeDisabled();
+  await fireEvent.changeText(input, CURRENT_PIN);
+  expect(next()).toBeEnabled();
+  let finish!: (valid: boolean) => void;
+  jest.mocked(AccountSecureStorage.verifyPin).mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    })
+  );
+  await act(async () => {
+    void fireEvent.press(next());
+  });
+  expect(next()).toBeDisabled();
+  await fireEvent.press(next());
+  expect(AccountSecureStorage.verifyPin).toHaveBeenCalledTimes(1);
+  expect(AccountSecureStorage.verifyPin).toHaveBeenCalledWith(CURRENT_PIN);
+  await act(async () => finish(true));
+});
 
 /** PIN stored; walk the three steps and press Update. */
 async function changeCredential(toPassphrase: boolean): Promise<void> {

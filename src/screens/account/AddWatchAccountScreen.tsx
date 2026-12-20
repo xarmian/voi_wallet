@@ -222,7 +222,37 @@ export default function AddWatchAccountScreen() {
       <KeyboardAwareScrollView
         inTabScreen={tabBar.inTabs}
         style={styles.content}
-        contentContainerStyle={tabBar.content(styles.scrollContent)}
+        contentContainerStyle={styles.scrollContent}
+        footer={
+          <View style={styles.buttonContainer}>
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Add Watch Account"
+              accessibilityState={{ busy: isLoading }}
+              style={[
+                styles.addButton,
+                (!isAddressValid || isLoading) && styles.disabledButton,
+              ]}
+              onPress={handleAddWatchAccount}
+              disabled={!isAddressValid || isLoading}
+            >
+              {isLoading ? (
+                <ActivityIndicator color={theme.colors.buttonText} />
+              ) : (
+                <>
+                  <Ionicons
+                    name="eye-outline"
+                    size={20}
+                    color={theme.colors.buttonText}
+                  />
+                  <Text style={styles.addButtonText}>Add Watch Account</Text>
+                </>
+              )}
+            </TouchableOpacity>
+          </View>
+        }
+        footerStyle={styles.footer}
+        footerTestID="add-watch-account-footer"
       >
         {/* Information Card */}
         <GlassSurface level={2} style={styles.infoCard}>
@@ -306,34 +336,6 @@ export default function AddWatchAccountScreen() {
             maxLength={200}
           />
         </View>
-
-        {/* Add Button */}
-        <View style={styles.buttonContainer}>
-          <TouchableOpacity
-            accessibilityRole="button"
-            accessibilityLabel="Add Watch Account"
-            accessibilityState={{ busy: isLoading }}
-            style={[
-              styles.addButton,
-              (!isAddressValid || isLoading) && styles.disabledButton,
-            ]}
-            onPress={handleAddWatchAccount}
-            disabled={!isAddressValid || isLoading}
-          >
-            {isLoading ? (
-              <ActivityIndicator color={theme.colors.buttonText} />
-            ) : (
-              <>
-                <Ionicons
-                  name="eye-outline"
-                  size={20}
-                  color={theme.colors.buttonText}
-                />
-                <Text style={styles.addButtonText}>Add Watch Account</Text>
-              </>
-            )}
-          </TouchableOpacity>
-        </View>
       </KeyboardAwareScrollView>
     </CoastSafeArea>
   );
@@ -343,6 +345,11 @@ const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
       flex: 1,
+    },
+    footer: {
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.colors.border,
+      paddingHorizontal: theme.spacing.lg,
     },
     scrollContent: {
       flexGrow: 1,

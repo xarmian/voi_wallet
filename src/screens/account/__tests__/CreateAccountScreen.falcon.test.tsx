@@ -1,6 +1,8 @@
 // A prepared post-quantum phrase is committed only after its backup quiz.
 // Services and storage are mocked; the phrase is an inert test fixture.
 
+import { expectPinnedAction } from '@/__tests__/fixtures/mockKeyboardAwareScrollView';
+import { TabBarInsets } from '@/components/navigation/TabBarInsets';
 import React from 'react';
 import { Alert } from 'react-native';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
@@ -95,6 +97,10 @@ jest.mock('@/components/wallet/MnemonicDisplay', () => {
     ),
   };
 });
+
+jest.mock('react-native-keyboard-aware-scroll-view', () => ({
+  KeyboardAwareScrollView: require('react-native').ScrollView,
+}));
 
 import CreateAccountScreen from '../CreateAccountScreen';
 import { WalletService } from '@/services/wallet';
@@ -448,15 +454,41 @@ describe('CreateAccountScreen: one create at a time', () => {
     expect(mockPrepareFalcon).toHaveBeenCalledTimes(1);
   });
 
+  it('pins Create above the bar and starts a regular backup with the warning in the scroll', async () => {
+    const view = await render(
+      <TabBarInsets bottom={34}>
+        <CreateAccountScreen />
+      </TabBarInsets>
+    );
+    expectPinnedAction(
+      view.getByText(/This will create a completely new account/),
+      view.getByTestId('create-account-footer'),
+      createButton(view),
+      60
+    );
+    expect(createButton(view)).toBeEnabled();
+    await fireEvent.press(createButton(view));
+    expect(WalletService.generateWallet).toHaveBeenCalledTimes(1);
+    expect(await view.findByTestId('mnemonic-display')).toBeTruthy();
+  });
+
   it('both segments and Create are disabled while a post-quantum create is running', async () => {
+    mockReadyState = 'ready';
+    const view = await render(
+      <TabBarInsets bottom={34}>
+        <CreateAccountScreen />
+      </TabBarInsets>
+    );
+    expect(view.getByTestId('create-account-footer')).toContainElement(
+      createButton(view)
+    );
+    expect(createButton(view)).toBeEnabled();
+    await selectPostQuantum(view);
     const pending = deferred<{
       account: { id: string; address: string; type: string };
       mnemonic: string;
     }>();
     mockPrepareFalcon.mockReturnValueOnce(pending.promise);
-    const view = await renderReady();
-    expect(createButton(view)).toBeEnabled();
-    await selectPostQuantum(view);
     // Not awaited: the press handler waits on the pending create.
     await act(async () => {
       fireEvent.press(createButton(view));

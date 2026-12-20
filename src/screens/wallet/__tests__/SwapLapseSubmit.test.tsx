@@ -102,11 +102,8 @@ jest.mock('@/services/swap', () => ({
   },
 }));
 jest.mock('@/components/common/UniversalHeader', () => () => null);
-jest.mock(
-  '@/components/common/KeyboardAwareScrollView',
-  () =>
-    ({ children }: { children: React.ReactNode }) =>
-      children
+jest.mock('@/components/common/KeyboardAwareScrollView', () =>
+  require('@/__tests__/fixtures/mockKeyboardAwareScrollView')
 );
 jest.mock('@/components/swap/TokenSelector', () => ({
   TokenSelector: () => null,

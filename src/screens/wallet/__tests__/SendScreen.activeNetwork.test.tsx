@@ -228,10 +228,9 @@ const passthrough = (name: string) => {
 jest.mock('@/components/common/NFTBackground', () =>
   passthrough('NFTBackground')
 );
-jest.mock('@/components/common/KeyboardAwareScrollView', () => ({
-  __esModule: true,
-  default: ({ children }: { children: React.ReactNode }) => children,
-}));
+jest.mock('@/components/common/KeyboardAwareScrollView', () =>
+  require('@/__tests__/fixtures/mockKeyboardAwareScrollView')
+);
 jest.mock('@/components/common/BlurredContainer', () =>
   passthrough('BlurredContainer')
 );

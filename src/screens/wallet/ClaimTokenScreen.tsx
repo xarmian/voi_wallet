@@ -534,7 +534,21 @@ function ClaimToken() {
           }}
           scrollEventThrottle={16}
           style={styles.scrollView}
-          contentContainerStyle={tabBar.content(styles.scrollContent)}
+          contentContainerStyle={styles.scrollContent}
+          footer={
+            <GlassButton
+              label={isClaiming ? 'Claiming...' : 'Claim Tokens'}
+              variant="primary"
+              size="lg"
+              onPress={handleClaim}
+              disabled={!canClaim}
+              loading={isClaiming}
+              icon="flash"
+              style={styles.claimButton}
+            />
+          }
+          footerStyle={styles.footer}
+          footerTestID="claim-token-footer"
         >
           {/* Token Info Card */}
           <GlassCard variant="medium" padding="md" style={styles.tokenCard}>
@@ -736,17 +750,6 @@ function ClaimToken() {
               </Text>
             </View>
           </GlassCard>
-          {/* Claim Button */}
-          <GlassButton
-            label={isClaiming ? 'Claiming...' : 'Claim Tokens'}
-            variant="primary"
-            size="lg"
-            onPress={handleClaim}
-            disabled={!canClaim}
-            loading={isClaiming}
-            icon="flash"
-            style={styles.claimButton}
-          />
         </KeyboardAwareScrollView>
 
         {/* Account Recipient Modal */}
@@ -767,6 +770,12 @@ const createStyles = (theme: Theme) =>
     },
     scrollView: {
       flex: 1,
+    },
+    footer: {
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.colors.border,
+      paddingHorizontal: 16,
+      paddingVertical: theme.spacing.sm,
     },
     scrollContent: {
       padding: 16,

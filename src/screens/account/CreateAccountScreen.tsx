@@ -355,7 +355,32 @@ export default function CreateAccountScreen() {
       <KeyboardAwareScrollView
         inTabScreen={tabBar.inTabs}
         style={styles.scrollContainer}
-        contentContainerStyle={tabBar.content(styles.content)}
+        contentContainerStyle={styles.content}
+        footer={
+          <TouchableOpacity
+            style={[
+              styles.generateButton,
+              createDisabled && styles.buttonDisabled,
+            ]}
+            onPress={onCreate}
+            disabled={createDisabled}
+            accessibilityRole="button"
+            accessibilityLabel="Create Account"
+            accessibilityState={{ disabled: createDisabled, busy: createBusy }}
+            testID="create-account-button"
+          >
+            {createBusy ? (
+              <ActivityIndicator
+                testID="post-quantum-checking"
+                color={themeColors.buttonText}
+              />
+            ) : (
+              <Text style={styles.generateButtonText}>Create Account</Text>
+            )}
+          </TouchableOpacity>
+        }
+        footerStyle={styles.footer}
+        footerTestID="create-account-footer"
         keyboardShouldPersistTaps="handled"
       >
         <View style={styles.iconContainer}>
@@ -514,29 +539,6 @@ export default function CreateAccountScreen() {
             )}
           </View>
         )}
-
-        <TouchableOpacity
-          style={[
-            styles.generateButton,
-            createDisabled && styles.buttonDisabled,
-          ]}
-          onPress={onCreate}
-          disabled={createDisabled}
-          accessibilityRole="button"
-          accessibilityLabel="Create Account"
-          accessibilityState={{ disabled: createDisabled, busy: createBusy }}
-          testID="create-account-button"
-        >
-          {createBusy ? (
-            <ActivityIndicator
-              testID="post-quantum-checking"
-              color={themeColors.buttonText}
-            />
-          ) : (
-            <Text style={styles.generateButtonText}>Create Account</Text>
-          )}
-        </TouchableOpacity>
-
         <View style={styles.warningContainer}>
           <Ionicons
             name="information-circle"
@@ -588,6 +590,12 @@ const createStyles = (theme: Theme) =>
     placeholder: { width: 44 },
     scrollContainer: {
       flex: 1,
+    },
+    footer: {
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.colors.border,
+      paddingHorizontal: theme.spacing.lg,
+      paddingTop: theme.spacing.sm,
     },
     content: {
       paddingHorizontal: theme.spacing.lg,

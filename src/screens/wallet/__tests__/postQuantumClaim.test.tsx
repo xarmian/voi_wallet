@@ -9,7 +9,6 @@ import {
   Text as MockText,
   TouchableOpacity as MockTouchableOpacity,
   View as MockView,
-  ScrollView as MockScrollView,
 } from 'react-native';
 import { render, fireEvent, act } from '@testing-library/react-native';
 import algosdk from 'algosdk';
@@ -99,7 +98,9 @@ jest.mock('@/components/common/GlassButton', () => ({
     </MockTouchableOpacity>
   ),
 }));
-jest.mock('@/components/common/KeyboardAwareScrollView', () => MockScrollView);
+jest.mock('@/components/common/KeyboardAwareScrollView', () =>
+  require('@/__tests__/fixtures/mockKeyboardAwareScrollView')
+);
 jest.mock('@/components/common/NFTBackground', () => ({
   NFTBackground: MockView,
 }));
