@@ -464,6 +464,77 @@ it('keeps an ignored invite across a restart', async () => {
     ).toBe('ignored');
   });
 });
+
+describe('ignored invite stubs', () => {
+  async function ignoredStub() {
+    const { group, create } = await history();
+    chain.pop();
+    const { account } = await service.discover(ring);
+    expect(account.groups[group].state).toBe('invited');
+    expect(account.groups[group].createIntra).toBeUndefined();
+    await expect(storage.readGroup(group)).resolves.toBeNull();
+    const saved = await storage.updateAccountGroups(b.addr, (data) => {
+      data.groups[group].state = 'ignored';
+    });
+    session.clearGroupSession();
+    return { group, create, stub: saved.groups[group] };
+  }
+
+  beforeAll(() => {
+    jest.doMock('../sendReads', () => ({
+      fees: async () => ({ message: 1000n, total: 1000n }),
+    }));
+  });
+  afterAll(() => {
+    jest.dontMock('../sendReads');
+  });
+
+  it('opens an ignored invite whose create was never accepted', async () => {
+    const { group, create } = await ignoredStub();
+    await expect(service.openInvite(ring, group)).resolves.toMatchObject({
+      kind: 'allowed',
+      fee: 1000n,
+    });
+    expect(
+      (await storage.readAccountGroups(b.addr)).groups[group]
+    ).toMatchObject({
+      state: 'ignored',
+      createIntra: create.note.intra,
+    });
+    await expect(storage.readGroup(group)).resolves.not.toBeNull();
+  });
+
+  it('leaves the ignored record untouched after a failed read and opens it later', async () => {
+    const { group, stub } = await ignoredStub();
+    const read = search.getMockImplementation()!;
+    search.mockImplementation(async (q) => {
+      if (q.address === group) throw Error('unavailable');
+      return read(q);
+    });
+    const failed = await service
+      .openInvite(ring, group)
+      .catch((error) => error);
+    expect(
+      (await storage.readAccountGroups(b.addr)).groups[group]
+    ).toStrictEqual(stub);
+    search.mockImplementation(read);
+    await expect(service.openInvite(ring, group)).resolves.toMatchObject({
+      kind: 'allowed',
+    });
+    expect(failed).toEqual(Error('unavailable'));
+  });
+
+  it('skips the ignored stub during normal sync', async () => {
+    const { group, stub } = await ignoredStub();
+    search.mockClear();
+    await service.syncAccount(ring, { includeUnknown: true, ...known });
+    expect(search.mock.calls.some(([q]) => q.address === group)).toBe(false);
+    expect(
+      (await storage.readAccountGroups(b.addr)).groups[group]
+    ).toStrictEqual(stub);
+  });
+});
+
 it('opens at most the newest 20 invitations per section', async () => {
   for (const sender of [a, c]) {
     for (let i = 0; i < 21; i++) {

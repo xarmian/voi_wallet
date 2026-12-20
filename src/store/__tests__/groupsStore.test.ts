@@ -451,6 +451,35 @@ it('never hands a late ring to discovery even on a switch away and back', async 
   expect(searches()).toBe(0);
 });
 
+it('opens an ignored invite after the unknown invite sync failed', async () => {
+  const { group: unknownGroup } = invite(c, 1);
+  await start();
+  expect(state().invites[unknownGroup].section).toBe('unknown');
+  expect(state().invites[unknownGroup].name).toBeUndefined();
+
+  const read = search.getMockImplementation()!;
+  search.mockImplementation(async (q) => {
+    if (q.address === unknownGroup) throw Error('offline');
+    return read(q);
+  });
+  await expect(state().openInvite(unknownGroup)).resolves.toMatchObject({
+    kind: 'retry',
+  });
+  expect(search.mock.calls.some(([q]) => q.address === unknownGroup)).toBe(
+    true
+  );
+  await state().ignore(unknownGroup);
+  search.mockImplementation(read);
+
+  await expect(state().openInvite(unknownGroup)).resolves.toMatchObject({
+    kind: 'allowed',
+  });
+  expect(state().invites[unknownGroup]).toMatchObject({
+    section: 'ignored',
+    name: list.name,
+  });
+});
+
 it('separates friends, own accounts and unopened invites and never fetches a blocked group', async () => {
   const friend = invite(c, 1);
   const unknown = invite(outsider, 2, [

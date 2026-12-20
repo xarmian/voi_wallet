@@ -128,6 +128,15 @@ const matches = (live: OpenGroup, local: LocalGroup) =>
   sameCreate(local, live.create.note);
 const newestFirst = (a: ChatKeyPosition, b: ChatKeyPosition) =>
   b.round - a.round || b.intra - a.intra;
+const oldest = (a: Candidate, b: Candidate) => newestFirst(b.row, a.row);
+
+function inviteFrom(account: string, blocked: Set<string>, tx: Transaction) {
+  const row = payment(tx);
+  if (!row || row.receiver !== account || blocked.has(row.sender)) return;
+  const note = decodeNote(row.note);
+  if (!note || note === 'unknown' || note.type !== 3) return;
+  return { group: note.group, row, tx, own: false };
+}
 
 class Reader {
   settledCreation?: PendingCreation;
@@ -466,10 +475,15 @@ class Reader {
     return closed;
   }
 
-  private async discoverGroup(group: string, candidates: Candidate[]) {
+  private async discoverGroup(
+    group: string,
+    candidates: Candidate[],
+    openIgnored = false
+  ) {
     const { account, check } = this.session;
     const local = this.data.groups[group];
-    if (local?.state === 'ignored') return;
+    if (local?.state === 'ignored' && !openIgnored) return;
+    const unjoined = local?.state === 'ignored' ? 'ignored' : 'invited';
     const saved = await readGroup(group);
     check();
     let live;
@@ -485,7 +499,7 @@ class Reader {
         this.data.groups[group] = {
           ...local,
           cannotOpen: undefined,
-          state: 'invited',
+          state: unjoined,
           creator: error.creator,
           createRound: error.createRound,
           createIntra: error.createIntra,
@@ -500,7 +514,7 @@ class Reader {
           ...local,
           ...live,
           createIntra: undefined,
-          state: 'invited',
+          state: unjoined,
         };
       return;
     }
@@ -531,7 +545,7 @@ class Reader {
       creator: note.sender,
       createRound: note.round,
       createIntra: note.intra,
-      state: joinedAt ? 'joined' : 'invited',
+      state: joinedAt ? 'joined' : unjoined,
       joinedAt: local?.joinedAt ?? joinedAt,
       ...(inForce && {
         member: inForce.includes(account),
@@ -540,6 +554,32 @@ class Reader {
     };
     // A join found here starts push now; a set read before a change may be stale.
     if (inForce) updateMembership(group, inForce);
+  }
+
+  // Discovery skips ignored invites, so opening one from Ignored must find its create.
+  async discoverIgnored(group: string, blocked: Set<string>) {
+    if (this.data.groups[group]?.state !== 'ignored') return;
+    const { account, check } = this.session;
+    this.joins ??= await findNotes({
+      address: account,
+      role: 'sender',
+      type: 4,
+    });
+    check();
+    const exact = await findInvites(account, group);
+    check();
+    const transactions = exact.cut
+      ? await findInvitesByCreators(account, group)
+      : exact.transactions;
+    check();
+    const candidates: Candidate[] = [];
+    for (const tx of transactions) {
+      const invite = inviteFrom(account, blocked, tx);
+      if (invite?.group === group) candidates.push(invite);
+    }
+    if (!candidates.length) return;
+    candidates.sort(oldest);
+    await this.discoverGroup(group, candidates, true);
   }
 
   async discover(
@@ -579,21 +619,13 @@ class Reader {
     const joinedGroups = new Set(
       joins.map((tx) => tx.paymentTransaction?.receiver)
     );
-    function inviteFrom(tx: Transaction) {
-      const row = payment(tx);
-      if (!row || row.receiver !== account || blocked.has(row.sender)) return;
-      const note = decodeNote(row.note);
-      if (!note || note === 'unknown' || note.type !== 3) return;
-      return { group: note.group, row, tx, own: false };
-    }
     for (const tx of invites?.transactions ?? []) {
-      const invite = inviteFrom(tx);
+      const invite = inviteFrom(account, blocked, tx);
       if (!invite) continue;
       const local = this.data.groups[invite.group];
       if (local?.state === 'ignored' || local?.state === 'joined') continue;
       add(invite.group, invite);
     }
-    const oldest = (a: Candidate, b: Candidate) => newestFirst(b.row, a.row);
     for (const list of pending.values()) list.sort(oldest);
     let complete = !!invites;
     const counts = [0, 0];
@@ -638,7 +670,7 @@ class Reader {
           check();
           candidates = candidates.filter((c) => c.own);
           for (const tx of transactions) {
-            const invite = inviteFrom(tx);
+            const invite = inviteFrom(account, blocked, tx);
             if (invite?.group === group) candidates.push(invite);
           }
           if (!candidates.length && !joinedGroups.has(group)) continue;
@@ -1529,18 +1561,30 @@ export const GroupService = {
   ) => {
     const session = groupSession(ring);
     const { account, check } = session;
-    const local = (await readAccountGroups(account)).groups[group];
+    const data = await readAccountGroups(account);
     check();
-    if (
-      !local ||
-      local.state === 'joined' ||
-      (await readBlocked()).includes(local.creator)
-    )
-      throw Error('Invite unavailable');
+    const blocked = new Set(await readBlocked());
     check();
+    function availableInvite({ groups }: AccountGroups) {
+      const local = groups[group];
+      if (!local || local.state === 'joined' || blocked.has(local.creator))
+        throw Error('Invite unavailable');
+      return local;
+    }
+    let local = availableInvite(data);
     if (local.cannotOpen) return { kind: 'cannotOpen' } as const;
-    const live = await savedInvite(session, group, local);
+    let live = await savedInvite(session, group, local);
     check(live);
+    if (!live && local.state === 'ignored') {
+      const { merged } = await run(ring, async (reader) =>
+        reader.discoverIgnored(group, blocked)
+      );
+      check();
+      local = availableInvite(merged);
+      if (local.cannotOpen) return { kind: 'cannotOpen' } as const;
+      live = await savedInvite(session, group, local);
+      check(live);
+    }
     if (!live) return { kind: 'retry' } as const;
     onOpen?.(live);
     check(live);
