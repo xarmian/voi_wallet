@@ -1,3 +1,4 @@
+import type { NameProvider } from '@/services/names/types';
 import { getNetworkConfig } from '@/services/network/config';
 import { getActiveNetworkId } from '@/services/network/activeNetwork';
 import algosdk from 'algosdk';
@@ -15,7 +16,9 @@ import {
 } from './types';
 import { redactAddress, redactError } from '@/utils/logRedaction';
 
-export class EnvoiService {
+export class EnvoiService implements NameProvider {
+  readonly unresolvedMessage = 'Name not found';
+
   private static instances = new Map<NetworkId, EnvoiService>();
   private config: EnvoiApiConfig;
   private cache: EnvoiCache;
@@ -533,6 +536,10 @@ export class EnvoiService {
   static isValidNameFormat(input: string): boolean {
     const trimmed = input.trim().toLowerCase();
     return /^[a-z0-9-_]+(\.[a-z]+)?$/.test(trimmed) && trimmed.length >= 3;
+  }
+
+  isValidNameFormat(input: string): boolean {
+    return EnvoiService.isValidNameFormat(input);
   }
 
   private async fetchWithRetry(url: string): Promise<BufferedResponse> {

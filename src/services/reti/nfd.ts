@@ -9,9 +9,8 @@
  * Portions adapted from Réti (https://github.com/algorandfoundation/reti),
  * Copyright (c) 2024 Algorand Foundation, MIT License. See LICENSE.reti.txt.
  */
-import { fetch as expoFetch } from 'expo/fetch';
+import { nfdGetJson, NfdRequestError } from '@/services/nfd/request';
 import { getNetworkConfig } from '@/services/network/config';
-import { withTimeout } from '@/utils/withTimeout';
 import { READ_TIMEOUT_MS, RetiError } from './errors';
 
 const MAX_UINT64 = (1n << 64n) - 1n;
@@ -44,38 +43,23 @@ export async function findOwnedNfdSegment(options: {
   fetchImpl?: typeof fetch;
 }): Promise<bigint> {
   const { apiUrl, rootNfdAppId, address } = options;
-  const fetchImpl = options.fetchImpl ?? (expoFetch as unknown as typeof fetch);
   const url = new URL('/nfd/v2/search', apiUrl);
   url.searchParams.set('parentAppID', rootNfdAppId.toString());
   url.searchParams.set('owner', address);
   url.searchParams.set('state', 'owned');
   url.searchParams.set('view', 'brief');
   url.searchParams.set('limit', '1');
-  // One deadline for the headers and the body: a stalled body times out too,
-  // and the request is aborted then rather than left open.
-  const controller = new AbortController();
-  const body = await withTimeout(
-    (async () => {
-      const response = await fetchImpl(url.toString(), {
-        method: 'GET',
-        credentials: 'omit',
-        // A redirect would take the request off the pinned host. React
-        // Native's own fetch can't refuse one; expo/fetch hands a 3xx back
-        // with 'manual', and it is refused below (not ok).
-        redirect: 'manual',
-        headers: { Accept: 'application/json' },
-        signal: controller.signal,
-      });
-      if (!response.ok)
-        throw new RetiError('readFailed', "Couldn't check with NFDomains.");
-      return (await response.json()) as { nfds?: unknown };
-    })(),
-    READ_TIMEOUT_MS,
-    () => {
-      controller.abort();
-      return new RetiError('timeout', 'NFDomains took too long to answer.');
-    }
-  );
+  const response = await nfdGetJson(url.toString(), {
+    timeoutMs: READ_TIMEOUT_MS,
+    fetchImpl: options.fetchImpl,
+  }).catch((error: unknown) => {
+    if (error instanceof NfdRequestError && error.kind === 'timeout')
+      throw new RetiError('timeout', 'NFDomains took too long to answer.');
+    throw new RetiError('readFailed', "Couldn't check with NFDomains.");
+  });
+  if (!response.ok)
+    throw new RetiError('readFailed', "Couldn't check with NFDomains.");
+  const body = response.body as { nfds?: unknown } | null;
   const records = Array.isArray(body?.nfds) ? body.nfds : [];
   for (const record of records as Record<string, unknown>[]) {
     const appId = appIdOf(record?.appID);

@@ -1,23 +1,14 @@
 // Envoi API response types based on https://api.envoi.sh documentation
 
-export interface EnvoiNameInfo {
-  name: string;
-  address: string;
-  avatar?: string;
-  bio?: string;
-  socialLinks?: Record<string, string>;
-}
+import type { NameInfo, NameSearchResult } from '@/services/names/types';
+
+export type EnvoiNameInfo = NameInfo;
+export type EnvoiSearchResult = NameSearchResult;
 
 export interface EnvoiTokenInfo {
   name: string;
   owner: string;
   metadata?: Record<string, any>;
-}
-
-export interface EnvoiSearchResult {
-  name: string;
-  address: string;
-  avatar?: string;
 }
 
 export interface EnvoiApiConfig {
