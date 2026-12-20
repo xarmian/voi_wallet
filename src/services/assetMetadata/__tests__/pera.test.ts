@@ -270,3 +270,62 @@ describe('asset details', () => {
     expect(request).toHaveBeenCalledTimes(6);
   });
 });
+
+async function collectibleDetails(collectible: unknown) {
+  request.mockResolvedValue(response({ ...entry(2001), collectible }));
+  return service().getAssetDetails(2001);
+}
+it('reads a collectible title, description, https thumbnail and first image', async () => {
+  const details = await collectibleDetails({
+    title: 'Sea\u200b',
+    description: 'Blue\u202e',
+    standards: ['arc3'],
+    thumbnail_url: 'https://art/thumb',
+    media: [
+      { type: 'image', url: 'https://art/full' },
+      { type: 'image', url: 'https://art/extra' },
+    ],
+    metadata: { properties: { Rank: 7, creator: { name: 'x' } } },
+  });
+  expect(details?.collectible).toEqual({
+    title: 'Sea',
+    description: 'Blue',
+    standards: ['arc3'],
+    thumbnailUrl: 'https://art/thumb',
+    imageUrl: 'https://art/full',
+    properties: { Rank: 7 },
+  });
+});
+it('ignores collectible media that is not https or not an image', async () => {
+  const details = await collectibleDetails({
+    thumbnail_url: 'http://art/thumb',
+    media: [
+      null,
+      { type: 'image', url: 'http://art/full' },
+      { type: 'video', url: 'https://art/video' },
+    ],
+  });
+  expect(details?.collectible).toEqual({ standards: [] });
+});
+it('still returns the tier when the collectible is malformed', async () => {
+  expect(await collectibleDetails('bad')).toEqual({ tier: 'verified' });
+});
+
+it('counts a pending tier list toward the four-request limit', async () => {
+  let finish!: () => void;
+  request
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve(response({ results: [] }));
+        })
+    )
+    .mockImplementation(() => new Promise(() => {}));
+  const listRequest = service().getVerifiedTiers();
+  for (const id of [1, 2, 3, 4]) void service().getAssetDetails(id);
+  await jest.advanceTimersByTimeAsync(0);
+  expect(request).toHaveBeenCalledTimes(4);
+  finish();
+  await listRequest;
+  expect(request).toHaveBeenCalledTimes(5);
+});

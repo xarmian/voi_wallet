@@ -1,3 +1,9 @@
+import {
+  httpsUrl,
+  isRecord,
+  primitiveProperties,
+} from '@/services/asaNft/standards';
+import { stripDappText } from '@/utils/dappText';
 import { networkCapability } from '@/services/network/config';
 import type { NetworkId } from '@/types/network';
 import type { AssetVerificationTier } from '@/types/wallet';
@@ -8,9 +14,38 @@ const LIST_TTL = 5 * 60_000;
 const DETAILS_TTL = 60 * 60_000;
 const RETRY_DELAY = 30_000;
 const MAX_PAGES = 20;
-const MAX_DETAILS_IN_FLIGHT = 4;
+const MAX_REQUESTS_IN_FLIGHT = 4;
+
+export interface PeraCollectible {
+  title?: string;
+  description?: string;
+  standards: string[];
+  thumbnailUrl?: string;
+  imageUrl?: string;
+  properties?: Record<string, string | number | boolean>;
+}
+
+function parseCollectible(value: Record<string, unknown>): PeraCollectible {
+  const media = Array.isArray(value.media) ? value.media : [];
+  const image = media.find(
+    (item) => item?.type === 'image' && httpsUrl(item.url)
+  );
+  return {
+    title: stripDappText(value.title) || undefined,
+    description: stripDappText(value.description) || undefined,
+    standards: Array.isArray(value.standards)
+      ? value.standards.filter((item) => typeof item === 'string')
+      : [],
+    thumbnailUrl: httpsUrl(value.thumbnail_url),
+    imageUrl: httpsUrl(image?.url),
+    properties: primitiveProperties(
+      isRecord(value.metadata) ? value.metadata.properties : undefined
+    ),
+  };
+}
 
 export interface PeraAssetDetails {
+  collectible?: PeraCollectible;
   tier: AssetVerificationTier;
   logoUrl?: string;
 }
@@ -65,7 +100,7 @@ export class PeraAssetMetadataService {
     number,
     Promise<PeraAssetDetails | null>
   >();
-  private activeDetails = 0;
+  private activeRequests = 0;
   private readonly queue: (() => void)[] = [];
 
   private constructor(private readonly apiUrl: string) {}
@@ -99,7 +134,7 @@ export class PeraAssetMetadataService {
     let url = this.apiUrl + '/public/verified-assets/';
     try {
       for (let page = 0; page < MAX_PAGES; page++) {
-        const response = await fetchBuffered(url, {}, REQUEST_TIMEOUT);
+        const response = await this.request(url);
         if (!response.ok) throw new Error('Pera list unavailable');
         const body = await response.json();
         if (!Array.isArray(body?.results)) throw new Error('Invalid Pera list');
@@ -125,7 +160,10 @@ export class PeraAssetMetadataService {
     return this.tiers;
   }
 
-  getAssetDetails(assetId: number): Promise<PeraAssetDetails | null> {
+  getAssetDetails(
+    assetId: number,
+    deadline = Infinity
+  ): Promise<PeraAssetDetails | null> {
     if (!validId(assetId)) return Promise.resolve(null);
     const cached = this.details.get(assetId);
     if (cached && Date.now() < cached.expiresAt)
@@ -135,26 +173,39 @@ export class PeraAssetMetadataService {
     const pending = this.pendingDetails.get(assetId);
     if (pending) return pending;
 
-    const request = this.fetchDetails(assetId).finally(() => {
+    const request = this.fetchDetails(assetId, deadline).finally(() => {
       this.pendingDetails.delete(assetId);
     });
     this.pendingDetails.set(assetId, request);
     return request;
   }
 
-  private async fetchDetails(
-    assetId: number
-  ): Promise<PeraAssetDetails | null> {
-    if (this.activeDetails < MAX_DETAILS_IN_FLIGHT) {
-      this.activeDetails++;
+  private async request(url: string, deadline = Infinity) {
+    if (this.activeRequests < MAX_REQUESTS_IN_FLIGHT) {
+      this.activeRequests++;
     } else {
       await new Promise<void>((resolve) => this.queue.push(resolve));
     }
     try {
-      const response = await fetchBuffered(
+      // A discovery pass can expire while waiting for a slot.
+      if (Date.now() >= deadline) throw new Error('Pera lookup expired');
+      return await fetchBuffered(url, {}, REQUEST_TIMEOUT);
+    } finally {
+      // Hand this slot directly to the oldest waiter before admitting new work.
+      const next = this.queue.shift();
+      if (next) next();
+      else this.activeRequests--;
+    }
+  }
+
+  private async fetchDetails(
+    assetId: number,
+    deadline: number
+  ): Promise<PeraAssetDetails | null> {
+    try {
+      const response = await this.request(
         this.apiUrl + '/public/assets/' + assetId + '/',
-        {},
-        REQUEST_TIMEOUT
+        deadline
       );
       let value: PeraAssetDetails | null = null;
       if (response.status !== 404) {
@@ -164,6 +215,8 @@ export class PeraAssetMetadataService {
           throw new Error('Invalid Pera asset');
         }
         value = { tier: body.verification_tier };
+        if (isRecord(body.collectible))
+          value.collectible = parseCollectible(body.collectible);
         if (typeof body.logo === 'string' && body.logo.startsWith('https://')) {
           value.logoUrl = body.logo;
         }
@@ -172,13 +225,9 @@ export class PeraAssetMetadataService {
       this.details.set(assetId, { value, expiresAt: Date.now() + DETAILS_TTL });
       return value;
     } catch {
-      this.retryAt.set(assetId, Date.now() + RETRY_DELAY);
+      if (Date.now() < deadline)
+        this.retryAt.set(assetId, Date.now() + RETRY_DELAY);
       return null;
-    } finally {
-      // Hand this slot directly to the oldest waiter before admitting new work.
-      const next = this.queue.shift();
-      if (next) next();
-      else this.activeDetails--;
     }
   }
 }
