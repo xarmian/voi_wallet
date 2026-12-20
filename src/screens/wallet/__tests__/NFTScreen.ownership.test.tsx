@@ -137,34 +137,24 @@ describe('NFTScreen ownership map (TASK-246)', () => {
     mockFetchUserNFTs.mockClear();
   });
 
-  it('reloads the same account and open collection with the active network', async () => {
-    const { getByText, getByTestId, rerender } = await render(<NFTScreen />);
-    expect(mockFetchUserNFTs).toHaveBeenCalledWith('ADDR_A', 'voi-mainnet');
-
-    mockNetwork = 'algorand-mainnet';
-    await rerender(<NFTScreen />);
-    expect(mockFetchUserNFTs).toHaveBeenLastCalledWith(
-      'ADDR_A',
-      'algorand-mainnet'
-    );
-    await fireEvent.press(getByText('Collections'));
-    await fireEvent.press(getByTestId('pick-collection'));
+  it('leaves an open collection when switching to an ASA network', async () => {
+    const view = await render(<NFTScreen />);
+    await fireEvent.press(view.getByText('Collections'));
+    await fireEvent.press(view.getByTestId('pick-collection'));
     expect(NFTService.fetchTokensByCollection).toHaveBeenCalledWith(
-      'algorand-mainnet',
-      1,
-      expect.objectContaining({ limit: 20 })
-    );
-
-    mockNetwork = 'voi-mainnet';
-    await rerender(<NFTScreen />);
-    expect(mockFetchUserNFTs).toHaveBeenLastCalledWith('ADDR_A', 'voi-mainnet');
-    expect(NFTService.fetchTokensByCollection).toHaveBeenLastCalledWith(
       'voi-mainnet',
       1,
       expect.objectContaining({ limit: 20 })
     );
+    mockNetwork = 'algorand-mainnet';
+    await view.rerender(<NFTScreen />);
+    expect(mockFetchUserNFTs).toHaveBeenLastCalledWith(
+      'ADDR_A',
+      'algorand-mainnet'
+    );
+    expect(view.queryByText('Collections')).toBeNull();
+    expect(NFTService.fetchTokensByCollection).toHaveBeenCalledTimes(1);
   });
-
   it('rebuilds the ownership map when the account switches with a collection open', async () => {
     const { getByText, getByTestId, rerender } = await render(<NFTScreen />);
 

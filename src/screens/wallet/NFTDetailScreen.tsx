@@ -1,5 +1,8 @@
 import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
-import React, { useState } from 'react';
+import { PeraAttribution } from '@/components/pera/PeraAttribution';
+import { peraExplorerAssetUrl } from '@/services/assetMetadata/pera';
+import type { Arc69Metadata } from '@/services/asaNft/standards';
+import React, { useEffect, useState } from 'react';
 import Animated from 'react-native-reanimated';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import { NFTBackground } from '@/components/common/NFTBackground';
@@ -42,6 +45,40 @@ export default function NFTDetailScreen() {
   const { theme, setNFTTheme } = useTheme();
   const { scrollY, onScroll } = useHeaderFrost();
 
+  const [note, setNote] = useState<{
+    key: string;
+    metadata: Arc69Metadata;
+  } | null>(null);
+  const key =
+    nft.asa && nft.networkId
+      ? nft.networkId + ':' + nft.asa.assetId
+      : undefined;
+  useEffect(() => {
+    if (
+      !key ||
+      !nft.asa ||
+      nft.asa.standards.includes('arc3') ||
+      nft.metadata.description ||
+      nft.metadata.properties
+    )
+      return;
+    let active = true;
+    NFTService.fetchAsaNoteMetadata(nft)
+      .then((metadata) => {
+        if (active && metadata) setNote({ key, metadata });
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [key, nft]);
+  const metadata =
+    note && note.key === key
+      ? { ...nft.metadata, ...note.metadata }
+      : nft.metadata;
+  const id = nft.asa?.assetId ?? nft.contractId;
+  const idLabel = nft.asa ? 'Asset ID' : 'Contract ID';
+
   const handleBackPress = () => {
     navigation.goBack();
   };
@@ -58,13 +95,15 @@ export default function NFTDetailScreen() {
     }
   };
 
-  const handleCopyContractId = async () => {
+  const handleCopyId = async () => {
     try {
-      await Clipboard.setStringAsync(nft.contractId.toString());
-      Alert.alert('Copied!', 'Contract ID copied to clipboard');
-    } catch (error) {
-      console.error('Failed to copy contract ID:', error);
-      Alert.alert('Error', 'Failed to copy contract ID');
+      await Clipboard.setStringAsync(String(id));
+      Alert.alert('Copied!', idLabel + ' copied to clipboard');
+    } catch {
+      Alert.alert(
+        'Error',
+        'Failed to copy ' + (nft.asa ? 'asset ID' : 'contract ID')
+      );
     }
   };
 
@@ -119,7 +158,7 @@ export default function NFTDetailScreen() {
   };
 
   const renderProperties = () => {
-    const properties = NFTService.formatProperties(nft);
+    const properties = NFTService.formatProperties({ ...nft, metadata });
 
     if (properties.length === 0) {
       return null;
@@ -168,8 +207,10 @@ export default function NFTDetailScreen() {
     );
   };
 
-  const showImage = NFTService.hasValidImage(nft) && !imageError;
-  const description = stripDappText(nft.metadata.description);
+  const imageUrl = nft.imageUrl ?? nft.thumbnailUrl;
+  const showImage =
+    NFTService.hasValidImage({ ...nft, imageUrl }) && !imageError;
+  const description = stripDappText(metadata.description);
 
   return (
     <NFTBackground>
@@ -247,11 +288,11 @@ export default function NFTDetailScreen() {
           <GlassSurface level={2} style={styles.imageContainer}>
             {showImage ? (
               <Image
-                source={{ uri: nft.imageUrl! }}
+                source={{ uri: imageUrl! }}
                 style={styles.nftImage}
                 contentFit="cover"
                 cachePolicy="memory-disk"
-                recyclingKey={nft.imageUrl}
+                recyclingKey={imageUrl}
                 onError={() => setImageError(true)}
               />
             ) : (
@@ -323,13 +364,15 @@ export default function NFTDetailScreen() {
                     { color: theme.colors.textSecondary },
                   ]}
                 >
-                  Contract ID:
+                  {idLabel}:
                 </Text>
                 <TouchableOpacity
                   style={styles.copyButton}
-                  onPress={handleCopyContractId}
+                  onPress={handleCopyId}
                   accessibilityRole="button"
-                  accessibilityLabel={`Copy contract ID ${nft.contractId}`}
+                  accessibilityLabel={
+                    'Copy ' + (nft.asa ? 'asset' : 'contract') + ' ID ' + id
+                  }
                 >
                   <Text
                     style={[
@@ -337,7 +380,7 @@ export default function NFTDetailScreen() {
                       { color: theme.colors.primaryDark },
                     ]}
                   >
-                    {nft.contractId}
+                    {id}
                   </Text>
                   <Ionicons
                     name="copy-outline"
@@ -347,61 +390,89 @@ export default function NFTDetailScreen() {
                 </TouchableOpacity>
               </View>
 
-              <View
-                style={[
-                  styles.infoItem,
-                  { borderBottomColor: theme.colors.border },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.infoLabel,
-                    { color: theme.colors.textSecondary },
-                  ]}
-                >
-                  Token ID:
-                </Text>
-                <TouchableOpacity
-                  style={styles.copyButton}
-                  onPress={handleCopyTokenId}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Copy token ID ${nft.tokenId}`}
-                >
-                  <Text
+              {nft.asa ? (
+                nft.asa.unitName && (
+                  <View
                     style={[
-                      styles.infoValue,
-                      { color: theme.colors.primaryDark },
+                      styles.infoItem,
+                      { borderBottomColor: theme.colors.border },
                     ]}
                   >
-                    {nft.tokenId}
-                  </Text>
-                  <Ionicons
-                    name="copy-outline"
-                    size={16}
-                    color={theme.colors.primaryDark}
-                  />
-                </TouchableOpacity>
-              </View>
+                    <Text
+                      style={[
+                        styles.infoLabel,
+                        { color: theme.colors.textSecondary },
+                      ]}
+                    >
+                      Unit Name:
+                    </Text>
+                    <Text
+                      style={[styles.infoValue, { color: theme.colors.text }]}
+                    >
+                      {nft.asa.unitName}
+                    </Text>
+                  </View>
+                )
+              ) : (
+                <>
+                  <View
+                    style={[
+                      styles.infoItem,
+                      { borderBottomColor: theme.colors.border },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.infoLabel,
+                        { color: theme.colors.textSecondary },
+                      ]}
+                    >
+                      Token ID:
+                    </Text>
+                    <TouchableOpacity
+                      style={styles.copyButton}
+                      onPress={handleCopyTokenId}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Copy token ID ${nft.tokenId}`}
+                    >
+                      <Text
+                        style={[
+                          styles.infoValue,
+                          { color: theme.colors.primaryDark },
+                        ]}
+                      >
+                        {nft.tokenId}
+                      </Text>
+                      <Ionicons
+                        name="copy-outline"
+                        size={16}
+                        color={theme.colors.primaryDark}
+                      />
+                    </TouchableOpacity>
+                  </View>
 
-              <View
-                style={[
-                  styles.infoItem,
-                  { borderBottomColor: theme.colors.border },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.infoLabel,
-                    { color: theme.colors.textSecondary },
-                  ]}
-                >
-                  Mint Round:
-                </Text>
-                <Text style={[styles.infoValue, { color: theme.colors.text }]}>
-                  {formatDate(nft.mintRound)}
-                </Text>
-              </View>
-
+                  <View
+                    style={[
+                      styles.infoItem,
+                      { borderBottomColor: theme.colors.border },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.infoLabel,
+                        { color: theme.colors.textSecondary },
+                      ]}
+                    >
+                      Mint Round:
+                    </Text>
+                    <Text
+                      style={[styles.infoValue, { color: theme.colors.text }]}
+                    >
+                      {formatDate(nft.mintRound)}
+                    </Text>
+                  </View>
+                </>
+              )}
               <View
                 style={[
                   styles.infoItem,
@@ -450,6 +521,14 @@ export default function NFTDetailScreen() {
             </View>
 
             {renderProperties()}
+            {nft.asa?.source === 'pera' && nft.networkId && (
+              <PeraAttribution
+                explorerUrl={peraExplorerAssetUrl(
+                  nft.networkId,
+                  nft.asa.assetId
+                )}
+              />
+            )}
           </GlassSurface>
         </Animated.ScrollView>
       </SafeAreaView>

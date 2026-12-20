@@ -18,11 +18,11 @@
 import React from 'react';
 import { render, fireEvent, waitFor } from '@testing-library/react-native';
 import { NFTService } from '@/services/nft';
-import { networkWithCapability } from '@/services/network/config';
+import { networksWithCapability } from '@/services/network/config';
 
 jest.mock('@/services/network/config', () => ({
   ...jest.requireActual('@/services/network/config'),
-  networkWithCapability: jest.fn(() => 'voi-mainnet'),
+  networksWithCapability: jest.fn(),
 }));
 
 // Active account is swapped between renders via this mutable fixture.
@@ -132,13 +132,15 @@ import NFTThemeSettingsScreen from '../NFTThemeSettingsScreen';
 
 describe('NFTThemeSettingsScreen ownership map (TASK-246)', () => {
   beforeEach(() => {
-    jest.mocked(networkWithCapability).mockReturnValue('voi-mainnet');
+    jest
+      .mocked(networksWithCapability)
+      .mockReturnValue(['algorand-mainnet', 'voi-mainnet']);
     mockActiveAccount = { id: 'a', address: 'ADDR_A' };
     mockFetchUserNFTs.mockClear();
   });
 
   it('shows the empty grid without fetching when no network offers NFTs', async () => {
-    jest.mocked(networkWithCapability).mockReturnValue(undefined);
+    jest.mocked(networksWithCapability).mockReturnValue([]);
     const view = await render(<NFTThemeSettingsScreen />);
     expect(view.getByTestId('ownership').props.children).toBe('ids=');
     await fireEvent.press(view.getByText('Browse Collections'));
