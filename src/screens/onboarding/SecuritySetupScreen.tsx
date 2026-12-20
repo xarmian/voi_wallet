@@ -12,6 +12,7 @@ import { Ionicons } from '@/components/common/Ionicons';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { RootStackParamList } from '@/navigation/AppNavigator';
 import { MultiAccountWalletService } from '@/services/wallet';
+import { watchEntryAlreadyRemoved } from '@/services/wallet/upgradeWatchDelete';
 import { AccountSecureStorage } from '@/services/secure';
 import {
   FoundKeyNeedsPinError,
@@ -25,6 +26,7 @@ import {
   withStrictReadTimeout,
 } from '@/services/secure/orphanPin';
 import {
+  AccountDeletionPreconditionError,
   AccountType,
   ImportAccountRequest,
   AddWatchAccountRequest,
@@ -805,14 +807,28 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
               // the watch entry first, so the import does not meet it as a
               // duplicate.
               if (account.isUpgrade && account.existingAccountId) {
-                await MultiAccountWalletService.deleteAccount(
-                  account.existingAccountId,
-                  {
-                    address: account.address,
-                    type: AccountType.WATCH,
-                    keyless: true,
+                try {
+                  await MultiAccountWalletService.deleteAccount(
+                    account.existingAccountId,
+                    {
+                      address: account.address,
+                      type: AccountType.WATCH,
+                      keyless: true,
+                    }
+                  );
+                } catch (error) {
+                  // TASK-875: a retry after a completed delete and a failed import meets
+                  // the precondition error forever unless the record is confirmed gone.
+                  if (
+                    !(error instanceof AccountDeletionPreconditionError) ||
+                    !(await watchEntryAlreadyRemoved(
+                      account.existingAccountId,
+                      account.address
+                    ))
+                  ) {
+                    throw error;
                   }
-                );
+                }
               }
 
               const request: ImportAccountRequest = {

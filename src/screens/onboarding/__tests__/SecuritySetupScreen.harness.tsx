@@ -26,6 +26,7 @@ jest.mock('@/services/wallet', () => ({
       mockImportStandardAccount(...args),
     addWatchAccount: jest.fn(),
     deleteAccount: (...args: unknown[]) => mockDeleteAccount(...args),
+    readWalletStrict: jest.fn(),
     hasKeyBearingAccountStrict: jest.fn(),
   },
 }));

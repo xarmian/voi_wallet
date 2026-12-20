@@ -28,7 +28,9 @@ import {
   clearAccountSecrets,
 } from '@/utils/accountQRParser';
 import { MultiAccountWalletService } from '@/services/wallet';
+import { watchEntryAlreadyRemoved } from '@/services/wallet/upgradeWatchDelete';
 import {
+  AccountDeletionPreconditionError,
   ImportAccountRequest,
   AddWatchAccountRequest,
   AccountType,
@@ -198,14 +200,28 @@ export default function AccountImportPreviewScreen({
 
             // If upgrading from watch account, delete the watch account first
             if (account.isUpgrade && account.existingAccountId) {
-              await MultiAccountWalletService.deleteAccount(
-                account.existingAccountId,
-                {
-                  address: account.address,
-                  type: AccountType.WATCH,
-                  keyless: true,
+              try {
+                await MultiAccountWalletService.deleteAccount(
+                  account.existingAccountId,
+                  {
+                    address: account.address,
+                    type: AccountType.WATCH,
+                    keyless: true,
+                  }
+                );
+              } catch (error) {
+                // TASK-875: a retry after a completed delete and a failed import meets
+                // the precondition error forever unless the record is confirmed gone.
+                if (
+                  !(error instanceof AccountDeletionPreconditionError) ||
+                  !(await watchEntryAlreadyRemoved(
+                    account.existingAccountId,
+                    account.address
+                  ))
+                ) {
+                  throw error;
                 }
-              );
+              }
             }
 
             const request: ImportAccountRequest = {
