@@ -244,6 +244,31 @@ describe('asset details', () => {
     expect(await service().getAssetDetails(1)).toEqual({ tier: 'verified' });
   });
 
+  it('a lookup joined by another caller still resolves after a discovery budget ends', async () => {
+    request.mockImplementation(async (url) => {
+      const id = Number(url.split('/').at(-2));
+      if (id < 9) await new Promise((resolve) => setTimeout(resolve, 11000));
+      return response({ ...entry(id), collectible: { title: 'Ocean' } });
+    });
+    const queued = Array.from({ length: 8 }, (_, i) =>
+      service().getAssetDetails(i + 1)
+    );
+    const first = service().getAssetDetails(9);
+    const joined = service().getAssetDetails(9);
+    expect(request).toHaveBeenCalledTimes(4);
+    await jest.advanceTimersByTimeAsync(21000);
+    expect(request).toHaveBeenCalledTimes(8);
+    await jest.advanceTimersByTimeAsync(1000);
+    await Promise.all(queued);
+    const expected = {
+      tier: 'verified',
+      collectible: { title: 'Ocean', standards: [] },
+    };
+    expect(await Promise.all([first, joined])).toEqual([expected, expected]);
+    expect(await service().getAssetDetails(9)).toEqual(expected);
+    expect(request).toHaveBeenCalledTimes(9);
+  });
+
   it('runs at most four requests and starts queued IDs in order', async () => {
     const finish: (() => void)[] = [];
     request.mockImplementation(
@@ -269,4 +294,63 @@ describe('asset details', () => {
     await Promise.all(calls);
     expect(request).toHaveBeenCalledTimes(6);
   });
+});
+
+async function collectibleDetails(collectible: unknown) {
+  request.mockResolvedValue(response({ ...entry(2001), collectible }));
+  return service().getAssetDetails(2001);
+}
+it('reads a collectible title, description, https thumbnail and first image', async () => {
+  const details = await collectibleDetails({
+    title: 'Sea\u200b',
+    description: 'Blue\u202e',
+    standards: ['arc3'],
+    thumbnail_url: 'https://art/thumb',
+    media: [
+      { type: 'image', url: 'https://art/full' },
+      { type: 'image', url: 'https://art/extra' },
+    ],
+    metadata: { properties: { Rank: 7, creator: { name: 'x' } } },
+  });
+  expect(details?.collectible).toEqual({
+    title: 'Sea',
+    description: 'Blue',
+    standards: ['arc3'],
+    thumbnailUrl: 'https://art/thumb',
+    imageUrl: 'https://art/full',
+    properties: { Rank: 7 },
+  });
+});
+it('ignores collectible media that is not https or not an image', async () => {
+  const details = await collectibleDetails({
+    thumbnail_url: 'http://art/thumb',
+    media: [
+      null,
+      { type: 'image', url: 'http://art/full' },
+      { type: 'video', url: 'https://art/video' },
+    ],
+  });
+  expect(details?.collectible).toEqual({ standards: [] });
+});
+it('still returns the tier when the collectible is malformed', async () => {
+  expect(await collectibleDetails('bad')).toEqual({ tier: 'verified' });
+});
+
+it('counts a pending tier list toward the four-request limit', async () => {
+  let finish!: () => void;
+  request
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve(response({ results: [] }));
+        })
+    )
+    .mockImplementation(() => new Promise(() => {}));
+  const listRequest = service().getVerifiedTiers();
+  for (const id of [1, 2, 3, 4]) void service().getAssetDetails(id);
+  await jest.advanceTimersByTimeAsync(0);
+  expect(request).toHaveBeenCalledTimes(4);
+  finish();
+  await listRequest;
+  expect(request).toHaveBeenCalledTimes(5);
 });

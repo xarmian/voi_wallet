@@ -89,6 +89,7 @@ describe('a tab the active network does not have', () => {
   });
 
   it('a route to a hidden tab is refused wherever it comes from', async () => {
+    mockNetwork = 'algorand-testnet';
     const delivered = await (service as any).navigateToRoute({
       screen: 'Main',
       params: { screen: 'NFTs' },
@@ -97,7 +98,7 @@ describe('a tab the active network does not have', () => {
     expect(navigate).not.toHaveBeenCalled();
     expect(Alert.alert).toHaveBeenCalledWith(
       'Not Available',
-      "NFTs aren't available on Algorand.",
+      "NFTs aren't available on Algorand Testnet.",
       expect.any(Array)
     );
   });

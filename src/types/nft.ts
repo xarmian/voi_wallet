@@ -1,3 +1,17 @@
+import type { AssetVerificationTier } from './wallet';
+
+export type AsaNftStandard = 'arc3' | 'arc19' | 'arc69';
+export interface AsaNftInfo {
+  assetId: number;
+  unitName?: string;
+  total: string;
+  standards: AsaNftStandard[];
+  creator: string;
+  frozen: boolean;
+  source: 'pera' | 'chain';
+  verificationTier?: AssetVerificationTier;
+}
+
 export interface NFTMetadata {
   name: string;
   description?: string;
@@ -29,6 +43,8 @@ export interface NFTToken {
   mintRound: number;
   isBurned: boolean;
   imageUrl?: string;
+  thumbnailUrl?: string;
+  asa?: AsaNftInfo;
   networkId?: string; // NFTService sets this to the requested network.
 }
 

@@ -1,6 +1,9 @@
+import algosdk from 'algosdk';
 import { DEFAULT_NETWORK_ID } from '@/services/network/config';
 import { VoiPriceService, VoiPriceError } from '@/services/price';
 import { MimirApiService, MimirApiError } from '@/services/mimir';
+import { NetworkService } from '@/services/network';
+import { fetchMetadataDocument } from '@/services/asaNft/fetchDocument';
 import { NFTService } from '@/services/nft';
 import { NFT_ERROR_MESSAGES } from '@/constants/nft';
 
@@ -14,6 +17,7 @@ const ADDRESS = 'A'.repeat(58);
 const stalledBody = () =>
   Promise.resolve({
     ok: true,
+    headers: { get: () => null },
     status: 200,
     statusText: 'OK',
     // Both body readers stall, so the test measures the deadline, not which
@@ -43,6 +47,63 @@ describe('HTTP deadlines cover the response body (TASK-440 #9)', () => {
   // Every retry attempt times out, then backs off; this covers the full ladder
   // (3 x 10 s deadlines + 1 s + 2 s backoff) with room to spare.
   const LADDER_MS = 60_000;
+  it('IPFS metadata fetch rejects instead of hanging', async () => {
+    const assertion = expect(
+      fetchMetadataDocument('https://ipfs.io/ipfs/example')
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    await jest.advanceTimersByTimeAsync(10000);
+    await assertion;
+  });
+  it('the ARC-69 indexer lookup rejects instead of hanging', async () => {
+    const assertion = expect(
+      NetworkService.getInstance('algorand-mainnet').getAssetConfigTransactions(
+        2004
+      )
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    await jest.advanceTimersByTimeAsync(15000);
+    await assertion;
+  });
+  it('the ARC-69 manager lookup rejects when the response body stalls', async () => {
+    const manager = algosdk.encodeAddress(new Uint8Array(32).fill(7));
+    const assertion = expect(
+      NetworkService.getInstance(
+        DEFAULT_NETWORK_ID
+      ).getManagerAssetConfigTransactions(manager, 2004)
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    await jest.advanceTimersByTimeAsync(15000);
+    await assertion;
+  });
+  it('rejects an invalid manager before requesting transactions', async () => {
+    await expect(
+      NetworkService.getInstance(
+        DEFAULT_NETWORK_ID
+      ).getManagerAssetConfigTransactions(ADDRESS, 2004)
+    ).rejects.toThrow('Invalid manager address');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+  it('maps asset configuration pages and encodes their cursor', async () => {
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      text: async () =>
+        JSON.stringify({
+          'next-token': 'n1',
+          transactions: [
+            { 'confirmed-round': 20, 'intra-round-offset': 3, note: 'e30=' },
+          ],
+        }),
+    });
+    expect(
+      await NetworkService.getInstance(
+        'algorand-mainnet'
+      ).getAssetConfigTransactions(2004, 'a+b=')
+    ).toEqual({
+      nextToken: 'n1',
+      transactions: [{ round: 20, intraRoundOffset: 3, note: 'e30=' }],
+    });
+    expect(fetchMock.mock.calls[0][0]).toContain(
+      '/v2/assets/2004/transactions?tx-type=acfg&limit=50&next=a%2Bb%3D'
+    );
+  });
 
   it('VoiPriceService.getVoiMarketData rejects instead of hanging', async () => {
     const result = VoiPriceService.getInstance().getVoiMarketData();

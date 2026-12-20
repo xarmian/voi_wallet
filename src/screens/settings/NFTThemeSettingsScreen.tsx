@@ -23,7 +23,10 @@ import { useNavigation } from '@react-navigation/native';
 import { Theme } from '@/constants/themes';
 import { useActiveAccount } from '@/store/walletStore';
 import { NFTService } from '@/services/nft';
-import { networkWithCapability } from '@/services/network/config';
+import {
+  networksWithCapability,
+  networkCapability,
+} from '@/services/network/config';
 import { NFTToken, ARC72Collection } from '@/types/nft';
 import { useTheme } from '@/contexts/ThemeContext';
 import { safeDappText } from '@/utils/dappText';
@@ -42,7 +45,9 @@ export default function NFTThemeSettingsScreen() {
   const styles = useMemo(() => createStyles(theme), [theme]);
   const activeAccount = useActiveAccount();
   // The theme uses the first NFT-enabled network regardless of the active network.
-  const themeNetwork = networkWithCapability('nfts');
+  const themeNetwork = networksWithCapability('nfts').find(
+    (id) => networkCapability(id, 'nfts')?.provider === 'arc72'
+  );
 
   // Track the active account address so an in-flight collection/ownership load
   // can detect a mid-flight account switch and refuse to write a stale result

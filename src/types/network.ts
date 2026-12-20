@@ -26,7 +26,8 @@ export interface NetworkCapabilities {
   names?: { provider: 'nfd'; apiUrl: string };
   pricing?: { provider: 'voirewards' | 'vestige'; apiUrl: string };
   swap?: { provider: 'snowball' | 'deflex'; defaultOutputAssetId: number };
-  nfts?: { arc72IndexerUrl: string };
+  /** ARC-72 tokens from an indexer or ASA holdings enriched by Pera and ARC-3, ARC-19 and ARC-69 metadata. */
+  nfts?: { provider: 'arc72'; arc72IndexerUrl: string } | { provider: 'asa' };
   claims?: true;
   messaging?: { storageScope: '' };
   discover?: { url: string };

@@ -26,6 +26,8 @@ import type {
   RootStackParamList,
 } from '@/navigation/AppNavigator';
 import { useActiveAccount } from '@/store/walletStore';
+import { networkCapability } from '@/services/network/config';
+import { PeraAttribution } from '@/components/pera/PeraAttribution';
 import { NFTService } from '@/services/nft';
 import { ARC72Collection, NFTToken } from '@/types/nft';
 import { NFT_CONSTANTS } from '@/constants/nft';
@@ -54,10 +56,16 @@ type NFTScreenNavigationProp = CompositeNavigationProp<
 >;
 
 export default function NFTScreen() {
+  const network = useCurrentNetwork();
+  // A network change also discards an open collection and its pagination.
+  return <NetworkNFTs key={network} currentNetwork={network} />;
+}
+
+function NetworkNFTs({ currentNetwork }: { currentNetwork: string }) {
   const tabBar = useTabBarLayout();
   const navigation = useNavigation<NFTScreenNavigationProp>();
   const address = useActiveAccount()?.address;
-  const currentNetwork = useCurrentNetwork();
+  const nftProvider = networkCapability(currentNetwork, 'nfts')?.provider;
   const { theme, setNFTTheme } = useTheme();
 
   // Ignore responses for an account or network that is no longer active.
@@ -65,6 +73,9 @@ export default function NFTScreen() {
   const activeKeyRef = useRef(accountKey);
   useEffect(() => {
     activeKeyRef.current = accountKey;
+    return () => {
+      activeKeyRef.current = '';
+    };
   }, [accountKey]);
 
   // Tab and view state
@@ -118,10 +129,9 @@ export default function NFTScreen() {
         if (activeKeyRef.current === accountKey)
           setOwned({ accountKey, tokens });
       })
-      .catch((error) => {
+      .catch(() => {
         if (activeKeyRef.current !== accountKey) return;
         setOwned({ accountKey, tokens: [] });
-        console.error('Failed to load NFTs:', error);
         Alert.alert('Error', 'Failed to load your NFTs. Please try again.');
       });
   }, [address, currentNetwork, accountKey]);
@@ -425,12 +435,14 @@ export default function NFTScreen() {
               { color: theme.colors.textSecondary },
             ]}
           >
-            Your NFT collection will appear here when you have ARC-72 tokens
+            {nftProvider === 'asa'
+              ? 'NFTs you hold will appear here.'
+              : 'Your NFT collection will appear here when you have ARC-72 tokens'}
           </Text>
         </GlassCard>
       </View>
     ),
-    [theme]
+    [theme, nftProvider]
   );
 
   const renderContent = () => {
@@ -462,6 +474,12 @@ export default function NFTScreen() {
           refreshing={refreshing}
           onRefresh={onRefresh}
           ListEmptyComponent={renderEmptyState}
+          ListFooterComponent={
+            networkCapability(currentNetwork, 'assetMetadata') &&
+            myNFTs.some((token) => token.asa?.source === 'pera') ? (
+              <PeraAttribution />
+            ) : undefined
+          }
           processingNFTKey={settingThemeNFT}
           imageErrors={imageErrors}
           onImageError={handleImageError}
@@ -539,7 +557,7 @@ export default function NFTScreen() {
           showAccountSelector={activeTab === 'my-nfts'}
         />
 
-        {renderTabs()}
+        {nftProvider !== 'asa' && renderTabs()}
         {renderCollectionHeader()}
         {renderContent()}
 

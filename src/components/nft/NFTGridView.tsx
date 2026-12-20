@@ -69,7 +69,9 @@ export default function NFTGridView({
 
   const renderNFTItem = ({ item }: { item: NFTToken }) => {
     const hasError = hasImageError(item.contractId, item.tokenId);
-    const showImage = NFTService.hasValidImage(item) && !hasError;
+    const imageUrl = item.thumbnailUrl ?? item.imageUrl;
+    const showImage =
+      !hasError && NFTService.hasValidImage({ ...item, imageUrl });
     const nftKey = `${item.contractId}:${item.tokenId}`;
     const isProcessing = processingNFTKey === nftKey;
     const owned = isTokenOwned(item);
@@ -108,11 +110,11 @@ export default function NFTGridView({
             )}
             {showImage ? (
               <Image
-                source={{ uri: item.imageUrl! }}
+                source={{ uri: imageUrl! }}
                 style={styles.nftImage}
                 contentFit="cover"
                 cachePolicy="memory-disk"
-                recyclingKey={item.imageUrl}
+                recyclingKey={imageUrl}
                 onError={() => onImageError?.(item.contractId, item.tokenId)}
               />
             ) : (

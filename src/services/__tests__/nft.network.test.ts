@@ -1,12 +1,15 @@
 import { NFTService } from '@/services/nft';
 
+import { fetchOwnedAsaNfts } from '@/services/asaNft';
+jest.mock('@/services/asaNft', () => ({ fetchOwnedAsaNfts: jest.fn() }));
+let mockArc72 = false;
 jest.mock('@/services/network/config', () => {
   const config = jest.requireActual('@/services/network/config');
   return {
     ...config,
     networkCapability: (id: string, capability: string) =>
-      id === 'algorand-mainnet' && capability === 'nfts'
-        ? { arc72IndexerUrl: 'https://algo.example/nfts' }
+      mockArc72 && id === 'algorand-mainnet' && capability === 'nfts'
+        ? { provider: 'arc72', arc72IndexerUrl: 'https://algo.example/nfts' }
         : config.networkCapability(id, capability),
   };
 });
@@ -17,6 +20,7 @@ const realFetch = global.fetch;
 const fetchMock = jest.fn();
 
 beforeEach(() => {
+  mockArc72 = false;
   global.fetch = fetchMock;
   fetchMock.mockResolvedValue({
     ok: true,
@@ -47,6 +51,7 @@ it('loads the owner’s NFTs from Voi and labels each token with its network', a
 });
 
 it('uses the Algorand indexer for ownership, collections, and collection tokens', async () => {
+  mockArc72 = true;
   const owned = await NFTService.fetchUserNFTs(owner, 'algorand-mainnet');
   await NFTService.fetchCollections('algorand-mainnet');
   const collection = await NFTService.fetchTokensByCollection(
@@ -110,4 +115,23 @@ it('preserves Voi collection filters, encoding, and pagination', async () => {
     'voi-mainnet',
     'voi-mainnet',
   ]);
+});
+
+it('routes an ASA network to the ASA resolver and never calls the ARC-72 indexer', async () => {
+  const result = { tokens: [], currentRound: 5 };
+  jest.mocked(fetchOwnedAsaNfts).mockResolvedValue(result);
+  expect(await NFTService.fetchUserNFTs(owner, 'algorand-mainnet')).toBe(
+    result
+  );
+  expect(fetchOwnedAsaNfts).toHaveBeenCalledWith(owner, 'algorand-mainnet');
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+it('refuses collections and collection tokens on an ASA network', async () => {
+  await expect(NFTService.fetchCollections('algorand-mainnet')).rejects.toThrow(
+    'NFTs are not available'
+  );
+  await expect(
+    NFTService.fetchTokensByCollection('algorand-mainnet', 1)
+  ).rejects.toThrow('NFTs are not available');
+  expect(fetchMock).not.toHaveBeenCalled();
 });

@@ -48,6 +48,7 @@ export const NETWORK_REGISTRY: readonly NetworkConfiguration[] = [
       pricing: { provider: 'voirewards', apiUrl: 'https://voirewards.com/api' },
       swap: { provider: 'snowball', defaultOutputAssetId: 302190 },
       nfts: {
+        provider: 'arc72',
         arc72IndexerUrl:
           'https://voi-mainnet-mimirapi.voirewards.com/nft-indexer/v1',
       },
@@ -93,6 +94,7 @@ export const NETWORK_REGISTRY: readonly NetworkConfiguration[] = [
     },
     capabilities: {
       pricing: { provider: 'vestige', apiUrl: 'https://api.vestigelabs.org' },
+      nfts: { provider: 'asa' },
       assetMetadata: {
         provider: 'pera',
         apiUrl: 'https://mainnet.api.perawallet.app/v1',
@@ -406,7 +408,9 @@ export function isFeatureAvailable(
   feature: keyof NetworkFeatures
 ): boolean {
   const capabilities = getNetworkConfig(id).capabilities;
-  return !!capabilities[feature === 'arc72' ? 'nfts' : feature];
+  return feature === 'arc72'
+    ? capabilities.nfts?.provider === 'arc72'
+    : !!capabilities[feature];
 }
 export function getNetworksWithFeature(
   feature: keyof NetworkFeatures
@@ -544,7 +548,7 @@ export function validateRegistry(
       c.envoi?.apiUrl,
       c.names?.apiUrl,
       c.pricing?.apiUrl,
-      c.nfts?.arc72IndexerUrl,
+      c.nfts?.provider === 'arc72' ? c.nfts.arc72IndexerUrl : undefined,
       c.discover?.url,
     ].forEach((url) => {
       if (url !== undefined) https(url);
