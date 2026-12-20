@@ -8,6 +8,17 @@ import type { NameInfo, NameProvider, NameSearchResult } from './types';
 const CACHE_MS = 5 * 60 * 1000;
 const BATCH_SIZE = 20;
 
+// Allow one optional segment and a root ending in .algo. Each label has 1–27
+// characters (a-z, 0-9, or whole emoji, each counting as one). Stray joiners
+// and selectors could make one name look identical to another.
+const ASCII = '[a-z0-9]';
+const PICT = String.raw`\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?`;
+const TAGS = String.raw`(?:[\u{E0020}-\u{E007E}]+\u{E007F})?`;
+const EMOJI = String.raw`(?:${PICT}${TAGS}(?:\u200D${PICT})*|\p{Regional_Indicator}{2}|[0-9#*]\uFE0F?\u20E3)`;
+const UNIT = `(?:${EMOJI}|${ASCII})`;
+const LABEL = `${UNIT}{1,27}`;
+const NFD_NAME = new RegExp(String.raw`^(?:${LABEL}\.)?${LABEL}\.algo$`, 'u');
+
 type CacheEntry = { value: NameInfo | null; expiresAt: number };
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -67,9 +78,7 @@ export class NfdNameService implements NameProvider {
   }
 
   isValidNameFormat(input: string): boolean {
-    return /^(?:[a-z0-9]{1,27}\.)?[a-z0-9]{1,27}\.algo$/.test(
-      input.trim().toLowerCase()
-    );
+    return NFD_NAME.test(input.trim().toLowerCase());
   }
 
   // A 404 is a cacheable miss. A failed request must leave the cache alone.

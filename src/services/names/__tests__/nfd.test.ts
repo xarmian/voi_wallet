@@ -36,6 +36,53 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
+describe('name format', () => {
+  it.each([
+    '😀.algo',
+    'abc😀.algo',
+    '😀abc.algo',
+    '😀.abc.algo',
+    'abc.😀.algo',
+    '👍\u{1F3FD}.algo',
+    '❤\u{FE0F}.algo',
+    '❤.algo',
+    '👨\u{200D}👩\u{200D}👧.algo',
+    '🇺🇸.algo',
+    '🏴\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}.algo',
+    '1\u{FE0F}\u{20E3}.algo',
+    '😀'.repeat(27) + '.algo',
+    'ABC😀.ALGO',
+    'alice.algo',
+    'pay.alice.algo',
+    'x'.repeat(27) + '.algo',
+  ])('accepts %s', (input) => {
+    expect(service.isValidNameFormat(input)).toBe(true);
+  });
+
+  it.each([
+    '😀'.repeat(28) + '.algo',
+    'alice\u{200D}.algo',
+    '\u{200D}alice.algo',
+    'alice\u{FE0F}.algo',
+    '\u{1F3FD}.algo',
+    '\u{20E3}.algo',
+    '\u{1F1FA}.algo',
+    '😀\u{200D}.algo',
+    '\u{E0067}\u{E007F}.algo',
+    '\u{0430}lice.algo',
+    'café.algo',
+    'a-b.algo',
+    'a_b.algo',
+    '😀.b.c.algo',
+    'alice.voi',
+    'Al!ce.algo',
+    'a.b.c.algo',
+    'x'.repeat(28) + '.algo',
+  ])('rejects %s', (input) => {
+    expect(service.isValidNameFormat(input)).toBe(false);
+  });
+});
+
 describe('forward resolution', () => {
   it('resolves the normalized name to its deposit account and caches it', async () => {
     await expect(service.getAddress(' Alice.ALGO ')).resolves.toEqual({
@@ -79,6 +126,27 @@ describe('forward resolution', () => {
       name: 'Ana.Alice.algo',
       address: depositAccount,
     });
+  });
+
+  it('requests the encoded emoji name and resolves its deposit account', async () => {
+    const name = '😀.algo';
+    fetchImpl.mockResolvedValue(response({ ...owned, name }));
+    await expect(service.getAddress(name)).resolves.toEqual({
+      name,
+      address: depositAccount,
+    });
+    expect(fetchImpl).toHaveBeenCalledWith(
+      apiUrl + '/nfd/' + encodeURIComponent(name) + '?view=brief',
+      expect.objectContaining({ method: 'GET' })
+    );
+  });
+
+  it('rejects a record with an extra variation selector in the emoji name', async () => {
+    fetchImpl.mockResolvedValue(
+      response({ ...owned, name: '😀\u{FE0F}.algo' })
+    );
+    await expect(service.getAddress('😀.algo')).resolves.toBeNull();
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
   it('caches a 404 for five minutes', async () => {
@@ -131,6 +199,18 @@ describe('forward resolution', () => {
 });
 
 describe('reverse resolution', () => {
+  it('returns the emoji name for its deposit account', async () => {
+    const name = '😀.algo';
+    fetchImpl.mockResolvedValue(
+      response({ [depositAccount]: { ...owned, name } })
+    );
+    const results = await service.getNames([depositAccount]);
+    expect(results.get(depositAccount)).toEqual({
+      name,
+      address: depositAccount,
+    });
+  });
+
   it('requests thumbnails in batches of 20 and accepts only associated addresses', async () => {
     fetchImpl
       .mockResolvedValueOnce(
