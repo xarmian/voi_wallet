@@ -22,10 +22,25 @@
  *   source), or a source with no ingestion id (the indexer fallback,
  *   `maxId == null`), leaves the cursor untouched so nothing below it is
  *   skipped.
- * - It never moves backwards.
+ * - Only a user refresh can rewind an impossible cursor, when MIMIR's
+ *   newest id for the same receiver or account is below the saved id.
  */
 
 import type { DrainStop } from './pagination';
+
+export function isImpossibleCursor(
+  saved: number | null,
+  newest: number | null
+): boolean {
+  return (
+    saved !== null &&
+    newest !== null &&
+    Number.isSafeInteger(saved) &&
+    Number.isSafeInteger(newest) &&
+    saved > 0 &&
+    saved > newest
+  );
+}
 
 export interface SyncCursorInput {
   /** The current committed cursor (null before the first successful sync). */

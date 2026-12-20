@@ -20,6 +20,7 @@ import {
 } from '@/services/messaging/types';
 import MessagingService from '@/services/messaging';
 import { chainTxId } from '@/services/messaging/chainTxId';
+import { isImpossibleCursor } from '@/services/messaging/syncCursor';
 import {
   MAX_DRAIN_PAGES,
   SYNC_CHUNK_PAGES,
@@ -110,7 +111,10 @@ export const PENDING_PLACEHOLDER_TTL_MS = 10 * 60 * 1000;
 // the SAME account (e.g. a focus fetch overlapping a poll or pull-to-refresh)
 // are coalesced so two bootstraps can't each commit a different newest window
 // and skip the gap between them.
-const inFlightThreadFetches = new Set<string>();
+const inFlightThreadFetches = new Map<
+  string,
+  { recheck: boolean; done: Promise<void> }
+>();
 
 // Account switches use an epoch (TASK-460). Stale calls for a non-active
 // account are refused before taking one (TASK-462); a cache load that finishes
@@ -278,7 +282,11 @@ interface MessagesState {
     beforeRound?: number,
     pin?: string
   ) => Promise<OlderMessagesRead>;
-  fetchAllThreads: (userAddress: string, pin?: string) => Promise<void>;
+  fetchAllThreads: (
+    userAddress: string,
+    pin?: string,
+    options?: { recheck?: boolean }
+  ) => Promise<void>;
 
   // Polling
   startPolling: (userAddress: string, intervalMs?: number) => void;
@@ -884,7 +892,7 @@ export const useMessagesStore = create<MessagesState>()(
     /**
      * Fetch all conversations from the blockchain
      */
-    fetchAllThreads: async (userAddress, pin) => {
+    fetchAllThreads: async (userAddress, pin, { recheck = false } = {}) => {
       // Defer while the app is locked (DOC-137 §6.5 / Codex P1-E). This is the
       // background poll path that reaches getPrivateKey; deriving the messaging
       // key while locked would keep a locked device decrypting messages (and
@@ -896,10 +904,20 @@ export const useMessagesStore = create<MessagesState>()(
       }
       // Coalesce concurrent fetches for the same account so overlapping
       // bootstraps can't each commit a different window and skip the gap.
-      if (inFlightThreadFetches.has(userAddress)) {
-        return;
+      const running = inFlightThreadFetches.get(userAddress);
+      if (running) {
+        if (!recheck) return;
+        if (running.recheck) return running.done;
+        // A poll cannot satisfy a pull to refresh. Wait for its cursor first.
+        await running.done;
+        if (get().currentUserAddress !== userAddress) return;
+        return get().fetchAllThreads(userAddress, pin, { recheck });
       }
-      inFlightThreadFetches.add(userAddress);
+      let finish!: () => void;
+      const done = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      inFlightThreadFetches.set(userAddress, { recheck, done });
       const loading = ++loadingOwner;
       const abandon = () => set(doneLoading(loading));
       try {
@@ -943,6 +961,22 @@ export const useMessagesStore = create<MessagesState>()(
           set({ syncState: next });
           return persistSyncState(userAddress, next);
         };
+
+        if (recheck && state.cursor !== null && state.cursor > 0) {
+          if (isStale()) return abandon();
+          const newest = await MessagingService.newestMessageId(
+            userAddress
+          ).catch(() => null);
+          if (isStale()) return abandon();
+          if (newest !== null && isImpossibleCursor(state.cursor, newest)) {
+            const { floor } = state;
+            await moveTo({
+              ...state,
+              cursor: 0,
+              floor: floor === undefined ? undefined : Math.min(floor, newest),
+            });
+          }
+        }
 
         // Sync from the committed ingestion-id cursor. Once we have committed a
         // cursor for this account, EVERY fetch (poll, focus, pull-to-refresh,
@@ -1090,7 +1124,9 @@ export const useMessagesStore = create<MessagesState>()(
       } finally {
         if (get().catchingUpAddress === userAddress)
           set({ catchingUpAddress: null });
-        inFlightThreadFetches.delete(userAddress);
+        if (inFlightThreadFetches.get(userAddress)?.done === done)
+          inFlightThreadFetches.delete(userAddress);
+        finish();
       }
     },
 

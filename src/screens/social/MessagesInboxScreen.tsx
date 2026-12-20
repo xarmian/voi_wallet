@@ -304,7 +304,7 @@ function MessagesInbox() {
     setIsRefreshing(true);
     try {
       await Promise.all([
-        fetchAllThreads(activeAccount.address),
+        fetchAllThreads(activeAccount.address, undefined, { recheck: true }),
         groups?.refresh(),
       ]);
     } catch {

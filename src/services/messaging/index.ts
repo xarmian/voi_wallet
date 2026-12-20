@@ -776,6 +776,22 @@ export class MessagingService {
     };
   }
 
+  async newestMessageId(userAddress: string): Promise<number | null> {
+    const client = getSupabaseClient();
+    if (!client) return null;
+    const { data, error } = await withMessagingDeadline(
+      client
+        .schema('voiwallet')
+        .from('messages')
+        .select('id')
+        .or(`sender.eq.${userAddress},receiver.eq.${userAddress}`)
+        .order('id', { ascending: false })
+        .limit(1),
+      'newest message id (MIMIR)'
+    );
+    return error ? null : (data?.[0]?.id ?? null);
+  }
+
   /**
    * Fetch all conversations from MIMIR
    */

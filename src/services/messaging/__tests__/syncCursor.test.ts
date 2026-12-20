@@ -1,4 +1,24 @@
-import { computeSyncCursor } from '../syncCursor';
+import { computeSyncCursor, isImpossibleCursor } from '../syncCursor';
+
+describe('isImpossibleCursor', () => {
+  it.each([
+    [500, 100, true],
+    [100, 500, false],
+    [100, 100, false],
+    [null, 100, false],
+    [0, 100, false],
+    [500, null, false],
+    [500.5, 100, false],
+    [500, 100.5, false],
+    [Number.MAX_SAFE_INTEGER + 1, 100, false],
+    [500, Number.MIN_SAFE_INTEGER - 1, false],
+  ] as const)(
+    'checks saved id %s against newest id %s',
+    (saved, newest, expected) => {
+      expect(isImpossibleCursor(saved, newest)).toBe(expected);
+    }
+  );
+});
 
 describe('computeSyncCursor', () => {
   describe('advance only on a complete or page-capped drain from an ingestion-ordered source', () => {

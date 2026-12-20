@@ -7,7 +7,9 @@ import {
   known,
   lastRound,
   message,
+  newest,
   noteText,
+  page,
   readSigner,
   row,
   rows,
@@ -34,7 +36,12 @@ import { GroupService as service } from '..';
 import { decodeNote, encodeNote } from '../codec';
 import { seal } from '../groupKeys';
 import { clearGroupSession, pendingCreations, groupSession } from '../session';
-import { readAccountGroups, readGroup, updateAccountGroups } from '../storage';
+import {
+  readAccountGroups,
+  readGroup,
+  saveGroup,
+  updateAccountGroups,
+} from '../storage';
 import { addKeyUpdates } from '../updates';
 import { acceptKeyUpdate } from '../trust';
 import type { KeyEnvelope } from '../types';
@@ -304,6 +311,80 @@ it('discards a partial range even when it contains a valid create and continues 
   expect(result.known).toEqual([other.group]);
   expect(await readGroup(group)).toBeNull();
   expect(groupSession(ring).get(group)).toBeUndefined();
+});
+
+describe('rechecking group cursors', () => {
+  const high = { id: 9_000_000_000, round: 40 };
+
+  async function joined() {
+    const { group, create } = await history();
+    await service.discover(ring, known);
+    await saveGroup(create.note, [], [], high);
+    newest.mockResolvedValue({ data: [{ id: 50 }] });
+    const tx = message(create);
+    rows.push(row(tx, 51));
+    return { group, tx };
+  }
+
+  it('rewinds a joined group on refresh before reading and saving the next note', async () => {
+    const { group, tx } = await joined();
+    const read = page.getMockImplementation()!;
+    let before;
+    page.mockImplementation(async (...args) => {
+      if (args[0] === group) before = (await readGroup(group))?.file.cursor;
+      return read(...args);
+    });
+    const result = await service.syncAccount(ring, { ...known, refresh: true });
+    expect(result.failed).toEqual([]);
+    expect(newest.mock.calls).toEqual([[group]]);
+    expect(before).toEqual({ id: null, round: 40 });
+    expect(page).toHaveBeenCalledWith(group, 0, 100);
+    const saved = await readGroup(group);
+    expect(saved?.file.cursor).toEqual({ id: 51, round: 40 });
+    expect(saved?.notes.map((note) => note.txId)).toContain(tx.id);
+    expect(groupSession(ring).get(group)?.messages[0].text).toBe(text);
+  });
+
+  it('polls joined groups and invites without rechecking either cursor', async () => {
+    const { group } = await joined();
+    await updateAccountGroups(b.addr, (data) => {
+      data.invites = high;
+    });
+    await service.syncAccount(ring, { ...known, refresh: false });
+    expect(newest).not.toHaveBeenCalled();
+    expect(page).toHaveBeenCalledWith(group, high.id, 100);
+    expect(page).toHaveBeenCalledWith(b.addr, high.id, 100);
+    expect((await readGroup(group))?.file.cursor).toEqual(high);
+    expect((await readAccountGroups(b.addr)).invites).toEqual(high);
+  });
+
+  it('keeps reading a joined group when the newest id is unavailable', async () => {
+    const { group } = await joined();
+    newest.mockRejectedValueOnce(Error('offline'));
+    await service.syncAccount(ring, { ...known, refresh: true });
+    expect(newest).toHaveBeenCalledWith(group);
+    expect(page).toHaveBeenCalledWith(group, high.id, 100);
+    expect((await readGroup(group))?.file.cursor).toEqual(high);
+  });
+
+  it('rewinds invites on refresh and saves the new invite id with the checked round', async () => {
+    const item = creation();
+    chain.push(item.candidate(), item.invite);
+    rows.push(row(item.invite, 51));
+    await updateAccountGroups(b.addr, (data) => {
+      data.discovered = true;
+      data.invites = high;
+    });
+    newest.mockResolvedValueOnce({ data: [{ id: 50 }] });
+    const result = await service.syncAccount(ring, { ...known, refresh: true });
+    expect(newest.mock.calls).toEqual([[b.addr]]);
+    expect(page).toHaveBeenCalledWith(b.addr, 0, 100);
+    expect((await readAccountGroups(b.addr)).invites).toEqual({
+      id: 51,
+      round: 40,
+    });
+    expect(result.known).toEqual([item.group]);
+  });
 });
 
 it('syncs joined groups through a failed invite search and retries discovery', async () => {

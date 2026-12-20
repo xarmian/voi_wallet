@@ -145,7 +145,7 @@ function useGroupInbox(
   async function reload(unknownOnly: boolean) {
     const store = useGroupsStore.getState();
     if (unknownOnly) await store.openUnknownInvites();
-    else await store.refresh();
+    else await store.refresh({ recheck: true });
     if (useGroupsStore.getState().lastError) throw Error();
   }
   function render(
