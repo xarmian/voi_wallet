@@ -176,6 +176,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
   // Set once the existing secret was removed here; the screen then only sets
   // a new one.
   const secretRemovedRef = useRef(false);
+  const upgradeDeletedIdsRef = useRef<Set<string>>(new Set());
 
   React.useEffect(() => {
     checkBiometricAvailability();
@@ -804,7 +805,13 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
               // As AccountImportPreview does: upgrading a watch account deletes
               // the watch entry first, so the import does not meet it as a
               // duplicate.
-              if (account.isUpgrade && account.existingAccountId) {
+              // After a failed import, repeating a completed delete would
+              // trigger a precondition error on every retry.
+              if (
+                account.isUpgrade &&
+                account.existingAccountId &&
+                !upgradeDeletedIdsRef.current.has(account.existingAccountId)
+              ) {
                 await MultiAccountWalletService.deleteAccount(
                   account.existingAccountId,
                   {
@@ -813,6 +820,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
                     keyless: true,
                   }
                 );
+                upgradeDeletedIdsRef.current.add(account.existingAccountId);
               }
 
               const request: ImportAccountRequest = {

@@ -35,6 +35,7 @@ jest.mock('@/store/walletStore', () => ({
 }));
 jest.mock('@/services/wallet', () => ({
   MultiAccountWalletService: {
+    deleteAccount: jest.fn(),
     importStandardAccount: jest.fn(),
     addWatchAccount: jest.fn(),
     importLedgerAccount: jest.fn(),
@@ -163,7 +164,7 @@ import {
   ORPHAN_PIN_UNVERIFIABLE_MESSAGE,
 } from '@/services/secure/orphanPin';
 import { MultiAccountWalletService } from '@/services/wallet';
-import { AccountType } from '@/types/wallet';
+import { AccountDeletionPreconditionError, AccountType } from '@/types/wallet';
 import {
   AccountQRParser,
   clearAllAccountSecrets,
@@ -392,6 +393,120 @@ describe('QR preview onboarding decision', () => {
       }
     }
   );
+});
+
+describe('QR watch upgrades with an existing PIN', () => {
+  const deleteAccount = jest.mocked(MultiAccountWalletService.deleteAccount);
+  const importAccount = jest.mocked(
+    MultiAccountWalletService.importStandardAccount
+  );
+
+  beforeEach(() => {
+    const listed = new Set(['watch-id', 'other-watch']);
+    deleteAccount.mockImplementation(async (id) => {
+      if (!listed.delete(id)) throw new AccountDeletionPreconditionError();
+    });
+    importAccount
+      .mockRejectedValueOnce(new Error('keychain write failed'))
+      .mockResolvedValue({} as never);
+  });
+
+  function upgradeAccount(
+    existingAccountId: string,
+    address: string
+  ): ScannedAccount {
+    return {
+      id: `qr-${existingAccountId}`,
+      type: 'standard',
+      name: existingAccountId,
+      address,
+      secretId: storeMnemonicSecret(FAKE_MNEMONIC),
+      isValid: true,
+      isDuplicate: true,
+      isUpgrade: true,
+      existingAccountId,
+    };
+  }
+
+  async function renderUpgrades(accounts: ScannedAccount[]) {
+    const screen = await render(
+      <AccountImportPreviewScreen
+        navigation={mockNavigation as never}
+        route={{ params: { accounts, isOnboarding: false } } as never}
+      />
+    );
+    return async () => {
+      await fireEvent.press(screen.getByText('Import Selected'));
+      await pressAlert('Import & Upgrade Accounts', 'Upgrade');
+    };
+  }
+
+  it('retries the import without repeating a completed watch delete', async () => {
+    const pressImport = await renderUpgrades([
+      upgradeAccount('watch-id', WATCH_ADDRESS),
+    ]);
+
+    await pressImport();
+
+    expect(Alert.alert).toHaveBeenLastCalledWith(
+      'Import Failed',
+      expect.any(String),
+      expect.any(Array)
+    );
+    expect(importAccount).toHaveBeenCalledTimes(1);
+
+    await pressImport();
+
+    expect(deleteAccount).toHaveBeenCalledTimes(1);
+    expect(deleteAccount).toHaveBeenCalledWith('watch-id', {
+      address: WATCH_ADDRESS,
+      type: AccountType.WATCH,
+      keyless: true,
+    });
+    expect(importAccount).toHaveBeenCalledTimes(2);
+    expect(Alert.alert).toHaveBeenLastCalledWith(
+      'Import Complete',
+      'Successfully imported 1 account',
+      expect.any(Array)
+    );
+  });
+
+  it('retries only the failed watch delete when two upgrades fail', async () => {
+    deleteAccount.mockRejectedValueOnce(new Error('delete failed'));
+    const pressImport = await renderUpgrades([
+      upgradeAccount('watch-id', WATCH_ADDRESS),
+      upgradeAccount('other-watch', 'B'.repeat(58)),
+    ]);
+
+    await pressImport();
+
+    expect(Alert.alert).toHaveBeenLastCalledWith(
+      'Import Failed',
+      expect.any(String),
+      expect.any(Array)
+    );
+    expect(importAccount).toHaveBeenCalledTimes(1);
+    expect(importAccount).toHaveBeenCalledWith(
+      expect.objectContaining({ label: 'other-watch' })
+    );
+
+    await pressImport();
+
+    expect(deleteAccount.mock.calls.map(([id]) => id)).toEqual([
+      'watch-id',
+      'other-watch',
+      'watch-id',
+    ]);
+    expect(deleteAccount.mock.invocationCallOrder[2]).toBeLessThan(
+      importAccount.mock.invocationCallOrder[1]
+    );
+    expect(importAccount).toHaveBeenCalledTimes(3);
+    expect(Alert.alert).toHaveBeenLastCalledWith(
+      'Import Complete',
+      'Successfully imported 2 accounts',
+      expect.any(Array)
+    );
+  });
 });
 
 async function renderWatch(isOnboarding?: boolean) {

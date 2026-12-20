@@ -6,7 +6,7 @@ import {
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { useWalletStore } from '@/store/walletStore';
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -77,6 +77,7 @@ export default function AccountImportPreviewScreen({
     )
   );
   const [isImporting, setIsImporting] = useState(false);
+  const upgradeDeletedIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     return () => {
@@ -197,7 +198,13 @@ export default function AccountImportPreviewScreen({
             }
 
             // If upgrading from watch account, delete the watch account first
-            if (account.isUpgrade && account.existingAccountId) {
+            // After a failed import, repeating a completed delete would
+            // trigger a precondition error on every retry.
+            if (
+              account.isUpgrade &&
+              account.existingAccountId &&
+              !upgradeDeletedIdsRef.current.has(account.existingAccountId)
+            ) {
               await MultiAccountWalletService.deleteAccount(
                 account.existingAccountId,
                 {
@@ -206,6 +213,7 @@ export default function AccountImportPreviewScreen({
                   keyless: true,
                 }
               );
+              upgradeDeletedIdsRef.current.add(account.existingAccountId);
             }
 
             const request: ImportAccountRequest = {

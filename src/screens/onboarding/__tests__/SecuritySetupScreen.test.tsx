@@ -40,6 +40,7 @@ import { Alert } from 'react-native';
 import { AccountSecureStorage } from '@/services/secure';
 import { FoundKeyNeedsPinError } from '@/services/secure/AccountSecureStorage';
 import { MultiAccountWalletService } from '@/services/wallet';
+import { AccountDeletionPreconditionError } from '@/types/wallet';
 import { reconcileCrossStoreHalfState } from '@/services/wallet/crossStoreReconcile';
 import {
   ORPHAN_PIN_UNVERIFIABLE_MESSAGE,
@@ -1145,6 +1146,7 @@ describe('TASK-522: a QR watch-to-full upgrade through PIN setup', () => {
   beforeEach(() => {
     watchListed = true;
     mockDeleteAccount.mockReset().mockImplementation(async () => {
+      if (!watchListed) throw new AccountDeletionPreconditionError();
       watchListed = false;
     });
     mockImportStandardAccount.mockImplementation(async () => {
@@ -1197,6 +1199,83 @@ describe('TASK-522: a QR watch-to-full upgrade through PIN setup', () => {
     );
     expect(getAccountSecret(secretId)).toBeUndefined();
     expect(navigation.reset).toHaveBeenCalledTimes(1);
+    await screen.unmount();
+  });
+
+  it('retries the import without repeating a completed watch delete', async () => {
+    mockImportStandardAccount.mockRejectedValueOnce(
+      new Error('keychain write failed')
+    );
+    const { navigation, screen } = await renderScreen({
+      source: 'qr',
+      addingAccount: true,
+      accounts: [upgradeAccount(storeMnemonicSecret(FAKE_MNEMONIC))],
+    });
+
+    await submitPin(screen);
+
+    expect(watchListed).toBe(false);
+    expect(Alert.alert).toHaveBeenCalledWith(
+      'Error',
+      'Your PIN is set, but the account was not added: No accounts were imported'
+    );
+    expect(navigation.reset).not.toHaveBeenCalled();
+
+    await fireEvent.press(screen.getByTestId('complete-setup'));
+
+    expect(mockAuthSetupPin).toHaveBeenCalledTimes(1);
+    expect(mockDeleteAccount).toHaveBeenCalledTimes(1);
+    expect(mockImportStandardAccount).toHaveBeenCalledTimes(2);
+    expect(navigation.reset).toHaveBeenCalledWith({
+      index: 0,
+      routes: [{ name: 'Main', params: { screen: 'Home' } }],
+    });
+    await screen.unmount();
+  });
+
+  it('retries only the failed watch delete when two upgrades fail', async () => {
+    const other = {
+      ...upgradeAccount(storeMnemonicSecret(FAKE_MNEMONIC)),
+      id: 'other-upgrade',
+      existingAccountId: 'other-watch',
+      address: 'B'.repeat(58),
+      name: 'Other',
+    };
+    mockDeleteAccount
+      .mockRejectedValueOnce(new Error('delete failed'))
+      .mockResolvedValueOnce(undefined); // The other watch entry was deleted.
+    mockImportStandardAccount.mockRejectedValueOnce(
+      new Error('keychain write failed')
+    );
+    const { navigation, screen } = await renderScreen({
+      source: 'qr',
+      addingAccount: true,
+      accounts: [upgradeAccount(storeMnemonicSecret(FAKE_MNEMONIC)), other],
+    });
+
+    await submitPin(screen);
+
+    expect(mockImportStandardAccount).toHaveBeenCalledTimes(1);
+    expect(mockImportStandardAccount).toHaveBeenCalledWith(
+      expect.objectContaining({ label: 'Other' })
+    );
+    expect(navigation.reset).not.toHaveBeenCalled();
+
+    await fireEvent.press(screen.getByTestId('complete-setup'));
+
+    expect(mockDeleteAccount.mock.calls.map(([id]) => id)).toEqual([
+      'watch-id',
+      'other-watch',
+      'watch-id',
+    ]);
+    expect(mockDeleteAccount.mock.invocationCallOrder[2]).toBeLessThan(
+      mockImportStandardAccount.mock.invocationCallOrder[1]
+    );
+    expect(mockImportStandardAccount).toHaveBeenCalledTimes(3);
+    expect(navigation.reset).toHaveBeenCalledWith({
+      index: 0,
+      routes: [{ name: 'Main', params: { screen: 'Home' } }],
+    });
     await screen.unmount();
   });
 
