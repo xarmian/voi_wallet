@@ -9,14 +9,22 @@ const CACHE_MS = 5 * 60 * 1000;
 const BATCH_SIZE = 20;
 
 // Allow one optional segment and a root ending in .algo. Each label has 1–27
-// characters (a-z, 0-9, or whole emoji, each counting as one). Stray joiners
-// and selectors could make one name look identical to another.
+// characters (a-z, 0-9, or whole emoji, each counting as one).
+//
+// Each emoji has exactly one accepted spelling, so two names can't look
+// identical while resolving to different accounts:
+// - a pictograph shown as emoji by default takes no variation selector, and
+//   one shown as text by default needs it;
+// - a skin tone follows only a character that takes one;
+// - a keycap needs its variation selector;
+// - tag characters are invisible, so only the three subdivision flags Unicode
+//   defines (England, Scotland, Wales) may carry them;
+// - joined (ZWJ) sequences are refused: an undefined join shows as the
+//   separate emoji, so it would look like the unjoined name.
 const ASCII = '[a-z0-9]';
-const PICT = String.raw`\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?`;
-// Tag characters are invisible, so only the three subdivision flags Unicode
-// defines (England, Scotland, Wales) may carry them.
+const PICT = String.raw`(?:\p{Emoji_Modifier_Base}\p{Emoji_Modifier}|(?=\p{Emoji_Presentation})\p{Extended_Pictographic}|(?!\p{Emoji_Presentation})\p{Extended_Pictographic}\uFE0F)`;
 const TAG_FLAG = String.raw`\u{1F3F4}\u{E0067}\u{E0062}(?:\u{E0065}\u{E006E}\u{E0067}|\u{E0073}\u{E0063}\u{E0074}|\u{E0077}\u{E006C}\u{E0073})\u{E007F}`;
-const EMOJI = String.raw`(?:${TAG_FLAG}|${PICT}(?:\u200D${PICT})*|\p{Regional_Indicator}{2}|[0-9#*]\uFE0F?\u20E3)`;
+const EMOJI = String.raw`(?:${TAG_FLAG}|${PICT}|\p{Regional_Indicator}{2}|[0-9#*]\uFE0F\u20E3)`;
 const UNIT = `(?:${EMOJI}|${ASCII})`;
 const LABEL = `${UNIT}{1,27}`;
 const NFD_NAME = new RegExp(String.raw`^(?:${LABEL}\.)?${LABEL}\.algo$`, 'u');
