@@ -13,8 +13,10 @@ const BATCH_SIZE = 20;
 // and selectors could make one name look identical to another.
 const ASCII = '[a-z0-9]';
 const PICT = String.raw`\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?`;
-const TAGS = String.raw`(?:[\u{E0020}-\u{E007E}]+\u{E007F})?`;
-const EMOJI = String.raw`(?:${PICT}${TAGS}(?:\u200D${PICT})*|\p{Regional_Indicator}{2}|[0-9#*]\uFE0F?\u20E3)`;
+// Tag characters are invisible, so only the three subdivision flags Unicode
+// defines (England, Scotland, Wales) may carry them.
+const TAG_FLAG = String.raw`\u{1F3F4}\u{E0067}\u{E0062}(?:\u{E0065}\u{E006E}\u{E0067}|\u{E0073}\u{E0063}\u{E0074}|\u{E0077}\u{E006C}\u{E0073})\u{E007F}`;
+const EMOJI = String.raw`(?:${TAG_FLAG}|${PICT}(?:\u200D${PICT})*|\p{Regional_Indicator}{2}|[0-9#*]\uFE0F?\u20E3)`;
 const UNIT = `(?:${EMOJI}|${ASCII})`;
 const LABEL = `${UNIT}{1,27}`;
 const NFD_NAME = new RegExp(String.raw`^(?:${LABEL}\.)?${LABEL}\.algo$`, 'u');
