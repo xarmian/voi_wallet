@@ -22,7 +22,7 @@ import {
   CommonActions,
 } from '@react-navigation/native';
 import { Ionicons } from '@/components/common/Ionicons';
-import * as algosdk from 'algosdk';
+import { canonicalAddress } from '@/utils/canonicalAddress';
 import { useWalletStore } from '@/store/walletStore';
 import { AccountType } from '@/types/wallet';
 import { onboardingNeedsSecuritySetup } from '@/services/secure/orphanPin';
@@ -110,14 +110,8 @@ export default function AddWatchAccountScreen() {
     }, [navigation, route.params?.isOnboarding])
   );
 
-  const validateAddress = (addr: string): boolean => {
-    if (!addr.trim()) return false;
-    try {
-      return algosdk.isValidAddress(addr.trim());
-    } catch {
-      return false;
-    }
-  };
+  const validateAddress = (addr: string): boolean =>
+    canonicalAddress(addr.trim()) !== null;
 
   const handleAddWatchAccount = async () => {
     const trimmedAddress = address.trim();
@@ -127,7 +121,8 @@ export default function AddWatchAccountScreen() {
       return;
     }
 
-    if (!validateAddress(trimmedAddress)) {
+    const watchAddress = canonicalAddress(trimmedAddress);
+    if (!watchAddress) {
       showAlert('Error', 'Please enter a valid Algorand address');
       return;
     }
@@ -144,7 +139,7 @@ export default function AddWatchAccountScreen() {
           // No PIN setup - route through SecuritySetupScreen with a placeholder account
           const watchAccount = {
             id: `watch-${Date.now()}`,
-            address: trimmedAddress,
+            address: watchAddress,
             name:
               label.trim() ||
               `Watch Account ${new Date().toLocaleDateString()}`,
@@ -164,7 +159,7 @@ export default function AddWatchAccountScreen() {
       // Proceed with adding the watch account
       await addWatchAccount({
         type: AccountType.WATCH,
-        address: trimmedAddress,
+        address: watchAddress,
         label: label.trim() || undefined,
         notes: notes.trim() || undefined,
       });

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import algosdk from 'algosdk';
+import { canonicalAddress } from '@/utils/canonicalAddress';
 import { networkWithCapability } from '@/services/network/config';
 import { EnvoiService } from '@/services/envoi';
 import { useFriendsStore } from '@/store/friendsStore';
@@ -21,13 +21,15 @@ function friendOption(friend: Friend): RecipientOption {
   };
 }
 
-function localResults(friends: Friend[], query: string): RecipientOption[] {
+function localResults(
+  friends: Friend[],
+  query: string,
+  address: string | null
+): RecipientOption[] {
   if (!query) return friends.map(friendOption);
-  if (algosdk.isValidAddress(query)) {
-    const friend = friends.find((f) => f.address === query);
-    return [
-      friend ? friendOption(friend) : { address: query, isFriend: false },
-    ];
+  if (address) {
+    const friend = friends.find((f) => f.address === address);
+    return [friend ? friendOption(friend) : { address, isFriend: false }];
   }
   const term = query.toLowerCase();
   return friends
@@ -78,12 +80,12 @@ export function useRecipientSearch() {
   }>({ text: '', previous: [] });
   const request = useMemo(() => {
     const query = input.text.trim();
-    const valid = algosdk.isValidAddress(query);
+    const address = canonicalAddress(query);
     return {
       query,
-      valid,
-      remote: !valid && query.length >= 2,
-      local: localResults(friends, query),
+      valid: address !== null,
+      remote: !address && query.length >= 2,
+      local: localResults(friends, query, address),
     };
   }, [input, friends]);
   const [answer, setAnswer] = useState<{

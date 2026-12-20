@@ -14,7 +14,6 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import algosdk from 'algosdk';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useWallpaperLabelStyle } from '@/hooks/useWallpaperLabelStyle';
 import { Theme } from '@/constants/themes';
@@ -119,18 +118,8 @@ export default function NewMessageScreen() {
     [navigation, canUseMessaging]
   );
 
-  // Handle starting chat with address
-  const handleStartChatWithAddress = useCallback(() => {
-    if (!canUseMessaging) return;
-    const trimmedQuery = searchQuery.trim();
-    if (algosdk.isValidAddress(trimmedQuery)) {
-      const friend = friends.find((f) => f.address === trimmedQuery);
-      navigation.replace('Chat', {
-        friendAddress: trimmedQuery,
-        friendEnvoiName: friend?.envoiName,
-      });
-    }
-  }, [searchQuery, friends, navigation, canUseMessaging]);
+  // An exact address query has one local result, including any matching friend.
+  const addressRecipient = isValidAddress ? searchResults[0] : undefined;
 
   return (
     <NFTBackground>
@@ -153,14 +142,14 @@ export default function NewMessageScreen() {
         >
           <RecipientSearchField search={search} autoFocus />
           {/* Valid address action */}
-          {isValidAddress && (
+          {addressRecipient && (
             <GlassSurface level={2} noBlur style={styles.addressAction}>
               <TouchableOpacity
                 style={styles.addressActionTouchable}
                 disabled={!canUseMessaging}
-                onPress={handleStartChatWithAddress}
+                onPress={() => handleSelectRecipient(addressRecipient)}
                 accessibilityRole="button"
-                accessibilityLabel={`Start conversation with ${formatAddress(searchQuery.trim())}`}
+                accessibilityLabel={`Start conversation with ${formatAddress(addressRecipient.address)}`}
                 hitSlop={12}
               >
                 <Ionicons
@@ -171,7 +160,7 @@ export default function NewMessageScreen() {
                 <Text style={styles.addressActionText}>
                   Start conversation with{' '}
                   <Text style={styles.addressActionAddress}>
-                    {formatAddress(searchQuery.trim())}
+                    {formatAddress(addressRecipient.address)}
                   </Text>
                 </Text>
               </TouchableOpacity>

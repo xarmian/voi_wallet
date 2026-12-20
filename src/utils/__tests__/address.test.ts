@@ -1,4 +1,5 @@
 import algosdk from 'algosdk';
+import { addressSpellings } from './addressSpellings';
 
 import { getActiveNameProvider, getNameProvider } from '@/services/names';
 import { NfdNameService } from '@/services/names/nfd';
@@ -258,7 +259,22 @@ describe('clearFormatCache', () => {
   });
 });
 
-describe('resolveAddressOrName (pure / short-circuit branches only)', () => {
+describe('resolveAddressOrName', () => {
+  it('canonicalizes a valid address before returning it', async () => {
+    const { canonical, alternatives } = addressSpellings();
+    await expect(resolveAddressOrName(alternatives[0])).resolves.toBe(
+      canonical
+    );
+  });
+
+  it('canonicalizes the address returned by a name provider', async () => {
+    const { canonical, alternatives } = addressSpellings();
+    enableEnvoi();
+    envoiInstance.isValidNameFormat.mockReturnValue(true);
+    envoiInstance.getAddress.mockResolvedValue({ address: alternatives[0] });
+    await expect(resolveAddressOrName('alice.voi')).resolves.toBe(canonical);
+  });
+
   it('returns a valid address as-is without hitting the resolver', async () => {
     const addr = genAddr();
     await expect(resolveAddressOrName(addr)).resolves.toBe(addr);

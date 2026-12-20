@@ -1,4 +1,5 @@
 import algosdk from 'algosdk';
+import { canonicalAddress } from '@/utils/canonicalAddress';
 import {
   getActiveNameProvider,
   getNameProvider,
@@ -163,14 +164,13 @@ export const resolveAddressOrName = async (
 
   const trimmed = input.trim();
 
-  // If it's already a valid address, return it
-  if (algosdk.isValidAddress(trimmed)) {
-    return trimmed;
-  }
+  const address = canonicalAddress(trimmed);
+  if (address) return address;
 
   const provider = getNameProvider(networkId);
   if (!provider?.isValidNameFormat(trimmed)) return null;
-  return (await provider.getAddress(trimmed))?.address ?? null;
+  const resolved = (await provider.getAddress(trimmed))?.address;
+  return resolved ? canonicalAddress(resolved) : null;
 };
 
 /** Check whether the network's name service recognizes the input format. */

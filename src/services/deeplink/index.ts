@@ -46,6 +46,7 @@ import {
   validateKeyregUri,
   validateApplUri,
 } from '@/utils/arc0090Uri';
+import { canonicalAddress } from '@/utils/canonicalAddress';
 import {
   notificationService,
   NotificationData,
@@ -1527,7 +1528,7 @@ export class DeepLinkService {
           if (await this.refuseLink(true, 'Home')) return false;
           await this.navigateToRoute(
             tabRoute('Home', 'Send', {
-              recipient: parsed.params.to,
+              recipient: canonicalAddress(parsed.params.to) ?? parsed.params.to,
               amount: parsed.params.amount,
               note: parsed.params.note,
               // voi://send pays native VOI, whatever network is current;

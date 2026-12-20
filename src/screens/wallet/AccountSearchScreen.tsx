@@ -22,7 +22,7 @@ import { Ionicons } from '@/components/common/Ionicons';
 import { NameSearchFailed } from '@/components/common/NameSearchFailed';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import algosdk from 'algosdk';
+import { canonicalAddress } from '@/utils/canonicalAddress';
 import { WalletStackParamList } from '@/navigation/AppNavigator';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
@@ -76,15 +76,16 @@ export default function AccountSearchScreen() {
       const nameProvider = getActiveNameProvider();
 
       // Check if it's a valid Algorand address (58 characters)
-      if (algosdk.isValidAddress(trimmedQuery)) {
+      const address = canonicalAddress(trimmedQuery);
+      if (address) {
         // Search by exact address
-        const nameInfo = (await nameProvider?.getName(trimmedQuery)) ?? null;
+        const nameInfo = (await nameProvider?.getName(address)) ?? null;
         if (run !== searchRun.current) return;
 
         if (nameInfo) {
           setSearchResults([
             {
-              address: nameInfo.address,
+              address,
               name: nameInfo.name,
               avatar: nameInfo.avatar,
               bio: nameInfo.bio,
@@ -94,7 +95,7 @@ export default function AccountSearchScreen() {
           // Valid address but no Envoi name
           setSearchResults([
             {
-              address: trimmedQuery,
+              address,
             },
           ]);
         }
