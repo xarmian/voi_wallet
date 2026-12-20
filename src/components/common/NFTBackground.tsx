@@ -6,6 +6,11 @@ import { Platform, View, StyleSheet } from 'react-native';
 import { wallpaper } from '@/constants/themes';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
+import {
+  initialWindowMetrics,
+  SafeAreaInsetsContext,
+  useSafeAreaInsets,
+} from 'react-native-safe-area-context';
 import { useTheme } from '@/contexts/ThemeContext';
 
 interface NFTBackgroundProps {
@@ -20,6 +25,39 @@ interface NFTBackgroundProps {
   overlayOpacity?: number;
   /** Show bottom gradient fade for navigation area */
   showBottomFade?: boolean;
+}
+
+function LightHeaderFade() {
+  const { top } = useSafeAreaInsets();
+  // Keep the tint strong through a wrapped title, then fade over 80 points.
+  const titleBottom = top + 88;
+  const height = titleBottom + 80;
+  return (
+    <LinearGradient
+      colors={wallpaper.light.top}
+      locations={[0, titleBottom / height, 1]}
+      style={[styles.topGradient, { height }]}
+      start={{ x: 0.5, y: 0 }}
+      end={{ x: 0.5, y: 1 }}
+      pointerEvents="none"
+    />
+  );
+}
+
+function LightWallpaperHeader() {
+  // The lock screen can render outside the navigator's safe-area provider.
+  const insets = React.useContext(SafeAreaInsetsContext);
+  if (insets) return <LightHeaderFade />;
+
+  return (
+    <SafeAreaInsetsContext.Provider
+      value={
+        initialWindowMetrics?.insets ?? { top: 0, bottom: 0, left: 0, right: 0 }
+      }
+    >
+      <LightHeaderFade />
+    </SafeAreaInsetsContext.Provider>
+  );
 }
 
 export const NFTBackground: React.FC<NFTBackgroundProps> = ({
@@ -51,23 +89,19 @@ export const NFTBackground: React.FC<NFTBackgroundProps> = ({
   const vignetteColors = useMemo((): [string, string, string] => {
     if (!showVignette)
       return [wallpaper.clear, wallpaper.clear, wallpaper.clear];
+    const vignette = isDark ? wallpaper.vignette : wallpaper.light.vignette;
     return [
-      wallpaper.vignette(0),
-      wallpaper.vignette(vignetteIntensity * 0.3),
-      wallpaper.vignette(vignetteIntensity),
+      vignette(0),
+      vignette(vignetteIntensity * 0.3),
+      vignette(vignetteIntensity),
     ];
-  }, [showVignette, vignetteIntensity]);
+  }, [showVignette, vignetteIntensity, isDark]);
 
   // Bottom fade gradient colors for navigation area
   const bottomFadeColors = useMemo((): readonly [string, string] => {
     if (!showBottomFade) return [wallpaper.clear, wallpaper.clear];
     return isDark ? wallpaper.dark.bottom : wallpaper.light.bottom;
   }, [showBottomFade, isDark]);
-
-  // Top fade gradient for header area
-  const topFadeColors = useMemo((): readonly [string, string] => {
-    return isDark ? wallpaper.dark.top : wallpaper.light.top;
-  }, [isDark]);
 
   return (
     <View
@@ -98,13 +132,17 @@ export const NFTBackground: React.FC<NFTBackgroundProps> = ({
               />
 
               {/* Top vignette gradient (for header area) */}
-              <LinearGradient
-                colors={topFadeColors}
-                style={styles.topGradient}
-                start={{ x: 0.5, y: 0 }}
-                end={{ x: 0.5, y: 1 }}
-                pointerEvents="none"
-              />
+              {isDark ? (
+                <LinearGradient
+                  colors={wallpaper.dark.top}
+                  style={styles.topGradient}
+                  start={{ x: 0.5, y: 0 }}
+                  end={{ x: 0.5, y: 1 }}
+                  pointerEvents="none"
+                />
+              ) : (
+                <LightWallpaperHeader />
+              )}
 
               {/* Left vignette edge */}
               {showVignette && (

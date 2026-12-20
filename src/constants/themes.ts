@@ -333,7 +333,12 @@ export const wallpaper = {
   light: {
     overlay: (intensity: number) => `rgba(255, 255, 255, ${intensity * 0.7})`,
     bottom: ['rgba(219, 234, 255, 0)', 'rgba(219, 234, 255, 0.85)'],
-    top: ['rgba(255, 255, 255, 0.5)', 'rgba(255, 255, 255, 0)'],
+    top: [
+      'rgba(243, 248, 255, 0.88)',
+      'rgba(243, 248, 255, 0.78)',
+      'rgba(243, 248, 255, 0)',
+    ],
+    vignette: (opacity: number) => `rgba(219, 234, 255, ${opacity})`,
   },
   dark: {
     overlay: (intensity: number) => `rgba(12, 24, 51, ${intensity * 0.8})`,
