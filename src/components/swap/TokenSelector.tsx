@@ -1,5 +1,6 @@
 import {
   getNetworkConfig,
+  networkCapability,
   DEFAULT_NETWORK_ID,
 } from '@/services/network/config';
 /**
@@ -7,6 +8,8 @@ import {
  * Allows users to select tokens for swapping
  */
 
+import { PeraAttribution } from '@/components/pera/PeraAttribution';
+import { PeraVerificationBadge } from '@/components/pera/PeraVerificationBadge';
 import { useMotion } from '@/hooks/useMotion';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
@@ -418,12 +421,16 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
         <View style={styles.tokenInfo}>
           <View style={styles.tokenNameRow}>
             <Text style={styles.tokenSymbol}>{item.symbol}</Text>
-            {item.verified && (
-              <Ionicons
-                name="checkmark-circle"
-                size={16}
-                color={theme.colors.success}
-              />
+            {item.verificationTier !== undefined ? (
+              <PeraVerificationBadge tier={item.verificationTier} size={16} />
+            ) : (
+              item.verified && (
+                <Ionicons
+                  name="checkmark-circle"
+                  size={16}
+                  color={theme.colors.success}
+                />
+              )
             )}
           </View>
           <Text style={styles.tokenName} numberOfLines={2}>
@@ -576,6 +583,14 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
                   <FlatList
                     style={styles.tokenList}
                     data={filteredTokens}
+                    ListFooterComponent={
+                      networkCapability(
+                        networkId ?? DEFAULT_NETWORK_ID,
+                        'assetMetadata'
+                      ) ? (
+                        <PeraAttribution />
+                      ) : undefined
+                    }
                     renderItem={renderTokenItem}
                     keyExtractor={(item) => item.id.toString()}
                     contentContainerStyle={styles.listContent}

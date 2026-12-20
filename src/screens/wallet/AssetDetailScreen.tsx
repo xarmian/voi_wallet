@@ -47,7 +47,13 @@ import {
   useCurrentNetwork,
   useCurrentNetworkConfig,
 } from '@/store/networkStore';
-import { getNetworkConfig } from '@/services/network/config';
+import { getNetworkConfig, networkCapability } from '@/services/network/config';
+import { usePeraAssetDetails } from '@/hooks/usePeraAssetDetails';
+import { peraExplorerAssetUrl } from '@/services/assetMetadata/pera';
+import { normalizeAssetImageUrl } from '@/utils/assetImages';
+import { PeraAttribution } from '@/components/pera/PeraAttribution';
+import { PeraVerificationBadge } from '@/components/pera/PeraVerificationBadge';
+import { NoticeSurface } from '@/components/common/NoticeSurface';
 import { NetworkId } from '@/types/network';
 import { serializeTransactionForNavigation } from '@/utils/navigationParams';
 import {
@@ -115,7 +121,7 @@ function AssetDetailContent() {
   const themeColors = useThemeColors();
   const { theme } = useTheme();
   const [refreshing, setRefreshing] = useState(false);
-  const [imageError, setImageError] = useState(false);
+  const [failedUrl, setFailedUrl] = useState<string>();
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [optingOut, setOptingOut] = useState(false);
   const [isSwappable, setIsSwappable] = useState(false);
@@ -542,12 +548,20 @@ function AssetDetailContent() {
     return false;
   };
 
-  const asset = effectiveBalance?.assets?.find(
-    (a) =>
-      a.assetId === assetId ||
-      (a.assetType === 'arc200' && a.contractId === assetId)
-  );
+  const asset = getAsset();
   const isArc200 = asset?.assetType === 'arc200';
+  const showPera =
+    assetId > 0 &&
+    !isArc200 &&
+    !!networkCapability(currentNetwork, 'assetMetadata');
+  const details = usePeraAssetDetails(currentNetwork, assetId, showPera);
+  const tier = showPera
+    ? (details?.tier ?? asset?.verificationTier)
+    : undefined;
+  const imageUrl = showPera
+    ? normalizeAssetImageUrl(asset?.imageUrl || details?.logoUrl)
+    : asset?.imageUrl;
+  if (failedUrl && failedUrl !== imageUrl) setFailedUrl(undefined);
   const assetKey = assetTransactionsScope(assetId, isArc200);
   const pagination = accountState.assetTransactionsPagination?.[assetKey];
 
@@ -720,114 +734,120 @@ function AssetDetailContent() {
   const renderListHeader = () => (
     <>
       <GlassCard style={styles.balanceContainer} variant="medium">
-        {(() => {
-          const asset = getAsset();
-          const showImage = asset?.imageUrl && !imageError;
-
-          return (
-            <>
-              <View style={styles.assetHeader}>
-                {assetId === 0 ? (
-                  <NativeTokenIcon
-                    config={currentNetworkConfig}
-                    style={styles.assetImage}
-                  />
-                ) : showImage ? (
-                  <Image
-                    source={{ uri: asset!.imageUrl }}
-                    style={styles.assetImage}
-                    contentFit="cover"
-                    cachePolicy="memory-disk"
-                    recyclingKey={asset!.imageUrl}
-                    onError={() => setImageError(true)}
-                  />
-                ) : (
-                  <View style={styles.placeholderIcon}>
+        <View style={styles.assetHeader}>
+          {assetId === 0 ? (
+            <NativeTokenIcon
+              config={currentNetworkConfig}
+              style={styles.assetImage}
+            />
+          ) : imageUrl && failedUrl !== imageUrl ? (
+            <Image
+              source={{ uri: imageUrl }}
+              style={styles.assetImage}
+              contentFit="cover"
+              cachePolicy="memory-disk"
+              recyclingKey={imageUrl}
+              onError={() => setFailedUrl(imageUrl)}
+            />
+          ) : (
+            <View style={styles.placeholderIcon}>
+              <Ionicons name="disc" size={32} color={themeColors.primary} />
+            </View>
+          )}
+          <View style={styles.assetTitleSection}>
+            <View style={styles.assetNameRow}>
+              <Text style={styles.assetTitle}>{asset?.name || assetName}</Text>
+              {tier !== undefined ? (
+                <PeraVerificationBadge tier={tier} size={18} />
+              ) : (
+                asset?.verified === 1 && (
+                  <View style={styles.verifiedBadge}>
                     <Ionicons
-                      name="disc"
-                      size={32}
-                      color={themeColors.primary}
+                      name="checkmark-circle"
+                      size={18}
+                      color={themeColors.success}
                     />
                   </View>
-                )}
-                <View style={styles.assetTitleSection}>
-                  <View style={styles.assetNameRow}>
-                    <Text style={styles.assetTitle}>
-                      {asset?.name || assetName}
-                    </Text>
-                    {asset?.verified === 1 && (
-                      <View style={styles.verifiedBadge}>
-                        <Ionicons
-                          name="checkmark-circle"
-                          size={18}
-                          color={themeColors.success}
-                        />
-                      </View>
-                    )}
-                  </View>
-                  {asset?.symbol && (
-                    <Text style={styles.assetSymbol}>{asset.symbol}</Text>
-                  )}
-                  {asset?.assetType === 'arc200' && (
-                    <View style={styles.arc200Badge}>
-                      <Text style={styles.arc200Text}>ARC-200 Token</Text>
-                    </View>
-                  )}
-                </View>
+                )
+              )}
+            </View>
+            {asset?.symbol && (
+              <Text style={styles.assetSymbol}>{asset.symbol}</Text>
+            )}
+            {asset?.assetType === 'arc200' && (
+              <View style={styles.arc200Badge}>
+                <Text style={styles.arc200Text}>ARC-200 Token</Text>
               </View>
+            )}
+          </View>
+        </View>
 
-              <View style={styles.balanceLabelRow}>
-                <Text style={styles.balanceLabel}>Balance</Text>
-                {accountBalance.isRefreshingStale && (
-                  <BalanceRefreshIndicator />
-                )}
-              </View>
-              {effectiveBalance ? (
-                <>
-                  <Text style={styles.balance} {...(enlarged && FIT_ONE_LINE)}>
-                    {getAssetBalance(effectiveBalance)}{' '}
-                    {asset?.symbol || assetName}
-                  </Text>
-                  <Text style={styles.balanceUsd}>
-                    {assetId === 0
-                      ? `${calculateNativeUsdValue()} USD`
-                      : `${calculateAssetUsdValue()} USD`}
-                  </Text>
-                </>
-              ) : accountBalance.isLoading ? (
-                <View style={styles.loadingBalance}>
-                  <ActivityIndicator size="small" color={themeColors.primary} />
-                  <Text style={styles.loadingBalanceText}>
-                    Loading balance...
-                  </Text>
-                </View>
-              ) : (
-                <WholeWordText style={styles.balance}>—</WholeWordText>
-              )}
+        {tier === 'suspicious' && (
+          <NoticeSurface
+            tone="danger"
+            testID="pera-suspicious-notice"
+            style={styles.suspiciousNotice}
+          >
+            <View style={styles.noticeHeading}>
+              <PeraVerificationBadge tier={tier} size={18} />
+              <Text style={styles.noticeTitle}>Suspicious asset</Text>
+            </View>
+            <Text style={styles.noticeBody}>
+              Pera flags this asset as suspicious. It may copy the name or logo
+              of another asset. Check the asset ID before you send, swap or
+              accept it.
+            </Text>
+          </NoticeSurface>
+        )}
+        <View style={styles.balanceLabelRow}>
+          <Text style={styles.balanceLabel}>Balance</Text>
+          {accountBalance.isRefreshingStale && <BalanceRefreshIndicator />}
+        </View>
+        {effectiveBalance ? (
+          <>
+            <Text style={styles.balance} {...(enlarged && FIT_ONE_LINE)}>
+              {getAssetBalance(effectiveBalance)} {asset?.symbol || assetName}
+            </Text>
+            <Text style={styles.balanceUsd}>
+              {assetId === 0
+                ? `${calculateNativeUsdValue()} USD`
+                : `${calculateAssetUsdValue()} USD`}
+            </Text>
+          </>
+        ) : accountBalance.isLoading ? (
+          <View style={styles.loadingBalance}>
+            <ActivityIndicator size="small" color={themeColors.primary} />
+            <Text style={styles.loadingBalanceText}>Loading balance...</Text>
+          </View>
+        ) : (
+          <WholeWordText style={styles.balance}>—</WholeWordText>
+        )}
 
-              {asset?.contractId !== undefined &&
-                asset.assetType === 'arc200' && (
-                  <View style={styles.contractInfo}>
-                    <Text style={styles.contractLabel}>Contract ID:</Text>
-                    <Text style={styles.contractId}>{asset.contractId}</Text>
-                  </View>
-                )}
-              {asset?.assetType === 'asa' && (
-                <View style={styles.contractInfo}>
-                  <Text style={styles.contractLabel}>Asset ID:</Text>
-                  <Text style={styles.contractId}>{asset.assetId}</Text>
-                </View>
-              )}
-              {asset?.decimals !== undefined && (
-                <View style={styles.decimalsInfo}>
-                  <Text style={styles.decimalsLabel}>Decimals:</Text>
-                  <Text style={styles.decimalsId}>{asset.decimals}</Text>
-                </View>
-              )}
-            </>
-          );
-        })()}
+        {asset?.contractId !== undefined && asset.assetType === 'arc200' && (
+          <View style={styles.contractInfo}>
+            <Text style={styles.contractLabel}>Contract ID:</Text>
+            <Text style={styles.contractId}>{asset.contractId}</Text>
+          </View>
+        )}
+        {asset?.assetType === 'asa' && (
+          <View style={styles.contractInfo}>
+            <Text style={styles.contractLabel}>Asset ID:</Text>
+            <Text style={styles.contractId}>{asset.assetId}</Text>
+          </View>
+        )}
+        {asset?.decimals !== undefined && (
+          <View style={styles.decimalsInfo}>
+            <Text style={styles.decimalsLabel}>Decimals:</Text>
+            <Text style={styles.decimalsId}>{asset.decimals}</Text>
+          </View>
+        )}
       </GlassCard>
+      {showPera && (
+        <PeraAttribution
+          explorerUrl={peraExplorerAssetUrl(currentNetwork, assetId)}
+          style={styles.attribution}
+        />
+      )}
 
       <View style={[styles.actionButtonsContainer, buttonRow.row]}>
         <GlassButton
@@ -1047,6 +1067,26 @@ const createStyles = (theme: Theme) =>
       paddingBottom: theme.spacing.xl,
     },
     balanceContainer: { marginBottom: theme.spacing.md },
+    attribution: { paddingTop: 0, marginBottom: theme.spacing.sm },
+    suspiciousNotice: {
+      alignSelf: 'stretch',
+      padding: theme.spacing.md,
+      borderRadius: theme.borderRadius.md,
+      marginBottom: theme.spacing.md,
+      gap: theme.spacing.xs,
+    },
+    noticeHeading: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: theme.spacing.xs,
+    },
+    noticeTitle: {
+      ...theme.typography.body,
+      color: theme.colors.text,
+      fontWeight: '700',
+      flexShrink: 1,
+    },
+    noticeBody: { ...theme.typography.bodySmall, color: theme.colors.text },
     assetHeader: {
       flexDirection: 'row',
       alignItems: 'center',

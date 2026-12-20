@@ -14,6 +14,12 @@ export interface Endpoint {
 }
 export interface NetworkCapabilities {
   arc200?: true;
+  /** Asset icons and verification tiers from Pera. explorerAssetUrl contains an {id} placeholder. */
+  assetMetadata?: {
+    provider: 'pera';
+    apiUrl: string;
+    explorerAssetUrl: string;
+  };
   mimir?: { apiUrl: string };
   envoi?: { apiUrl: string };
   pricing?: { provider: 'voirewards' | 'vestige'; apiUrl: string };

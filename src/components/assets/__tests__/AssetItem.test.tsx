@@ -1,5 +1,7 @@
 import React from 'react';
-import { render, fireEvent } from '@testing-library/react-native';
+import { NetworkId } from '@/types/network';
+import { fetchBuffered } from '@/utils/fetchBuffered';
+import { act, render, fireEvent } from '@testing-library/react-native';
 import { BlurView } from 'expo-blur';
 import { formatAssetBalance } from '@/utils/bigint';
 import { formatCurrency } from '@/utils/formatting';
@@ -13,7 +15,8 @@ jest.mock('@/store/walletStore', () => ({
   useWalletStore: { getState: () => ({}) },
 }));
 jest.mock('@/store/networkStore', () => ({
-  useCurrentNetworkConfig: () => ({ nativeToken: 'VOI' }),
+  useCurrentNetworkConfig: () =>
+    require('@/services/network/config').getNetworkConfig(mockNetwork),
 }));
 jest.mock('@/components/common/Ionicons', () => ({ Ionicons: () => null }));
 
@@ -39,4 +42,121 @@ it('keeps the spoken name, formatted amounts and press action without blur', asy
   expect(onPress).toHaveBeenCalledTimes(1);
   expect(BlurView).not.toHaveBeenCalled();
   expect(view.getByText(asset.symbol)).toHaveStyle({ fontWeight: '600' });
+});
+
+jest.mock('@/utils/fetchBuffered');
+jest.mock('expo-image', () => {
+  const { View } = require('react-native');
+  return {
+    Image: ({
+      source,
+      onError,
+    }: {
+      source: { uri: string };
+      onError: () => void;
+    }) => <View testID={source.uri} onError={onError} />,
+  };
+});
+let mockNetwork: NetworkId = NetworkId.VOI_MAINNET;
+const asset = {
+  assetId: 10,
+  name: 'Gold Token',
+  amount: 2n,
+  decimals: 0,
+  verificationTier: 'verified' as const,
+};
+
+describe('Pera asset metadata', () => {
+  beforeEach(() => {
+    mockNetwork = NetworkId.ALGORAND_MAINNET;
+  });
+  afterEach(() => {
+    mockNetwork = NetworkId.VOI_MAINNET;
+  });
+
+  it('shows the balance badge while loading, then prioritizes details and uses their logo', async () => {
+    const logo = 'https://example.com/gold.png';
+    let finish!: () => void;
+    jest.mocked(fetchBuffered).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () =>
+            resolve({
+              ok: true,
+              status: 200,
+              statusText: '',
+              json: async () => ({
+                asset_id: 10,
+                verification_tier: 'suspicious',
+                logo,
+              }),
+            });
+        })
+    );
+    const view = await render(<AssetItem asset={asset} onPress={jest.fn()} />);
+    expect(view.getByTestId('pera-badge-verified')).toBeTruthy();
+    await act(async () => finish());
+    expect(view.getByTestId('pera-badge-suspicious')).toBeTruthy();
+    expect(view.queryByTestId('pera-badge-verified')).toBeNull();
+    const image = view.getByTestId(logo);
+    await fireEvent(image, 'error');
+    expect(view.queryByTestId(logo)).toBeNull();
+    const imageUrl = 'https://example.com/new.png';
+    await view.rerender(
+      <AssetItem asset={{ ...asset, imageUrl }} onPress={jest.fn()} />
+    );
+    expect(view.getByTestId(imageUrl)).toBeTruthy();
+  });
+
+  it('ignores a late response after switching assets', async () => {
+    let finish!: () => void;
+    jest
+      .mocked(fetchBuffered)
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = () =>
+              resolve({
+                ok: true,
+                status: 200,
+                statusText: '',
+                json: async () => ({
+                  asset_id: 11,
+                  verification_tier: 'suspicious',
+                }),
+              });
+          })
+      )
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 404,
+        statusText: '',
+        json: async () => null,
+      });
+    const view = await render(
+      <AssetItem asset={{ ...asset, assetId: 11 }} onPress={jest.fn()} />
+    );
+    await view.rerender(
+      <AssetItem asset={{ ...asset, assetId: 12 }} onPress={jest.fn()} />
+    );
+    await act(async () => finish());
+    expect(view.getByTestId('pera-badge-verified')).toBeTruthy();
+    expect(view.queryByTestId('pera-badge-suspicious')).toBeNull();
+  });
+
+  it('skips ARC-200 assets and networks without Pera', async () => {
+    const view = await render(
+      <AssetItem
+        asset={{ ...asset, assetType: 'arc200', assetId: 13 }}
+        onPress={jest.fn()}
+      />
+    );
+    expect(view.queryByTestId('pera-badge-verified')).toBeNull();
+    mockNetwork = NetworkId.VOI_MAINNET;
+    await view.rerender(
+      <AssetItem asset={{ ...asset, assetId: 14 }} onPress={jest.fn()} />
+    );
+    expect(view.queryByTestId('pera-badge-verified')).toBeNull();
+    expect(fetchBuffered).not.toHaveBeenCalled();
+  });
 });

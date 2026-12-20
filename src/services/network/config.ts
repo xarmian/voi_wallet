@@ -93,6 +93,11 @@ export const NETWORK_REGISTRY: readonly NetworkConfiguration[] = [
     },
     capabilities: {
       pricing: { provider: 'vestige', apiUrl: 'https://api.vestigelabs.org' },
+      assetMetadata: {
+        provider: 'pera',
+        apiUrl: 'https://mainnet.api.perawallet.app/v1',
+        explorerAssetUrl: 'https://explorer.perawallet.app/asset/{id}',
+      },
       swap: { provider: 'deflex', defaultOutputAssetId: 31566704 },
       reti: { registryAppId: 2714516089, nfdApiUrl: 'https://api.nf.domains' },
     },
@@ -531,6 +536,8 @@ export function validateRegistry(
       cfg.iconUrl,
       cfg.walletConnect?.logo,
       c.mimir?.apiUrl,
+      c.assetMetadata?.apiUrl,
+      c.assetMetadata?.explorerAssetUrl,
       c.envoi?.apiUrl,
       c.pricing?.apiUrl,
       c.nfts?.arc72IndexerUrl,

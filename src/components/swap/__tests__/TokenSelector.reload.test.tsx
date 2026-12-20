@@ -64,7 +64,12 @@ const TOKENS = [
 ];
 jest.mock('@/services/swap', () => ({
   SwapService: {
-    getProvider: () => ({ getTokens: async () => TOKENS }),
+    getProvider: (id: NetworkId) => ({
+      getTokens: async () =>
+        id === require('@/types/network').NetworkId.ALGORAND_MAINNET
+          ? [{ ...TOKENS[0], verificationTier: 'verified', verified: true }]
+          : TOKENS,
+    }),
   },
 }));
 
@@ -119,4 +124,23 @@ it('uses the ASA balance for token 2320775407 even when its symbol is VOI', asyn
       balanceFormatted: '7',
     })
   );
+});
+
+it('shows the Pera badge and footer only on a supported network', async () => {
+  const props = {
+    visible: true,
+    accountId: 'acc1',
+    onClose: jest.fn(),
+    onSelect: jest.fn(),
+  };
+  const view = await render(
+    <TokenSelector {...props} networkId={NetworkId.ALGORAND_MAINNET} />
+  );
+  expect(await view.findByTestId('pera-badge-verified')).toBeTruthy();
+  expect(view.getByTestId('pera-attribution')).toBeTruthy();
+  await view.rerender(
+    <TokenSelector {...props} networkId={NetworkId.VOI_MAINNET} />
+  );
+  expect(await view.findByText('BBB')).toBeTruthy();
+  expect(view.queryByTestId('pera-attribution')).toBeNull();
 });

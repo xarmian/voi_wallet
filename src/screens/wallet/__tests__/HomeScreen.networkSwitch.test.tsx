@@ -482,6 +482,7 @@ it('lists the active network’s assets, with no combined view', async () => {
   const view = await render(<HomeScreen />);
   await flush();
 
+  expect(view.queryByTestId('pera-attribution')).toBeNull();
   expect(view.getByText('asset:VOI')).toBeTruthy();
   expect(view.getByText('asset:Token Seven')).toBeTruthy();
   expect(view.queryByText('All Networks')).toBeNull();
@@ -963,4 +964,27 @@ it('keeps all five destinations and emphasizes Send', async () => {
   expect(view.getByLabelText('Send').props.variant).toBe('primary');
   for (const label of ['Receive', 'History'])
     expect(view.getByLabelText(label).props.variant).toBe('secondary');
+});
+
+it('attributes Pera once below the active asset list and hides it for native only', async () => {
+  useNetworkStore.setState({ currentNetwork: ALGO as NetworkId });
+  const state = useWalletStore.getState().accountStates[account.id];
+  const current = { ...state, balanceNetworkId: ALGO as NetworkId };
+  useWalletStore.setState({ accountStates: { [account.id]: current } });
+  const view = await render(<HomeScreen />);
+  await flush();
+  expect(view.getByText('asset:Token Seven')).toBeTruthy();
+  expect(view.getAllByTestId('pera-attribution')).toHaveLength(1);
+  await act(async () => {
+    useWalletStore.setState({
+      accountStates: {
+        [account.id]: {
+          ...current,
+          balance: { ...current.balance!, assets: [] },
+        },
+      },
+    });
+  });
+  expect(view.getByText('asset:ALGO')).toBeTruthy();
+  expect(view.queryByTestId('pera-attribution')).toBeNull();
 });
