@@ -14,19 +14,26 @@
 
 import React from 'react';
 import { render, waitFor, fireEvent } from '@testing-library/react-native';
+import { PeraAssetMetadataService } from '@/services/assetMetadata/pera';
 import { NetworkId } from '@/types/network';
 
 jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
 }));
 
-jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }), {
-  virtual: true,
+jest.mock('@/components/common/Ionicons', () => {
+  const { View } = require('react-native');
+  return { Ionicons: ({ name }: { name: string }) => <View testID={name} /> };
 });
 
-jest.mock('expo-image', () => ({ Image: () => null }));
-
-jest.mock('@/utils/tokenImages', () => ({ getTokenImageSource: () => null }));
+jest.mock('expo-image', () => {
+  const { View } = require('react-native');
+  return {
+    Image: ({ source }: { source: { uri: string } }) => (
+      <View testID={source.uri} />
+    ),
+  };
+});
 
 // Store: one account with a VOI balance so accountBalance is truthy and the
 // load path uses the store balance (no NetworkService round-trip).
@@ -57,7 +64,7 @@ jest.mock('@/services/network', () => ({
 }));
 
 const TOKENS = [
-  { id: 1, symbol: 'AAA', name: 'Token A', decimals: 6 },
+  { id: 1, symbol: 'AAA', name: 'Token A', decimals: 6, verified: true },
   { id: 2, symbol: 'BBB', name: 'Token B', decimals: 6 },
   { id: 3, symbol: 'CCC', name: 'Token C', decimals: 6 },
   { id: 2320775407, symbol: 'VOI', name: 'aVOI', decimals: 6 },
@@ -67,7 +74,14 @@ jest.mock('@/services/swap', () => ({
     getProvider: (id: NetworkId) => ({
       getTokens: async () =>
         id === require('@/types/network').NetworkId.ALGORAND_MAINNET
-          ? [{ ...TOKENS[0], verificationTier: 'verified', verified: true }]
+          ? [
+              {
+                ...TOKENS[0],
+                verificationTier: 'verified',
+                logoUrl: 'https://tinyman.example/aaa.png',
+              },
+              { ...TOKENS[2], logoUrl: 'https://tinyman.example/ccc.png' },
+            ]
           : TOKENS,
     }),
   },
@@ -126,21 +140,68 @@ it('uses the ASA balance for token 2320775407 even when its symbol is VOI', asyn
   );
 });
 
-it('shows the Pera badge and footer only on a supported network', async () => {
+describe('TokenSelector row metadata', () => {
   const props = {
     visible: true,
     accountId: 'acc1',
     onClose: jest.fn(),
     onSelect: jest.fn(),
   };
-  const view = await render(
-    <TokenSelector {...props} networkId={NetworkId.ALGORAND_MAINNET} />
+  const getDetails = jest.spyOn(
+    PeraAssetMetadataService.prototype,
+    'getAssetDetails'
   );
-  expect(await view.findByTestId('pera-badge-verified')).toBeTruthy();
-  expect(view.getByTestId('pera-attribution')).toBeTruthy();
-  await view.rerender(
-    <TokenSelector {...props} networkId={NetworkId.VOI_MAINNET} />
-  );
-  expect(await view.findByText('BBB')).toBeTruthy();
-  expect(view.queryByTestId('pera-attribution')).toBeNull();
+
+  beforeEach(() => {
+    getDetails.mockResolvedValue(null);
+  });
+
+  afterAll(() => getDetails.mockRestore());
+
+  it('uses the Pera logo and suspicious badge for a token without a list tier', async () => {
+    const logoUrl = 'https://pera.example/logo.png';
+    getDetails.mockImplementation(async (id) =>
+      id === 3 ? { tier: 'suspicious', logoUrl } : null
+    );
+    const view = await render(
+      <TokenSelector {...props} networkId={NetworkId.ALGORAND_MAINNET} />
+    );
+    expect(await view.findByTestId('pera-badge-suspicious')).toBeTruthy();
+    expect(view.getByTestId(logoUrl)).toBeTruthy();
+    expect(view.queryByTestId('https://tinyman.example/ccc.png')).toBeNull();
+  });
+
+  it('keeps the Tinyman logo and list tier when Pera has no details', async () => {
+    const view = await render(
+      <TokenSelector {...props} networkId={NetworkId.ALGORAND_MAINNET} />
+    );
+    expect(await view.findByTestId('pera-badge-verified')).toBeTruthy();
+    expect(getDetails).toHaveBeenCalledWith(1);
+    expect(view.getByTestId('https://tinyman.example/aaa.png')).toBeTruthy();
+    expect(view.getByTestId('pera-attribution')).toBeTruthy();
+    await view.rerender(
+      <TokenSelector {...props} networkId={NetworkId.VOI_MAINNET} />
+    );
+    expect(await view.findByText('BBB')).toBeTruthy();
+    expect(view.queryByTestId('pera-attribution')).toBeNull();
+  });
+
+  it('hides the list badge and check when Pera reports unverified', async () => {
+    getDetails.mockResolvedValue({ tier: 'unverified' });
+    const view = await render(
+      <TokenSelector {...props} networkId={NetworkId.ALGORAND_MAINNET} />
+    );
+    expect(await view.findByText('AAA')).toBeTruthy();
+    await waitFor(() => expect(view.queryByTestId(/pera-badge-/)).toBeNull());
+    expect(view.queryByTestId('checkmark-circle')).toBeNull();
+  });
+
+  it('keeps the Voi verification check without requesting Pera details', async () => {
+    const view = await render(
+      <TokenSelector {...props} networkId={NetworkId.VOI_MAINNET} />
+    );
+    expect(await view.findByTestId('checkmark-circle')).toBeTruthy();
+    expect(view.queryByTestId(/pera-badge-/)).toBeNull();
+    expect(getDetails).not.toHaveBeenCalled();
+  });
 });
