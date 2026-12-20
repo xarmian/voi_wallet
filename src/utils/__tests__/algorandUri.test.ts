@@ -83,6 +83,20 @@ describe('algorandUri', () => {
       }
     );
 
+    it('canonicalizes the address query parameter it returns', () => {
+      const { canonical, alternatives } = addressSpellings();
+      const parsed = parseAlgorandUri(`voi://?address=${alternatives[0]}`);
+      expect(parsed?.params.address).toBe(canonical);
+    });
+
+    it('keeps an invalid address query parameter as given', () => {
+      const parsed = parseAlgorandUri('voi://?address=NOTANADDRESS');
+      expect(parsed).toMatchObject({
+        isValid: false,
+        params: { address: 'NOTANADDRESS' },
+      });
+    });
+
     it('parses the address from the path for each scheme', () => {
       for (const scheme of ['algorand', 'voi', 'perawallet'] as const) {
         const parsed = parseAlgorandUri(`${scheme}://${VALID_ADDRESS}`);

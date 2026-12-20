@@ -68,7 +68,8 @@ export function parseAlgorandUri(uri: string): ParsedAlgorandUri | null {
 
       // Extract supported parameters
       if (searchParams.has('address')) {
-        params.address = searchParams.get('address')!;
+        const queryAddress = searchParams.get('address')!;
+        params.address = canonicalAddress(queryAddress) ?? queryAddress;
       }
 
       if (searchParams.has('amount')) {
