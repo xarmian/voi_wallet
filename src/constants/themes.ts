@@ -331,6 +331,7 @@ export const networkMarks = {
 // Wallpaper gradients keep the same stops at every user-selected opacity.
 export const wallpaper = {
   light: {
+    labelHalo: 'rgba(255, 255, 255, 0.95)',
     overlay: (intensity: number) => `rgba(255, 255, 255, ${intensity * 0.7})`,
     bottom: ['rgba(219, 234, 255, 0)', 'rgba(219, 234, 255, 0.85)'],
     top: [
@@ -341,6 +342,7 @@ export const wallpaper = {
     vignette: (opacity: number) => `rgba(219, 234, 255, ${opacity})`,
   },
   dark: {
+    labelHalo: 'rgba(1, 7, 29, 0.95)',
     overlay: (intensity: number) => `rgba(12, 24, 51, ${intensity * 0.8})`,
     bottom: ['rgba(12, 24, 51, 0)', 'rgba(12, 24, 51, 0.9)'],
     top: ['rgba(12, 24, 51, 0.7)', 'rgba(12, 24, 51, 0)'],

@@ -31,6 +31,7 @@ import {
   useRemoteSignerStore,
 } from '@/store/remoteSignerStore';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
+import { useWallpaperLabelStyle } from '@/hooks/useWallpaperLabelStyle';
 import { Theme } from '@/constants/themes';
 import { GlassCard } from '@/components/common/GlassCard';
 import PasswordInputModal from '@/components/backup/PasswordInputModal';
@@ -105,6 +106,7 @@ export default function RestoreWalletScreen() {
   const { reloadTheme } = useTheme();
   const falconState = useFalconReadyState();
   const styles = useThemedStyles(createStyles);
+  const labelStyle = useWallpaperLabelStyle();
   const colors = useThemeColors();
 
   // State
@@ -668,7 +670,7 @@ export default function RestoreWalletScreen() {
         )}
 
         {/* Instructions */}
-        <Text style={styles.sectionTitle}>How to Restore</Text>
+        <Text style={[styles.sectionTitle, labelStyle]}>How to Restore</Text>
         <GlassCard variant="medium" style={styles.stepsCard}>
           <View style={styles.step}>
             <View style={styles.stepNumber}>

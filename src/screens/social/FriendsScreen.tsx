@@ -15,6 +15,7 @@ import { Ionicons } from '@/components/common/Ionicons';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
+import { useWallpaperLabelStyle } from '@/hooks/useWallpaperLabelStyle';
 import { Theme } from '@/constants/themes';
 import { useFriendsStore, useSortedFriends } from '@/store/friendsStore';
 import { Friend } from '@/types/social';
@@ -30,6 +31,7 @@ import { GlassButton } from '@/components/common/GlassButton';
 export default function FriendsScreen() {
   const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
+  const labelStyle = useWallpaperLabelStyle();
   const { theme } = useTheme();
   const { scrollY } = useHeaderFrost();
   const navigation =
@@ -162,11 +164,11 @@ export default function FriendsScreen() {
   const renderSectionHeader = useCallback(
     ({ section }: { section: { title: string; data: Friend[] } }) => (
       <View style={styles.sectionHeader}>
-        <Text style={styles.sectionTitle}>{section.title}</Text>
+        <Text style={[styles.sectionTitle, labelStyle]}>{section.title}</Text>
         <Text style={styles.sectionCount}>{section.data.length}</Text>
       </View>
     ),
-    [styles.sectionHeader, styles.sectionTitle, styles.sectionCount]
+    [styles.sectionHeader, styles.sectionTitle, styles.sectionCount, labelStyle]
   );
 
   const keyExtractor = useCallback((item: Friend) => item.id, []);

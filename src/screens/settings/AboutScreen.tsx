@@ -22,6 +22,7 @@ import Constants from 'expo-constants';
 import * as Updates from 'expo-updates';
 import * as Application from 'expo-application';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
+import { useWallpaperLabelStyle } from '@/hooks/useWallpaperLabelStyle';
 import { Theme } from '@/constants/themes';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import { useUpdateStore } from '@/store/updateStore';
@@ -47,6 +48,7 @@ export default function AboutScreen() {
   const navigation = useNavigation();
   const { scrollY, onScroll } = useHeaderFrost();
   const styles = useThemedStyles(createStyles);
+  const labelStyle = useWallpaperLabelStyle();
   const colors = useThemeColors();
   const updateInfo = getUpdateInfo();
   const { checkForUpdate, isChecking } = useUpdateStore();
@@ -149,7 +151,7 @@ export default function AboutScreen() {
             </TouchableOpacity>
           </GlassSurface>
 
-          <Text style={styles.sectionTitle}>Connect With Us</Text>
+          <Text style={[styles.sectionTitle, labelStyle]}>Connect With Us</Text>
           <GlassSurface level={2} style={styles.group}>
             <TouchableOpacity
               style={styles.linkItem}
@@ -196,7 +198,7 @@ export default function AboutScreen() {
             </TouchableOpacity>
           </GlassSurface>
 
-          <Text style={styles.sectionTitle}>Developer</Text>
+          <Text style={[styles.sectionTitle, labelStyle]}>Developer</Text>
           <GlassSurface level={2} style={styles.group}>
             <TouchableOpacity
               style={styles.linkItem}

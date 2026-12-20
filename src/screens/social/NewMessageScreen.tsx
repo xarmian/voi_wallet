@@ -16,6 +16,7 @@ import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import algosdk from 'algosdk';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
+import { useWallpaperLabelStyle } from '@/hooks/useWallpaperLabelStyle';
 import { Theme } from '@/constants/themes';
 import { useMessagesStore } from '@/store/messagesStore';
 import { useActiveAccount } from '@/store/walletStore';
@@ -39,6 +40,7 @@ import { RecipientRow, RecipientSearchField } from './RecipientRow';
 export default function NewMessageScreen() {
   const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
+  const labelStyle = useWallpaperLabelStyle();
   const { theme } = useTheme();
   const navigation =
     useNavigation<
@@ -219,7 +221,7 @@ export default function NewMessageScreen() {
               </GlassSurface>
             )}
             {!searchQuery.trim() && friends.length > 0 && (
-              <Text style={styles.sectionTitle}>Friends</Text>
+              <Text style={[styles.sectionTitle, labelStyle]}>Friends</Text>
             )}
             {searchResults.map((recipient, index) => (
               <RecipientRow

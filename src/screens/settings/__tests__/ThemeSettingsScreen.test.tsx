@@ -9,6 +9,7 @@ import { fireEvent, render } from '@testing-library/react-native';
 import { TabBarInsets } from '@/components/navigation/TabBarInsets';
 import { tabBarHeight } from '@/components/navigation/tabBarGeometry';
 import { StyleSheet } from 'react-native';
+import { lightTheme as mockLightTheme, wallpaper } from '@/constants/themes';
 import ThemeSettingsScreen from '../ThemeSettingsScreen';
 
 const mockNavigate = jest.fn();
@@ -19,15 +20,21 @@ jest.mock('@react-navigation/native', () => ({
 let mockNft: { imageUrl: string; contractId: number; tokenId: string } | null =
   null;
 const mockSetThemeMode = jest.fn();
+let mockWallpaperShown = false;
 jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({
-    theme: require('@/constants/themes').lightTheme,
+    theme: mockWallpaperShown
+      ? {
+          ...mockLightTheme,
+          backgroundImageUrl: 'https://example.test/art.png',
+        }
+      : mockLightTheme,
     themeMode: 'light',
     setThemeMode: mockSetThemeMode,
     nftThemeData: mockNft,
     nftThemeEnabled: true,
     setNFTThemeEnabled: jest.fn(),
-    nftBackgroundEnabled: false,
+    nftBackgroundEnabled: mockWallpaperShown,
     setNFTBackgroundEnabled: jest.fn(),
   }),
 }));
@@ -47,10 +54,27 @@ jest.mock('@/components/common/NFTBackground', () => ({
 
 beforeEach(() => {
   mockNft = null;
+  mockWallpaperShown = false;
   mockNavigate.mockReset();
   mockGoBack.mockReset();
   mockSetThemeMode.mockReset();
 });
+
+it.each(['NFT Theme', 'Base Theme'])(
+  'adds a halo to %s only over wallpaper',
+  async (label) => {
+    const view = await render(<ThemeSettingsScreen />);
+    const labelStyle = () =>
+      StyleSheet.flatten(view.getByText(label).props.style);
+    expect(labelStyle().textShadowColor).toBeUndefined();
+    expect(labelStyle().textShadowRadius).toBeUndefined();
+
+    mockWallpaperShown = true;
+    await view.rerender(<ThemeSettingsScreen />);
+    expect(labelStyle().textShadowRadius).toBeGreaterThan(0);
+    expect(labelStyle().textShadowColor).toBe(wallpaper.light.labelHalo);
+  }
+);
 
 it('pushes the NFT Theme screen synchronously on press', async () => {
   const view = await render(<ThemeSettingsScreen />);

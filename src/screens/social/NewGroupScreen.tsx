@@ -29,6 +29,7 @@ import {
 import type { Theme } from '@/constants/themes';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
+import { useWallpaperLabelStyle } from '@/hooks/useWallpaperLabelStyle';
 import { creationNoteSize } from '@/services/messaging/groups/codec';
 import { quoteCreation } from '@/services/messaging/groups/create';
 import { cleanGroupName } from '@/services/messaging/groups/trust';
@@ -272,6 +273,7 @@ function Picker({
   remove: (address: string) => void;
 }) {
   const styles = useThemedStyles(createStyles);
+  const labelStyle = useWallpaperLabelStyle();
   const { theme } = useTheme();
   const navigation = useNavigation<GroupNavigation>();
   const { people, blocking, full } = members;
@@ -379,7 +381,7 @@ function Picker({
           </View>
         )}
         {!query && !!options.length && (
-          <Text style={styles.sectionLabel}>Friends</Text>
+          <Text style={[styles.sectionLabel, labelStyle]}>Friends</Text>
         )}
         {!query && results}
       </ScrollView>

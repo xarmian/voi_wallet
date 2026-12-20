@@ -12,6 +12,7 @@ import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { ThemedSwitch } from '@/components/common/ThemedSwitch';
 import Animated from 'react-native-reanimated';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
+import { useWallpaperLabelStyle } from '@/hooks/useWallpaperLabelStyle';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { Image } from 'expo-image';
 import { Ionicons } from '@/components/common/Ionicons';
@@ -110,6 +111,7 @@ export default function ThemeSettingsScreen() {
     setNFTBackgroundEnabled,
   } = useTheme();
   const { scrollY, onScroll } = useHeaderFrost();
+  const labelStyle = useWallpaperLabelStyle();
   const styles = useMemo(() => createStyles(theme), [theme]);
 
   const handleNFTToggle = async (enabled: boolean) => {
@@ -147,7 +149,7 @@ export default function ThemeSettingsScreen() {
         >
           {/* Base Theme Options */}
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Base Theme</Text>
+            <Text style={[styles.sectionTitle, labelStyle]}>Base Theme</Text>
             <GlassSurface level={2} style={styles.group}>
               {THEME_OPTIONS.map((option) => (
                 <ThemeItem
@@ -165,7 +167,7 @@ export default function ThemeSettingsScreen() {
 
           {/* NFT Theme Section */}
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>NFT Theme</Text>
+            <Text style={[styles.sectionTitle, labelStyle]}>NFT Theme</Text>
 
             {/* NFT Toggle with integrated content */}
             <GlassSurface level={2} style={styles.group}>
