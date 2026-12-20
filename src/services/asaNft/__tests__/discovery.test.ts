@@ -256,6 +256,24 @@ it('labels every token with the requested network and keeps it JSON-serializable
     asa: { total: '1' },
   });
 });
+it('a refresh during an earlier pass uses its own budget', async () => {
+  const ids = Array.from({ length: 9 }, (_, i) => i + 1);
+  getAccountInfo.mockResolvedValue(account(...ids.map((id) => holding(id))));
+  getAssetInfo.mockImplementation(async (id: number) => {
+    await new Promise((resolve) => setTimeout(resolve, 11000));
+    return asset(id);
+  });
+  const first = load();
+  await jest.advanceTimersByTimeAsync(15000);
+  const refresh = load();
+  await jest.advanceTimersByTimeAsync(5000);
+  expect((await first).tokens.map((t) => t.contractId)).toEqual(
+    ids.slice(0, 4)
+  );
+  await jest.advanceTimersByTimeAsync(13000);
+  expect((await refresh).tokens.map((t) => t.contractId)).toEqual(ids);
+  expect(getAssetInfo).toHaveBeenCalledTimes(ids.length);
+});
 it('returns every candidate when the budget runs out', async () => {
   getAccountInfo.mockResolvedValue(
     account(...Array.from({ length: 15 }, (_, i) => holding(i + 1)))
@@ -343,7 +361,7 @@ it('retains the asset verification tier when the chain document fails', async ()
   ipfs.mockRejectedValue(new Error('offline'));
   expect((await load()).tokens[0].asa?.verificationTier).toBe('verified');
 });
-it('stops dispatching queued Pera lookups after the discovery deadline', async () => {
+it('caches queued Pera lookups that start after the discovery deadline', async () => {
   getAccountInfo.mockResolvedValue(
     account(...Array.from({ length: 12 }, (_, i) => holding(i + 1)))
   );
@@ -354,15 +372,23 @@ it('stops dispatching queued Pera lookups after the discovery deadline', async (
       ok: true,
       status: 200,
       statusText: '',
-      json: async () => ({ results: [] }),
+      json: async () => ({
+        results: [],
+        asset_id: Number(url.split('/').at(-2)),
+        verification_tier: 'verified',
+      }),
     };
   });
   const loaded = load();
   await jest.advanceTimersByTimeAsync(20000);
   expect((await loaded).tokens).toHaveLength(12);
-  const count = request.mock.calls.length;
   await jest.advanceTimersByTimeAsync(30000);
-  expect(request).toHaveBeenCalledTimes(count);
+  expect(request).toHaveBeenCalledTimes(13);
+  const refreshed = await load();
+  expect(refreshed.tokens.map((t) => t.asa?.verificationTier)).toEqual(
+    Array(12).fill('verified')
+  );
+  expect(request).toHaveBeenCalledTimes(13);
 });
 
 it('keeps the published snapshot stable when a late response warms the cache', async () => {

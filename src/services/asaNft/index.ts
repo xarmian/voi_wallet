@@ -49,8 +49,6 @@ interface Media {
   thumbnailUrl?: string;
 }
 
-class DiscoveryDeadline extends Error {}
-
 // Each network shares its slots across accounts and overlapping refreshes.
 // Cache only asset data. Ownership and freeze status come from the current account.
 class LookupCache<T> {
@@ -62,37 +60,28 @@ class LookupCache<T> {
   private active = 0;
   constructor(private readonly limit: number) {}
 
-  get(
-    key: string | number,
-    load: () => Promise<T | null>,
-    deadline = Infinity
-  ): Promise<T | null> {
+  get(key: string | number, load: () => Promise<T | null>): Promise<T | null> {
     const existing = this.entries.get(key);
     if (existing && existing.expires > Date.now()) return existing.result;
-    const entry = { result: this.run(load, deadline), expires: Infinity };
+    const entry = { result: this.run(load), expires: Infinity };
     this.entries.set(key, entry);
     entry.result = entry.result.then(
       (value) => {
         entry.expires = Date.now() + ASA_NFT.RESOLVED_TTL_MS;
         return value;
       },
-      (error) => {
-        // Queued work that missed the budget can start on the very next refresh.
-        entry.expires =
-          error instanceof DiscoveryDeadline
-            ? 0
-            : Date.now() + ASA_NFT.RETRY_DELAY_MS;
+      () => {
+        entry.expires = Date.now() + ASA_NFT.RETRY_DELAY_MS;
         return null;
       }
     );
     return entry.result;
   }
 
-  private async run(load: () => Promise<T | null>, deadline: number) {
+  private async run(load: () => Promise<T | null>) {
     if (this.active < this.limit) this.active++;
     else await new Promise<void>((resolve) => this.queue.push(resolve));
     try {
-      if (Date.now() >= deadline) throw new DiscoveryDeadline();
       return await load();
     } finally {
       const next = this.queue.shift();
@@ -209,12 +198,30 @@ export async function fetchOwnedAsaNfts(
     : undefined;
   const results: (NFTToken | undefined)[] = new Array(holdings.length);
 
+  // Each pass stops waiting independently while shared lookups fill the caches.
+  async function beforeDeadline<T>(
+    promise: Promise<T>
+  ): Promise<T | undefined> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        promise,
+        new Promise<undefined>((finish) => {
+          timer = setTimeout(
+            () => finish(undefined),
+            Math.max(0, deadline - Date.now())
+          );
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function resolve(holding: Holding, index: number) {
     const id = Number(holding.assetId);
-    const params = await state.params.get(
-      id,
-      () => getCandidate(service, id),
-      deadline
+    const params = await beforeDeadline(
+      state.params.get(id, () => getCandidate(service, id))
     );
     if (!params || Date.now() >= deadline) return;
     const tier = (await tiers)?.get(id);
@@ -252,7 +259,9 @@ export async function fetchOwnedAsaNfts(
     };
     // Publish the on-chain fallback before any potentially slow media request.
     if (url) results[index] = base;
-    const details = await pera?.getAssetDetails(id, deadline);
+    const details = pera
+      ? await beforeDeadline(pera.getAssetDetails(id))
+      : undefined;
     if (details?.tier === 'suspicious') {
       results[index] = undefined;
       return;
@@ -262,15 +271,15 @@ export async function fetchOwnedAsaNfts(
     if (url && verificationTier !== tier) {
       results[index] = { ...base, asa: { ...asa, verificationTier } };
     }
-    let media: Media | null;
+    let media: Media | null | undefined;
     if (details?.collectible) {
       media = peraMedia(details.collectible);
     } else if (arc3 || arc19) {
       if (!documentUrl) return;
-      media = await state.media.get(
-        id + ':' + documentUrl,
-        () => chainMedia(id, documentUrl, arc3, arc19),
-        deadline
+      media = await beforeDeadline(
+        state.media.get(id + ':' + documentUrl, () =>
+          chainMedia(id, documentUrl, arc3, arc19)
+        )
       );
     } else {
       media = { metadata: { image: plainImageUrl(url) }, standards: [] };

@@ -244,6 +244,31 @@ describe('asset details', () => {
     expect(await service().getAssetDetails(1)).toEqual({ tier: 'verified' });
   });
 
+  it('a lookup joined by another caller still resolves after a discovery budget ends', async () => {
+    request.mockImplementation(async (url) => {
+      const id = Number(url.split('/').at(-2));
+      if (id < 9) await new Promise((resolve) => setTimeout(resolve, 11000));
+      return response({ ...entry(id), collectible: { title: 'Ocean' } });
+    });
+    const queued = Array.from({ length: 8 }, (_, i) =>
+      service().getAssetDetails(i + 1)
+    );
+    const first = service().getAssetDetails(9);
+    const joined = service().getAssetDetails(9);
+    expect(request).toHaveBeenCalledTimes(4);
+    await jest.advanceTimersByTimeAsync(21000);
+    expect(request).toHaveBeenCalledTimes(8);
+    await jest.advanceTimersByTimeAsync(1000);
+    await Promise.all(queued);
+    const expected = {
+      tier: 'verified',
+      collectible: { title: 'Ocean', standards: [] },
+    };
+    expect(await Promise.all([first, joined])).toEqual([expected, expected]);
+    expect(await service().getAssetDetails(9)).toEqual(expected);
+    expect(request).toHaveBeenCalledTimes(9);
+  });
+
   it('runs at most four requests and starts queued IDs in order', async () => {
     const finish: (() => void)[] = [];
     request.mockImplementation(

@@ -160,10 +160,7 @@ export class PeraAssetMetadataService {
     return this.tiers;
   }
 
-  getAssetDetails(
-    assetId: number,
-    deadline = Infinity
-  ): Promise<PeraAssetDetails | null> {
+  getAssetDetails(assetId: number): Promise<PeraAssetDetails | null> {
     if (!validId(assetId)) return Promise.resolve(null);
     const cached = this.details.get(assetId);
     if (cached && Date.now() < cached.expiresAt)
@@ -173,22 +170,20 @@ export class PeraAssetMetadataService {
     const pending = this.pendingDetails.get(assetId);
     if (pending) return pending;
 
-    const request = this.fetchDetails(assetId, deadline).finally(() => {
+    const request = this.fetchDetails(assetId).finally(() => {
       this.pendingDetails.delete(assetId);
     });
     this.pendingDetails.set(assetId, request);
     return request;
   }
 
-  private async request(url: string, deadline = Infinity) {
+  private async request(url: string) {
     if (this.activeRequests < MAX_REQUESTS_IN_FLIGHT) {
       this.activeRequests++;
     } else {
       await new Promise<void>((resolve) => this.queue.push(resolve));
     }
     try {
-      // A discovery pass can expire while waiting for a slot.
-      if (Date.now() >= deadline) throw new Error('Pera lookup expired');
       return await fetchBuffered(url, {}, REQUEST_TIMEOUT);
     } finally {
       // Hand this slot directly to the oldest waiter before admitting new work.
@@ -199,13 +194,11 @@ export class PeraAssetMetadataService {
   }
 
   private async fetchDetails(
-    assetId: number,
-    deadline: number
+    assetId: number
   ): Promise<PeraAssetDetails | null> {
     try {
       const response = await this.request(
-        this.apiUrl + '/public/assets/' + assetId + '/',
-        deadline
+        this.apiUrl + '/public/assets/' + assetId + '/'
       );
       let value: PeraAssetDetails | null = null;
       if (response.status !== 404) {
@@ -225,8 +218,7 @@ export class PeraAssetMetadataService {
       this.details.set(assetId, { value, expiresAt: Date.now() + DETAILS_TTL });
       return value;
     } catch {
-      if (Date.now() < deadline)
-        this.retryAt.set(assetId, Date.now() + RETRY_DELAY);
+      this.retryAt.set(assetId, Date.now() + RETRY_DELAY);
       return null;
     }
   }
