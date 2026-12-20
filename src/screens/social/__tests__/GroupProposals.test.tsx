@@ -401,6 +401,15 @@ it('updates the live countdown each second and counts UTF-8 bytes in the rejecti
     jest.useRealTimers();
   }
 });
+it('shows a neutral review title when the synced proposal is missing', async () => {
+  mockRoute = { mode: 'approve', proposalId: 'missing' };
+  const Screen = require('../GroupProposalReviewScreen').default;
+  const v = await mount(<Screen />);
+  expect(v.getByText('This proposal is no longer available.')).toBeTruthy();
+  expect(v.getByText('Review proposal')).toBeTruthy();
+  expect(v.queryByText('Review payment')).toBeNull();
+  expect(v.queryByText('Review change')).toBeNull();
+});
 it('reviews the decoded payment, fees, window and balance before fresh authentication', async () => {
   const Screen = require('../GroupProposalReviewScreen').default;
   const prompt = jest.fn(async () => true);
@@ -408,6 +417,7 @@ it('reviews the decoded payment, fees, window and balance before fresh authentic
   try {
     const v = await mount(<Screen />);
     for (const copy of [
+      'Review payment',
       /123\.456789 VOI/,
       /Group fee.*0\.001 VOI/,
       /Note fee.*0\.001 VOI/,
@@ -924,6 +934,7 @@ it('reviews a decoded replacement and spells out leaving and single approval bef
     const Review = require('../GroupProposalReviewScreen').default;
     const v = await mount(<Review />);
     for (const copy of [
+      'Review change',
       'Add ' + mockNames(outsider.addr),
       'Remove Me',
       'Approvals needed: 2 of 3 → 1 of 3',
