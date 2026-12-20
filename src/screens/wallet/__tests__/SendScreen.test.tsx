@@ -123,12 +123,8 @@ jest.mock('@/services/secure/keyManager', () => ({
   },
 }));
 
-jest.mock('@/services/envoi', () => ({
-  __esModule: true,
-  getEnvoi: () => require('@/services/envoi').EnvoiService.forNetwork(),
-  EnvoiService: {
-    forNetwork: () => ({ searchNames: jest.fn(async () => []) }),
-  },
+jest.mock('@/services/names', () => ({
+  getNameProvider: () => ({ searchNames: jest.fn(async () => []) }),
 }));
 
 jest.mock('@/utils/address', () => ({

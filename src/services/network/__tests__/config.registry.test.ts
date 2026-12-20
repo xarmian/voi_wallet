@@ -72,6 +72,34 @@ describe('network registry', () => {
     }
   );
 
+  it('allows only one name service on a network', () => {
+    const cfg = NETWORK_REGISTRY[0];
+    expect(() =>
+      validateRegistry([
+        {
+          ...cfg,
+          capabilities: {
+            ...cfg.capabilities,
+            names: { provider: 'nfd', apiUrl: 'https://example.com' },
+          },
+        },
+      ])
+    ).toThrow('One name service per network');
+  });
+
+  it('requires HTTPS for the name service', () => {
+    expect(() =>
+      validateRegistry([
+        {
+          ...NETWORK_REGISTRY[1],
+          capabilities: {
+            names: { provider: 'nfd', apiUrl: 'http://example.com' },
+          },
+        },
+      ])
+    ).toThrow('Network URLs must use https');
+  });
+
   it('rejects insecure endpoint and capability URLs', () => {
     const cfg = NETWORK_REGISTRY[0];
     expect(() =>

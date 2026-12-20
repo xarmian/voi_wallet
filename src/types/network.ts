@@ -22,6 +22,8 @@ export interface NetworkCapabilities {
   };
   mimir?: { apiUrl: string };
   envoi?: { apiUrl: string };
+  /** A name service other than Envoi. Envoi keeps its own capability because messaging and friends depend on it. */
+  names?: { provider: 'nfd'; apiUrl: string };
   pricing?: { provider: 'voirewards' | 'vestige'; apiUrl: string };
   swap?: { provider: 'snowball' | 'deflex'; defaultOutputAssetId: number };
   nfts?: { arc72IndexerUrl: string };

@@ -99,6 +99,7 @@ export const NETWORK_REGISTRY: readonly NetworkConfiguration[] = [
         explorerAssetUrl: 'https://explorer.perawallet.app/asset/{id}',
       },
       swap: { provider: 'deflex', defaultOutputAssetId: 31566704 },
+      names: { provider: 'nfd', apiUrl: 'https://api.nf.domains' },
       reti: { registryAppId: 2714516089, nfdApiUrl: 'https://api.nf.domains' },
     },
   },
@@ -138,6 +139,7 @@ export const NETWORK_REGISTRY: readonly NetworkConfiguration[] = [
       rgb: '0, 0, 0',
     },
     capabilities: {
+      names: { provider: 'nfd', apiUrl: 'https://api.testnet.nf.domains' },
       reti: {
         registryAppId: 734834614,
         nfdApiUrl: 'https://api.testnet.nf.domains',
@@ -513,6 +515,7 @@ export function validateRegistry(
       v1Chains.add(id);
     }
     const c = cfg.capabilities;
+    if (c.names && c.envoi) throw new Error('One name service per network');
     if (c.claims && !c.mimir) throw new Error('Claims require Mimir');
     if (c.messaging && (!c.mimir || !c.envoi))
       throw new Error('Messaging requires Mimir and Envoi');
@@ -539,6 +542,7 @@ export function validateRegistry(
       c.assetMetadata?.apiUrl,
       c.assetMetadata?.explorerAssetUrl,
       c.envoi?.apiUrl,
+      c.names?.apiUrl,
       c.pricing?.apiUrl,
       c.nfts?.arc72IndexerUrl,
       c.discover?.url,

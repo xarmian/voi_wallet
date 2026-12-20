@@ -90,7 +90,11 @@ const mockNetworkConfigs: Record<
 };
 const mockGoBack = jest.fn();
 const mockEnsureActiveNetwork = jest.fn(async (_id: string) => {});
-const mockForNetwork = jest.fn((_id?: string) => ({
+const mockForNetwork = jest.fn((id?: string) => ({
+  unresolvedMessage:
+    id === ALGO
+      ? "Name not found, or it can't receive payments (expired or for sale)"
+      : 'Name not found',
   searchNames: mockSearchNames,
 }));
 const mockSearchNames = jest.fn(async (_name: string) => [] as unknown[]);
@@ -148,18 +152,15 @@ jest.mock('@/services/secure/keyManager', () => ({
   },
 }));
 
-jest.mock('@/services/envoi', () => ({
-  __esModule: true,
-  getEnvoi: () => mockForNetwork(),
-  EnvoiService: {
-    forNetwork: (id?: string) => mockForNetwork(id),
-  },
+jest.mock('@/services/names', () => ({
+  getNameProvider: (id?: string) => mockForNetwork(id),
 }));
 
 jest.mock('@/utils/address', () => ({
   resolveAddressOrName: (input: string, networkId?: string) =>
     mockResolveAddressOrName(input, networkId),
-  isLikelyEnvoiName: () => false,
+  isLikelyEnvoiName: (input: string, networkId?: string) =>
+    networkId === ALGO && input.endsWith('.algo'),
   formatAddress: (a: string) => a,
 }));
 
@@ -504,6 +505,22 @@ describe('the form on the active network', () => {
     expect(fetched).not.toContain(VOI);
   });
 
+  it('explains an unresolved Algorand name', async () => {
+    mockCurrentNetwork = ALGO;
+    const screen = await render(<SendScreen />);
+    await fireEvent.changeText(
+      screen.getByPlaceholderText('Enter address'),
+      'alice.algo'
+    );
+    expect(
+      await screen.findByText(
+        "Name not found, or it can't receive payments (expired or for sale)"
+      )
+    ).toBeTruthy();
+    expect(mockSearchNames).toHaveBeenCalledWith('alice.algo');
+    expect(mockResolveAddressOrName).toHaveBeenCalledWith('alice.algo', ALGO);
+  });
+
   it('the name search and the name resolution use the same network', async () => {
     const screen = await render(<SendScreen />);
     await settle();
@@ -594,6 +611,30 @@ describe('options from the active account balance', () => {
     jest.mocked(TransactionService.validateTransaction).mockClear();
   });
   afterEach(() => jest.restoreAllMocks());
+
+  it('passes the resolved deposit account to confirmation on Algorand', async () => {
+    mockCurrentNetwork = ALGO;
+    mockResolveAddressOrName.mockResolvedValue(PAYEE);
+    const screen = await render(<SendScreen />);
+    await fireEvent.changeText(
+      screen.getByPlaceholderText('Enter address'),
+      'alice.algo'
+    );
+    expect(
+      await screen.findByText('Resolved: alice.algo → AAAAAA...HFKQ')
+    ).toBeTruthy();
+    await fireEvent.changeText(screen.getByPlaceholderText(/^0\./), '1');
+    await settle();
+    await pressSend();
+    expect(mockNavigate).toHaveBeenCalledWith(
+      'TransactionConfirmation',
+      expect.objectContaining({
+        networkId: ALGO,
+        recipient: PAYEE,
+        recipientName: 'alice.algo',
+      })
+    );
+  });
 
   // The store's balance can be up to 30 s old; opening Send refreshes it, so
   // an asset that just arrived is offered.

@@ -36,8 +36,8 @@ export interface BaseAccountMetadata {
   createdAt: string; // Creation timestamp
   importedAt?: string; // Import timestamp (for imported accounts)
   lastUsed: string; // Last activity timestamp
-  avatarUrl?: string; // Persisted avatar image URL (e.g., from Envoi)
-  avatarUpdatedAt?: string; // Last time avatarUrl was refreshed
+  avatarUrl?: string; // Envoi avatar only. Other networks' avatars are not persisted.
+  avatarUpdatedAt?: string; // Last refresh of the persisted Envoi avatar
 }
 
 /** Per-account backup metadata shared by STANDARD, REKEYED and FALCON records. */

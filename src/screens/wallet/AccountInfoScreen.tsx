@@ -52,7 +52,7 @@ import {
 } from '@/utils/accountKeyType';
 import { redactError } from '@/utils/logRedaction';
 import type { AssetBalance } from '@/types/wallet';
-import { EnvoiService } from '@/services/envoi';
+import { getNameProvider } from '@/services/names';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { BalanceRefreshIndicator } from '@/components/common/BalanceRefreshIndicator';
 import Animated from 'react-native-reanimated';
@@ -256,11 +256,10 @@ export default function AccountInfoScreen() {
         setIsLoadingOtherAccountEnvoi(true);
         setOtherAccountEnvoiInfo(null);
         try {
-          const envoiService = EnvoiService.forNetwork(currentNetwork);
+          const nameProvider = getNameProvider(currentNetwork);
 
-          const info = (await envoiService?.getName(displayAddress)) ?? null;
+          const info = (await nameProvider?.getName(displayAddress)) ?? null;
           if (canceled) return;
-          console.log('Loaded Envoi info for other account:', info);
           setOtherAccountEnvoiInfo(info);
         } catch (error) {
           console.error('Failed to load Envoi info for other account:', error);

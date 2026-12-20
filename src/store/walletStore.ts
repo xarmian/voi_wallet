@@ -2,7 +2,11 @@ import { clearOtherGroupSessions } from '@/services/messaging/groups/session';
 import { clearCachedKey } from '@/services/messaging/keyDerivation';
 import { forgetLedgerChatKeys } from '@/services/messaging/ledgerChatKeyCache';
 import { forgetAccountGroups } from '@/services/messaging/groups/storage';
-import { networkWithCapability } from '@/services/network/config';
+import { getActiveNetworkId } from '@/services/network/activeNetwork';
+import {
+  getNetworkConfig,
+  networkWithCapability,
+} from '@/services/network/config';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { create } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
@@ -33,7 +37,7 @@ import {
 import { MultiAccountWalletService } from '../services/wallet';
 import { NetworkService } from '../services/network';
 import { NetworkId } from '../types/network';
-import { getEnvoi, EnvoiNameInfo } from '../services/envoi';
+import { getActiveNameProvider, type NameInfo } from '../services/names';
 import { MimirApiService, Arc200TokenMetadata } from '../services/mimir';
 import {
   dedupeTransactions,
@@ -315,7 +319,7 @@ interface AccountUIState {
    * (filtered-out) rows as an empty list forever.
    */
   transactionsLoadScope: string | null;
-  envoiName?: EnvoiNameInfo | null;
+  envoiName?: NameInfo | null;
   isEnvoiLoading: boolean;
   // Pagination state for transactions
   transactionsPagination?: {
@@ -2412,10 +2416,11 @@ export const useWalletStore = create<WalletState>()(
       // wallet's account; nothing it reads goes into the reset store.
       const epoch = wipeEpoch();
       if (wipedSince(epoch)) return;
+      const networkId = getActiveNetworkId();
       try {
         // Resolve account fresh from service
         const account = await MultiAccountWalletService.getAccount(accountId);
-        if (wipedSince(epoch)) return;
+        if (wipedSince(epoch) || getActiveNetworkId() !== networkId) return;
 
         // Read after the await: balance loads run beside this one, and an
         // older copy written back would undo what they have set meanwhile.
@@ -2444,17 +2449,19 @@ export const useWalletStore = create<WalletState>()(
           },
         });
 
-        const envoiService = getEnvoi();
+        const nameProvider = getActiveNameProvider();
         const envoiName =
-          (await envoiService?.getName(account.address)) ?? null;
-        if (wipedSince(epoch)) return;
+          (await nameProvider?.getName(account.address)) ?? null;
+        if (wipedSince(epoch) || getActiveNetworkId() !== networkId) return;
 
         const nextAvatarUrl = envoiName?.avatar ?? undefined;
         const shouldUpdateAvatar =
+          !!getNetworkConfig(networkId).capabilities.envoi &&
           (account.avatarUrl ?? undefined) !== nextAvatarUrl;
-        const avatarUpdatedAt = nextAvatarUrl
-          ? new Date().toISOString()
-          : undefined;
+        const avatarUpdatedAt =
+          shouldUpdateAvatar && nextAvatarUrl
+            ? new Date().toISOString()
+            : undefined;
 
         set((state) => {
           const currentAccountState =
@@ -2502,7 +2509,7 @@ export const useWalletStore = create<WalletState>()(
           await MultiAccountWalletService.updateAccountMetadata(updatedAccount);
         }
       } catch (error) {
-        if (wipedSince(epoch)) return;
+        if (wipedSince(epoch) || getActiveNetworkId() !== networkId) return;
         const { accountStates } = get();
         set({
           accountStates: {
@@ -2520,6 +2527,7 @@ export const useWalletStore = create<WalletState>()(
     loadEnvoiNamesBatch: async (accountIds: string[]) => {
       const epoch = wipeEpoch();
       if (wipedSince(epoch)) return;
+      const networkId = getActiveNetworkId();
       try {
         if (!accountIds.length) return;
 
@@ -2543,6 +2551,7 @@ export const useWalletStore = create<WalletState>()(
           try {
             const account =
               await MultiAccountWalletService.getAccount(accountId);
+            if (getActiveNetworkId() !== networkId) return;
             accountsToLoad.push({ id: accountId, address: account.address });
           } catch (error) {
             console.warn(
@@ -2562,7 +2571,7 @@ export const useWalletStore = create<WalletState>()(
           count: accountsToLoad.length,
         });
 
-        if (wipedSince(epoch)) return;
+        if (wipedSince(epoch) || getActiveNetworkId() !== networkId) return;
         // Mark all as loading
         const updatedStates = { ...get().accountStates };
         for (const { id } of accountsToLoad) {
@@ -2572,9 +2581,10 @@ export const useWalletStore = create<WalletState>()(
         set({ accountStates: updatedStates });
 
         // Batch resolve names
-        const envoiService = getEnvoi();
+        const nameProvider = getActiveNameProvider();
         const addresses = accountsToLoad.map((acc) => acc.address);
-        const results = (await envoiService?.getNames(addresses)) ?? new Map();
+        const results = (await nameProvider?.getNames(addresses)) ?? new Map();
+        if (wipedSince(epoch) || getActiveNetworkId() !== networkId) return;
 
         console.log('[WalletStore] loadEnvoiNamesBatch results', {
           count: results.size,
@@ -2587,28 +2597,31 @@ export const useWalletStore = create<WalletState>()(
         }[] = [];
         const accountMetadataMap: Record<string, AccountMetadata> = {};
 
-        for (const { id, address } of accountsToLoad) {
-          const envoiName = results.get(address) || null;
-          try {
-            const accountMetadata =
-              await MultiAccountWalletService.getAccount(id);
-            accountMetadataMap[id] = accountMetadata;
-            const nextAvatarUrl = envoiName?.avatar ?? undefined;
-            if ((accountMetadata.avatarUrl ?? undefined) !== nextAvatarUrl) {
-              metadataUpdates.push({
-                accountId: id,
-                nextAvatarUrl,
-                avatarUpdatedAt: nextAvatarUrl
-                  ? new Date().toISOString()
-                  : undefined,
-              });
+        if (getNetworkConfig(networkId).capabilities.envoi) {
+          for (const { id, address } of accountsToLoad) {
+            const envoiName = results.get(address) || null;
+            try {
+              const accountMetadata =
+                await MultiAccountWalletService.getAccount(id);
+              if (getActiveNetworkId() !== networkId) return;
+              accountMetadataMap[id] = accountMetadata;
+              const nextAvatarUrl = envoiName?.avatar ?? undefined;
+              if ((accountMetadata.avatarUrl ?? undefined) !== nextAvatarUrl) {
+                metadataUpdates.push({
+                  accountId: id,
+                  nextAvatarUrl,
+                  avatarUpdatedAt: nextAvatarUrl
+                    ? new Date().toISOString()
+                    : undefined,
+                });
+              }
+            } catch (error) {
+              console.warn(
+                '[WalletStore] Failed to load account metadata for avatar update',
+                { accountId: id },
+                error
+              );
             }
-          } catch (error) {
-            console.warn(
-              '[WalletStore] Failed to load account metadata for avatar update',
-              { accountId: id },
-              error
-            );
           }
         }
 
@@ -2616,7 +2629,7 @@ export const useWalletStore = create<WalletState>()(
           metadataUpdates.map((update) => [update.accountId, update])
         );
 
-        if (wipedSince(epoch)) return;
+        if (wipedSince(epoch) || getActiveNetworkId() !== networkId) return;
         set((state) => {
           const nextAccountStates = { ...state.accountStates };
           for (const { id, address } of accountsToLoad) {
@@ -2679,7 +2692,7 @@ export const useWalletStore = create<WalletState>()(
         }
       } catch (error) {
         console.error('[WalletStore] loadEnvoiNamesBatch error', error);
-        if (wipedSince(epoch)) return;
+        if (wipedSince(epoch) || getActiveNetworkId() !== networkId) return;
 
         // Clear loading states on error
         const errorStates = { ...get().accountStates };
@@ -3033,7 +3046,7 @@ export const useWalletStore = create<WalletState>()(
             });
           }
         } else {
-          // Clear ALL account balances and transaction history from state
+          // Clear all account balances, names, and transaction history from state
           // first, synchronously. The network store publishes the new network
           // just before calling this, so the old network's balances and
           // transactions must be gone in the same tick, before any await, or a
@@ -3052,6 +3065,8 @@ export const useWalletStore = create<WalletState>()(
               balanceError: null,
               isBalanceLoading: false,
               isBackgroundRefreshing: false,
+              envoiName: undefined,
+              isEnvoiLoading: false,
               recentTransactions: [],
               recentTransactionsScope: null,
               transactionsPagination: { hasMore: true, isLoadingMore: false },
@@ -3463,7 +3478,7 @@ const envoiNameCache = new Map<
   {
     accountState: AccountUIState;
     result: {
-      nameInfo: EnvoiNameInfo | null;
+      nameInfo: NameInfo | null;
       isLoading: boolean;
       reload: () => Promise<void>;
     };

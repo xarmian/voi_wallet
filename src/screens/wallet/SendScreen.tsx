@@ -66,7 +66,7 @@ import {
 } from '@/utils/address';
 import { isAlgorandPaymentUri, parseAlgorandUri } from '@/utils/algorandUri';
 import { toErrorAlert } from '@/utils/errorMapping';
-import { EnvoiService, EnvoiSearchResult } from '@/services/envoi';
+import { getNameProvider, type NameSearchResult } from '@/services/names';
 import AccountListModal from '@/components/account/AccountListModal';
 import AddAccountModal from '@/components/account/AddAccountModal';
 import AccountRecipientModal from '@/components/account/AccountRecipientModal';
@@ -183,7 +183,7 @@ function SendForm() {
     null
   );
   const [resolvedName, setResolvedName] = useState<string | null>(null);
-  const [searchResults, setSearchResults] = useState<EnvoiSearchResult[]>([]);
+  const [searchResults, setSearchResults] = useState<NameSearchResult[]>([]);
   const [isSearchingNames, setIsSearchingNames] = useState(false);
   const [selectedAssetId, setSelectedAssetId] = useState<number | null>(null);
   const [showAssetSelector, setShowAssetSelector] = useState(false);
@@ -667,8 +667,7 @@ function SendForm() {
     return getNetworkConfig(effectiveNetworkId);
   }, [effectiveNetworkId]);
 
-  // Check if Envoi is available on the selected network
-  const isEnvoiEnabled = selectedNetworkConfig.capabilities.envoi;
+  const isNameServiceEnabled = getNameProvider(selectedNetworkId) !== null;
 
   // Helper functions for asset context
   const getCurrentAssetOption = () => {
@@ -856,7 +855,7 @@ function SendForm() {
 
   // Name resolution effect with debouncing.
   //
-  // TASK-245 item 4 — `isEnvoiEnabled` is read here but intentionally OMITTED
+  // `isNameServiceEnabled` is read here but intentionally OMITTED
   // from the dependency array. It is derived from the send's network, which is
   // the active network and fixed for the life of this form (a network switch
   // remounts it), so listing it would never re-run the resolution. The
@@ -907,7 +906,10 @@ function SendForm() {
           setRecipientAddress(resolvedAddress);
 
           // If it was a name that we resolved, save the name for display
-          if (isEnvoiEnabled && isLikelyEnvoiName(input, selectedNetworkId)) {
+          if (
+            isNameServiceEnabled &&
+            isLikelyEnvoiName(input, selectedNetworkId)
+          ) {
             setResolvedName(input);
           } else {
             setResolvedName(null);
@@ -915,8 +917,14 @@ function SendForm() {
         } else {
           setRecipientAddress('');
           setResolvedName(null);
-          if (isEnvoiEnabled && isLikelyEnvoiName(input, selectedNetworkId)) {
-            setNameResolutionError('Name not found');
+          if (
+            isNameServiceEnabled &&
+            isLikelyEnvoiName(input, selectedNetworkId)
+          ) {
+            setNameResolutionError(
+              getNameProvider(selectedNetworkId)?.unresolvedMessage ??
+                'Name not found'
+            );
           } else {
             setNameResolutionError('Invalid address');
           }
@@ -943,13 +951,13 @@ function SendForm() {
       cancelled = true;
       clearTimeout(timeoutId);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `isEnvoiEnabled` and `selectedNetworkId` intentionally omitted; see the item-4 note above this effect.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `isNameServiceEnabled` and `selectedNetworkId` intentionally omitted; the network is fixed for the life of this form.
   }, [recipientInput, recipientAddress, resolvedName]);
 
   useEffect(() => {
     const trimmed = recipientInput.trim();
 
-    if (!trimmed || !isEnvoiEnabled) {
+    if (!trimmed || !isNameServiceEnabled) {
       setSearchResults([]);
       setIsSearchingNames(false);
       return;
@@ -983,8 +991,8 @@ function SendForm() {
       try {
         setIsSearchingNames(true);
         // The send's network, the same one the resolution below uses.
-        const envoiService = EnvoiService.forNetwork(selectedNetworkId);
-        const results = (await envoiService?.searchNames(normalized)) ?? [];
+        const nameProvider = getNameProvider(selectedNetworkId);
+        const results = (await nameProvider?.searchNames(normalized)) ?? [];
         if (cancelled) {
           return;
         }
@@ -1015,10 +1023,10 @@ function SendForm() {
       cancelled = true;
       clearTimeout(timeoutId);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `isEnvoiEnabled` is derived from `selectedNetworkId`, which is in the deps, so a change of the send's network re-runs the search; the search only suggests names, and the sent address is the one the user picks and confirms.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `isNameServiceEnabled` is derived from `selectedNetworkId`, which is in the deps, so a change of the send's network re-runs the search; the search only suggests names, and the sent address is the one the user picks and confirms.
   }, [recipientInput, resolvedName, selectedNetworkId]);
 
-  const handleSearchResultSelect = (result: EnvoiSearchResult) => {
+  const handleSearchResultSelect = (result: NameSearchResult) => {
     setRecipientInput(result.name);
     setResolvedName(result.name);
     setRecipientAddress(result.address);
@@ -1619,18 +1627,20 @@ function SendForm() {
                   <Text style={styles.resolutionText}>Resolving name...</Text>
                 </View>
               )}
-              {isEnvoiEnabled && isSearchingNames && (
+              {isNameServiceEnabled && isSearchingNames && (
                 <View style={styles.searchStatus}>
                   <ActivityIndicator size="small" color={themeColors.primary} />
                   <Text style={styles.searchStatusText}>
-                    Searching Envoi...
+                    {selectedNetworkConfig.capabilities.envoi
+                      ? 'Searching Envoi...'
+                      : 'Searching names...'}
                   </Text>
                 </View>
               )}
               {nameResolutionError && !recipientInputFocused && (
                 <Text style={styles.errorText}>{nameResolutionError}</Text>
               )}
-              {isEnvoiEnabled && resolvedName && recipientAddress && (
+              {isNameServiceEnabled && resolvedName && recipientAddress && (
                 <Text style={styles.successText}>
                   Resolved: {resolvedName} → {recipientAddress.slice(0, 6)}...
                   {recipientAddress.slice(-4)}
@@ -1638,7 +1648,7 @@ function SendForm() {
               )}
               {!resolvedName &&
                 recipientAddress &&
-                (!isEnvoiEnabled ||
+                (!isNameServiceEnabled ||
                   !isLikelyEnvoiName(recipientInput, selectedNetworkId)) && (
                   <Text style={styles.addressText}>
                     {recipientAddress.slice(0, 6)}...

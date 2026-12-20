@@ -89,8 +89,9 @@ describe('the registry entry', () => {
     expect(cfg.algod.url).toBe('https://testnet-api.4160.nodely.dev');
     expect(cfg.indexer.url).toBe('https://testnet-idx.4160.nodely.dev');
     expect(cfg.scanOnRestore).toBe(false);
-    // Réti staking only: no Mimir, pricing, swap or messaging.
+    // Réti staking and NFDomains only: no Mimir, pricing, swap or messaging.
     expect(cfg.capabilities).toEqual({
+      names: { provider: 'nfd', apiUrl: 'https://api.testnet.nf.domains' },
       reti: {
         registryAppId: 734834614,
         nfdApiUrl: 'https://api.testnet.nf.domains',

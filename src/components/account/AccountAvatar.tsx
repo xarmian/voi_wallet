@@ -3,7 +3,8 @@ import { View, StyleSheet, Text, StyleProp, ViewStyle } from 'react-native';
 import { Image } from 'expo-image';
 import Svg, { Circle, Rect, Polygon } from 'react-native-svg';
 import { Ionicons } from '@/components/common/Ionicons';
-import { getEnvoi } from '@/services/envoi';
+import { getActiveNameProvider } from '@/services/names';
+import { getNetworkConfig } from '@/services/network/config';
 import { AccountMetadata } from '@/types/wallet';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
@@ -155,7 +156,13 @@ export default function AccountAvatar({
   // TASK-458: display-only status from the last refresh, used while chain
   // state loads.
   const displayRekey = useRekeyDisplayStatus(address, currentNetwork);
-  const [envoiAvatarUrl, setEnvoiAvatarUrl] = useState<string | null>(null);
+  const hasEnvoi = !!getNetworkConfig(currentNetwork).capabilities.envoi;
+  const accountAvatarUrl = hasEnvoi ? account?.avatarUrl : undefined;
+  const cacheKey = `${currentNetwork}:${address}`;
+  const [avatar, setAvatar] = useState<{ key: string; url: string } | null>(
+    null
+  );
+  const envoiAvatarUrl = avatar?.key === cacheKey ? avatar.url : null;
   const [avatarError, setAvatarError] = useState<boolean>(false);
 
   const safeAddress = address || 'default';
@@ -172,75 +179,59 @@ export default function AccountAvatar({
       return;
     }
 
-    let initialUrl: string | null = null;
-
-    if (account?.avatarUrl) {
-      initialUrl = account.avatarUrl;
-      setEnvoiAvatarUrl(account.avatarUrl);
-      setAvatarError(false);
-      avatarUrlCache.set(address, account.avatarUrl);
-    }
-
     // Check if store already has avatar data for this address (don't use as dependency to avoid loops)
     const store = useWalletStore.getState();
     const storeAccount = store.wallet?.accounts.find(
       (candidate) => candidate.address === address
     );
 
-    const persistedAvatar =
-      storeAccount?.avatarUrl ??
+    const storeAvatarUrl =
+      (hasEnvoi ? storeAccount?.avatarUrl : undefined) ??
       (storeAccount
         ? store.accountStates[storeAccount.id]?.envoiName?.avatar
         : null);
 
-    if (persistedAvatar && persistedAvatar !== initialUrl) {
-      initialUrl = persistedAvatar;
-      setEnvoiAvatarUrl(persistedAvatar);
-      setAvatarError(false);
-      avatarUrlCache.set(address, persistedAvatar);
-    } else if (avatarUrlCache.has(address)) {
-      const cachedUrl = avatarUrlCache.get(address);
-      initialUrl = cachedUrl || null;
-      setEnvoiAvatarUrl(initialUrl);
-      if (cachedUrl) {
-        setAvatarError(false);
-      }
+    const initialUrl = storeAvatarUrl || accountAvatarUrl;
+    if (initialUrl) {
+      avatarUrlCache.set(cacheKey, initialUrl);
     }
 
     // Register callback for this instance
     const updateCallback = (url: string | null) => {
-      setEnvoiAvatarUrl(url);
+      setAvatar(url ? { key: cacheKey, url } : null);
       if (url) {
         setAvatarError(false);
       }
     };
 
-    if (!avatarCallbacks.has(address)) {
-      avatarCallbacks.set(address, new Set());
+    if (!avatarCallbacks.has(cacheKey)) {
+      avatarCallbacks.set(cacheKey, new Set());
     }
-    avatarCallbacks.get(address)!.add(updateCallback);
+    avatarCallbacks.get(cacheKey)!.add(updateCallback);
 
-    if (initialUrl) {
+    const cachedUrl = avatarUrlCache.get(cacheKey) ?? null;
+    updateCallback(cachedUrl);
+    if (cachedUrl) {
       return () => {
-        avatarCallbacks.get(address)?.delete(updateCallback);
+        avatarCallbacks.get(cacheKey)?.delete(updateCallback);
       };
     }
 
     // Check if already loading
-    if (avatarLoadingState.get(address)) {
+    if (avatarLoadingState.get(cacheKey)) {
       return () => {
-        avatarCallbacks.get(address)?.delete(updateCallback);
+        avatarCallbacks.get(cacheKey)?.delete(updateCallback);
       };
     }
 
     // Start loading
-    avatarLoadingState.set(address, true);
+    avatarLoadingState.set(cacheKey, true);
 
     const loadEnvoiAvatar = async () => {
       try {
-        const envoiService = getEnvoi();
+        const nameProvider = getActiveNameProvider();
         const avatarUrl =
-          (await envoiService?.getAvatarUrl(address, size > 64)) ?? null;
+          (await nameProvider?.getAvatarUrl(address, size > 64)) ?? null;
 
         // expo-image handles memory + disk caching of the avatar URL directly
         // (via cachePolicy="memory-disk" on the <Image> below), so we no longer
@@ -248,11 +239,11 @@ export default function AccountAvatar({
         const finalUrl: string | null = avatarUrl || null;
 
         // Update shared cache
-        avatarUrlCache.set(address, finalUrl);
-        avatarLoadingState.set(address, false);
+        avatarUrlCache.set(cacheKey, finalUrl);
+        avatarLoadingState.set(cacheKey, false);
 
         // Notify all instances
-        const callbacks = avatarCallbacks.get(address);
+        const callbacks = avatarCallbacks.get(cacheKey);
         if (callbacks) {
           callbacks.forEach((callback) => callback(finalUrl));
         }
@@ -260,11 +251,11 @@ export default function AccountAvatar({
         console.warn('Failed to load Envoi avatar:', error);
 
         // Update shared cache with null
-        avatarUrlCache.set(address, null);
-        avatarLoadingState.set(address, false);
+        avatarUrlCache.set(cacheKey, null);
+        avatarLoadingState.set(cacheKey, false);
 
         // Notify all instances
-        const callbacks = avatarCallbacks.get(address);
+        const callbacks = avatarCallbacks.get(cacheKey);
         if (callbacks) {
           callbacks.forEach((callback) => callback(null));
         }
@@ -274,13 +265,9 @@ export default function AccountAvatar({
     loadEnvoiAvatar();
 
     return () => {
-      avatarCallbacks.get(address)?.delete(updateCallback);
+      avatarCallbacks.get(cacheKey)?.delete(updateCallback);
     };
-    // account?.avatarUrl is read to seed the avatar; include it so a prop-level
-    // avatar change re-seeds instead of showing the previous account's avatar.
-    // (The store lookup at getState() stays intentionally non-reactive per the
-    // note above — it would loop.)
-  }, [address, useEnvoiAvatar, size, account?.avatarUrl]);
+  }, [cacheKey, address, useEnvoiAvatar, size, accountAvatarUrl, hasEnvoi]);
 
   const handleAvatarError = () => {
     setAvatarError(true);

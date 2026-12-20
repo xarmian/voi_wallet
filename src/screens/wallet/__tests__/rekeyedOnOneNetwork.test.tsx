@@ -139,10 +139,10 @@ jest.mock('@react-navigation/native', () => ({
 jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
 }));
-jest.mock('@/services/envoi', () => ({
+jest.mock('@/services/names', () => ({
   __esModule: true,
-  getEnvoi: () => null,
-  EnvoiService: { forNetwork: () => null },
+  getActiveNameProvider: () => null,
+  getNameProvider: () => null,
 }));
 jest.mock('@/components/envoi/EnvoiProfileCard', () => ({
   __esModule: true,

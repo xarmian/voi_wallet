@@ -137,15 +137,12 @@ let mockEnvoiName: { name: string; address: string } | null;
 beforeEach(() => {
   mockEnvoiName = null;
 });
-jest.mock('@/services/envoi', () => ({
+jest.mock('@/services/names', () => ({
   __esModule: true,
-  getEnvoi: () => require('@/services/envoi').EnvoiService.forNetwork(),
-  EnvoiService: {
-    forNetwork: () => ({
-      getName: async () => mockEnvoiName,
-      configureForNetwork: jest.fn(),
-    }),
-  },
+  getNameProvider: () => ({
+    getName: async () => mockEnvoiName,
+    configureForNetwork: jest.fn(),
+  }),
 }));
 jest.mock('@/components/common/GlassCard', () => ({ GlassCard: MockView }));
 jest.mock('@/components/common/GlassButton', () => ({

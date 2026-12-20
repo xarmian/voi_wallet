@@ -37,6 +37,7 @@ export type OfflineSkipScope =
   | 'voi-price'
   | 'algorand-price'
   | 'envoi'
+  | 'nfd'
   | 'messages-poll'
   | 'groups-poll'
   | 'home-refresh';
@@ -46,6 +47,7 @@ const SKIP_SCOPES: readonly OfflineSkipScope[] = [
   'voi-price',
   'algorand-price',
   'envoi',
+  'nfd',
   'messages-poll',
   'groups-poll',
   'home-refresh',

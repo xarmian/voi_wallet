@@ -58,15 +58,12 @@ jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
 }));
 
-jest.mock('@/services/envoi', () => ({
+jest.mock('@/services/names', () => ({
   __esModule: true,
-  getEnvoi: () => require('@/services/envoi').EnvoiService.forNetwork(),
-  EnvoiService: {
-    forNetwork: () => ({
-      getName: jest.fn(() => Promise.resolve(null)),
-      configureForNetwork: jest.fn(),
-    }),
-  },
+  getActiveNameProvider: () => ({
+    getName: jest.fn(() => Promise.resolve(null)),
+    configureForNetwork: jest.fn(),
+  }),
 }));
 
 jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }), {

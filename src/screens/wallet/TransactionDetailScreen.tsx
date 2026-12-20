@@ -10,7 +10,7 @@ import { useRoute, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { TransactionInfo } from '@/types/wallet';
 import { formatNativeBalance, formatAssetBalance } from '@/utils/bigint';
-import { getEnvoi, EnvoiNameInfo } from '@/services/envoi';
+import { getActiveNameProvider, type NameInfo } from '@/services/names';
 import {
   useCurrentNetwork,
   useCurrentNetworkConfig,
@@ -67,8 +67,8 @@ export default function TransactionDetailScreen() {
     return trimmedNote.length > 0 ? trimmedNote : undefined;
   }, [transaction.note]);
 
-  const [fromNameInfo, setFromNameInfo] = useState<EnvoiNameInfo | null>(null);
-  const [toNameInfo, setToNameInfo] = useState<EnvoiNameInfo | null>(null);
+  const [fromNameInfo, setFromNameInfo] = useState<NameInfo | null>(null);
+  const [toNameInfo, setToNameInfo] = useState<NameInfo | null>(null);
 
   const formatTransactionType = (type: TransactionInfo['type']) => {
     switch (type) {
@@ -103,13 +103,13 @@ export default function TransactionDetailScreen() {
   // Load Envoi names for transaction addresses
   useEffect(() => {
     const loadEnvoiNames = async () => {
-      const envoiService = getEnvoi();
+      const nameProvider = getActiveNameProvider();
 
       // Load from address name
       if (transaction.from) {
         try {
           const fromName =
-            (await envoiService?.getName(transaction.from)) ?? null;
+            (await nameProvider?.getName(transaction.from)) ?? null;
           setFromNameInfo(fromName);
         } catch (error) {
           console.warn('Failed to load from address name:', error);
@@ -119,7 +119,7 @@ export default function TransactionDetailScreen() {
       // Load to address name
       if (transaction.to) {
         try {
-          const toName = (await envoiService?.getName(transaction.to)) ?? null;
+          const toName = (await nameProvider?.getName(transaction.to)) ?? null;
           setToNameInfo(toName);
         } catch (error) {
           console.warn('Failed to load to address name:', error);
