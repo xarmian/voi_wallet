@@ -1,12 +1,23 @@
-import React, { forwardRef, useState } from 'react';
+import React, {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import { KeyboardAwareScrollView as KeyboardAwareScrollViewLib } from 'react-native-keyboard-aware-scroll-view';
 import { useThemeColors } from '@/hooks/useThemedStyles';
 import { TabBarKeyboardSpacer } from '@/components/navigation/TabBarInsets';
 import {
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   StyleSheet,
+  TextInput,
   View,
+  type HostInstance,
+  type LayoutRectangle,
+  type NativeScrollEvent,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
@@ -24,6 +35,62 @@ type KeyboardAwareScrollViewProps = React.ComponentProps<
   footerStyle?: StyleProp<ViewStyle>;
   footerTestID?: string;
 };
+
+type ContentOffset = NativeScrollEvent['contentOffset'];
+
+export function getFocusedInputScrollPosition(
+  parent: LayoutRectangle,
+  child: LayoutRectangle,
+  offset: ContentOffset,
+  keyboardTop: number,
+  margin: number
+) {
+  // A pinned footer already limits the bottom of the scroll view.
+  const visibleBottom =
+    Math.min(parent.y + parent.height, keyboardTop) - margin;
+  const overflow = child.y + child.height - visibleBottom;
+  return {
+    x: 0,
+    y: Math.max(0, offset.y + Math.max(0, overflow)),
+    animated: overflow > 0,
+  };
+}
+
+// The library exposes scrollIntoView but omits it from its TypeScript types.
+type ScrollViewInstance = KeyboardAwareScrollViewLib & {
+  scrollIntoView(
+    input: HostInstance,
+    options: {
+      getScrollPosition: (
+        parent: LayoutRectangle,
+        child: LayoutRectangle,
+        offset: ContentOffset
+      ) => ReturnType<typeof getFocusedInputScrollPosition>;
+    }
+  ): Promise<void>;
+};
+
+function useKeyboardHeight(enabled: boolean) {
+  const [height, setHeight] = useState<number | null>(null);
+  useEffect(() => {
+    if (!enabled) return;
+    const show = Keyboard.addListener(
+      'keyboardWillShow',
+      ({ endCoordinates }) => {
+        setHeight(endCoordinates.height);
+      }
+    );
+    const hide = Keyboard.addListener('keyboardWillHide', () =>
+      setHeight(null)
+    );
+    return () => {
+      show.remove();
+      hide.remove();
+      setHeight(null);
+    };
+  }, [enabled]);
+  return enabled ? height : null;
+}
 
 const KeyboardAwareScrollView = forwardRef<
   KeyboardAwareScrollViewLib,
@@ -44,6 +111,8 @@ const KeyboardAwareScrollView = forwardRef<
     footerTestID,
     scrollEnabled = true,
     enableAutomaticScroll = true,
+    onFocus,
+    onBlur,
     ...props
   },
   ref
@@ -58,13 +127,79 @@ const KeyboardAwareScrollView = forwardRef<
         ? 30
         : 20;
 
+  const iosAutoScroll = Platform.OS === 'ios' && enableAutomaticScroll;
+  const keyboardHeight = useKeyboardHeight(iosAutoScroll && !pinned);
+  const scrollRef = useRef<ScrollViewInstance | null>(null);
+  const setScrollRef = useCallback(
+    (instance: KeyboardAwareScrollViewLib | null) => {
+      scrollRef.current = instance as ScrollViewInstance | null;
+      if (typeof ref === 'function') return ref(instance);
+      if (ref) ref.current = instance;
+    },
+    [ref]
+  );
+
+  // On iOS, focus can arrive on either side of keyboardDidShow. Whichever
+  // arrives second can measure the input against the settled viewport.
+  const focusedInput = useRef<HostInstance | null>(null);
+  const keyboardTop = useRef<number | null>(null);
+  const margin = baseExtra + extraScrollHeight;
+  const scrollToInput = useCallback(() => {
+    const input = focusedInput.current;
+    const top = keyboardTop.current;
+    if (!input || top == null) return;
+    void scrollRef.current?.scrollIntoView(input, {
+      getScrollPosition: (parent, child, offset) =>
+        getFocusedInputScrollPosition(parent, child, offset, top, margin),
+    });
+  }, [margin]);
+
+  useEffect(() => {
+    if (!iosAutoScroll) {
+      focusedInput.current = null;
+      keyboardTop.current = null;
+      return;
+    }
+    const show = Keyboard.addListener(
+      'keyboardDidShow',
+      ({ endCoordinates }) => {
+        keyboardTop.current = endCoordinates.screenY;
+        scrollToInput();
+      }
+    );
+    const hide = Keyboard.addListener('keyboardDidHide', () => {
+      keyboardTop.current = null;
+    });
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, [iosAutoScroll, scrollToInput]);
+
+  const handleFocus: KeyboardAwareScrollViewProps['onFocus'] = (event) => {
+    const input = TextInput.State.currentlyFocusedInput();
+    if (input) {
+      focusedInput.current = input;
+      scrollToInput();
+    }
+    onFocus?.(event);
+  };
+  const handleBlur: KeyboardAwareScrollViewProps['onBlur'] = (event) => {
+    if (TextInput.State.currentlyFocusedInput() !== focusedInput.current) {
+      focusedInput.current = null;
+    }
+    onBlur?.(event);
+  };
+
   // The library subtracts the overlap it assumes Android has already scrolled
   // away. In edge-to-edge tabs, shrink the viewport by the full overlap instead.
   const avoidKeyboard =
     inTabScreen && Platform.OS === 'android' && enableOnAndroid;
   const scrollView = (
     <KeyboardAwareScrollViewLib
-      ref={ref}
+      ref={iosAutoScroll ? setScrollRef : ref}
+      onFocus={iosAutoScroll ? handleFocus : onFocus}
+      onBlur={iosAutoScroll ? handleBlur : onBlur}
       style={style}
       contentContainerStyle={contentContainerStyle}
       extraScrollHeight={extraScrollHeight}
@@ -72,12 +207,14 @@ const KeyboardAwareScrollView = forwardRef<
       showsVerticalScrollIndicator={showsVerticalScrollIndicator}
       enableOnAndroid={enableOnAndroid && !avoidKeyboard}
       scrollEnabled={scrollEnabled}
-      // Additional props for better behavior
-      enableAutomaticScroll={enableAutomaticScroll}
+      enableAutomaticScroll={
+        Platform.OS === 'ios' ? false : enableAutomaticScroll
+      }
       keyboardOpeningTime={Platform.OS === 'android' ? 500 : 250}
       extraHeight={pinned ? baseExtra + footerHeight : baseExtra}
-      // The pinned frame already handles the keyboard. Omit the prop entirely
-      // elsewhere so the library can still supply its own keyboard inset.
+      {...(keyboardHeight != null && {
+        contentInset: { bottom: keyboardHeight + extraScrollHeight },
+      })}
       {...(pinned && {
         contentInset: Platform.OS === 'ios' ? { bottom: 0 } : undefined,
       })}
