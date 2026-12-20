@@ -9,7 +9,9 @@ import TransactionVerification from '../TransactionVerification';
 jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
 }));
-jest.mock('@/services/nft', () => ({}));
+jest.mock('@/services/nft', () => ({
+  NFTService: { getDisplayName: () => 'Ocean' },
+}));
 
 const [sender, signer, recipient] = [1, 2, 3].map((byte) =>
   algosdk.encodeAddress(new Uint8Array(32).fill(byte))
@@ -72,3 +74,22 @@ it.each([true, false])(
     ).toBeGreaterThanOrEqual(lightTheme.typography.body.fontSize);
   }
 );
+
+it('shows 1 NFT with its Asset ID for an ASA NFT', async () => {
+  const view = await render(
+    <TransactionVerification
+      fromAddress={sender}
+      recipient={recipient}
+      amount="1"
+      assetSymbol="Ocean"
+      assetId={2001}
+      fee={1000}
+      isNftTransfer
+      nftToken={
+        { metadata: { name: 'Ocean' } } as import('@/types/nft').NFTToken
+      }
+    />
+  );
+  for (const text of ['1 NFT', 'Ocean', 'Asset ID: 2001'])
+    expect(view.getByText(text)).toBeVisible();
+});

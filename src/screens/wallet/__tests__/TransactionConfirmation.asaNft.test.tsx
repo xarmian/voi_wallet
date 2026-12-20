@@ -1,0 +1,140 @@
+import React from 'react';
+import { activateApproval } from './helpers/activateApproval';
+import { lightTheme } from '@/constants/themes';
+import { act, render } from '@testing-library/react-native';
+import { makeAddress } from '@/__tests__/fixtures/algorand';
+import TransactionConfirmationScreen from '../TransactionConfirmationScreen';
+
+const VOI = 'voi-mainnet';
+const ALGO = 'algorand-mainnet';
+
+const mockReplace = jest.fn();
+const mockAuth = jest.fn();
+const mockReview = jest.fn();
+const params = {
+  networkId: ALGO,
+  recipient: makeAddress(2),
+  amount: '1',
+  assetDecimals: 0,
+  assetId: 2001,
+  assetType: 'asa',
+  assetSymbol: 'Ocean',
+  estimatedFee: 1000,
+  fromAccount: { address: makeAddress(1) },
+  nftToken: { metadata: { name: 'Ocean' }, asa: { assetId: 2001 } },
+};
+let mockParams: Record<string, unknown> = params;
+jest.mock('@react-navigation/native', () => ({
+  useRoute: () => ({ params: mockParams }),
+  useNavigation: () => ({ replace: mockReplace }),
+}));
+jest.mock('@/store/networkStore', () => ({
+  useCurrentNetwork: () => mockParams.networkId,
+}));
+jest.mock('@/store/experimentalStore', () => ({
+  useIsMessagingEnabled: () => false,
+}));
+jest.mock('@/screens/social/useMessagingSession', () => ({
+  useMessagingSession: () => null,
+}));
+jest.mock('@/store/groupsStore', () => ({ useGroupThread: () => null }));
+const mockGetNameProvider = jest.fn();
+jest.mock('@/services/names', () => ({
+  getNameProvider: (id: string) => mockGetNameProvider(id),
+}));
+jest.mock('@/services/network', () => ({}));
+jest.mock('@/services/transactions/arc200', () => ({}));
+jest.mock('@/hooks/useArc200Confirmation', () => ({
+  useArc200Confirmation: () => ({}),
+}));
+jest.mock('@/contexts/AuthContext', () => ({
+  useAuth: () => ({ authState: { biometricEnabled: false } }),
+}));
+jest.mock('@/services/auth/transactionAuthController', () => ({
+  useTransactionAuthController: () => ({ cleanup: jest.fn() }),
+}));
+jest.mock(
+  '@/components/UnifiedTransactionAuthModal',
+  () => (props: unknown) => {
+    mockAuth(props);
+    return null;
+  }
+);
+jest.mock(
+  '@/components/ledger/TransactionVerification',
+  () => (props: unknown) => {
+    mockReview(props);
+    return null;
+  }
+);
+jest.mock('@/components/account/AccountAvatar', () => () => null);
+jest.mock('@/store/walletStore', () => ({
+  useWalletStore: (selector: (state: unknown) => unknown) =>
+    selector({ wallet: null }),
+}));
+jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn() }));
+jest.mock('@/components/common/UniversalHeader', () => () => null);
+jest.mock('@/components/common/ErrorStateView', () => ({
+  ErrorStateView: () => null,
+}));
+jest.mock('@/components/network/NetworkBadge', () => () => null);
+jest.mock('@/components/common/GlassSurface', () => ({
+  GlassSurface: ({ children }: { children: React.ReactNode }) => children,
+}));
+jest.mock('@/components/common/NFTBackground', () => ({
+  NFTBackground: ({ children }: { children: React.ReactNode }) => children,
+}));
+jest.mock('react-native-safe-area-context', () => ({
+  SafeAreaView: ({ children }: { children: React.ReactNode }) => children,
+}));
+const mockTheme = lightTheme;
+jest.mock('@/contexts/ThemeContext', () => ({
+  useTheme: () => ({ theme: mockTheme }),
+}));
+jest.mock('@react-native-async-storage/async-storage', () =>
+  require('@react-native-async-storage/async-storage/jest/async-storage-mock')
+);
+
+beforeEach(() => {
+  mockParams = params;
+  mockGetNameProvider.mockReturnValue(null);
+});
+async function confirm() {
+  const view = await render(<TransactionConfirmationScreen />);
+  await activateApproval(view.getByText('Confirm & Send'));
+  return mockAuth.mock.calls.at(-1)[0];
+}
+it('signs an asa_transfer of one base unit for an ASA NFT', async () => {
+  const { request } = await confirm();
+  expect(request).toMatchObject({
+    type: 'asa_transfer',
+    transferParams: { networkId: ALGO, assetId: 2001, assetType: 'asa' },
+  });
+  expect(BigInt(request.transferParams.amount)).toBe(1n);
+  expect(mockReview).toHaveBeenCalledWith(
+    expect.objectContaining({ isNftTransfer: true, isVoiTransaction: false })
+  );
+});
+it('returns to the NFT tab after an ASA NFT send', async () => {
+  const auth = await confirm();
+  await act(async () => auth.onComplete(true, { transactionId: 'txn' }));
+  expect(mockReplace).toHaveBeenCalledWith(
+    'TransactionResult',
+    expect.objectContaining({ homeRoute: 'NFTMain' })
+  );
+});
+it('an ARC-72 send still signs an arc72_transfer', async () => {
+  mockParams = {
+    ...params,
+    networkId: VOI,
+    assetId: undefined,
+    assetType: 'arc72',
+    contractId: 7,
+    tokenId: '9',
+    nftToken: { metadata: { name: 'Ocean' } },
+  };
+  expect((await confirm()).request).toMatchObject({
+    type: 'arc72_transfer',
+    transferParams: { networkId: VOI, amount: 0, contractId: 7, tokenId: '9' },
+  });
+});

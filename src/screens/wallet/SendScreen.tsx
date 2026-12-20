@@ -149,6 +149,16 @@ export default function SendScreen() {
   );
 }
 
+function nftAsset(nft: NFTToken) {
+  return nft.asa
+    ? { assetType: 'asa' as const, assetId: nft.asa.assetId }
+    : {
+        assetType: 'arc72' as const,
+        contractId: nft.contractId,
+        tokenId: nft.tokenId,
+      };
+}
+
 function SendForm() {
   const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
@@ -1172,7 +1182,7 @@ function SendForm() {
     try {
       if (!activeAccount) return;
 
-      // Handle ARC-72 NFT transfer fee estimation
+      // Handle NFT transfer fee estimation
       if (contextNftToken) {
         // For NFTs, ALWAYS use the NFT's network, not the global selected network
         if (!contextNftToken.networkId) {
@@ -1185,11 +1195,9 @@ function SendForm() {
         const cost = await TransactionService.estimateTransactionCost({
           from: activeAccount.address,
           to: recipientAddress || 'PLACEHOLDER',
-          amount: 0, // NFT transfers don't use amount
+          amount: contextNftToken.asa ? 1 : 0,
           note: note || undefined,
-          assetType: 'arc72',
-          contractId: contextNftToken.contractId,
-          tokenId: contextNftToken.tokenId,
+          ...nftAsset(contextNftToken),
           networkId: contextNftToken.networkId as NetworkId,
         });
         if (seq === feeEstimateSeq.current) {
@@ -1286,7 +1294,7 @@ function SendForm() {
             }
           : {};
 
-      // Handle ARC-72 NFT transfer
+      // Handle NFT transfer
       if (contextNftToken) {
         // For NFTs, ALWAYS use the NFT's network, not the global selected network
         if (!contextNftToken.networkId) {
@@ -1294,15 +1302,20 @@ function SendForm() {
           return;
         }
 
+        if (contextNftToken.asa?.frozen) {
+          Alert.alert(
+            'Transaction Error',
+            "This NFT is frozen by its issuer and can't be sent."
+          );
+          return;
+        }
         const validationErrors = await TransactionService.validateTransaction(
           {
             from: activeAccount.address,
             to: recipientAddress.trim(),
-            amount: 0, // NFT transfers don't use amount
+            amount: contextNftToken.asa ? 1 : 0,
             note: note || undefined,
-            assetType: 'arc72',
-            contractId: contextNftToken.contractId,
-            tokenId: contextNftToken.tokenId,
+            ...nftAsset(contextNftToken),
             networkId: contextNftToken.networkId as NetworkId,
           },
           activeAccount as unknown as WalletAccount
@@ -1321,10 +1334,7 @@ function SendForm() {
           assetSymbol:
             safeDappText(contextNftToken.metadata.name) ||
             `Token #${contextNftToken.tokenId}`,
-          assetId: undefined,
-          assetType: 'arc72',
-          contractId: contextNftToken.contractId,
-          tokenId: contextNftToken.tokenId,
+          ...nftAsset(contextNftToken),
           assetDecimals: 0, // NFTs have 0 decimals
           note: note || undefined,
           estimatedFee: estimatedFee,
@@ -1551,12 +1561,20 @@ function SendForm() {
                       {safeDappText(contextNftToken.metadata.name) ||
                         `Token #${contextNftToken.tokenId}`}
                     </Text>
-                    <Text style={styles.nftTokenId}>
-                      Token ID: {contextNftToken.tokenId}
-                    </Text>
-                    <Text style={styles.nftTokenContract}>
-                      Contract: {contextNftToken.contractId}
-                    </Text>
+                    {contextNftToken.asa ? (
+                      <Text style={styles.nftTokenId}>
+                        Asset ID: {contextNftToken.asa.assetId}
+                      </Text>
+                    ) : (
+                      <>
+                        <Text style={styles.nftTokenId}>
+                          Token ID: {contextNftToken.tokenId}
+                        </Text>
+                        <Text style={styles.nftTokenContract}>
+                          Contract: {contextNftToken.contractId}
+                        </Text>
+                      </>
+                    )}
                     {nftDescription ? (
                       <Text style={styles.nftTokenDescription}>
                         {nftDescription}

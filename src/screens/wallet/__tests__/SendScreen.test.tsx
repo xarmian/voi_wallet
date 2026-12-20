@@ -28,6 +28,8 @@
  */
 
 import React from 'react';
+import { Alert } from 'react-native';
+import { TransactionService } from '@/services/transactions';
 import { SecureKeyManager } from '@/services/secure/keyManager';
 import { render, fireEvent, act, within } from '@testing-library/react-native';
 import type { AccountBalance } from '@/types/wallet';
@@ -1519,4 +1521,102 @@ it('keeps the recipient, decimal input, Max and Send connected to confirmation',
   } finally {
     jest.useRealTimers();
   }
+});
+
+describe('ASA NFT sends', () => {
+  const recipient = require('algosdk').encodeAddress(
+    new Uint8Array(32).fill(2)
+  );
+  const transfer = {
+    from: 'ADDR_VOI',
+    to: recipient,
+    networkId: ALGO,
+    assetType: 'asa',
+    assetId: 2001,
+    amount: 1,
+  };
+  async function prepare(frozen = false) {
+    mockCurrentNetwork = ALGO;
+    mockActiveAccount = { id: 'a1', address: 'ADDR_VOI', type: 'standard' };
+    mockBalances[ALGO] = bal(ALGO, 5000000n, 900000n);
+    mockAlgodAmounts = { [ALGO]: 5000000n };
+    mockRouteParams = {
+      networkId: ALGO,
+      nftToken: {
+        networkId: ALGO,
+        contractId: 2001,
+        tokenId: '2001',
+        metadata: { name: 'Ocean' },
+        asa: { assetId: 2001, frozen },
+      },
+    };
+    jest
+      .mocked(require('@/utils/address').resolveAddressOrName)
+      .mockResolvedValue(recipient);
+    const view = await render(<SendScreen />);
+    await fireEvent.changeText(
+      view.getByPlaceholderText('Enter address'),
+      recipient
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+    });
+    return view;
+  }
+  async function send(frozen = false) {
+    const view = await prepare(frozen);
+    await fireEvent.press(
+      view.getByRole('button', { name: 'Send Transaction' })
+    );
+    return view;
+  }
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+  it('an ASA NFT send validates and confirms an ASA transfer of one unit', async () => {
+    const view = await send();
+    expect(TransactionService.validateTransaction).toHaveBeenCalledWith(
+      expect.objectContaining(transfer),
+      mockActiveAccount
+    );
+    expect(mockNavigate).toHaveBeenCalledWith(
+      'TransactionConfirmation',
+      expect.objectContaining({
+        recipient,
+        networkId: ALGO,
+        amount: '1',
+        assetId: 2001,
+        assetDecimals: 0,
+        assetType: 'asa',
+        assetSymbol: 'Ocean',
+        nftToken: mockRouteParams?.nftToken,
+      })
+    );
+    expect(view.getByText('Asset ID: 2001')).toBeTruthy();
+  });
+  it('an ASA NFT fee estimate uses the ASA path', async () => {
+    await prepare();
+    expect(mockEstimateTransactionCost).toHaveBeenCalledWith(
+      expect.objectContaining(transfer)
+    );
+  });
+  it('a frozen ASA NFT is refused before validation', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    await send(true);
+    expect(TransactionService.validateTransaction).not.toHaveBeenCalled();
+    expect(alert).toHaveBeenCalledWith(
+      expect.any(String),
+      "This NFT is frozen by its issuer and can't be sent."
+    );
+  });
+  it('shows the opt-in error and stops before confirmation', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    const message = 'Recipient must opt-in to receive Ocean (Asset ID: 2001).';
+    jest
+      .mocked(TransactionService.validateTransaction)
+      .mockResolvedValueOnce([message]);
+    await send();
+    expect(alert).toHaveBeenCalledWith('Transaction Error', message);
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
 });

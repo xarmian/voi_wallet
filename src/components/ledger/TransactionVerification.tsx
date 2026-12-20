@@ -154,7 +154,7 @@ const TransactionVerification: React.FC<TransactionVerificationProps> = ({
           </Text>
         )}
 
-        {!isNftTransfer && !isVoiTransaction && assetId !== undefined && (
+        {!isVoiTransaction && assetId !== undefined && (
           <Text style={styles.assetId}>Asset ID: {assetId}</Text>
         )}
       </View>

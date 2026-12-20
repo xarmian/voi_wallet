@@ -89,6 +89,8 @@ export default function TransactionConfirmationScreen() {
   // (extra display fields, and `fromAccount` typed as the real `AccountMetadata`
   // rather than the legacy `WalletAccount`), so assert through `unknown`.
   const params = route.params as unknown as TransactionConfirmationParams;
+  const isNftTransfer = params.assetType === 'arc72' || !!params.nftToken;
+  const homeRoute = isNftTransfer ? 'NFTMain' : 'HomeMain';
   const styles = useThemedStyles(createStyles);
   const { scrollY, onScroll } = useHeaderFrost();
   const currentNetwork = useCurrentNetwork();
@@ -309,7 +311,7 @@ export default function TransactionConfirmationScreen() {
         // (e.g. remote-signer flow). Undefined on the standard flow, which the
         // result screen treats as confirmed success (backward-compatible).
         confirmed: result?.confirmed,
-        homeRoute: params.assetType === 'arc72' ? 'NFTMain' : 'HomeMain',
+        homeRoute,
         networkId: params.networkId as NetworkId | undefined,
       };
       navigation.replace('TransactionResult', successParams);
@@ -332,7 +334,7 @@ export default function TransactionConfirmationScreen() {
         confirmed: false,
         pendingTitle: unsettled.title,
         pendingMessage: unsettled.message,
-        homeRoute: params.assetType === 'arc72' ? 'NFTMain' : 'HomeMain',
+        homeRoute,
         networkId: params.networkId as NetworkId | undefined,
       };
       navigation.replace('TransactionResult', pendingParams);
@@ -356,7 +358,7 @@ export default function TransactionConfirmationScreen() {
         fee: confirmationFee,
         isSuccess: false,
         errorMessage,
-        homeRoute: params.assetType === 'arc72' ? 'NFTMain' : 'HomeMain',
+        homeRoute,
         networkId: params.networkId as NetworkId | undefined,
       };
       navigation.replace('TransactionResult', errorParams);
@@ -471,7 +473,7 @@ export default function TransactionConfirmationScreen() {
               params.assetType !== 'arc72' &&
               (params.assetId === 0 || !params.assetId)
             }
-            isNftTransfer={params.assetType === 'arc72'}
+            isNftTransfer={isNftTransfer}
             nftToken={params.nftToken}
             isLedgerSigner={false} // Will be handled by auth controller
             canSign={true} // Will be validated by unified signer
