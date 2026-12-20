@@ -149,6 +149,8 @@ export default function NFTScreen() {
           setCollectionTokens([]);
           setNextTokensToken(undefined);
           setHasMoreTokens(false);
+          // Drop the previous account's badges until this account's load lands.
+          setOwnershipMap(new Set());
 
           // Load user's NFTs for ownership check
           if (address) {

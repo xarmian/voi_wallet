@@ -187,6 +187,39 @@ describe('NFTScreen ownership map (TASK-246)', () => {
     expect(mockFetchUserNFTs).toHaveBeenCalledWith('ADDR_B', 'voi-mainnet');
   });
 
+  it('clears the previous account ownership when the account goes away with a collection open', async () => {
+    const { getByText, getByTestId, rerender } = await render(<NFTScreen />);
+    await fireEvent.press(getByText('Collections'));
+    await fireEvent.press(getByTestId('pick-collection'));
+    await waitFor(() =>
+      expect(getByTestId('ownership').props.children).toBe('ids=1:a1')
+    );
+
+    mockActiveAccount = undefined;
+    await rerender(<NFTScreen />);
+
+    await waitFor(() =>
+      expect(getByTestId('ownership').props.children).toBe('ids=')
+    );
+  });
+
+  it('clears the previous account ownership when the new account lookup errors', async () => {
+    const { getByText, getByTestId, rerender } = await render(<NFTScreen />);
+    await fireEvent.press(getByText('Collections'));
+    await fireEvent.press(getByTestId('pick-collection'));
+    await waitFor(() =>
+      expect(getByTestId('ownership').props.children).toBe('ids=1:a1')
+    );
+
+    mockFetchUserNFTs.mockRejectedValueOnce(new Error('indexer down'));
+    mockActiveAccount = { id: 'b', address: 'ADDR_B' };
+    await rerender(<NFTScreen />);
+
+    await waitFor(() =>
+      expect(getByTestId('ownership').props.children).toBe('ids=')
+    );
+  });
+
   it('stops loading when the active account goes away', async () => {
     const { queryByText, rerender } = await render(<NFTScreen />);
     await waitFor(() => expect(queryByText('Loading your NFTs...')).toBeNull());
