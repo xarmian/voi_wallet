@@ -8,6 +8,12 @@ import {
 const mockHome = jest.fn();
 const mockAll = jest.fn();
 const mockAsset = jest.fn();
+const resolveAccount = async (id: string) => ({
+  id,
+  address: 'ADDR',
+  type: 'standard',
+});
+const mockGetAccount = jest.fn(resolveAccount);
 jest.mock('@/services/network', () => ({
   NetworkService: {
     getInstance: () => ({
@@ -20,11 +26,7 @@ jest.mock('@/services/network', () => ({
 }));
 jest.mock('@/services/wallet', () => ({
   MultiAccountWalletService: {
-    getAccount: async (id: string) => ({
-      id,
-      address: 'ADDR',
-      type: 'standard',
-    }),
+    getAccount: (id: string) => mockGetAccount(id),
   },
 }));
 jest.mock('@/services/wallet/rekeyManager', () => ({
@@ -154,6 +156,26 @@ describe.each([
       expect(account().recentTransactions).toEqual([n, c]);
       expect(pagination()?.nextToken).toBe('new');
       expect(account().isTransactionsLoading).toBe(false);
+    });
+
+    it('leaves a full load in control while it is still resolving the account', async () => {
+      let releaseAccount!: () => void;
+      mockGetAccount.mockImplementationOnce(
+        (id: string) =>
+          new Promise((done) => {
+            releaseAccount = () => done(resolveAccount(id));
+          })
+      );
+      fetchPage.mockResolvedValueOnce(page([n, c], 'new'));
+      const pending = fullLoad();
+      await Promise.resolve();
+      expect(account().isTransactionsLoading).toBe(false);
+      await loadMore();
+      releaseAccount();
+      await pending;
+      expect(fetchPage).toHaveBeenCalledTimes(1);
+      expect(account().recentTransactions).toEqual([n, c]);
+      expect(pagination()?.nextToken).toBe('new');
     });
 
     it('deduplicates overlapping pages and places newer rows first', async () => {

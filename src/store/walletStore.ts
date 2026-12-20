@@ -110,6 +110,41 @@ const isLatestTransactionsRequest = (
   token: number
 ): boolean => transactionsRequestSeq.get(accountId) === token;
 
+/**
+ * Full transaction loads that hold the account's newest token but have not yet
+ * raised `isTransactionsLoading` (they resolve the account first). A load-more
+ * started in that gap would take a newer token and discard the full load.
+ */
+const pendingFullTransactionsLoads = new Map<string, number>();
+
+const beginFullTransactionsRequest = (accountId: string): number => {
+  const token = nextTransactionsRequest(accountId);
+  pendingFullTransactionsLoads.set(accountId, token);
+  return token;
+};
+
+const endPendingFullTransactionsLoad = (accountId: string, token: number) => {
+  if (pendingFullTransactionsLoads.get(accountId) === token)
+    pendingFullTransactionsLoads.delete(accountId);
+};
+
+/**
+ * A full load owns the shared list: raised flag, or still resolving the account
+ * with the newest token. A full load that failed before raising its flag keeps
+ * blocking pages until the next load of any kind, which is what the error state
+ * offers anyway.
+ */
+const isFullTransactionsLoadActive = (
+  accountId: string,
+  isTransactionsLoading: boolean
+): boolean => {
+  if (isTransactionsLoading) return true;
+  const pending = pendingFullTransactionsLoads.get(accountId);
+  return (
+    pending !== undefined && isLatestTransactionsRequest(accountId, pending)
+  );
+};
+
 /** Move every per-account request token on, so no in-flight load can commit. */
 const supersedeAll = (seq: Map<string, number>) => {
   for (const [accountId, token] of seq) seq.set(accountId, token + 1);
@@ -1709,7 +1744,7 @@ export const useWalletStore = create<WalletState>()(
           return;
         }
 
-        requestToken = nextTransactionsRequest(accountId);
+        requestToken = beginFullTransactionsRequest(accountId);
 
         // Resolve account fresh from service (repairs missing addresses if needed)
         const account = await MultiAccountWalletService.getAccount(accountId);
@@ -1719,6 +1754,8 @@ export const useWalletStore = create<WalletState>()(
         // this stale snapshot would strand the UI in a spinner (this request's
         // own response is dropped by the guard further down).
         if (!isLatestTransactionsRequest(accountId, requestToken)) return;
+        // Its loading flag is raised just below, with no await in between.
+        endPendingFullTransactionsLoad(accountId, requestToken);
         const currentState = get().accountStates[accountId] ?? accountState;
 
         set({
@@ -1815,7 +1852,7 @@ export const useWalletStore = create<WalletState>()(
           return;
         }
 
-        requestToken = nextTransactionsRequest(accountId);
+        requestToken = beginFullTransactionsRequest(accountId);
 
         // Resolve account fresh from service
         const account = await MultiAccountWalletService.getAccount(accountId);
@@ -1825,6 +1862,8 @@ export const useWalletStore = create<WalletState>()(
         // this stale snapshot would strand the UI in a spinner (this request's
         // own response is dropped by the guard further down).
         if (!isLatestTransactionsRequest(accountId, requestToken)) return;
+        // Its loading flag is raised just below, with no await in between.
+        endPendingFullTransactionsLoad(accountId, requestToken);
         const currentState = get().accountStates[accountId] ?? accountState;
 
         set({
@@ -1925,7 +1964,10 @@ export const useWalletStore = create<WalletState>()(
 
         // A page must never supersede a full load of the shared list.
         if (
-          accountState.isTransactionsLoading ||
+          isFullTransactionsLoadActive(
+            accountId,
+            accountState.isTransactionsLoading
+          ) ||
           !pagination?.hasMore ||
           pagination.isLoadingMore
         ) {
@@ -2046,7 +2088,7 @@ export const useWalletStore = create<WalletState>()(
           return;
         }
 
-        requestToken = nextTransactionsRequest(accountId);
+        requestToken = beginFullTransactionsRequest(accountId);
 
         // Resolve account fresh from service
         const account = await MultiAccountWalletService.getAccount(accountId);
@@ -2056,6 +2098,8 @@ export const useWalletStore = create<WalletState>()(
         // this stale snapshot would strand the UI in a spinner (this request's
         // own response is dropped by the guard further down).
         if (!isLatestTransactionsRequest(accountId, requestToken)) return;
+        // Its loading flag is raised just below, with no await in between.
+        endPendingFullTransactionsLoad(accountId, requestToken);
         const currentState = get().accountStates[accountId] ?? accountState;
 
         set({
@@ -2139,7 +2183,10 @@ export const useWalletStore = create<WalletState>()(
 
         // A page must never supersede a full load of the shared list.
         if (
-          accountState.isTransactionsLoading ||
+          isFullTransactionsLoadActive(
+            accountId,
+            accountState.isTransactionsLoading
+          ) ||
           !accountState.transactionsPagination?.hasMore ||
           accountState.transactionsPagination?.isLoadingMore
         ) {
