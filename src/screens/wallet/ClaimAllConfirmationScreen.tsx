@@ -572,7 +572,25 @@ function ClaimAllConfirmation() {
           }}
           scrollEventThrottle={16}
           style={styles.scrollView}
-          contentContainerStyle={tabBar.content(styles.scrollContent)}
+          contentContainerStyle={styles.scrollContent}
+          footer={
+            <GlassButton
+              label={
+                isClaiming
+                  ? 'Claiming...'
+                  : `Claim ${items.length} Token${items.length > 1 ? 's' : ''}`
+              }
+              variant="primary"
+              size="lg"
+              onPress={handleClaimAll}
+              disabled={!canClaim}
+              loading={isClaiming}
+              icon="flash"
+              style={styles.claimButton}
+            />
+          }
+          footerStyle={styles.footer}
+          footerTestID="claim-all-footer"
         >
           {/* Summary Card */}
           <GlassCard variant="medium" padding="md" style={styles.summaryCard}>
@@ -757,21 +775,6 @@ function ClaimAllConfirmation() {
               </Text>
             </NoticeSurface>
           </GlassCard>
-          {/* Claim Button */}
-          <GlassButton
-            label={
-              isClaiming
-                ? 'Claiming...'
-                : `Claim ${items.length} Token${items.length > 1 ? 's' : ''}`
-            }
-            variant="primary"
-            size="lg"
-            onPress={handleClaimAll}
-            disabled={!canClaim}
-            loading={isClaiming}
-            icon="flash"
-            style={styles.claimButton}
-          />
         </KeyboardAwareScrollView>
 
         {/* Account Recipient Modal */}
@@ -825,6 +828,12 @@ const createStyles = (theme: Theme) =>
     },
     scrollView: {
       flex: 1,
+    },
+    footer: {
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.colors.border,
+      paddingHorizontal: 16,
+      paddingVertical: theme.spacing.sm,
     },
     scrollContent: {
       padding: 16,

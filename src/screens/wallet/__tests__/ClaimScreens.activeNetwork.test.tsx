@@ -7,13 +7,14 @@
  * switch first.
  */
 import { lightTheme } from '@/constants/themes';
+import { expectPinnedAction } from '@/__tests__/fixtures/mockKeyboardAwareScrollView';
+import { TabBarInsets } from '@/components/navigation/TabBarInsets';
 import React from 'react';
 import {
   Alert,
   Text as MockText,
   TouchableOpacity as MockTouchableOpacity,
   View as MockView,
-  ScrollView as MockScrollView,
 } from 'react-native';
 import { render, fireEvent, act } from '@testing-library/react-native';
 import algosdk from 'algosdk';
@@ -125,7 +126,9 @@ jest.mock('@/components/common/GlassButton', () => ({
     </MockTouchableOpacity>
   ),
 }));
-jest.mock('@/components/common/KeyboardAwareScrollView', () => MockScrollView);
+jest.mock('@/components/common/KeyboardAwareScrollView', () =>
+  require('@/__tests__/fixtures/mockKeyboardAwareScrollView')
+);
 jest.mock('@/components/common/NFTBackground', () => ({
   NFTBackground: MockView,
 }));
@@ -220,6 +223,83 @@ const builds = () =>
   (Arc.buildBatchClaimTransactionGroup as jest.Mock).mock.calls.length;
 
 describe.each(screens)('%s', (_name, Screen, label) => {
+  const footerID = Screen === Claim ? 'claim-token-footer' : 'claim-all-footer';
+
+  function deferGroup() {
+    const build =
+      Screen === Claim
+        ? Arc.buildArc200TransferFromGroup
+        : Arc.buildBatchClaimTransactionGroup;
+    let finish!: (result: ReturnType<typeof group>) => void;
+    (build as jest.Mock).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+    );
+    return () => finish(group());
+  }
+
+  it('pins the claim action and blocks repeated presses while the group loads', async () => {
+    const finish = deferGroup();
+    const view = await render(
+      <TabBarInsets bottom={34}>
+        <Screen />
+      </TabBarInsets>
+    );
+    const action = () => view.getByText(label);
+    const footer = view.getByTestId(footerID);
+    expectPinnedAction(view.getByRole('switch'), footer, action(), 32);
+    expect(action()).toBeDisabled();
+    await fireEvent.press(action());
+    await fireEvent.press(action());
+    expect(mockNavigate).not.toHaveBeenCalled();
+    await act(async () => finish());
+    expect(action()).toBeEnabled();
+    await fireEvent.press(action());
+    expect(mockNavigate).toHaveBeenCalledTimes(1);
+    expect(mockNavigate).toHaveBeenCalledWith(
+      'UniversalTransactionSigning',
+      expect.objectContaining({ account: mockAccount })
+    );
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it('blocks a second press and duplicate signing callbacks while rebuilding an expired claim', async () => {
+    const view = await render(
+      <TabBarInsets bottom={34}>
+        <Screen />
+      </TabBarInsets>
+    );
+    await view.findByText(`${(Arc.groupCost(group()) / 1e6).toFixed(6)} VOI`);
+    const footer = view.getByTestId(footerID);
+    expect(footer).toContainElement(view.getByText(label));
+    await fireEvent.press(view.getByText(label));
+    const success = getNavigationCallbacks(
+      mockNavigate.mock.calls[0][1].callbackId
+    )!.onSuccess!;
+    const signed = { signedTransactions: ['AQ=='], lapseEpoch: lapseEpoch() };
+    const finish = deferGroup();
+    const { firstValid, lastValid } = group().transactions[0];
+    submit.mockRejectedValueOnce(
+      new Error(
+        `txn dead: round ${lastValid + 1n} outside of ${firstValid}--${lastValid}`
+      )
+    );
+    await act(async () => {
+      void success(signed);
+    });
+    expect(builds()).toBe(2);
+    expect(view.getByText(label)).toBeDisabled();
+    await fireEvent.press(view.getByText(label));
+    expect(mockNavigate).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await success(signed);
+    });
+    expect(submit).toHaveBeenCalledTimes(1);
+    await act(async () => finish());
+    expect(view.getByText(label)).toBeEnabled();
+  });
+
   it('signs on the network with the claims capability', async () => {
     const view = await shown(Screen);
     await act(async () => {
