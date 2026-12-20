@@ -51,6 +51,14 @@ it.each([
       .sort()
   ).toEqual(allowed);
 });
+it('keeps the device option out of getKeyRing', () => {
+  const messaging = files.find(
+    (f) => f.name === 'services/messaging/index.ts'
+  )!;
+  const signature = messaging.source.match(/async\s+getKeyRing\s*\([^)]*\)/);
+  expect(signature).not.toBeNull();
+  expect(signature![0]).not.toMatch(/\bdevice\b/);
+});
 it('keeps the auth exchange out of WalletConnect', () => {
   const hits = sources(path.join(root, 'services/walletconnect'), true).filter(
     (file) =>

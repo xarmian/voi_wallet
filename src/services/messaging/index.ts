@@ -942,11 +942,9 @@ export class MessagingService {
     {
       pin,
       refreshRecords = false,
-      device,
     }: {
       pin?: string;
       refreshRecords?: boolean;
-      device?: { signal?: AbortSignal };
     } = {}
   ): Promise<KeyRing> {
     let authAddress: string;
@@ -960,7 +958,7 @@ export class MessagingService {
       return ringOf(held, false);
     }
 
-    const held = await this.ringFor(address, authAddress, pin, device);
+    const held = await this.ringFor(address, authAddress, pin);
     if (
       !held.revoked &&
       (refreshRecords || held.recordsRead || Date.now() >= held.readRecordsAt)
@@ -983,8 +981,7 @@ export class MessagingService {
   private async ringFor(
     address: string,
     authAddress: string,
-    pin?: string,
-    device?: { signal?: AbortSignal }
+    pin?: string
   ): Promise<HeldRing> {
     const held = getHeldRing(address, authAddress);
     if (held && !held.hadOwnKey) {
@@ -994,7 +991,7 @@ export class MessagingService {
     }
     return (
       getHeldRing(address, authAddress) ??
-      this.deriveRing(address, authAddress, pin, device)
+      this.deriveRing(address, authAddress, pin)
     );
   }
 
