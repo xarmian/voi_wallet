@@ -20,11 +20,12 @@ jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
 }));
 jest.mock('@/store/networkStore', () => ({
+  useCurrentNetwork: () => 'voi-mainnet',
   useCurrentNetworkConfig: () => ({ nativeToken: 'VOI' }),
 }));
 jest.mock('@/components/common/NativeTokenIcon', () => () => null);
 jest.mock('@/components/account/AccountAvatar', () => () => null);
-jest.mock('@/services/envoi', () => ({ getEnvoi: () => null }));
+jest.mock('@/services/names', () => ({ getNameProvider: () => null }));
 jest.mock('@/services/nft', () => ({
   NFTService: { hasValidImage: () => false, getDisplayName: () => 'Seashell' },
 }));
