@@ -1,4 +1,6 @@
 import { Buffer } from 'buffer';
+import { ASA_NFT } from '@/constants/nft';
+import type { ConfigTransaction } from '@/services/asaNft/standards';
 import {
   getPeraAssetMetadata,
   isVerifiedTier,
@@ -1971,14 +1973,21 @@ export class NetworkService {
    * Get detailed information about an asset
    */
   async getAssetInfo(assetId: number): Promise<any> {
+    const controller = new AbortController();
     try {
       const assetInfo = await this.withTimeout(
-        this.algodClient.getAssetByID(assetId).do(),
+        this.algodClient
+          .getAssetByID(assetId)
+          .do(undefined, { signal: controller.signal }),
         `asset ${assetId}`
       );
       return assetInfo;
     } catch (error) {
-      console.error(`Failed to fetch asset info for ${assetId}:`, error);
+      controller.abort();
+      console.error(
+        `Failed to fetch asset info for ${assetId}:`,
+        redactError(error)
+      );
 
       if (error instanceof NetworkError) {
         throw error;
@@ -2028,6 +2037,30 @@ export class NetworkService {
       })(),
       'asset search'
     );
+  }
+
+  async getAssetConfigTransactions(
+    assetId: number,
+    next?: string
+  ): Promise<{ transactions: ConfigTransaction[]; nextToken?: string }> {
+    const cursor = next ? '&next=' + encodeURIComponent(next) : '';
+    const response = await this.indexerSearchGet(
+      `${this.config.indexer.url}/v2/assets/${assetId}/transactions?tx-type=acfg&limit=${ASA_NFT.NOTE_PAGE_LIMIT}${cursor}`
+    );
+    if (!response.ok)
+      throw new Error('Asset configuration history unavailable');
+    const page = await response.json();
+    if (!Array.isArray(page?.transactions))
+      throw new Error('Invalid asset configuration history');
+    return {
+      transactions: page.transactions.map((tx: Record<string, unknown>) => ({
+        round: Number(tx['confirmed-round'] ?? 0),
+        intraRoundOffset: Number(tx['intra-round-offset'] ?? 0),
+        note: typeof tx.note === 'string' ? tx.note : undefined,
+      })),
+      nextToken:
+        typeof page['next-token'] === 'string' ? page['next-token'] : undefined,
+    };
   }
 
   /**

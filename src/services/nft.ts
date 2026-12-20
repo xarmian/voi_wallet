@@ -8,6 +8,7 @@ import {
   NFTCollectionsResponse,
 } from '@/types/nft';
 import { NFT_CONSTANTS, NFT_ERROR_MESSAGES } from '@/constants/nft';
+import { fetchOwnedAsaNfts, fetchArc69Metadata } from '@/services/asaNft';
 import { networkCapability } from '@/services/network/config';
 import type { NetworkId } from '@/types/network';
 import { fetchBuffered, BufferedResponse } from '@/utils/fetchBuffered';
@@ -25,7 +26,8 @@ function propertyText(value: unknown): string {
 }
 
 function nftIndexerUrl(networkId: NetworkId): string {
-  const url = networkCapability(networkId, 'nfts')?.arc72IndexerUrl;
+  const nfts = networkCapability(networkId, 'nfts');
+  const url = nfts?.provider === 'arc72' ? nfts.arc72IndexerUrl : undefined;
   if (url === undefined) {
     throw new Error('NFTs are not available on this network');
   }
@@ -85,6 +87,8 @@ export class NFTService {
   ): Promise<NFTCollectionResponse> {
     // Validate the address before making the request
     this.validateAlgorandAddress(ownerAddress);
+    if (networkCapability(networkId, 'nfts')?.provider === 'asa')
+      return fetchOwnedAsaNfts(ownerAddress, networkId);
     const baseUrl = nftIndexerUrl(networkId);
 
     try {
@@ -113,6 +117,12 @@ export class NFTService {
       console.error('Error fetching NFTs:', error);
       throw error;
     }
+  }
+
+  static async fetchAsaNoteMetadata(nft: NFTToken) {
+    return nft.asa && nft.networkId
+      ? fetchArc69Metadata(nft.networkId, nft.asa.assetId)
+      : null;
   }
 
   /**
@@ -203,6 +213,7 @@ export class NFTService {
    * Get contract identifier string
    */
   static getContractIdentifier(nft: NFTToken): string {
+    if (nft.asa) return 'ASA ' + nft.asa.assetId;
     return `${nft.contractId}:${nft.tokenId}`;
   }
 

@@ -34,8 +34,13 @@ describe('visibleTabs', () => {
     ]);
   });
 
-  it('hides Friends and NFTs on Algorand, keeping the Discover slot', () => {
-    expect(visibleTabs(algorand)).toEqual(['Home', 'Discover', 'Settings']);
+  it('shows NFTs on Algorand, keeping Friends hidden', () => {
+    expect(visibleTabs(algorand)).toEqual([
+      'Home',
+      'Discover',
+      'NFTs',
+      'Settings',
+    ]);
   });
 });
 
