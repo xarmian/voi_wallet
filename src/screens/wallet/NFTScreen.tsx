@@ -77,7 +77,8 @@ export default function NFTScreen() {
     tokens: NFTToken[];
   } | null>(null);
   const myNFTs = owned?.accountKey === accountKey ? owned.tokens : [];
-  const isLoadingMyNFTs = owned?.accountKey !== accountKey;
+  // With no active account there is nothing to load.
+  const isLoadingMyNFTs = !!address && owned?.accountKey !== accountKey;
   const [imageErrors, setImageErrors] = useState<Set<string>>(new Set());
   const [settingThemeNFT, setSettingThemeNFT] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);

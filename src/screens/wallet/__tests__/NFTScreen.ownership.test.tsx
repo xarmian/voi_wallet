@@ -20,7 +20,7 @@ jest.mock('@/store/networkStore', () => ({
   useCurrentNetwork: () => mockNetwork,
 }));
 
-let mockActiveAccount: { id: string; address: string } = {
+let mockActiveAccount: { id: string; address: string } | undefined = {
   id: 'a',
   address: 'ADDR_A',
 };
@@ -185,5 +185,16 @@ describe('NFTScreen ownership map (TASK-246)', () => {
       expect(getByTestId('ownership').props.children).toBe('ids=1:b1')
     );
     expect(mockFetchUserNFTs).toHaveBeenCalledWith('ADDR_B', 'voi-mainnet');
+  });
+
+  it('stops loading when the active account goes away', async () => {
+    const { queryByText, rerender } = await render(<NFTScreen />);
+    await waitFor(() => expect(queryByText('Loading your NFTs...')).toBeNull());
+
+    mockActiveAccount = undefined;
+    await rerender(<NFTScreen />);
+
+    await waitFor(() => expect(queryByText('Loading your NFTs...')).toBeNull());
+    expect(mockFetchUserNFTs).toHaveBeenCalledTimes(1);
   });
 });
