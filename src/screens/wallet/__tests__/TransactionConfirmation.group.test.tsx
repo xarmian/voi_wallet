@@ -56,7 +56,7 @@ jest.mock('@/store/walletStore', () => ({
   useWalletStore: (select: (state: unknown) => unknown) =>
     select({ wallet: { accounts: [] } }),
 }));
-jest.mock('@/services/names', () => ({ getActiveNameProvider: () => null }));
+jest.mock('@/services/names', () => ({ getNameProvider: () => null }));
 jest.mock('@/services/network', () => ({}));
 jest.mock('@/services/transactions/arc200', () => ({}));
 jest.mock('@/hooks/useArc200Confirmation', () => ({

@@ -139,7 +139,7 @@ beforeEach(() => {
 });
 jest.mock('@/services/names', () => ({
   __esModule: true,
-  getActiveNameProvider: () => ({
+  getNameProvider: () => ({
     getName: async () => mockEnvoiName,
     configureForNetwork: jest.fn(),
   }),

@@ -18,7 +18,7 @@ import {
 } from '@/services/transactions/arc200MbrRace';
 import { useArc200Confirmation } from '@/hooks/useArc200Confirmation';
 import { formatAddress } from '@/utils/address';
-import { getActiveNameProvider, type NameInfo } from '@/services/names';
+import { getNameProvider, type NameInfo } from '@/services/names';
 import UnifiedTransactionAuthModal from '@/components/UnifiedTransactionAuthModal';
 import TransactionVerification from '@/components/ledger/TransactionVerification';
 import { useTransactionAuthController } from '@/services/auth/transactionAuthController';
@@ -172,16 +172,17 @@ export default function TransactionConfirmationScreen() {
   const authController = useTransactionAuthController();
   const { authState } = useAuth();
 
-  // Display-only: resolves the recipient's Envoi profile for the header. Does
-  // NOT feed anything that is signed or confirmed (the transaction is built from
-  // route params and signed via the auth controller). Keyed on the one input
-  // loadEnvoiProfile reads (params.recipient); loadEnvoiProfile is a plain
+  // Display-only: resolves the recipient's name on the send's network for the
+  // header. Does NOT feed anything that is signed or confirmed (the transaction
+  // is built from route params and signed via the auth controller). Keyed on
+  // the inputs loadEnvoiProfile reads (params.recipient and the send's
+  // network); loadEnvoiProfile is a plain
   // render-scope function read at the current commit and omitted on purpose so
   // its per-render identity can't re-fire the lookup.
   useEffect(() => {
     loadEnvoiProfile();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- display-only Envoi lookup keyed on params.recipient; loadEnvoiProfile is a render-scope helper read at the current commit and intentionally not listed.
-  }, [params.recipient]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- display-only name lookup keyed on params.recipient and the send's network; loadEnvoiProfile is a render-scope helper read at the current commit and intentionally not listed.
+  }, [params.recipient, selectedNetworkId]);
 
   useEffect(() => {
     return () => {
@@ -194,7 +195,7 @@ export default function TransactionConfirmationScreen() {
 
     setIsLoadingProfile(true);
     try {
-      const nameProvider = getActiveNameProvider();
+      const nameProvider = getNameProvider(selectedNetworkId);
       const profile = (await nameProvider?.getName(params.recipient)) ?? null;
       setEnvoiProfile(profile);
     } catch (error) {

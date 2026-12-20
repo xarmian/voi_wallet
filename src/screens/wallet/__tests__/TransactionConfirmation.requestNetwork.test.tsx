@@ -34,9 +34,9 @@ jest.mock('@/screens/social/useMessagingSession', () => ({
   useMessagingSession: () => null,
 }));
 jest.mock('@/store/groupsStore', () => ({ useGroupThread: () => null }));
-const mockGetActiveNameProvider = jest.fn();
+const mockGetNameProvider = jest.fn();
 jest.mock('@/services/names', () => ({
-  getActiveNameProvider: () => mockGetActiveNameProvider(),
+  getNameProvider: (id: string) => mockGetNameProvider(id),
 }));
 jest.mock('@/services/network', () => ({}));
 jest.mock('@/services/transactions/arc200', () => ({}));
@@ -81,7 +81,7 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 
 beforeEach(() => {
   mockTheme = lightTheme;
-  mockGetActiveNameProvider.mockReturnValue(null);
+  mockGetNameProvider.mockReturnValue(null);
   mockParams.networkId = VOI;
   mockParams.recipientName = undefined;
   mockParams.requestNetworkId = ALGO;
@@ -152,11 +152,16 @@ it.each([
   async (networkId, name, theme) => {
     mockTheme = theme;
     mockParams.networkId = networkId;
-    mockGetActiveNameProvider.mockReturnValue({
+    mockGetNameProvider.mockReturnValue({
       getName: async (address: string) => ({ name, address }),
     });
     const view = await render(<TransactionConfirmationScreen />);
     expect(await view.findByText(name)).toBeTruthy();
+    // The name comes from the send's network, not the active one.
+    expect(mockGetNameProvider).toHaveBeenCalledWith(networkId);
+    expect(mockGetNameProvider).not.toHaveBeenCalledWith(
+      networkId === ALGO ? VOI : ALGO
+    );
     expect(mockParams.recipient).toHaveLength(58);
     const address = view.getByText(mockParams.recipient);
     expect(StyleSheet.flatten(address.props.style)).toMatchObject({
