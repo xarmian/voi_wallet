@@ -27,6 +27,11 @@
  * The balance figures come entirely from a mocked NetworkService — nothing real.
  */
 
+import {
+  expectPinnedAction,
+  formScroll,
+} from '@/__tests__/fixtures/mockKeyboardAwareScrollView';
+import { TabBarInsets } from '@/components/navigation/TabBarInsets';
 import React from 'react';
 import { Alert } from 'react-native';
 import { TransactionService } from '@/services/transactions';
@@ -76,9 +81,11 @@ const mockNetworkConfigs: Record<
 // ---------------------------------------------------------------------------
 // Module mocks
 // ---------------------------------------------------------------------------
+const mockSubmit = jest.fn();
 jest.mock('@/services/network', () => ({
   NetworkService: {
     getInstance: (networkId: string) => ({
+      submitTransaction: mockSubmit,
       getAccountBalance: (address: string) =>
         mockGetAccountBalance(networkId, address),
       getAssetInfo: (assetId: number) => mockGetAssetInfo(networkId, assetId),
@@ -112,12 +119,14 @@ jest.mock('@/services/transactions', () => ({
   TransactionService: {
     estimateTransactionCost: (...args: unknown[]) =>
       mockEstimateTransactionCost(...args),
+    signTransaction: jest.fn(),
     validateTransaction: jest.fn(async () => []),
   },
 }));
 
 jest.mock('@/services/secure/keyManager', () => ({
   SecureKeyManager: {
+    signTransaction: jest.fn(),
     getSigningInfo: jest.fn(async () => null),
     getLedgerSigningInfo: jest.fn(async () => null),
     resolveSigningRoute: jest.fn(async () => ({
@@ -199,11 +208,6 @@ jest.mock('@react-navigation/native', () => ({
   },
 }));
 
-jest.mock('@/hooks/useThemedStyles', () => ({
-  useThemedStyles: () => ({}),
-  useThemeColors: () => ({}),
-}));
-
 jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
 }));
@@ -228,13 +232,9 @@ const passthrough = (name: string) => {
 jest.mock('@/components/common/NFTBackground', () =>
   passthrough('NFTBackground')
 );
-jest.mock('@/components/common/KeyboardAwareScrollView', () => ({
-  __esModule: true,
-  default: (props: import('react-native').ScrollViewProps) => {
-    const { View } = require('react-native');
-    return <View testID="send-scroll" {...props} />;
-  },
-}));
+jest.mock('@/components/common/KeyboardAwareScrollView', () =>
+  require('@/__tests__/fixtures/mockKeyboardAwareScrollView')
+);
 jest.mock('@/components/common/BlurredContainer', () =>
   passthrough('BlurredContainer')
 );
@@ -256,7 +256,11 @@ jest.mock('@/components/common/GlassButton', () => {
     }) => {
       if (onPress) mockButtonPress.set(label, onPress);
       return (
-        <Pressable accessibilityRole="button" disabled={disabled}>
+        <Pressable
+          accessibilityRole="button"
+          disabled={disabled}
+          onPress={onPress}
+        >
           <Text>{label}</Text>
         </Pressable>
       );
@@ -1454,7 +1458,9 @@ it('gives the asset selector its own row above the amount label', async () => {
 
 it('requests scroll updates every 16 ms for the header frost', async () => {
   const view = await render(<SendScreen />);
-  expect(view.getByTestId('send-scroll').props).toMatchObject({
+  expect(
+    formScroll(view.getByPlaceholderText('Enter address')).props
+  ).toMatchObject({
     onScroll: expect.any(Function),
     scrollEventThrottle: 16,
   });
@@ -1497,6 +1503,67 @@ describe('canonical send recipients', () => {
   afterEach(() => {
     resolver.mockReset().mockResolvedValue('');
     jest.useRealTimers();
+  });
+
+  it('pins Send and opens only transaction confirmation on one press', async () => {
+    const { canonical } = addressSpellings();
+    resolver.mockImplementation(async (input) => input);
+    mockRouteParams = { recipient: canonical };
+    const view = await render(
+      <TabBarInsets bottom={34}>
+        <SendScreen />
+      </TabBarInsets>
+    );
+    await flushDebounce();
+    const send = () => view.getByRole('button', { name: 'Send Transaction' });
+    const amount = view.getByPlaceholderText(/^0\./);
+    expectPinnedAction(
+      amount,
+      view.getByTestId('send-footer'),
+      send(),
+      undefined
+    );
+    expect(send()).toBeDisabled();
+    await fireEvent.changeText(amount, '1');
+    expect(send()).toBeEnabled();
+    await fireEvent.press(send());
+    expect(mockNavigate).toHaveBeenCalledTimes(1);
+    expect(mockNavigate).toHaveBeenCalledWith(
+      'TransactionConfirmation',
+      expect.objectContaining({ recipient: canonical })
+    );
+    expect(TransactionService.signTransaction).not.toHaveBeenCalled();
+    expect(SecureKeyManager.signTransaction).not.toHaveBeenCalled();
+    expect(mockSubmit).not.toHaveBeenCalled();
+  });
+
+  it('disables the footer while validating a send and ignores a second press', async () => {
+    resolver.mockImplementation(async (input) => input);
+    mockRouteParams = {
+      recipient: addressSpellings().canonical,
+      amount: '100000',
+    };
+    const view = await render(
+      <TabBarInsets bottom={34}>
+        <SendScreen />
+      </TabBarInsets>
+    );
+    await flushDebounce();
+    const footer = within(view.getByTestId('send-footer'));
+    const validation = makeDeferred<string[]>();
+    jest
+      .mocked(TransactionService.validateTransaction)
+      .mockReturnValueOnce(validation.promise);
+    await act(async () => {
+      void fireEvent.press(footer.getByText('Send Transaction'));
+    });
+    const busy = footer.getByText('Sending...');
+    expect(busy).toBeDisabled();
+    await fireEvent.press(busy);
+    expect(TransactionService.validateTransaction).toHaveBeenCalledTimes(1);
+    expect(mockNavigate).not.toHaveBeenCalled();
+    await act(async () => validation.resolve([]));
+    expect(mockNavigate).toHaveBeenCalledTimes(1);
   });
 
   it('prefills and confirms the canonical route recipient', async () => {

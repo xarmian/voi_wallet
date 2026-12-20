@@ -1532,7 +1532,33 @@ function SendForm() {
           }}
           scrollEventThrottle={16}
           style={styles.scrollView}
-          contentContainerStyle={tabBar.content(styles.scrollContent)}
+          contentContainerStyle={styles.scrollContent}
+          footer={
+            <GlassButton
+              variant={
+                activeAccount?.type === AccountType.WATCH && !watchCanSign
+                  ? 'secondary'
+                  : 'primary'
+              }
+              label={isSending ? 'Sending...' : 'Send Transaction'}
+              icon={isSending ? undefined : 'paper-plane'}
+              loading={isSending}
+              disabled={
+                !recipientAddress ||
+                (!contextNftToken && !amount) ||
+                !!amountError ||
+                isSending ||
+                (activeAccount?.type === AccountType.WATCH &&
+                  (signingLoading || signingError || !watchCanSign))
+              }
+              onPress={handleSend}
+              fullWidth
+              glow
+              size="lg"
+            />
+          }
+          footerStyle={styles.footer}
+          footerTestID="send-footer"
         >
           <View style={styles.content}>
             <RequestNetworkNotice
@@ -1917,31 +1943,6 @@ function SendForm() {
                 )}
               </GlassSurface>
             )}
-
-            <View style={styles.sendAction}>
-              <GlassButton
-                variant={
-                  activeAccount?.type === AccountType.WATCH && !watchCanSign
-                    ? 'secondary'
-                    : 'primary'
-                }
-                label={isSending ? 'Sending...' : 'Send Transaction'}
-                icon={isSending ? undefined : 'paper-plane'}
-                loading={isSending}
-                disabled={
-                  !recipientAddress ||
-                  (!contextNftToken && !amount) ||
-                  !!amountError ||
-                  isSending ||
-                  (activeAccount?.type === AccountType.WATCH &&
-                    (signingLoading || signingError || !watchCanSign))
-                }
-                onPress={handleSend}
-                fullWidth
-                glow
-                size="lg"
-              />
-            </View>
           </View>
         </KeyboardAwareScrollView>
 
@@ -2086,6 +2087,12 @@ const createStyles = (theme: Theme) =>
     scrollView: {
       flex: 1,
     },
+    footer: {
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.colors.border,
+      paddingHorizontal: theme.spacing.md,
+      paddingVertical: theme.spacing.sm,
+    },
     scrollContent: {
       flexGrow: 1,
     },
@@ -2096,7 +2103,6 @@ const createStyles = (theme: Theme) =>
       paddingBottom: theme.spacing.lg,
       gap: 12,
     },
-    sendAction: { marginTop: 'auto', paddingTop: theme.spacing.sm },
     loadingContainer: {
       flex: 1,
       justifyContent: 'center',
