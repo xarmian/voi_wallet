@@ -79,6 +79,9 @@ describe('name format', () => {
     '\u{00A9}.algo',
     '1\u{20E3}.algo',
     '😀\u{1F3FD}.algo',
+    '\u{1F02C}\u{FE0F}.algo',
+    '\u{1F02F}\u{FE0F}.algo',
+    'abc\u{1F02C}\u{FE0F}.algo',
     '\u{E0067}\u{E007F}.algo',
     '😀\u{E0067}\u{E007F}.algo',
     '😀\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}.algo',
@@ -95,6 +98,26 @@ describe('name format', () => {
     'x'.repeat(28) + '.algo',
   ])('rejects %s', (input) => {
     expect(service.isValidNameFormat(input)).toBe(false);
+  });
+
+  it('rejects every pictographic code point that is not an emoji, even with a variation selector', () => {
+    const pictographic = /^\p{Extended_Pictographic}$/u;
+    const emoji = /^\p{Emoji}$/u;
+    const accepted: string[] = [];
+    let checked = 0;
+    for (let cp = 0; cp <= 0x10ffff; cp += 1) {
+      if (cp >= 0xd800 && cp <= 0xdfff) continue;
+      const char = String.fromCodePoint(cp);
+      if (!pictographic.test(char) || emoji.test(char)) continue;
+      checked += 1;
+      if (
+        service.isValidNameFormat(`${char}.algo`) ||
+        service.isValidNameFormat(`${char}\u{FE0F}.algo`)
+      )
+        accepted.push(cp.toString(16));
+    }
+    expect(checked).toBeGreaterThan(1000);
+    expect(accepted).toEqual([]);
   });
 });
 

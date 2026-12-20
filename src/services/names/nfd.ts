@@ -13,6 +13,8 @@ const BATCH_SIZE = 20;
 //
 // Each emoji has exactly one accepted spelling, so two names can't look
 // identical while resolving to different accounts:
+// - a pictograph must be an assigned emoji: unassigned code points all show
+//   as the same missing-glyph box;
 // - a pictograph shown as emoji by default takes no variation selector, and
 //   one shown as text by default needs it;
 // - a skin tone follows only a character that takes one;
@@ -22,7 +24,7 @@ const BATCH_SIZE = 20;
 // - joined (ZWJ) sequences are refused: an undefined join shows as the
 //   separate emoji, so it would look like the unjoined name.
 const ASCII = '[a-z0-9]';
-const PICT = String.raw`(?:\p{Emoji_Modifier_Base}\p{Emoji_Modifier}|(?=\p{Emoji_Presentation})\p{Extended_Pictographic}|(?!\p{Emoji_Presentation})\p{Extended_Pictographic}\uFE0F)`;
+const PICT = String.raw`(?=\p{Emoji})(?:\p{Emoji_Modifier_Base}\p{Emoji_Modifier}|(?=\p{Emoji_Presentation})\p{Extended_Pictographic}|(?!\p{Emoji_Presentation})\p{Extended_Pictographic}\uFE0F)`;
 const TAG_FLAG = String.raw`\u{1F3F4}\u{E0067}\u{E0062}(?:\u{E0065}\u{E006E}\u{E0067}|\u{E0073}\u{E0063}\u{E0074}|\u{E0077}\u{E006C}\u{E0073})\u{E007F}`;
 const EMOJI = String.raw`(?:${TAG_FLAG}|${PICT}|\p{Regional_Indicator}{2}|[0-9#*]\uFE0F\u20E3)`;
 const UNIT = `(?:${EMOJI}|${ASCII})`;
