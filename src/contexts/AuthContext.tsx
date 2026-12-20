@@ -219,15 +219,20 @@ const STRICT_READ_MAX_ATTEMPTS = 3;
 const STRICT_READ_BACKOFF_MS = 200;
 
 // 1500 ms is one attempt's window. strictReadWithRetry keeps timed-out reads
-// in the race, giving the first read up to 5.1 s to finish across retries.
+// in the race, giving the first read up to 5.1 s to finish across retries
+// (less where the read applies its own shorter bound, such as the wipe
+// marker's 5 s keychain bound).
 // If the marker arrives at its limit and the remaining reads hang, boot takes
 // 5100 ms (wipe intent) + 1500 ms (non-critical) + 5100 ms (lock) = 11.7 s.
 // The 10 s splash watchdog then exposes the navigator's empty pre-auth frame
 // for about 1.7 s before recovery paints. This is acceptable for a hung store.
 const STRICT_READ_TIMEOUT_MS = 1500;
 
-// No splash watchdog applies after PIN entry. A premature timeout refuses a
-// legitimate unlock, so allow 10 s before refusing for a wedged store.
+// No splash watchdog applies after PIN entry, and a premature timeout refuses
+// a legitimate unlock, so this check does not use the boot window. The marker
+// read bounds its own keychain read at 5 s, so a slow or wedged store is
+// refused then; this longer bound is only a backstop if that read ever stops
+// settling on its own.
 const UNLOCK_STRICT_READ_TIMEOUT_MS = 10_000;
 
 // TASK-469: finishing an interrupted wipe at boot runs several bounded 5 s

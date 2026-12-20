@@ -464,7 +464,7 @@ describe('slow but healthy strict reads', () => {
     expect(result.current.consumeUnlockRefusal()).toBeNull();
   });
 
-  it('refuses unlock after 10 seconds when the wipe marker read hangs', async () => {
+  it('refuses unlock at the 10 second backstop when the wipe marker read never settles', async () => {
     const { result } = await mountAuth();
     expect(result.current.authState).toMatchObject(locked);
     mockReadWipeIntent.mockImplementationOnce(hang);
