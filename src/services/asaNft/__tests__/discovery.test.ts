@@ -364,6 +364,45 @@ it('ignores manager transactions for another asset', async () => {
     `/v2/accounts/${manager}/transactions?asset-id=2004&tx-type=acfg&limit=50&next=a%2Bb%3D`
   );
 });
+it('keeps the creation transaction of the asset in the manager history', async () => {
+  const service = jest
+    .requireActual<typeof import('@/services/network')>('@/services/network')
+    .NetworkService.getInstance(network);
+  request.mockResolvedValueOnce({
+    ok: true,
+    status: 200,
+    statusText: '',
+    json: async () => ({
+      transactions: [
+        {
+          'asset-config-transaction': { 'asset-id': 0 },
+          'created-asset-index': 2004,
+          'confirmed-round': 5,
+          note: tx.note,
+        },
+        {
+          'asset-config-transaction': { 'asset-id': 0 },
+          'created-asset-index': 2005,
+          'confirmed-round': 4,
+          note: tx.note,
+        },
+      ],
+    }),
+  });
+  const page = await service.getManagerAssetConfigTransactions(manager, 2004);
+  expect(page).toEqual({
+    transactions: [{ round: 5, intraRoundOffset: 0, note: tx.note }],
+    nextToken: undefined,
+  });
+});
+it('falls back to the asset history when the manager history has no ARC-69 note', async () => {
+  getAssetInfo.mockResolvedValue(asset(2004, { manager }));
+  getManagerAssetConfigTransactions.mockResolvedValue({ transactions: [] });
+  getAssetConfigTransactions.mockResolvedValue({ transactions: [tx] });
+  expect(await note()).toEqual({ description: 'Season 2' });
+  expect(getManagerAssetConfigTransactions).toHaveBeenCalledTimes(1);
+  expect(getAssetConfigTransactions).toHaveBeenCalledWith(2004, undefined);
+});
 it('loads an ARC-69 note once per asset and caches it', async () => {
   getAssetConfigTransactions.mockResolvedValue({
     transactions: [tx],
@@ -383,6 +422,7 @@ it('follows indexer pages up to the page cap', async () => {
       nextToken: 'n2',
     })
     .mockResolvedValue({ transactions: [], nextToken: 'n3' });
+  getAssetConfigTransactions.mockResolvedValue({ transactions: [] });
   expect(await note()).toBeNull();
   expect(getManagerAssetConfigTransactions.mock.calls).toEqual([
     [manager, 2004, undefined],

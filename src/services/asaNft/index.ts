@@ -327,25 +327,35 @@ export function fetchArc69Metadata(
     const service = NetworkService.getInstance(networkId);
     const asset = await service.getAssetInfo(assetId);
     const manager = asset?.params?.manager?.toString();
+    if (manager) {
+      // Account history is newest first. Filtering can leave a short page.
+      const transactions: ConfigTransaction[] = [];
+      let next: string | undefined;
+      for (let i = 0; i < ASA_NFT.MAX_NOTE_PAGES; i++) {
+        const page = await service.getManagerAssetConfigTransactions(
+          manager,
+          assetId,
+          next
+        );
+        transactions.push(...page.transactions);
+        const metadata = latestArc69(transactions);
+        if (metadata) return metadata;
+        if (!page.nextToken) break;
+        next = page.nextToken;
+      }
+    }
+    // The transaction that handed the asset to its current manager was sent by
+    // the previous manager, so without a note in the manager's own history the
+    // asset history (oldest first) is read instead.
     const transactions: ConfigTransaction[] = [];
     let next: string | undefined;
     for (let i = 0; i < ASA_NFT.MAX_NOTE_PAGES; i++) {
-      const page = manager
-        ? await service.getManagerAssetConfigTransactions(
-            manager,
-            assetId,
-            next
-          )
-        : await service.getAssetConfigTransactions(assetId, next);
+      const page = await service.getAssetConfigTransactions(assetId, next);
       transactions.push(...page.transactions);
-      // Account history is newest first. Filtering can leave a short page.
-      if (manager) {
-        const metadata = latestArc69(transactions);
-        if (metadata) return metadata;
-      } else if (page.transactions.length < ASA_NFT.NOTE_PAGE_LIMIT) break;
-      if (!page.nextToken) break;
+      if (!page.nextToken || page.transactions.length < ASA_NFT.NOTE_PAGE_LIMIT)
+        break;
       next = page.nextToken;
     }
-    return manager ? null : latestArc69(transactions);
+    return latestArc69(transactions);
   });
 }

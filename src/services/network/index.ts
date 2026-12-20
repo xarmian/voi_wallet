@@ -2072,16 +2072,19 @@ export class NetworkService {
       throw new Error('Invalid asset configuration history');
     const transactions: {
       'asset-config-transaction'?: { 'asset-id'?: number };
+      'created-asset-index'?: number;
       'confirmed-round'?: number;
       'intra-round-offset'?: number;
       note?: unknown;
     }[] = page.transactions;
     return {
       transactions: transactions
+        // The creating transaction names the asset in created-asset-index.
         .filter(
           (tx) =>
             !manager ||
-            tx?.['asset-config-transaction']?.['asset-id'] === assetId
+            tx?.['asset-config-transaction']?.['asset-id'] === assetId ||
+            tx?.['created-asset-index'] === assetId
         )
         .map((tx) => ({
           round: Number(tx['confirmed-round'] ?? 0),
