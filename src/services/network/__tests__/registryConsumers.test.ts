@@ -16,8 +16,6 @@ const BUILT_IN_ONLY_ON_PURPOSE: Record<string, string> = {
     'built-in only on purpose: links for a custom chain are unsupported',
   'screens/remoteSigner/TransactionReviewScreen.tsx':
     'built-in only on purpose: an offline signer refuses custom chains',
-  'screens/wallet/DiscoverScreen.tsx':
-    'built-in only on purpose: Discover serves built-in networks',
   'hooks/useCrossNetworkTotal.ts':
     'built-in only on purpose: no cross-network reads from custom nodes',
   'services/algorand-price/index.ts':

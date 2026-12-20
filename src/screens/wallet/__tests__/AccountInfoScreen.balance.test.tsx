@@ -6,6 +6,7 @@ import { act, render, within } from '@testing-library/react-native';
 import AccountInfoScreen from '../AccountInfoScreen';
 import EnvoiProfileCard from '@/components/envoi/EnvoiProfileCard';
 import { getNetworkConfig } from '@/services/network/config';
+import { EnvoiService } from '@/services/envoi';
 import { formatCurrency } from '@/utils/formatting';
 
 const mockAccount = { id: 'a', address: 'A'.repeat(58), type: 'standard' };
@@ -19,6 +20,7 @@ const mockWalletState = {
   loadAccountBalance: jest.fn(),
 };
 const mockNetworks = ['algorand-mainnet'];
+let mockNetwork = 'algorand-mainnet';
 const mockEnvoiName = { nameInfo: null, isLoading: false, reload: jest.fn() };
 
 jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
@@ -41,9 +43,9 @@ jest.mock('@/store/walletStore', () => ({
     selector(mockWalletState),
 }));
 jest.mock('@/store/networkStore', () => ({
-  useCurrentNetwork: () => 'algorand-mainnet',
+  useCurrentNetwork: () => mockNetwork,
   useCurrentNetworkConfig: () =>
-    require('@/services/network/config').getNetworkConfig('algorand-mainnet'),
+    require('@/services/network/config').getNetworkConfig(mockNetwork),
   useAvailableNetworks: () => mockNetworks,
 }));
 jest.mock('@/store/useNetworkRekeyStatus', () => ({
@@ -63,7 +65,7 @@ jest.mock('@/services/mimir', () => ({
 jest.mock('@/services/envoi', () => ({
   __esModule: true,
   getEnvoi: () => null,
-  EnvoiService: { forNetwork: () => null },
+  EnvoiService: { forNetwork: jest.fn(() => null) },
 }));
 jest.mock('@/components/envoi/EnvoiProfileCard', () => ({
   __esModule: true,
@@ -86,6 +88,7 @@ jest.mock('@/components/common/UniversalHeader', () => ({
 }));
 
 beforeEach(() => {
+  mockNetwork = 'algorand-mainnet';
   mockActiveAccount = mockAccount;
   mockRouteParams = {};
 });
@@ -271,6 +274,15 @@ it('groups the portfolio, asset count and age on the active profile', async () =
   expect(within(profile).getByText('Total Assets')).toBeTruthy();
   expect(within(profile).getByText('Total Portfolio')).toBeTruthy();
   expect(within(profile).getByText(formatCurrency(16))).toBeTruthy();
+});
+
+it('looks up another profile on the active network after a switch', async () => {
+  mockRouteParams = { address: mockOtherAccount.address };
+  const { screen } = await show({});
+  expect(EnvoiService.forNetwork).toHaveBeenCalledWith('algorand-mainnet');
+  mockNetwork = 'voi-mainnet';
+  await screen.rerender(<AccountInfoScreen />);
+  expect(EnvoiService.forNetwork).toHaveBeenLastCalledWith('voi-mainnet');
 });
 
 it('keeps age alone when viewing another profile', async () => {
