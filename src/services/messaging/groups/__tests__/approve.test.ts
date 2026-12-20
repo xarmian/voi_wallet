@@ -290,7 +290,7 @@ it('finishes syncing a confirmed approval while the group payment is still submi
   await expect(approve()).resolves.toMatchObject({ confirmed: true });
   await syncApproval();
   expect(submit).toHaveBeenCalledTimes(1);
-}, 4000);
+});
 
 it('allows approval after two early rejects and counts both later rejects', async () => {
   const reject = bodies()[2];

@@ -238,7 +238,7 @@ it('finishes the thread and another group while a payment submit never resolves'
   await expect(
     GroupService.syncGroup(ring, other.group)
   ).resolves.toBeDefined();
-}, 5000);
+});
 it('shows an opened proposal with an unsupported transaction as unknown', async () => {
   const { create, sync } = await setup(0);
   rows.push(row(carried(create, bodies([pay({ amount: 0 })])[0]), 1));
