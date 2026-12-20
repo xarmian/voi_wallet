@@ -23,6 +23,7 @@ export class EnvoiService implements NameProvider {
   private config: EnvoiApiConfig;
   private cache: EnvoiCache;
   private pendingNameRequests: Map<string, Promise<EnvoiNameInfo | null>>;
+  private pendingAddressRequests: Map<string, Promise<EnvoiNameInfo | null>>;
 
   private constructor(baseUrl: string) {
     this.config = {
@@ -38,6 +39,7 @@ export class EnvoiService implements NameProvider {
     };
 
     this.pendingNameRequests = new Map();
+    this.pendingAddressRequests = new Map();
   }
 
   static forNetwork(id: NetworkId | undefined): EnvoiService | null {
@@ -131,12 +133,28 @@ export class EnvoiService implements NameProvider {
 
       const apiResults = Array.isArray(data?.results) ? data.results : [];
 
-      // Process results and update cache
-      for (const address of uncachedAddresses) {
+      const names = new Set<string>();
+      const entries = uncachedAddresses.map((address) => {
         const entry = apiResults.find((item: any) => item?.address === address);
+        if (entry?.name) names.add(entry.name);
+        return { address, entry };
+      });
 
+      const forwardAddresses = new Map<string, string>();
+      await Promise.all(
+        [...names].map(async (name) => {
+          const forward = await this.getAddress(name);
+          if (forward) forwardAddresses.set(name, forward.address);
+        })
+      );
+
+      // Write the reverse results after all forward lookups update the cache.
+      for (const { address, entry } of entries) {
         let nameInfo: EnvoiNameInfo | null = null;
-        if (entry) {
+        if (
+          entry &&
+          (!entry.name || forwardAddresses.get(entry.name) === address)
+        ) {
           nameInfo = {
             name: entry.name || '',
             address: entry.address || address,
@@ -146,8 +164,6 @@ export class EnvoiService implements NameProvider {
           };
         }
 
-        // Cache the result. A name found for an address is not cached as
-        // that name's address: only getAddress decides what a name resolves to.
         this.cache.namesByAddress.set(address, {
           data: nameInfo,
           timestamp: Date.now(),
@@ -255,7 +271,7 @@ export class EnvoiService implements NameProvider {
         return null;
       }
 
-      const nameInfo: EnvoiNameInfo = {
+      let nameInfo: EnvoiNameInfo | null = {
         name: entry.name || '',
         address,
         avatar: entry.metadata?.avatar,
@@ -263,7 +279,11 @@ export class EnvoiService implements NameProvider {
         socialLinks: entry.metadata,
       };
 
-      // Not cached as the name's address: only getAddress decides that.
+      if (nameInfo.name) {
+        const forward = await this.getAddress(nameInfo.name);
+        if (forward?.address !== address) nameInfo = null;
+      }
+
       this.cache.namesByAddress.set(address, {
         data: nameInfo,
         timestamp: Date.now(),
@@ -306,29 +326,40 @@ export class EnvoiService implements NameProvider {
    * Resolve address for a given VOI name
    */
   async getAddress(name: string): Promise<EnvoiNameInfo | null> {
+    if (typeof name !== 'string' || !name.trim()) {
+      return null;
+    }
+
+    const normalizedName = name.toLowerCase().trim();
+    const pending = this.pendingAddressRequests.get(normalizedName);
+    if (pending) {
+      return pending;
+    }
+
+    const cached = this.cache.addressesByName.get(normalizedName);
+    if (cached && !cached.isLoading && !this.isCacheExpired(cached)) {
+      return cached.data;
+    }
+
+    this.cache.addressesByName.set(normalizedName, {
+      data: null,
+      timestamp: Date.now(),
+      isLoading: true,
+    });
+
+    const fetchPromise = this.fetchAddressForName(normalizedName);
+    this.pendingAddressRequests.set(normalizedName, fetchPromise);
     try {
-      if (!name || !name.trim()) {
-        return null;
-      }
+      return await fetchPromise;
+    } finally {
+      this.pendingAddressRequests.delete(normalizedName);
+    }
+  }
 
-      const normalizedName = name.toLowerCase().trim();
-
-      // Check cache first
-      const cached = this.cache.addressesByName.get(normalizedName);
-      if (cached && !this.isCacheExpired(cached)) {
-        if (cached.isLoading) {
-          return null;
-        }
-        return cached.data;
-      }
-
-      // Mark as loading
-      this.cache.addressesByName.set(normalizedName, {
-        data: null,
-        timestamp: Date.now(),
-        isLoading: true,
-      });
-
+  private async fetchAddressForName(
+    normalizedName: string
+  ): Promise<EnvoiNameInfo | null> {
+    try {
       const url = `${this.config.baseUrl}/api/address/${encodeURIComponent(normalizedName)}`;
       const response = await this.fetchWithRetry(url);
 
@@ -390,9 +421,9 @@ export class EnvoiService implements NameProvider {
       return nameInfo;
     } catch (error) {
       // Clear loading state on error
-      const cached = this.cache.addressesByName.get(name);
+      const cached = this.cache.addressesByName.get(normalizedName);
       if (cached) {
-        this.cache.addressesByName.set(name, {
+        this.cache.addressesByName.set(normalizedName, {
           ...cached,
           isLoading: false,
         });
@@ -403,7 +434,7 @@ export class EnvoiService implements NameProvider {
         return null;
       }
 
-      console.error('Failed to resolve Envoi address:', error);
+      console.error('Failed to resolve Envoi address:', redactError(error));
       return null;
     }
   }
