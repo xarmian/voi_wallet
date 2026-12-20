@@ -371,9 +371,12 @@ describe('subscribeAllAccounts — defaults are decided per account', () => {
       account(STANDARD_A, AccountType.STANDARD),
     ]);
 
+    // Each row stamps updated_at from the clock as it is built, so the two
+    // can differ by a millisecond: compare every other field.
     expect(writtenRow(PQ_A)).toEqual({
       ...writtenRow(STANDARD_A),
       account_address: PQ_A,
+      updated_at: expect.any(String),
     });
     expect(writtenRow(PQ_A)?.notify_messages).toBe(true);
   });
