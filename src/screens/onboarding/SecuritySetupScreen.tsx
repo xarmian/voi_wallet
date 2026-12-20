@@ -12,6 +12,7 @@ import { Ionicons } from '@/components/common/Ionicons';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { RootStackParamList } from '@/navigation/AppNavigator';
 import { MultiAccountWalletService } from '@/services/wallet';
+import { watchEntryAlreadyRemoved } from '@/services/wallet/upgradeWatchDelete';
 import { AccountSecureStorage } from '@/services/secure';
 import {
   FoundKeyNeedsPinError,
@@ -25,6 +26,7 @@ import {
   withStrictReadTimeout,
 } from '@/services/secure/orphanPin';
 import {
+  AccountDeletionPreconditionError,
   AccountType,
   ImportAccountRequest,
   AddWatchAccountRequest,
@@ -176,7 +178,6 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
   // Set once the existing secret was removed here; the screen then only sets
   // a new one.
   const secretRemovedRef = useRef(false);
-  const upgradeDeletedIdsRef = useRef<Set<string>>(new Set());
 
   React.useEffect(() => {
     checkBiometricAvailability();
@@ -805,22 +806,29 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
               // As AccountImportPreview does: upgrading a watch account deletes
               // the watch entry first, so the import does not meet it as a
               // duplicate.
-              // After a failed import, repeating a completed delete would
-              // trigger a precondition error on every retry.
-              if (
-                account.isUpgrade &&
-                account.existingAccountId &&
-                !upgradeDeletedIdsRef.current.has(account.existingAccountId)
-              ) {
-                await MultiAccountWalletService.deleteAccount(
-                  account.existingAccountId,
-                  {
-                    address: account.address,
-                    type: AccountType.WATCH,
-                    keyless: true,
+              if (account.isUpgrade && account.existingAccountId) {
+                try {
+                  await MultiAccountWalletService.deleteAccount(
+                    account.existingAccountId,
+                    {
+                      address: account.address,
+                      type: AccountType.WATCH,
+                      keyless: true,
+                    }
+                  );
+                } catch (error) {
+                  // TASK-875: a retry after a completed delete and a failed import meets
+                  // the precondition error forever unless the record is confirmed gone.
+                  if (
+                    !(error instanceof AccountDeletionPreconditionError) ||
+                    !(await watchEntryAlreadyRemoved(
+                      account.existingAccountId,
+                      account.address
+                    ))
+                  ) {
+                    throw error;
                   }
-                );
-                upgradeDeletedIdsRef.current.add(account.existingAccountId);
+                }
               }
 
               const request: ImportAccountRequest = {

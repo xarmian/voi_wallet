@@ -36,6 +36,7 @@ jest.mock('@/store/walletStore', () => ({
 jest.mock('@/services/wallet', () => ({
   MultiAccountWalletService: {
     deleteAccount: jest.fn(),
+    readWalletStrict: jest.fn(),
     importStandardAccount: jest.fn(),
     addWatchAccount: jest.fn(),
     importLedgerAccount: jest.fn(),
@@ -164,7 +165,11 @@ import {
   ORPHAN_PIN_UNVERIFIABLE_MESSAGE,
 } from '@/services/secure/orphanPin';
 import { MultiAccountWalletService } from '@/services/wallet';
-import { AccountDeletionPreconditionError, AccountType } from '@/types/wallet';
+import {
+  AccountDeletionPreconditionError,
+  AccountType,
+  type Wallet,
+} from '@/types/wallet';
 import {
   AccountQRParser,
   clearAllAccountSecrets,
@@ -397,6 +402,9 @@ describe('QR preview onboarding decision', () => {
 
 describe('QR watch upgrades with an existing PIN', () => {
   const deleteAccount = jest.mocked(MultiAccountWalletService.deleteAccount);
+  const readWalletStrict = jest.mocked(
+    MultiAccountWalletService.readWalletStrict
+  );
   const importAccount = jest.mocked(
     MultiAccountWalletService.importStandardAccount
   );
@@ -406,9 +414,10 @@ describe('QR watch upgrades with an existing PIN', () => {
     deleteAccount.mockImplementation(async (id) => {
       if (!listed.delete(id)) throw new AccountDeletionPreconditionError();
     });
-    importAccount
-      .mockRejectedValueOnce(new Error('keychain write failed'))
-      .mockResolvedValue({} as never);
+    readWalletStrict.mockResolvedValue({
+      accounts: [{ id: 'unrelated', address: 'C'.repeat(58) }],
+    } as Wallet);
+    importAccount.mockResolvedValue({} as never);
   });
 
   function upgradeAccount(
@@ -441,7 +450,54 @@ describe('QR watch upgrades with an existing PIN', () => {
     };
   }
 
-  it('retries the import without repeating a completed watch delete', async () => {
+  it('imports after returning from SecuritySetup with the watch entry already removed', async () => {
+    jest.mocked(AccountSecureStorage.hasPin).mockResolvedValueOnce(false);
+    const accounts = [upgradeAccount('watch-id', WATCH_ADDRESS)];
+    const pressImport = await renderUpgrades(accounts);
+
+    await pressImport();
+    expect(mockNavigation.navigate).toHaveBeenCalledWith('SecuritySetup', {
+      accounts,
+      source: 'qr',
+      addingAccount: true,
+    });
+    expect(deleteAccount).not.toHaveBeenCalled();
+
+    // Setup committed the PIN and deleted the watch entry before import failed.
+    deleteAccount.mockRejectedValueOnce(new AccountDeletionPreconditionError());
+    await pressImport();
+
+    expect(importAccount).toHaveBeenCalledTimes(1);
+    expect(readWalletStrict).toHaveBeenCalledTimes(1);
+    expect(Alert.alert).toHaveBeenLastCalledWith(
+      'Import Complete',
+      'Successfully imported 1 account',
+      expect.any(Array)
+    );
+  });
+
+  it('refuses the upgrade when another account occupies the address', async () => {
+    deleteAccount.mockRejectedValueOnce(new AccountDeletionPreconditionError());
+    readWalletStrict.mockResolvedValueOnce({
+      accounts: [{ id: 'replacement', address: WATCH_ADDRESS }],
+    } as Wallet);
+    const pressImport = await renderUpgrades([
+      upgradeAccount('watch-id', WATCH_ADDRESS),
+    ]);
+
+    await pressImport();
+
+    expect(readWalletStrict).toHaveBeenCalledTimes(1);
+    expect(importAccount).not.toHaveBeenCalled();
+    expect(Alert.alert).toHaveBeenLastCalledWith(
+      'Import Failed',
+      expect.any(String),
+      expect.any(Array)
+    );
+  });
+
+  it('retries the import after confirming the watch entry is gone', async () => {
+    importAccount.mockRejectedValueOnce(new Error('keychain write failed'));
     const pressImport = await renderUpgrades([
       upgradeAccount('watch-id', WATCH_ADDRESS),
     ]);
@@ -457,7 +513,8 @@ describe('QR watch upgrades with an existing PIN', () => {
 
     await pressImport();
 
-    expect(deleteAccount).toHaveBeenCalledTimes(1);
+    expect(deleteAccount).toHaveBeenCalledTimes(2);
+    expect(readWalletStrict).toHaveBeenCalledTimes(1);
     expect(deleteAccount).toHaveBeenCalledWith('watch-id', {
       address: WATCH_ADDRESS,
       type: AccountType.WATCH,
@@ -471,8 +528,9 @@ describe('QR watch upgrades with an existing PIN', () => {
     );
   });
 
-  it('retries only the failed watch delete when two upgrades fail', async () => {
+  it('retries both watch deletes when two upgrades fail', async () => {
     deleteAccount.mockRejectedValueOnce(new Error('delete failed'));
+    importAccount.mockRejectedValueOnce(new Error('keychain write failed'));
     const pressImport = await renderUpgrades([
       upgradeAccount('watch-id', WATCH_ADDRESS),
       upgradeAccount('other-watch', 'B'.repeat(58)),
@@ -496,7 +554,9 @@ describe('QR watch upgrades with an existing PIN', () => {
       'watch-id',
       'other-watch',
       'watch-id',
+      'other-watch',
     ]);
+    expect(readWalletStrict).toHaveBeenCalledTimes(1);
     expect(deleteAccount.mock.invocationCallOrder[2]).toBeLessThan(
       importAccount.mock.invocationCallOrder[1]
     );

@@ -6,7 +6,7 @@ import {
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { useWalletStore } from '@/store/walletStore';
-import React, { useState, useCallback, useEffect, useRef } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import {
   View,
   Text,
@@ -28,7 +28,9 @@ import {
   clearAccountSecrets,
 } from '@/utils/accountQRParser';
 import { MultiAccountWalletService } from '@/services/wallet';
+import { watchEntryAlreadyRemoved } from '@/services/wallet/upgradeWatchDelete';
 import {
+  AccountDeletionPreconditionError,
   ImportAccountRequest,
   AddWatchAccountRequest,
   AccountType,
@@ -77,7 +79,6 @@ export default function AccountImportPreviewScreen({
     )
   );
   const [isImporting, setIsImporting] = useState(false);
-  const upgradeDeletedIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     return () => {
@@ -198,22 +199,29 @@ export default function AccountImportPreviewScreen({
             }
 
             // If upgrading from watch account, delete the watch account first
-            // After a failed import, repeating a completed delete would
-            // trigger a precondition error on every retry.
-            if (
-              account.isUpgrade &&
-              account.existingAccountId &&
-              !upgradeDeletedIdsRef.current.has(account.existingAccountId)
-            ) {
-              await MultiAccountWalletService.deleteAccount(
-                account.existingAccountId,
-                {
-                  address: account.address,
-                  type: AccountType.WATCH,
-                  keyless: true,
+            if (account.isUpgrade && account.existingAccountId) {
+              try {
+                await MultiAccountWalletService.deleteAccount(
+                  account.existingAccountId,
+                  {
+                    address: account.address,
+                    type: AccountType.WATCH,
+                    keyless: true,
+                  }
+                );
+              } catch (error) {
+                // TASK-875: a retry after a completed delete and a failed import meets
+                // the precondition error forever unless the record is confirmed gone.
+                if (
+                  !(error instanceof AccountDeletionPreconditionError) ||
+                  !(await watchEntryAlreadyRemoved(
+                    account.existingAccountId,
+                    account.address
+                  ))
+                ) {
+                  throw error;
                 }
-              );
-              upgradeDeletedIdsRef.current.add(account.existingAccountId);
+              }
             }
 
             const request: ImportAccountRequest = {

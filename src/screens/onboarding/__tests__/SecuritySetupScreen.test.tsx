@@ -40,7 +40,7 @@ import { Alert } from 'react-native';
 import { AccountSecureStorage } from '@/services/secure';
 import { FoundKeyNeedsPinError } from '@/services/secure/AccountSecureStorage';
 import { MultiAccountWalletService } from '@/services/wallet';
-import { AccountDeletionPreconditionError } from '@/types/wallet';
+import { AccountDeletionPreconditionError, type Wallet } from '@/types/wallet';
 import { reconcileCrossStoreHalfState } from '@/services/wallet/crossStoreReconcile';
 import {
   ORPHAN_PIN_UNVERIFIABLE_MESSAGE,
@@ -1141,10 +1141,16 @@ describe('TASK-522: adding an account to a wallet with no PIN', () => {
 // (MultiAccountWalletService.importStandardAccount: "Account already exists").
 describe('TASK-522: a QR watch-to-full upgrade through PIN setup', () => {
   const ADDRESS = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAY5HFKQ';
+  const readWalletStrict = jest.mocked(
+    MultiAccountWalletService.readWalletStrict
+  );
   let watchListed: boolean;
 
   beforeEach(() => {
     watchListed = true;
+    readWalletStrict.mockReset().mockResolvedValue({
+      accounts: [{ id: 'unrelated', address: 'C'.repeat(58) }],
+    } as Wallet);
     mockDeleteAccount.mockReset().mockImplementation(async () => {
       if (!watchListed) throw new AccountDeletionPreconditionError();
       watchListed = false;
@@ -1202,7 +1208,7 @@ describe('TASK-522: a QR watch-to-full upgrade through PIN setup', () => {
     await screen.unmount();
   });
 
-  it('retries the import without repeating a completed watch delete', async () => {
+  it('retries the import after confirming the watch entry is gone', async () => {
     mockImportStandardAccount.mockRejectedValueOnce(
       new Error('keychain write failed')
     );
@@ -1224,7 +1230,8 @@ describe('TASK-522: a QR watch-to-full upgrade through PIN setup', () => {
     await fireEvent.press(screen.getByTestId('complete-setup'));
 
     expect(mockAuthSetupPin).toHaveBeenCalledTimes(1);
-    expect(mockDeleteAccount).toHaveBeenCalledTimes(1);
+    expect(mockDeleteAccount).toHaveBeenCalledTimes(2);
+    expect(readWalletStrict).toHaveBeenCalledTimes(1);
     expect(mockImportStandardAccount).toHaveBeenCalledTimes(2);
     expect(navigation.reset).toHaveBeenCalledWith({
       index: 0,
@@ -1233,7 +1240,7 @@ describe('TASK-522: a QR watch-to-full upgrade through PIN setup', () => {
     await screen.unmount();
   });
 
-  it('retries only the failed watch delete when two upgrades fail', async () => {
+  it('retries both watch deletes when two upgrades fail', async () => {
     const other = {
       ...upgradeAccount(storeMnemonicSecret(FAKE_MNEMONIC)),
       id: 'other-upgrade',
@@ -1267,7 +1274,9 @@ describe('TASK-522: a QR watch-to-full upgrade through PIN setup', () => {
       'watch-id',
       'other-watch',
       'watch-id',
+      'other-watch',
     ]);
+    expect(readWalletStrict).toHaveBeenCalledTimes(1);
     expect(mockDeleteAccount.mock.invocationCallOrder[2]).toBeLessThan(
       mockImportStandardAccount.mock.invocationCallOrder[1]
     );
@@ -1276,6 +1285,31 @@ describe('TASK-522: a QR watch-to-full upgrade through PIN setup', () => {
       index: 0,
       routes: [{ name: 'Main', params: { screen: 'Home' } }],
     });
+    await screen.unmount();
+  });
+
+  it('refuses the upgrade when the watch ID still exists at another address', async () => {
+    mockDeleteAccount.mockRejectedValueOnce(
+      new AccountDeletionPreconditionError()
+    );
+    readWalletStrict.mockResolvedValueOnce({
+      accounts: [{ id: 'watch-id', address: 'B'.repeat(58) }],
+    } as Wallet);
+    const { screen, navigation } = await renderScreen({
+      source: 'qr',
+      addingAccount: true,
+      accounts: [upgradeAccount(storeMnemonicSecret(FAKE_MNEMONIC))],
+    });
+
+    await submitPin(screen);
+
+    expect(readWalletStrict).toHaveBeenCalledTimes(1);
+    expect(mockImportStandardAccount).not.toHaveBeenCalled();
+    expect(Alert.alert).toHaveBeenCalledWith(
+      'Error',
+      'Your PIN is set, but the account was not added: No accounts were imported'
+    );
+    expect(navigation.reset).not.toHaveBeenCalled();
     await screen.unmount();
   });
 
