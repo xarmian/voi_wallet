@@ -357,6 +357,129 @@ describe('AuthContext — initial state', () => {
   });
 });
 
+describe('slow but healthy strict reads', () => {
+  const locked = {
+    authChecked: true,
+    isLocked: true,
+    securityUnavailable: false,
+  };
+  const hang = () => new Promise<boolean>(() => {});
+  const resolveAfter = (ms: number, value: boolean) =>
+    new Promise<boolean>((resolve) => setTimeout(() => resolve(value), ms));
+  const advance = async (ms: number) => {
+    await act(async () => {
+      // Flush promise handlers between timers, including during backoff.
+      await jest.advanceTimersByTimeAsync(ms);
+    });
+  };
+
+  it('boots locked when the first wallet read takes 2500 ms and later reads hang', async () => {
+    mockHasWalletStrict
+      .mockImplementationOnce(() => resolveAfter(2500, true))
+      .mockImplementation(hang);
+    mockHasKeyBearing.mockResolvedValue(true);
+
+    const { result } = await mountAuth();
+    await advance(6000);
+
+    expect(result.current.authState).toMatchObject(locked);
+    expect(mockHasWalletStrict).toHaveBeenCalledTimes(2);
+  });
+
+  it('boots locked when the first wipe marker read takes 2500 ms and later reads hang', async () => {
+    mockReadWipeIntent
+      .mockImplementationOnce(() => resolveAfter(2500, false))
+      .mockImplementation(hang);
+
+    const { result } = await mountAuth();
+    await advance(6000);
+
+    expect(result.current.authState).toMatchObject(locked);
+    expect(mockReadWipeIntent).toHaveBeenCalledTimes(2);
+  });
+
+  it('uses a wallet read that finishes during backoff without starting another read', async () => {
+    mockHasWalletStrict.mockImplementationOnce(() => resolveAfter(1600, true));
+
+    const { result } = await mountAuth();
+    await advance(1600);
+    expect(result.current.authState).toMatchObject(locked);
+    await advance(200);
+    expect(mockHasWalletStrict).toHaveBeenCalledTimes(1);
+  });
+
+  it('boots locked when a fresh wallet read succeeds after the first hangs', async () => {
+    mockHasWalletStrict.mockImplementationOnce(hang);
+
+    const { result } = await mountAuth();
+    await advance(2000);
+
+    expect(result.current.authState).toMatchObject(locked);
+    expect(mockHasWalletStrict).toHaveBeenCalledTimes(2);
+  });
+
+  it('fails closed within 6 seconds when all three lock read attempts hang', async () => {
+    mockHasWalletStrict.mockImplementation(hang);
+    mockHasPinStrict.mockImplementation(hang);
+    mockHasKeyBearing.mockImplementation(hang);
+
+    const { result } = await mountAuth();
+    expect(mockHasWalletStrict).toHaveBeenCalledTimes(1);
+    await advance(5099);
+    expect(result.current.authState.authChecked).toBe(false);
+    await advance(1);
+
+    expect(result.current.authState.authChecked).toBe(true);
+    expect(result.current.authState.securityUnavailable).toBe(true);
+    expect(mockHasWalletStrict).toHaveBeenCalledTimes(3);
+    expect(mockHasPinStrict).toHaveBeenCalledTimes(3);
+    expect(mockHasKeyBearing).toHaveBeenCalledTimes(3);
+  });
+
+  it('fails closed after three rejections without waiting out the read windows', async () => {
+    mockHasWalletStrict.mockRejectedValue(new Error('wallet read failed'));
+    mockHasPinStrict.mockRejectedValue(new Error('PIN read failed'));
+    mockHasKeyBearing.mockRejectedValue(new Error('account read failed'));
+
+    const { result } = await mountAuth();
+    await advance(1000);
+
+    expect(result.current.authState.authChecked).toBe(true);
+    expect(result.current.authState.securityUnavailable).toBe(true);
+    expect(mockHasWalletStrict).toHaveBeenCalledTimes(3);
+    expect(mockHasPinStrict).toHaveBeenCalledTimes(3);
+    expect(mockHasKeyBearing).toHaveBeenCalledTimes(3);
+  });
+
+  it('unlocks with a valid PIN when the wipe marker read takes 3000 ms', async () => {
+    const { result } = await mountAuth();
+    expect(result.current.authState).toMatchObject(locked);
+    mockReadWipeIntent.mockImplementationOnce(() => resolveAfter(3000, false));
+
+    const attempt = result.current.unlock(TEST_PIN);
+    await advance(3000);
+
+    await expect(attempt).resolves.toBe(true);
+    expect(result.current.authState.isLocked).toBe(false);
+    expect(result.current.consumeUnlockRefusal()).toBeNull();
+  });
+
+  it('refuses unlock after 10 seconds when the wipe marker read hangs', async () => {
+    const { result } = await mountAuth();
+    expect(result.current.authState).toMatchObject(locked);
+    mockReadWipeIntent.mockImplementationOnce(hang);
+
+    const attempt = result.current.unlock(TEST_PIN);
+    await advance(9999);
+    expect(result.current.consumeUnlockRefusal()).toBeNull();
+    await advance(1);
+
+    await expect(attempt).resolves.toBe(false);
+    expect(result.current.consumeUnlockRefusal()).toBe('wipe_pending');
+    expect(mockVerifyPin).not.toHaveBeenCalled();
+  });
+});
+
 // ---------------------------------------------------------------------------
 // TASK-213: FAIL-CLOSED recovery on a secure-storage READ FAILURE at boot.
 //
@@ -518,11 +641,11 @@ describe('AuthContext — TASK-213 fail-closed recovery on storage read failure'
 
   it('(g) a HUNG strict read (never settles) TIMES OUT, retries, and fails CLOSED to recovery — never stuck behind the splash', async () => {
     // No-stuck regression (TASK-213 Codex round-4 P2): a strict read that never
-    // resolves NOR rejects. Without a per-read timeout, checkInitialAuthState
+    // resolves NOR rejects. Without bounded retries, checkInitialAuthState
     // would never reach a terminal setAuthState — authChecked stays false, the
     // navigator renders null under the splash forever, and the 10s watchdog only
-    // hides the splash onto a BLANK screen. The timeout converts the hang into a
-    // rejection the retry loop already handles, so boot fails CLOSED to recovery.
+    // hides the splash onto a BLANK screen. Once the last window expires,
+    // boot fails CLOSED to recovery.
     mockHasWalletStrict.mockResolvedValue(true);
     // A promise that never settles, returned on every attempt.
     const neverSettles = new Promise<boolean>(() => {});
@@ -530,8 +653,7 @@ describe('AuthContext — TASK-213 fail-closed recovery on storage read failure'
     const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
 
     const rendered = await renderHook(() => useAuth(), { wrapper });
-    // Pump fake timers well past 3 attempts × (2000ms per-read timeout + backoff)
-    // ≈ 6.6s worst case.
+    // Pump fake timers well past the 5.1 s retry window.
     await act(async () => {
       for (let i = 0; i < 20; i += 1) {
         await Promise.resolve();
@@ -545,7 +667,7 @@ describe('AuthContext — TASK-213 fail-closed recovery on storage read failure'
     expect(rendered.result.current.authState.securityUnavailable).toBe(true);
     expect(rendered.result.current.authState.isAuthenticated).toBe(false);
     expect(rendered.result.current.authState.isLocked).toBe(true);
-    // Retried (the hang was surfaced as a failure on each attempt).
+    // A fresh read was started after the first window expired.
     expect(mockHasPinStrict.mock.calls.length).toBeGreaterThan(1);
     expect(errorSpy).toHaveBeenCalled();
 
