@@ -145,3 +145,11 @@ it('clears the interval and removes the AppState subscription on unmount', async
   jest.advanceTimersByTime(60_000);
   expect(mockLoadBalance.mock.calls).toEqual([['A']]);
 });
+
+it('polls when the launch app state is not yet known', async () => {
+  AppState.currentState = 'unknown' as AppStateStatus;
+  await renderHook(() => useHomeBalanceAutoRefresh('A', true));
+  expect(mockLoadBalance.mock.calls).toEqual([['A']]);
+  jest.advanceTimersByTime(30_000);
+  expect(mockLoadBalance.mock.calls).toEqual([['A'], ['A', true]]);
+});

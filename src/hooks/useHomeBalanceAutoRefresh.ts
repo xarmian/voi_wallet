@@ -19,7 +19,10 @@ export function useHomeBalanceAutoRefresh(
   }, []);
 
   useLayoutEffect(() => {
-    if (!enabled || !accountId || !focused || appState !== 'active') return;
+    // Only a known background or inactive state pauses polling: the launch
+    // state can read as unknown until the first change event arrives.
+    const paused = appState === 'background' || appState === 'inactive';
+    if (!enabled || !accountId || !focused || paused) return;
 
     if (!shouldSkipForOffline('home-refresh')) {
       void useWalletStore.getState().loadAccountBalance(accountId);
