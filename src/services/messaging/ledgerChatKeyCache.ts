@@ -39,14 +39,19 @@ const bounded = <T>(operation: Promise<T>) =>
     Error('Ledger chat key cache timed out')
   );
 
-function available(epoch: number, vault: number) {
+function vaultAvailable(epoch: number, vault: number) {
   return (
-    AppLockSignal.isUnlocked() &&
     SessionKeyVault.isUnlocked() &&
     SessionKeyVault.currentEpoch() === vault &&
     !wipedSince(epoch)
   );
 }
+
+function available(epoch: number, vault: number) {
+  return AppLockSignal.isUnlocked() && vaultAvailable(epoch, vault);
+}
+
+class StaleLedgerChatKeyCacheError extends Error {}
 
 /** The caller owns the plaintext and must clear it, including on a miss. */
 async function load(): Promise<Uint8Array> {
@@ -56,13 +61,13 @@ async function load(): Promise<Uint8Array> {
   assertValidKeyEnvelopeV2(env);
   const wrap = await SessionKeyVault.getWrapKey('ledger-chat-keys', env.salt);
   const bytes = await decryptKeyEnvelopeV2WithWrapKey(env, wrap);
+  if (bytes === null) throw new StaleLedgerChatKeyCacheError();
   if (
-    !bytes ||
     bytes[0] !== VERSION ||
     (bytes.length - 1) % RECORD_BYTES !== 0 ||
     bytes.length > 1 + LIMIT * RECORD_BYTES
   ) {
-    bytes?.fill(0);
+    bytes.fill(0);
     throw Error('Invalid Ledger chat key cache');
   }
   return bytes;
@@ -121,6 +126,29 @@ function serialize(action: () => Promise<void>) {
   pending = task.catch(() => {});
   return task;
 }
+
+/** Cleanup can run before the app signals unlock. It never returns a key. */
+export function pruneStaleLedgerChatKeys(): Promise<void> {
+  const epoch = wipeEpoch();
+  const vault = SessionKeyVault.currentEpoch();
+  return serialize(async () => {
+    if (!vaultAvailable(epoch, vault)) return;
+    try {
+      const bytes = await load();
+      bytes.fill(0);
+    } catch (error) {
+      if (!(error instanceof StaleLedgerChatKeyCacheError)) throw error;
+      if (vaultAvailable(epoch, vault))
+        await bounded(secureStorage.deleteItem(LEDGER_CHAT_STORAGE_KEY));
+    }
+  }).catch((error) => {
+    console.warn('Ledger chat key cache cleanup failed', errorKind(error));
+  });
+}
+
+SessionKeyVault.subscribe(() => {
+  if (SessionKeyVault.isUnlocked()) void pruneStaleLedgerChatKeys();
+});
 
 /** A write replaces one (account, auth) pair. A deletion removes the whole account. */
 function update(
