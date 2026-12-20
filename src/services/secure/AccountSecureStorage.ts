@@ -6199,6 +6199,7 @@ export class AccountSecureStorage {
 
   private static async clearLedgerChatKeysAfterSecretChange(): Promise<void> {
     // The account rewrap leaves the Ledger cache encrypted with the old secret.
+    // If deletion fails or is interrupted, retry when the vault next unlocks or rotates.
     try {
       await forgetAllLedgerChatKeys();
     } catch (error) {

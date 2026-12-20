@@ -17,6 +17,7 @@ import { runWipeResets } from '@/services/wipe/gate';
 import {
   forgetLedgerChatKeys,
   ledgerChatKeyGeneration,
+  pruneStaleLedgerChatKeys,
   readLedgerChatKey,
   writeLedgerChatKey,
   hasLedgerChatKey,
@@ -49,10 +50,13 @@ const nextPin = '654321';
 const secret = Uint8Array.from({ length: 32 }, (_, i) => i + 3);
 const write = (account = 'a', auth = 'b') =>
   writeLedgerChatKey(account, auth, secret, ledgerChatKeyGeneration(account));
-beforeEach(() => {
+beforeEach(async () => {
   platform.__reset();
   AppLockSignal.setUnlocked(true);
   SessionKeyVault.set(pin, 'pin');
+  // Finish unlock cleanup before tests count reads or delay the next one.
+  await pruneStaleLedgerChatKeys();
+  jest.mocked(secureStorage.getItem).mockClear();
 });
 afterEach(() => SessionKeyVault.clear());
 it('uses a single wrapped item on the secure wipe list', async () => {
@@ -185,6 +189,119 @@ describe('Ledger cache across credential changes', () => {
     SessionKeyVault.set(pin, 'pin');
     expect(await hasLedgerChatKey('a', 'b')).toBe(true);
   });
+
+  it('retries a failed deletion on the next unlock', async () => {
+    platform.__state.fault = (op, key) =>
+      op === 'secure.delete' && key === name ? 'reject' : undefined;
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await AccountSecureStorage.changePin(pin, nextPin);
+      expect(mockItems.has(name)).toBe(true);
+      expect(warn).toHaveBeenCalledWith(
+        'Ledger chat key cache cleanup failed',
+        'Error'
+      );
+      await pruneStaleLedgerChatKeys();
+      expect(mockItems.has(name)).toBe(true);
+    } finally {
+      warn.mockRestore();
+    }
+    platform.__state.fault = undefined;
+    SessionKeyVault.clear();
+    SessionKeyVault.set(nextPin, 'pin');
+    await pruneStaleLedgerChatKeys();
+    expect(mockItems.has(name)).toBe(false);
+  });
+
+  it('removes a cache left by an interrupted PIN change before app unlock', async () => {
+    SessionKeyVault.clear();
+    AppLockSignal.setUnlocked(false);
+    jest.mocked(secureStorage.getItem).mockClear();
+    SessionKeyVault.set(nextPin, 'pin');
+    await pruneStaleLedgerChatKeys();
+    expect(secureStorage.getItem).toHaveBeenCalledTimes(2);
+    expect(mockItems.has(name)).toBe(false);
+  });
+
+  it('keeps a valid cache byte-identical after pruning on unlock', async () => {
+    const before = mockItems.get(name);
+    SessionKeyVault.clear();
+    SessionKeyVault.set(pin, 'pin');
+    await pruneStaleLedgerChatKeys();
+    expect(mockItems.get(name) === before).toBe(true);
+    expect(await hasLedgerChatKey('a', 'b')).toBe(true);
+  });
+
+  it('skips cleanup while the vault is locked', async () => {
+    const before = mockItems.get(name);
+    SessionKeyVault.clear();
+    jest.mocked(secureStorage.getItem).mockClear();
+    await pruneStaleLedgerChatKeys();
+    expect(secureStorage.getItem).not.toHaveBeenCalled();
+    expect(mockItems.get(name) === before).toBe(true);
+  });
+
+  it('does not delete a stale cache across a wipe', async () => {
+    const before = mockItems.get(name)!;
+    mockItems.delete(name);
+    SessionKeyVault.rotate(nextPin);
+    await pruneStaleLedgerChatKeys();
+    mockItems.set(name, before);
+    jest.mocked(secureStorage.getItem).mockImplementationOnce(async () => {
+      runWipeResets();
+      return before;
+    });
+    await pruneStaleLedgerChatKeys();
+    expect(mockItems.get(name) === before).toBe(true);
+  });
+
+  it('leaves deletion to the new session if the vault rotates during a read', async () => {
+    const before = mockItems.get(name)!;
+    const resume = deferred();
+    jest
+      .mocked(secureStorage.getItem)
+      .mockImplementationOnce(async () => {
+        SessionKeyVault.rotate(nextPin);
+        return before;
+      })
+      .mockImplementationOnce(async () => {
+        await resume.promise;
+        return mockItems.get(name) ?? null;
+      });
+    await pruneStaleLedgerChatKeys();
+    try {
+      expect(mockItems.get(name) === before).toBe(true);
+    } finally {
+      resume.resolve();
+    }
+    await pruneStaleLedgerChatKeys();
+    expect(mockItems.has(name)).toBe(false);
+  });
+
+  it.each([
+    ['a read failure', 'Error'],
+    ['invalid JSON', 'SyntaxError'],
+  ])(
+    'keeps the cache and logs only the error kind for %s',
+    async (failure, kind) => {
+      if (failure === 'invalid JSON') mockItems.set(name, 'bad envelope');
+      else
+        jest
+          .mocked(secureStorage.getItem)
+          .mockRejectedValueOnce(Error('read failed'));
+      const before = mockItems.get(name);
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        await pruneStaleLedgerChatKeys();
+        expect(mockItems.get(name) === before).toBe(true);
+        expect(warn.mock.calls).toEqual([
+          ['Ledger chat key cache cleanup failed', kind],
+        ]);
+      } finally {
+        warn.mockRestore();
+      }
+    }
+  );
 
   it('discards a device reply pending across a PIN change', async () => {
     const { reply, unlock } = await pendingUnlock();
