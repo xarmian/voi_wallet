@@ -1,7 +1,7 @@
 import React from 'react';
 import { StyleSheet } from 'react-native';
 import { lightTheme, darkTheme } from '@/constants/themes';
-import { render } from '@testing-library/react-native';
+import { act, render } from '@testing-library/react-native';
 import { makeAddress } from '@/__tests__/fixtures/algorand';
 import TransactionConfirmationScreen from '../TransactionConfirmationScreen';
 
@@ -181,4 +181,30 @@ it('keeps the full address for a resolved name when reverse lookup finds no prof
   const view = await render(<TransactionConfirmationScreen />);
   expect(view.getByText('alice.algo')).toBeTruthy();
   expect(view.getByText(mockParams.recipient).props.selectable).toBe(true);
+});
+
+it('drops a name lookup whose network changed before it answered', async () => {
+  let answerVoi: (value: unknown) => void = () => {};
+  mockGetNameProvider.mockImplementation((id: string) => ({
+    getName: (address: string) =>
+      id === VOI
+        ? new Promise((resolve) => {
+            answerVoi = resolve;
+          })
+        : Promise.resolve({ name: 'alice.algo', address }),
+  }));
+  mockParams.networkId = VOI;
+  const view = await render(<TransactionConfirmationScreen />);
+
+  mockParams.networkId = ALGO;
+  await act(async () => {
+    view.rerender(<TransactionConfirmationScreen />);
+  });
+  expect(await view.findByText('alice.algo')).toBeTruthy();
+
+  await act(async () => {
+    answerVoi({ name: 'alice.voi', address: mockParams.recipient });
+  });
+  expect(view.queryByText('alice.voi')).toBeNull();
+  expect(view.getByText('alice.algo')).toBeTruthy();
 });

@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { Text, StyleSheet } from 'react-native';
 import WholeWordText from '@/components/common/WholeWordText';
-import { getActiveNameProvider, type NameInfo } from '@/services/names';
+import { getNameProvider, type NameInfo } from '@/services/names';
+import { useCurrentNetwork } from '@/store/networkStore';
 import { formatAddressSync, formatAddress } from '@/utils/address';
 
 interface TransactionAddressDisplayProps {
@@ -21,35 +22,34 @@ export default function TransactionAddressDisplay({
   nameStyle,
   showDirection = true,
 }: TransactionAddressDisplayProps) {
-  const [nameInfo, setNameInfo] = useState<NameInfo | null>(null);
+  const currentNetwork = useCurrentNetwork();
+  // The last finished lookup, tagged with the network and address it was made
+  // for; shown only while both still match, so a network switch never shows
+  // the previous network's name.
+  const [lookup, setLookup] = useState<{
+    key: string;
+    nameInfo: NameInfo | null;
+  } | null>(null);
+  const lookupKey = `${currentNetwork}:${address}`;
+  const nameInfo = lookup?.key === lookupKey ? lookup.nameInfo : null;
 
   useEffect(() => {
+    if (!address) return;
     let mounted = true;
-
-    const loadName = async () => {
-      if (!address) return;
-
+    (async () => {
+      let result: NameInfo | null = null;
       try {
-        const nameProvider = getActiveNameProvider();
-        const result = (await nameProvider?.getName(address)) ?? null;
-
-        if (mounted) {
-          setNameInfo(result);
-        }
-      } catch (error) {
-        console.warn('Failed to load Envoi name:', error);
-        if (mounted) {
-          setNameInfo(null);
-        }
+        const nameProvider = getNameProvider(currentNetwork);
+        result = (await nameProvider?.getName(address)) ?? null;
+      } catch {
+        console.warn('Failed to load the address name');
       }
-    };
-
-    loadName();
-
+      if (mounted) setLookup({ key: lookupKey, nameInfo: result });
+    })();
     return () => {
       mounted = false;
     };
-  }, [address]);
+  }, [address, currentNetwork, lookupKey]);
 
   const getFormattedAddress = () => {
     return formatAddressSync(address, nameInfo, {

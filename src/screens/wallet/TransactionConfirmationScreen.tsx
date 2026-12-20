@@ -134,8 +134,13 @@ export default function TransactionConfirmationScreen() {
       .catch(() => {});
   }, [recipientGroup, messagingEnabled, session]);
 
-  const [envoiProfile, setEnvoiProfile] = useState<NameInfo | null>(null);
-  const [isLoadingProfile, setIsLoadingProfile] = useState(false);
+  // The last finished name lookup, tagged with the recipient and network it
+  // was made for. It is shown only while those still match, so a lookup for an
+  // earlier recipient or network never shows, and a new one reads as loading.
+  const [profileLookup, setProfileLookup] = useState<{
+    key: string;
+    profile: NameInfo | null;
+  } | null>(null);
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [currentRequest, setCurrentRequest] =
     useState<UnifiedTransactionRequest | null>(null);
@@ -174,36 +179,40 @@ export default function TransactionConfirmationScreen() {
 
   // Display-only: resolves the recipient's name on the send's network for the
   // header. Does NOT feed anything that is signed or confirmed (the transaction
-  // is built from route params and signed via the auth controller). Keyed on
-  // the inputs loadEnvoiProfile reads (params.recipient and the send's
-  // network); loadEnvoiProfile is a plain
-  // render-scope function read at the current commit and omitted on purpose so
-  // its per-render identity can't re-fire the lookup.
+  // is built from route params and signed via the auth controller).
+  const profileKey = params.recipient
+    ? `${selectedNetworkId}:${params.recipient}`
+    : null;
   useEffect(() => {
-    loadEnvoiProfile();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- display-only name lookup keyed on params.recipient and the send's network; loadEnvoiProfile is a render-scope helper read at the current commit and intentionally not listed.
-  }, [params.recipient, selectedNetworkId]);
+    const recipient = params.recipient;
+    if (!recipient || !profileKey) return;
+    let cancelled = false;
+    (async () => {
+      let profile: NameInfo | null = null;
+      try {
+        const nameProvider = getNameProvider(selectedNetworkId);
+        profile = (await nameProvider?.getName(recipient)) ?? null;
+      } catch {
+        console.error('Failed to load the recipient name');
+      }
+      if (!cancelled) setProfileLookup({ key: profileKey, profile });
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [params.recipient, selectedNetworkId, profileKey]);
+  const envoiProfile =
+    profileLookup && profileLookup.key === profileKey
+      ? profileLookup.profile
+      : null;
+  const isLoadingProfile =
+    profileKey !== null && profileLookup?.key !== profileKey;
 
   useEffect(() => {
     return () => {
       authController.cleanup();
     };
   }, [authController]);
-
-  const loadEnvoiProfile = async () => {
-    if (!params.recipient) return;
-
-    setIsLoadingProfile(true);
-    try {
-      const nameProvider = getNameProvider(selectedNetworkId);
-      const profile = (await nameProvider?.getName(params.recipient)) ?? null;
-      setEnvoiProfile(profile);
-    } catch (error) {
-      console.error('Failed to load Envoi profile:', error);
-    } finally {
-      setIsLoadingProfile(false);
-    }
-  };
 
   const handleConfirm = () => {
     if (params.assetType === 'arc200' && !group) return;
