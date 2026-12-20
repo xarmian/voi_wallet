@@ -218,34 +218,85 @@ const BACKGROUND_GRACE_PERIOD = 60 * 1000; // 60 seconds
 const STRICT_READ_MAX_ATTEMPTS = 3;
 const STRICT_READ_BACKOFF_MS = 200;
 
-// TASK-213 (no-stuck): per-read timeout so a HUNG storage read (a promise that
-// never resolves OR rejects — e.g. a wedged native bridge) cannot strand the
-// boot. Without it, an awaited read that never settles means checkInitialAuthState
-// never reaches a terminal setAuthState, authChecked stays false forever, the
-// navigator renders null under the splash, and the 10s splash watchdog only
-// force-HIDES the splash to reveal a blank screen with no recovery UI. Wrapping
-// each read in a timeout converts a hang into a REJECTION, which the strict-read
-// retry loop already handles: it retries, then fails CLOSED to the recovery
-// screen (which now offers Retry AND a reset escape hatch). The bound is chosen
-// so even the worst case — the non-critical reads hang, then all 3 strict
-// attempts hang — still settles COMFORTABLY under the 10s splash watchdog, so
-// recovery paints before the splash is torn down onto a blank frame.
-//
-// TASK-213 (P3, watchdog margin): trimmed 2000 → 1500 ms. The worst case is now
-// 1500 (non-critical) + 1500+200 + 1500+400 + 1500 = 6600 ms, leaving ~3.4 s of
-// slack under the 10 s watchdog (was only ~1.4 s at 2000 ms) so cold-boot timer/
-// scheduling drift can't push the settle past the watchdog and force it to hide
-// onto a blank frame before recovery renders. 1500 ms is still far above a normal
-// keychain/keystore read (<100 ms), so it never trips on a healthy-but-slow read;
-// a genuinely wedged read still times out → retries → fails CLOSED to recovery.
+// 1500 ms is one attempt's window. strictReadWithRetry keeps timed-out reads
+// in the race, giving the first read up to 5.1 s to finish across retries
+// (less where the read applies its own shorter bound, such as the wipe
+// marker's 5 s keychain bound).
+// If the marker arrives at its limit and the remaining reads hang, boot takes
+// 5100 ms (wipe intent) + 1500 ms (non-critical) + 5100 ms (lock) = 11.7 s.
+// The 10 s splash watchdog then exposes the navigator's empty pre-auth frame
+// for about 1.7 s before recovery paints. This is acceptable for a hung store.
 const STRICT_READ_TIMEOUT_MS = 1500;
+
+// No splash watchdog applies after PIN entry, and a premature timeout refuses
+// a legitimate unlock, so this check does not use the boot window. The marker
+// read bounds its own keychain read at 5 s, so a slow or wedged store is
+// refused then; this longer bound is only a backstop if that read ever stops
+// settling on its own.
+const UNLOCK_STRICT_READ_TIMEOUT_MS = 10_000;
+
 // TASK-469: finishing an interrupted wipe at boot runs several bounded 5 s
 // deletes; allow for them, then fail closed to the recovery screen.
 const WIPE_FINISH_TIMEOUT_MS = 30000;
 
-// Web-safe delay. Used only for the bounded strict-read backoff above.
-const delay = (ms: number): Promise<void> =>
-  new Promise((resolve) => setTimeout(resolve, ms));
+// Each attempt starts a fresh read. Earlier reads can still win during a
+// later window or backoff. A single timer controls whichever phase is active.
+const strictReadWithRetry = <T,>(
+  read: () => Promise<T>,
+  label: string
+): Promise<T> =>
+  new Promise<T>((resolve, reject) => {
+    let attempt = 0;
+    let pending = 0;
+    let lastFailure: { error: unknown } | undefined;
+    let phase: 'reading' | 'backoff' | 'settled' = 'reading';
+    let timer: ReturnType<typeof setTimeout>;
+
+    const endAttempt = () => {
+      clearTimeout(timer);
+      if (attempt === STRICT_READ_MAX_ATTEMPTS) {
+        phase = 'settled';
+        reject(
+          lastFailure
+            ? lastFailure.error
+            : new Error(
+                `${label} timed out after ${STRICT_READ_MAX_ATTEMPTS} attempts`
+              )
+        );
+        return;
+      }
+      phase = 'backoff';
+      timer = setTimeout(startAttempt, STRICT_READ_BACKOFF_MS * attempt);
+    };
+
+    const onSuccess = (value: T) => {
+      if (phase === 'settled') return;
+      phase = 'settled';
+      clearTimeout(timer);
+      resolve(value);
+    };
+
+    const onFailure = (error: unknown) => {
+      if (phase === 'settled') return;
+      lastFailure = { error };
+      pending -= 1;
+      if (pending === 0 && phase === 'reading') endAttempt();
+    };
+
+    function startAttempt() {
+      phase = 'reading';
+      attempt += 1;
+      pending += 1;
+      timer = setTimeout(endAttempt, STRICT_READ_TIMEOUT_MS);
+      try {
+        read().then(onSuccess, onFailure);
+      } catch (error) {
+        onFailure(error);
+      }
+    }
+
+    startAttempt();
+  });
 
 // Reject if `promise` has not settled within `ms`. On timeout the underlying
 // read is abandoned (its eventual settlement is ignored) and a labelled Error is
@@ -458,7 +509,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // session that did not finish leaves the marker set, and the recovery
       // screen's Retry (recheckAuthState) must find it, or the recheck would route
       // to onboarding with the marker still set and a later boot would wipe the
-      // new wallet. The read is one bounded general-storage read.
+      // new wallet.
       //
       // Fails CLOSED: if the marker cannot be read (after the same bounded retries
       // as the lock reads) or the wipe cannot finish, go to the recovery screen
@@ -492,31 +543,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             biometricEnabled: false,
             backgroundedAt: null,
           });
-        let wipePending: boolean | undefined;
-        let wipeReadError: unknown;
-        for (
-          let attempt = 1;
-          attempt <= STRICT_READ_MAX_ATTEMPTS;
-          attempt += 1
-        ) {
-          try {
-            wipePending = await withTimeout(
-              AccountSecureStorage.readWipeIntentStrict(),
-              STRICT_READ_TIMEOUT_MS,
-              'wipe intent read'
-            );
-            break;
-          } catch (error) {
-            wipeReadError = error;
-            if (attempt < STRICT_READ_MAX_ATTEMPTS) {
-              await delay(STRICT_READ_BACKOFF_MS * attempt);
-            }
-          }
-        }
-        if (wipePending === undefined) {
+        let wipePending: boolean;
+        try {
+          wipePending = await strictReadWithRetry(
+            () => AccountSecureStorage.readWipeIntentStrict(),
+            'wipe intent read'
+          );
+        } catch (error) {
           console.error(
             'Wipe-intent read failed; failing closed:',
-            redactError(wipeReadError)
+            redactError(error)
           );
           failClosed();
           return;
@@ -644,47 +680,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // / hasPin(), which resolved falsy on failure and dropped straight into the
       // `!hasPin` unlocked branch.
       //
-      // Promise.all (NOT allSettled): a throw in EITHER strict read rejects the
-      // pair so the loop can RETRY it. A retry happens ONLY on a read FAILURE —
-      // a genuine ABSENCE resolves `false` and is never retried. The short
-      // backoff tolerates transient cold-boot keychain/keystore unavailability.
+      // Promise.all keeps the three signals from the same pass together.
+      // Any failure rejects that pass. Genuine absence fulfills with false.
       let lockState: {
         hasWallet: boolean;
         hasPin: boolean;
         hasKeyBearingAccount: boolean;
-      } | null = null;
-      let lastError: unknown;
-      for (let attempt = 1; attempt <= STRICT_READ_MAX_ATTEMPTS; attempt += 1) {
-        try {
-          // Timeout-wrapped (no-stuck): a strict read that HANGS (never settles)
-          // is converted into a rejection so this loop retries and, if it never
-          // recovers, fails CLOSED to the recovery screen — instead of leaving
-          // authChecked false forever behind the splash.
-          //
-          // hasKeyBearingAccount is read from the SAME strict pass so the
-          // Android-swallow-to-null guard below (Codex round-4) can act on the
-          // durable, keystore-independent signal it needs.
-          const [hasWallet, hasPin, hasKeyBearingAccount] = await withTimeout(
-            Promise.all([
-              MultiAccountWalletService.hasWalletWithAccountsStrict(),
-              AccountSecureStorage.hasPinStrict(),
-              MultiAccountWalletService.hasKeyBearingAccountStrict(),
-            ]),
-            STRICT_READ_TIMEOUT_MS,
+      };
+      try {
+        // The Android swallow-to-null guard below needs the durable,
+        // keystore-independent hasKeyBearingAccount signal from this pass.
+        const [hasWallet, hasPin, hasKeyBearingAccount] =
+          await strictReadWithRetry(
+            () =>
+              Promise.all([
+                MultiAccountWalletService.hasWalletWithAccountsStrict(),
+                AccountSecureStorage.hasPinStrict(),
+                MultiAccountWalletService.hasKeyBearingAccountStrict(),
+              ]),
             'Strict lock-determining auth reads'
           );
-          lockState = { hasWallet, hasPin, hasKeyBearingAccount };
-          break;
-        } catch (error) {
-          lastError = error;
-          // Back off briefly, then retry. No delay after the final attempt.
-          if (attempt < STRICT_READ_MAX_ATTEMPTS) {
-            await delay(STRICT_READ_BACKOFF_MS * attempt);
-          }
-        }
-      }
-
-      if (!lockState) {
+        lockState = { hasWallet, hasPin, hasKeyBearingAccount };
+      } catch (error) {
         // FAIL CLOSED (TASK-213): the strict lock-determining reads STILL failed
         // after retry, so secure storage is genuinely unreadable. Do NOT grant
         // setup access and do NOT show the normal PIN lock (which cannot recover
@@ -692,7 +709,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         // Retry re-runs this check and recovers if storage becomes readable.
         console.error(
           'Secure storage unavailable at auth init after retries:',
-          redactError(lastError)
+          redactError(error)
         );
         landLocked({
           isLocked: true,
@@ -830,8 +847,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         //  - This branch is reached only when the strict PIN read RESOLVED false.
         //    A PIN committed via secureStorage records a durable presence sentinel,
         //    so a later keystore break makes that read THROW (present-but-unreadable)
-        //    → the `!lockState` recovery path above, NOT this guard. So reaching
-        //    here means no such committed-PIN sentinel exists (genuine absence or a
+        //    and trigger recovery above. Reaching this guard means no such
+        //    committed-PIN sentinel exists (genuine absence or a
         //    pre-sentinel install with no PIN of its own) — a resume is correct.
         //  - isPinSetupPending fails CLOSED (a breadcrumb read error resolves
         //    absent), so a broken store — the only state where a stale marker could
@@ -1147,7 +1164,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       pending = await withTimeout(
         AccountSecureStorage.readWipeIntentStrict(),
-        STRICT_READ_TIMEOUT_MS,
+        UNLOCK_STRICT_READ_TIMEOUT_MS,
         'wipe intent read (unlock)'
       );
     } catch (error) {
