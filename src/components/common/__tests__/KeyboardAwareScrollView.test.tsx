@@ -218,6 +218,17 @@ describe('focused input scrolling', () => {
     expect(mockScrollIntoView).not.toHaveBeenCalled();
   });
 
+  it('skips a recorded field that is no longer focused', async () => {
+    const { input, focused } = await form();
+    await fireEvent(input, 'focus');
+    // Focus moved elsewhere (or the field unmounted) without a blur here.
+    focused.mockReturnValue(
+      {} as ReturnType<typeof TextInput.State.currentlyFocusedInput>
+    );
+    await keyboard('keyboardDidShow');
+    expect(mockScrollIntoView).not.toHaveBeenCalled();
+  });
+
   it('adds the keyboard inset only between keyboardWillShow and keyboardWillHide', async () => {
     const { scroll } = await form({ extraScrollHeight: 15 });
     expect(scroll.props).not.toHaveProperty('contentInset');

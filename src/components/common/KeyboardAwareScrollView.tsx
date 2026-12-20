@@ -148,6 +148,8 @@ const KeyboardAwareScrollView = forwardRef<
     const input = focusedInput.current;
     const top = keyboardTop.current;
     if (!input || top == null) return;
+    // A field can lose focus or unmount without its blur reaching this view.
+    if (TextInput.State.currentlyFocusedInput() !== input) return;
     void scrollRef.current?.scrollIntoView(input, {
       getScrollPosition: (parent, child, offset) =>
         getFocusedInputScrollPosition(parent, child, offset, top, margin),
