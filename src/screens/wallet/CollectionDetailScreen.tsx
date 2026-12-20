@@ -1,5 +1,5 @@
 import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Animated from 'react-native-reanimated';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import { NFTBackground } from '@/components/common/NFTBackground';
@@ -20,6 +20,7 @@ import { Ionicons } from '@/components/common/Ionicons';
 import { useRoute, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useActiveAccount } from '@/store/walletStore';
+import { useCurrentNetwork } from '@/store/networkStore';
 import { NFTService } from '@/services/nft';
 import { NFTToken, ARC72Collection } from '@/types/nft';
 import { ListFooterSpinner } from '@/components/common/ListFooterSpinner';
@@ -42,6 +43,8 @@ export default function CollectionDetailScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<any>>();
   const { collection } = route.params as CollectionDetailRouteParams;
   const activeAccount = useActiveAccount();
+  const currentNetwork = useCurrentNetwork();
+  const networkRef = useRef(currentNetwork);
   const { theme, setNFTTheme } = useTheme();
   const { scrollY, onScroll } = useHeaderFrost();
 
@@ -59,14 +62,15 @@ export default function CollectionDetailScreen() {
   const [imageErrors, setImageErrors] = useState<Set<string>>(new Set());
 
   useEffect(() => {
+    networkRef.current = currentNetwork;
     loadInitialData();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- load once on mount; loadInitialData is read at the mount commit.
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- loadInitialData also tracks the page cursor, which must not reset pagination.
+  }, [currentNetwork]);
 
   const loadInitialData = async () => {
     setIsLoading(true);
     await Promise.all([loadUserNFTs(), loadCollectionTokens(true)]);
-    setIsLoading(false);
+    if (networkRef.current === currentNetwork) setIsLoading(false);
   };
 
   const loadUserNFTs = useCallback(async () => {
@@ -77,7 +81,11 @@ export default function CollectionDetailScreen() {
     }
 
     try {
-      const response = await NFTService.fetchUserNFTs(activeAccount.address);
+      const response = await NFTService.fetchUserNFTs(
+        activeAccount.address,
+        currentNetwork
+      );
+      if (networkRef.current !== currentNetwork) return;
       // Filter to only NFTs from this collection
       const collectionNFTs = response.tokens.filter(
         (token) => token.contractId === collection.contractId
@@ -88,27 +96,33 @@ export default function CollectionDetailScreen() {
       const ownership = NFTService.createOwnershipMap(response.tokens);
       setOwnershipMap(ownership);
     } catch (error) {
+      if (networkRef.current !== currentNetwork) return;
+      setMyTokens([]);
+      setOwnershipMap(new Set());
       console.error('Failed to load user NFTs:', error);
     }
-  }, [activeAccount, collection.contractId]);
+  }, [activeAccount, collection.contractId, currentNetwork]);
 
   const loadCollectionTokens = useCallback(
     async (reset = false) => {
       try {
         if (reset) {
           setNextToken(undefined);
+          setHasMore(false);
           setAllTokens([]);
         } else {
           setLoadingMore(true);
         }
 
         const response = await NFTService.fetchTokensByCollection(
+          currentNetwork,
           collection.contractId,
           {
             limit: 50,
             nextToken: reset ? undefined : nextToken,
           }
         );
+        if (networkRef.current !== currentNetwork) return;
 
         if (reset) {
           setAllTokens(response.tokens);
@@ -119,16 +133,17 @@ export default function CollectionDetailScreen() {
         setNextToken(response.nextToken);
         setHasMore(!!response.nextToken);
       } catch (error) {
+        if (networkRef.current !== currentNetwork) return;
         console.error('Failed to load collection tokens:', error);
         Alert.alert(
           'Error',
           'Failed to load collection tokens. Please try again.'
         );
       } finally {
-        setLoadingMore(false);
+        if (networkRef.current === currentNetwork) setLoadingMore(false);
       }
     },
-    [collection.contractId, nextToken]
+    [collection.contractId, nextToken, currentNetwork]
   );
 
   const onRefresh = async () => {

@@ -36,7 +36,7 @@ import NFTGridView from '@/components/nft/NFTGridView';
 import CollectionBrowser from '@/components/nft/CollectionBrowser';
 import { useTheme } from '@/contexts/ThemeContext';
 import { safeDappText } from '@/utils/dappText';
-import { networkWithCapability } from '@/services/network/config';
+import { useCurrentNetwork } from '@/store/networkStore';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { GlassCard } from '@/components/common/GlassCard';
 
@@ -56,24 +56,28 @@ type NFTScreenNavigationProp = CompositeNavigationProp<
 export default function NFTScreen() {
   const tabBar = useTabBarLayout();
   const navigation = useNavigation<NFTScreenNavigationProp>();
-  const activeAccount = useActiveAccount();
+  const address = useActiveAccount()?.address;
+  const currentNetwork = useCurrentNetwork();
   const { theme, setNFTTheme } = useTheme();
 
-  // Track the active account address so an in-flight collection/ownership load
-  // can detect a mid-flight account switch and refuse to write a stale result
-  // (the HomeScreen:546 ref-recheck pattern applied to an account-keyed load).
-  const activeAccountAddressRef = useRef(activeAccount?.address);
+  // Ignore responses for an account or network that is no longer active.
+  const accountKey = `${currentNetwork}:${address ?? ''}`;
+  const activeKeyRef = useRef(accountKey);
   useEffect(() => {
-    activeAccountAddressRef.current = activeAccount?.address;
-  }, [activeAccount?.address]);
+    activeKeyRef.current = accountKey;
+  }, [accountKey]);
 
   // Tab and view state
   const [activeTab, setActiveTab] = useState<TabType>('my-nfts');
   const [viewMode, setViewMode] = useState<ViewMode>('my-nfts');
 
   // My NFTs state
-  const [myNFTs, setMyNFTs] = useState<NFTToken[]>([]);
-  const [isLoadingMyNFTs, setIsLoadingMyNFTs] = useState(true);
+  const [owned, setOwned] = useState<{
+    accountKey: string;
+    tokens: NFTToken[];
+  } | null>(null);
+  const myNFTs = owned?.accountKey === accountKey ? owned.tokens : [];
+  const isLoadingMyNFTs = owned?.accountKey !== accountKey;
   const [imageErrors, setImageErrors] = useState<Set<string>>(new Set());
   const [settingThemeNFT, setSettingThemeNFT] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -94,18 +98,6 @@ export default function NFTScreen() {
   const [isAddAccountModalVisible, setIsAddAccountModalVisible] =
     useState(false);
 
-  // Load my NFTs on mount / account switch. Keyed on activeAccount?.address +
-  // viewMode; the full activeAccount object and loadMyNFTs are intentionally
-  // omitted — .address is the content-stable slice that actually scopes the
-  // load, and loadMyNFTs (a useCallback that tracks activeAccount identity) is
-  // read at the current commit, so listing either would only add spurious runs.
-  useEffect(() => {
-    if (activeAccount && viewMode === 'my-nfts') {
-      loadMyNFTs();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on activeAccount?.address + viewMode; the full activeAccount object and loadMyNFTs are read at the current commit and omitted on purpose to avoid identity-churn re-runs.
-  }, [activeAccount?.address, viewMode]);
-
   // Reset view when tab changes
   useEffect(() => {
     if (activeTab === 'my-nfts') {
@@ -117,70 +109,53 @@ export default function NFTScreen() {
     }
   }, [activeTab]);
 
-  // Load collection tokens when the collection, the view, OR the active account
-  // changes — keying on activeAccount?.address is the bug fix: switching accounts
-  // with a collection open must rebuild the ownership map for the new account
-  // (TASK-246). loadCollectionTokens is intentionally omitted: its identity also
-  // tracks `nextTokensToken` (set by the load itself), so listing it would
-  // double-fire the reset load; it is read at the current commit and the body
-  // re-checks activeAccountAddressRef after each await.
+  const loadMyNFTs = useCallback(() => {
+    if (!address) return;
+
+    return NFTService.fetchUserNFTs(address, currentNetwork)
+      .then(({ tokens }) => {
+        if (activeKeyRef.current === accountKey)
+          setOwned({ accountKey, tokens });
+      })
+      .catch((error) => {
+        if (activeKeyRef.current !== accountKey) return;
+        setOwned({ accountKey, tokens: [] });
+        console.error('Failed to load NFTs:', error);
+        Alert.alert('Error', 'Failed to load your NFTs. Please try again.');
+      });
+  }, [address, currentNetwork, accountKey]);
+
+  useEffect(() => {
+    if (viewMode === 'my-nfts') {
+      loadMyNFTs();
+    }
+  }, [loadMyNFTs, viewMode]);
+
   useEffect(() => {
     if (selectedCollection && viewMode === 'collection-tokens') {
       loadCollectionTokens(true);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on collection/viewMode/activeAccount?.address so ownership rebuilds on account switch; loadCollectionTokens omitted on purpose (its nextTokensToken-tracking identity would double-fire the reset load) and is read at the current commit.
-  }, [selectedCollection, viewMode, activeAccount?.address]);
-
-  const loadMyNFTs = useCallback(async () => {
-    if (!activeAccount) return;
-
-    // Guard against a mid-flight account switch: a slow previous-account fetch
-    // must not overwrite the newer account's list (same race as the collection
-    // load above).
-    const requestAddress = activeAccount.address;
-
-    try {
-      setIsLoadingMyNFTs(true);
-      const response = await NFTService.fetchUserNFTs(activeAccount.address);
-      if (activeAccountAddressRef.current !== requestAddress) return;
-      const tokensWithNetwork = response.tokens.map((token) => ({
-        ...token,
-        // The NFT indexer serves one network: the one with the capability.
-        networkId: networkWithCapability('nfts')!,
-      }));
-      setMyNFTs(tokensWithNetwork);
-    } catch (error) {
-      if (activeAccountAddressRef.current !== requestAddress) return;
-      console.error('Failed to load NFTs:', error);
-      Alert.alert('Error', 'Failed to load your NFTs. Please try again.');
-    } finally {
-      if (activeAccountAddressRef.current === requestAddress) {
-        setIsLoadingMyNFTs(false);
-      }
-    }
-  }, [activeAccount]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- loadCollectionTokens also tracks the page cursor, which must not reset pagination.
+  }, [selectedCollection, viewMode, address, currentNetwork]);
 
   const loadCollectionTokens = useCallback(
     async (reset = false) => {
       if (!selectedCollection) return;
-
-      // Address this load is for; compared against the live ref after each await
-      // so a slow previous-account fetch can never overwrite a newer account's
-      // ownership map / token list.
-      const requestAddress = activeAccount?.address;
 
       try {
         if (reset) {
           setIsLoadingCollectionTokens(true);
           setCollectionTokens([]);
           setNextTokensToken(undefined);
+          setHasMoreTokens(false);
 
           // Load user's NFTs for ownership check
-          if (activeAccount) {
+          if (address) {
             const userNFTs = await NFTService.fetchUserNFTs(
-              activeAccount.address
+              address,
+              currentNetwork
             );
-            if (activeAccountAddressRef.current !== requestAddress) return;
+            if (activeKeyRef.current !== accountKey) return;
             const ownership = NFTService.createOwnershipMap(userNFTs.tokens);
             setOwnershipMap(ownership);
           }
@@ -189,13 +164,14 @@ export default function NFTScreen() {
         }
 
         const response = await NFTService.fetchTokensByCollection(
+          currentNetwork,
           selectedCollection.contractId,
           {
             limit: 20,
             nextToken: reset ? undefined : nextTokensToken,
           }
         );
-        if (activeAccountAddressRef.current !== requestAddress) return;
+        if (activeKeyRef.current !== accountKey) return;
 
         if (reset) {
           setCollectionTokens(response.tokens);
@@ -206,21 +182,20 @@ export default function NFTScreen() {
         setNextTokensToken(response.nextToken);
         setHasMoreTokens(!!response.nextToken);
       } catch (error) {
+        if (activeKeyRef.current !== accountKey) return;
         console.error('Failed to load collection tokens:', error);
         Alert.alert(
           'Error',
           'Failed to load collection tokens. Please try again.'
         );
       } finally {
-        // Only the load that still owns the active account clears the spinners,
-        // so a bailed stale load can't flip loading state under the newer one.
-        if (activeAccountAddressRef.current === requestAddress) {
+        if (activeKeyRef.current === accountKey) {
           setIsLoadingCollectionTokens(false);
           setLoadingMoreTokens(false);
         }
       }
     },
-    [selectedCollection, nextTokensToken, activeAccount]
+    [selectedCollection, nextTokensToken, address, currentNetwork, accountKey]
   );
 
   const onRefresh = async () => {

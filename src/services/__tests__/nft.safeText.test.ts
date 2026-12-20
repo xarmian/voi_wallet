@@ -48,7 +48,7 @@ describe('NFT metadata and collection names are safe text', () => {
     fetchMock.mockImplementationOnce(() =>
       jsonResponse({ currentRound: 1, tokens })
     );
-    const result = await NFTService.fetchUserNFTs(OWNER);
+    const result = await NFTService.fetchUserNFTs(OWNER, 'voi-mainnet');
     return result.tokens;
   };
 
@@ -120,7 +120,7 @@ describe('NFT metadata and collection names are safe text', () => {
         ],
       })
     );
-    const result = await NFTService.fetchCollections();
+    const result = await NFTService.fetchCollections('voi-mainnet');
     expect(result.collections[0].name).toBe('Evil Collection');
     expect(result.collections[1].name).toBeNull();
   });
@@ -155,7 +155,7 @@ describe('NFT metadata and collection names are safe text', () => {
         ],
       })
     );
-    const result = await NFTService.fetchCollections();
+    const result = await NFTService.fetchCollections('voi-mainnet');
     expect(result.collections[0].name).toBeNull();
     expect(result.collections[1].name).toBeNull();
   });

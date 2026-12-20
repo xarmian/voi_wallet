@@ -29,7 +29,7 @@ export interface NFTToken {
   mintRound: number;
   isBurned: boolean;
   imageUrl?: string;
-  networkId?: string; // Network where this NFT exists (defaults to Voi)
+  networkId?: string; // NFTService sets this to the requested network.
 }
 
 export interface NFTIndexerResponse {

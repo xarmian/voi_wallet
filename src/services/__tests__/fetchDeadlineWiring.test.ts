@@ -68,7 +68,7 @@ describe('HTTP deadlines cover the response body (TASK-440 #9)', () => {
   });
 
   it('NFTService.fetchUserNFTs rejects with the timeout message instead of hanging', async () => {
-    const result = NFTService.fetchUserNFTs(ADDRESS);
+    const result = NFTService.fetchUserNFTs(ADDRESS, 'voi-mainnet');
     const assertion = expect(result).rejects.toThrow(
       NFT_ERROR_MESSAGES.NETWORK_TIMEOUT
     );

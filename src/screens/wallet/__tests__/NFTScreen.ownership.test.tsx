@@ -13,6 +13,12 @@
 
 import React from 'react';
 import { render, fireEvent, waitFor } from '@testing-library/react-native';
+import { NFTService } from '@/services/nft';
+
+let mockNetwork = 'voi-mainnet';
+jest.mock('@/store/networkStore', () => ({
+  useCurrentNetwork: () => mockNetwork,
+}));
 
 let mockActiveAccount: { id: string; address: string } = {
   id: 'a',
@@ -98,16 +104,19 @@ jest.mock('@/components/nft/NFTGridView', () => {
   };
 });
 
-const mockFetchUserNFTs = jest.fn(async (address: string) => ({
-  tokens:
-    address === 'ADDR_A'
-      ? [{ contractId: 1, tokenId: 'a1' }]
-      : [{ contractId: 1, tokenId: 'b1' }],
-}));
+const mockFetchUserNFTs = jest.fn(
+  async (address: string, networkId: string) => ({
+    tokens:
+      address === 'ADDR_A'
+        ? [{ contractId: 1, tokenId: 'a1', networkId }]
+        : [{ contractId: 1, tokenId: 'b1', networkId }],
+  })
+);
 
 jest.mock('@/services/nft', () => ({
   NFTService: {
-    fetchUserNFTs: (address: string) => mockFetchUserNFTs(address),
+    fetchUserNFTs: (address: string, networkId: string) =>
+      mockFetchUserNFTs(address, networkId),
     createOwnershipMap: (tokens: { contractId: number; tokenId: string }[]) =>
       new Set(tokens.map((t) => `${t.contractId}:${t.tokenId}`)),
     fetchTokensByCollection: jest.fn(async () => ({
@@ -123,8 +132,37 @@ import NFTScreen from '../NFTScreen';
 
 describe('NFTScreen ownership map (TASK-246)', () => {
   beforeEach(() => {
+    mockNetwork = 'voi-mainnet';
     mockActiveAccount = { id: 'a', address: 'ADDR_A' };
     mockFetchUserNFTs.mockClear();
+  });
+
+  it('reloads the same account and open collection with the active network', async () => {
+    const { getByText, getByTestId, rerender } = await render(<NFTScreen />);
+    expect(mockFetchUserNFTs).toHaveBeenCalledWith('ADDR_A', 'voi-mainnet');
+
+    mockNetwork = 'algorand-mainnet';
+    await rerender(<NFTScreen />);
+    expect(mockFetchUserNFTs).toHaveBeenLastCalledWith(
+      'ADDR_A',
+      'algorand-mainnet'
+    );
+    await fireEvent.press(getByText('Collections'));
+    await fireEvent.press(getByTestId('pick-collection'));
+    expect(NFTService.fetchTokensByCollection).toHaveBeenCalledWith(
+      'algorand-mainnet',
+      1,
+      expect.objectContaining({ limit: 20 })
+    );
+
+    mockNetwork = 'voi-mainnet';
+    await rerender(<NFTScreen />);
+    expect(mockFetchUserNFTs).toHaveBeenLastCalledWith('ADDR_A', 'voi-mainnet');
+    expect(NFTService.fetchTokensByCollection).toHaveBeenLastCalledWith(
+      'voi-mainnet',
+      1,
+      expect.objectContaining({ limit: 20 })
+    );
   });
 
   it('rebuilds the ownership map when the account switches with a collection open', async () => {
@@ -137,7 +175,7 @@ describe('NFTScreen ownership map (TASK-246)', () => {
     await waitFor(() =>
       expect(getByTestId('ownership').props.children).toBe('ids=1:a1')
     );
-    expect(mockFetchUserNFTs).toHaveBeenCalledWith('ADDR_A');
+    expect(mockFetchUserNFTs).toHaveBeenCalledWith('ADDR_A', 'voi-mainnet');
 
     // Switch to account B with the collection still open.
     mockActiveAccount = { id: 'b', address: 'ADDR_B' };
@@ -146,6 +184,6 @@ describe('NFTScreen ownership map (TASK-246)', () => {
     await waitFor(() =>
       expect(getByTestId('ownership').props.children).toBe('ids=1:b1')
     );
-    expect(mockFetchUserNFTs).toHaveBeenCalledWith('ADDR_B');
+    expect(mockFetchUserNFTs).toHaveBeenCalledWith('ADDR_B', 'voi-mainnet');
   });
 });

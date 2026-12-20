@@ -23,6 +23,7 @@ import { useNavigation } from '@react-navigation/native';
 import { Theme } from '@/constants/themes';
 import { useActiveAccount } from '@/store/walletStore';
 import { NFTService } from '@/services/nft';
+import { networkWithCapability } from '@/services/network/config';
 import { NFTToken, ARC72Collection } from '@/types/nft';
 import { useTheme } from '@/contexts/ThemeContext';
 import { safeDappText } from '@/utils/dappText';
@@ -40,6 +41,8 @@ export default function NFTThemeSettingsScreen() {
   const { theme, setNFTTheme } = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
   const activeAccount = useActiveAccount();
+  // The theme uses the first NFT-enabled network regardless of the active network.
+  const themeNetwork = networkWithCapability('nfts');
 
   // Track the active account address so an in-flight collection/ownership load
   // can detect a mid-flight account switch and refuse to write a stale result
@@ -75,7 +78,7 @@ export default function NFTThemeSettingsScreen() {
       loadMyNFTs();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- load on mount, keyed on account-address/viewMode; activeAccount is tracked via its stable .address slice and loadMyNFTs is read at that commit, so neither should re-trigger on object/function identity.
-  }, [activeAccount?.address, viewMode]);
+  }, [activeAccount?.address, viewMode, themeNetwork]);
 
   // Reset the view the moment the active tab changes by adjusting state during
   // render off the tracked previous tab — the React-canonical replacement for
@@ -91,7 +94,7 @@ export default function NFTThemeSettingsScreen() {
   }
 
   const loadMyNFTs = useCallback(async () => {
-    if (!activeAccount) return;
+    if (!activeAccount || themeNetwork === undefined) return;
 
     // Guard against a mid-flight account switch: a slow previous-account fetch
     // must not overwrite the newer account's list (same race as the collection
@@ -100,7 +103,10 @@ export default function NFTThemeSettingsScreen() {
 
     try {
       setIsLoadingMyNFTs(true);
-      const response = await NFTService.fetchUserNFTs(activeAccount.address);
+      const response = await NFTService.fetchUserNFTs(
+        activeAccount.address,
+        themeNetwork
+      );
       if (activeAccountAddressRef.current !== requestAddress) return;
       const nftsWithImages = response.tokens.filter((token) =>
         NFTService.hasValidImage(token)
@@ -115,11 +121,11 @@ export default function NFTThemeSettingsScreen() {
         setIsLoadingMyNFTs(false);
       }
     }
-  }, [activeAccount]);
+  }, [activeAccount, themeNetwork]);
 
   const loadCollectionTokens = useCallback(
     async (reset = false) => {
-      if (!selectedCollection) return;
+      if (!selectedCollection || themeNetwork === undefined) return;
 
       // Address this load is for; compared against the live ref after each await
       // so a slow previous-account fetch can never overwrite a newer account's
@@ -135,7 +141,8 @@ export default function NFTThemeSettingsScreen() {
           // Load user's NFTs for ownership check
           if (activeAccount) {
             const userNFTs = await NFTService.fetchUserNFTs(
-              activeAccount.address
+              activeAccount.address,
+              themeNetwork
             );
             if (activeAccountAddressRef.current !== requestAddress) return;
             const ownership = NFTService.createOwnershipMap(userNFTs.tokens);
@@ -146,6 +153,7 @@ export default function NFTThemeSettingsScreen() {
         }
 
         const response = await NFTService.fetchTokensByCollection(
+          themeNetwork,
           selectedCollection.contractId,
           {
             limit: 20,
@@ -177,7 +185,7 @@ export default function NFTThemeSettingsScreen() {
         }
       }
     },
-    [selectedCollection, nextToken, activeAccount]
+    [selectedCollection, nextToken, activeAccount, themeNetwork]
   );
 
   // Load collection tokens when the collection, the view, OR the active account
@@ -192,7 +200,7 @@ export default function NFTThemeSettingsScreen() {
       loadCollectionTokens(true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on collection/viewMode/activeAccount?.address so ownership rebuilds on account switch; loadCollectionTokens omitted on purpose (its nextToken-tracking identity would double-fire the reset load) and is read at the current commit.
-  }, [selectedCollection, viewMode, activeAccount?.address]);
+  }, [selectedCollection, viewMode, activeAccount?.address, themeNetwork]);
 
   const handleCollectionPress = (collection: ARC72Collection) => {
     setSelectedCollection(collection);
@@ -310,8 +318,8 @@ export default function NFTThemeSettingsScreen() {
   };
 
   const renderContent = () => {
-    if (viewMode === 'my-nfts') {
-      if (isLoadingMyNFTs) {
+    if (viewMode === 'my-nfts' || themeNetwork === undefined) {
+      if (isLoadingMyNFTs && themeNetwork !== undefined) {
         return (
           <GlassSurface
             level={2}
@@ -361,6 +369,7 @@ export default function NFTThemeSettingsScreen() {
     } else if (viewMode === 'browse-collections') {
       return (
         <CollectionBrowser
+          networkId={themeNetwork}
           theme={theme}
           onCollectionPress={handleCollectionPress}
           showSearch={true}
