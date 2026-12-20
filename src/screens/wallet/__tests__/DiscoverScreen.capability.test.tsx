@@ -1,7 +1,6 @@
 /**
- * Discover is one network's page. The Discover tab stays in the tab bar (it
- * is the FAB's slot) whatever the network, so on a network without Discover
- * the screen shows only a notice, never the other network's page.
+ * The Discover tab stays in the tab bar on every network. Networks without
+ * Discover show a notice in place of the WebView.
  */
 import React from 'react';
 import { act, render } from '@testing-library/react-native';
@@ -44,8 +43,9 @@ jest.mock('@/components/common/ThemedWebView', () => {
   };
 });
 
+const networks = useNetworkStore.getState().networks;
 afterEach(() => {
-  useNetworkStore.setState({ currentNetwork: NetworkId.VOI_MAINNET });
+  useNetworkStore.setState({ currentNetwork: NetworkId.VOI_MAINNET, networks });
 });
 
 it('opens the Discover page on a network with Discover', async () => {
@@ -53,7 +53,34 @@ it('opens the Discover page on a network with Discover', async () => {
   const view = await render(<DiscoverScreen />);
   await act(async () => {});
   expect(view.getByText(/^webview /)).toBeTruthy();
+  expect(
+    view.getByText(/^webview https:\/\/voirewards\.com\/discover\?/)
+  ).toBeTruthy();
   expect(view.queryByTestId('capability-unavailable')).toBeNull();
+});
+
+it('changes the WebView URL when switching between networks with Discover', async () => {
+  const algo = networks[NetworkId.ALGORAND_MAINNET];
+  useNetworkStore.setState({ currentNetwork: NetworkId.VOI_MAINNET });
+  const view = await render(<DiscoverScreen />);
+  await act(async () => {
+    useNetworkStore.setState({
+      currentNetwork: algo.id,
+      networks: {
+        ...networks,
+        [algo.id]: {
+          ...algo,
+          capabilities: {
+            ...algo.capabilities,
+            discover: { url: 'https://algo.example/discover' },
+          },
+        },
+      },
+    });
+  });
+  expect(
+    view.getByText(/^webview https:\/\/algo\.example\/discover\?/)
+  ).toBeTruthy();
 });
 
 it('shows only a notice on a network without Discover', async () => {

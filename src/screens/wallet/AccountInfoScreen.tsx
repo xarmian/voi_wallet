@@ -1,8 +1,5 @@
 import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
-import {
-  getNetworkConfig,
-  networkWithCapability,
-} from '@/services/network/config';
+import { getNetworkConfig } from '@/services/network/config';
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
@@ -254,27 +251,31 @@ export default function AccountInfoScreen() {
   // Load Envoi info for other accounts
   useEffect(() => {
     if (!isOwnAccount && displayAddress) {
+      let canceled = false;
       const loadOtherAccountEnvoi = async () => {
         setIsLoadingOtherAccountEnvoi(true);
+        setOtherAccountEnvoiInfo(null);
         try {
-          const envoiService = EnvoiService.forNetwork(
-            networkWithCapability('envoi')
-          );
+          const envoiService = EnvoiService.forNetwork(currentNetwork);
 
           const info = (await envoiService?.getName(displayAddress)) ?? null;
+          if (canceled) return;
           console.log('Loaded Envoi info for other account:', info);
           setOtherAccountEnvoiInfo(info);
         } catch (error) {
           console.error('Failed to load Envoi info for other account:', error);
         } finally {
-          setIsLoadingOtherAccountEnvoi(false);
+          if (!canceled) setIsLoadingOtherAccountEnvoi(false);
         }
       };
       loadOtherAccountEnvoi();
+      return () => {
+        canceled = true;
+      };
     } else {
       setOtherAccountEnvoiInfo(null);
     }
-  }, [isOwnAccount, displayAddress]);
+  }, [isOwnAccount, displayAddress, currentNetwork]);
 
   const displayEnvoiInfo = isOwnAccount ? envoiNameInfo : otherAccountEnvoiInfo;
   const displayEnvoiLoading = isOwnAccount

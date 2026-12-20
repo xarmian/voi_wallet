@@ -8,6 +8,8 @@ import {
   NFTCollectionsResponse,
 } from '@/types/nft';
 import { NFT_CONSTANTS, NFT_ERROR_MESSAGES } from '@/constants/nft';
+import { networkCapability } from '@/services/network/config';
+import type { NetworkId } from '@/types/network';
 import { fetchBuffered, BufferedResponse } from '@/utils/fetchBuffered';
 import { safeDappText, stripDappText } from '@/utils/dappText';
 
@@ -20,6 +22,14 @@ function propertyText(value: unknown): string {
   } catch {
     return '';
   }
+}
+
+function nftIndexerUrl(networkId: NetworkId): string {
+  const url = networkCapability(networkId, 'nfts')?.arc72IndexerUrl;
+  if (url === undefined) {
+    throw new Error('NFTs are not available on this network');
+  }
+  return url;
 }
 
 export class NFTService {
@@ -70,13 +80,15 @@ export class NFTService {
    * Fetch NFTs owned by a specific address
    */
   static async fetchUserNFTs(
-    ownerAddress: string
+    ownerAddress: string,
+    networkId: NetworkId
   ): Promise<NFTCollectionResponse> {
     // Validate the address before making the request
     this.validateAlgorandAddress(ownerAddress);
+    const baseUrl = nftIndexerUrl(networkId);
 
     try {
-      const url = `${NFT_CONSTANTS.BASE_URL}/tokens?owner=${ownerAddress}`;
+      const url = `${baseUrl}/tokens?owner=${ownerAddress}`;
       const response = await this.fetchWithTimeout(url);
 
       if (!response.ok) {
@@ -89,7 +101,7 @@ export class NFTService {
 
       // Transform and parse the NFT data
       const transformedTokens = data.tokens.map((token) =>
-        this.transformARC72Token(token)
+        this.transformARC72Token(token, networkId)
       );
 
       return {
@@ -155,7 +167,10 @@ export class NFTService {
   /**
    * Transform ARC72Token to NFTToken with parsed metadata
    */
-  private static transformARC72Token(token: ARC72Token): NFTToken {
+  private static transformARC72Token(
+    token: ARC72Token,
+    networkId: NetworkId
+  ): NFTToken {
     const parsedMetadata = token.metadata
       ? this.parseMetadata(token.metadata, token.tokenId)
       : { name: `Token #${token.tokenId}` };
@@ -164,6 +179,7 @@ export class NFTService {
     const imageUrl = this.validateImageUrl(parsedMetadata.image);
 
     return {
+      networkId,
       contractId: token.contractId,
       tokenId: token.tokenId,
       owner: token.owner,
@@ -248,15 +264,19 @@ export class NFTService {
   /**
    * Fetch NFT collections with optional filtering
    */
-  static async fetchCollections(params?: {
-    contractId?: string;
-    name?: string;
-    verified?: boolean;
-    blacklisted?: boolean;
-    creator?: string;
-    limit?: number;
-    nextToken?: string;
-  }): Promise<NFTCollectionsResponse> {
+  static async fetchCollections(
+    networkId: NetworkId,
+    params?: {
+      contractId?: string;
+      name?: string;
+      verified?: boolean;
+      blacklisted?: boolean;
+      creator?: string;
+      limit?: number;
+      nextToken?: string;
+    }
+  ): Promise<NFTCollectionsResponse> {
+    const baseUrl = nftIndexerUrl(networkId);
     try {
       // Build query parameters
       const queryParams = new URLSearchParams();
@@ -280,7 +300,7 @@ export class NFTService {
         queryParams.append('blacklisted', 'false');
       }
 
-      const url = `${NFT_CONSTANTS.BASE_URL}/collections${queryParams.toString() ? `?${queryParams.toString()}` : ''}`;
+      const url = `${baseUrl}/collections${queryParams.toString() ? `?${queryParams.toString()}` : ''}`;
       const response = await this.fetchWithTimeout(url);
 
       if (!response.ok) {
@@ -315,12 +335,14 @@ export class NFTService {
    * Fetch tokens from a specific collection
    */
   static async fetchTokensByCollection(
+    networkId: NetworkId,
     contractId: number,
     params?: {
       limit?: number;
       nextToken?: string;
     }
   ): Promise<NFTCollectionResponse> {
+    const baseUrl = nftIndexerUrl(networkId);
     try {
       // Build query parameters
       const queryParams = new URLSearchParams();
@@ -329,7 +351,7 @@ export class NFTService {
       if (params?.limit) queryParams.append('limit', params.limit.toString());
       if (params?.nextToken) queryParams.append('next-token', params.nextToken);
 
-      const url = `${NFT_CONSTANTS.BASE_URL}/tokens?${queryParams.toString()}`;
+      const url = `${baseUrl}/tokens?${queryParams.toString()}`;
       const response = await this.fetchWithTimeout(url);
 
       if (!response.ok) {
@@ -342,7 +364,7 @@ export class NFTService {
 
       // Transform and parse the NFT data
       const transformedTokens = data.tokens.map((token) =>
-        this.transformARC72Token(token)
+        this.transformARC72Token(token, networkId)
       );
 
       return {

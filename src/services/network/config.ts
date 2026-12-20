@@ -406,9 +406,26 @@ export function getNetworksWithFeature(
 ): NetworkId[] {
   return AVAILABLE_NETWORKS.filter((id) => isFeatureAvailable(id, feature));
 }
+export function networkCapability<K extends keyof NetworkCapabilities>(
+  id: NetworkId,
+  capability: K
+): NetworkCapabilities[K] | undefined {
+  return findNetworkConfig(id)?.capabilities[capability];
+}
+
+export function networksWithCapability(
+  capability: keyof NetworkCapabilities,
+  registry: readonly NetworkConfiguration[] = NETWORK_REGISTRY
+): NetworkId[] {
+  return registry
+    .filter((cfg) => cfg.capabilities[capability])
+    .map((cfg) => cfg.id);
+}
+
 /**
- * The first registry network that declares a capability, for features that
- * serve one network whichever is active (claims, friends, Mimir lookups).
+ * Returns the first match only for features that one network serves whichever
+ * network is active (claims, messaging). Per-network features read
+ * networkCapability(activeId, ...) instead.
  */
 export function networkWithCapability(
   capability: keyof NetworkCapabilities

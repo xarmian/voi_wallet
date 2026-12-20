@@ -1,5 +1,5 @@
 import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import {
   View,
@@ -13,12 +13,15 @@ import {
 import { Ionicons } from '@/components/common/Ionicons';
 import { ARC72Collection } from '@/types/nft';
 import { NFTService } from '@/services/nft';
+import { useCurrentNetwork } from '@/store/networkStore';
+import type { NetworkId } from '@/types/network';
 import { Theme } from '@/constants/themes';
 import CollectionListItem from '@/components/common/CollectionListItem';
 import { ListFooterSpinner } from '@/components/common/ListFooterSpinner';
 
 interface CollectionBrowserProps {
   theme: Theme;
+  networkId?: NetworkId;
   onCollectionPress: (collection: ARC72Collection) => void;
   showSearch?: boolean;
   searchPlaceholder?: string;
@@ -26,11 +29,15 @@ interface CollectionBrowserProps {
 
 export default function CollectionBrowser({
   theme,
+  networkId: networkOverride,
   onCollectionPress,
   showSearch = true,
   searchPlaceholder = 'Search collections...',
 }: CollectionBrowserProps) {
   const tabBar = useTabBarLayout();
+  const currentNetwork = useCurrentNetwork();
+  const networkId = networkOverride ?? currentNetwork;
+  const networkRef = useRef(networkId);
   const [collections, setCollections] = useState<ARC72Collection[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -48,16 +55,11 @@ export default function CollectionBrowser({
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
-  // Reload the collection list (reset) whenever the debounced search changes.
-  // loadCollections is intentionally omitted: it is a useCallback whose identity
-  // also tracks `nextToken` (set by the load itself as the user paginates), so
-  // listing it would re-fire the reset load on every page fetch. Keyed on
-  // debouncedSearchQuery — the only input that should reset the list — and
-  // loadCollections is read at the current commit.
   useEffect(() => {
+    networkRef.current = networkId;
     loadCollections(true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on debouncedSearchQuery; loadCollections omitted on purpose (its nextToken-tracking identity would re-fire the reset load during pagination) and is read at the current commit.
-  }, [debouncedSearchQuery]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- loadCollections also tracks the page cursor, which must not reset pagination.
+  }, [debouncedSearchQuery, networkId]);
 
   const loadCollections = useCallback(
     async (reset = false) => {
@@ -71,12 +73,13 @@ export default function CollectionBrowser({
           setLoadingMore(true);
         }
 
-        const response = await NFTService.fetchCollections({
+        const response = await NFTService.fetchCollections(networkId, {
           name: debouncedSearchQuery || undefined,
           blacklisted: false,
           limit: 20,
           nextToken: reset ? undefined : nextToken,
         });
+        if (networkRef.current !== networkId) return;
 
         // Filter out collections with zero items or no name
         const nonEmptyCollections = response.collections.filter(
@@ -101,11 +104,13 @@ export default function CollectionBrowser({
       } catch (error) {
         console.error('Failed to load collections:', error);
       } finally {
-        setIsLoading(false);
-        setLoadingMore(false);
+        if (networkRef.current === networkId) {
+          setIsLoading(false);
+          setLoadingMore(false);
+        }
       }
     },
-    [debouncedSearchQuery, nextToken]
+    [debouncedSearchQuery, nextToken, networkId]
   );
 
   const onRefresh = async () => {
