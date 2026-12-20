@@ -388,6 +388,9 @@ export interface AccountBalance {
   };
 }
 
+export type AssetVerificationTier =
+  'trusted' | 'verified' | 'unverified' | 'suspicious';
+
 export interface AssetBalance {
   assetId: number;
   amount: number | bigint;
@@ -398,6 +401,8 @@ export interface AssetBalance {
   imageUrl?: string;
   usdValue?: string;
   verified?: number;
+  /** Pera's tier on networks with the assetMetadata capability. */
+  verificationTier?: AssetVerificationTier;
   assetType?: 'arc200' | 'asa';
   contractId?: number;
 }

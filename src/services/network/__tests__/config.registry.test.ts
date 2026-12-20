@@ -174,3 +174,28 @@ describe('network registry', () => {
     ).toThrow('Network URLs must use https');
   });
 });
+
+it('uses Pera only for Algorand mainnet', () => {
+  expect(
+    NETWORK_REGISTRY.filter((cfg) => cfg.capabilities.assetMetadata).map(
+      (cfg) => cfg.id
+    )
+  ).toEqual([NetworkId.ALGORAND_MAINNET]);
+});
+
+it.each(['apiUrl', 'explorerAssetUrl'])(
+  'requires HTTPS for Pera %s',
+  (field) => {
+    const assetMetadata = {
+      provider: 'pera' as const,
+      apiUrl: 'https://example.com',
+      explorerAssetUrl: 'https://example.com/{id}',
+      [field]: 'http://example.com',
+    };
+    expect(() =>
+      validateRegistry([
+        { ...NETWORK_REGISTRY[0], capabilities: { assetMetadata } },
+      ])
+    ).toThrow('Network URLs must use https');
+  }
+);

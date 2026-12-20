@@ -1,4 +1,6 @@
 import React from 'react';
+import { Linking } from 'react-native';
+import { fetchBuffered } from '@/utils/fetchBuffered';
 import { act, fireEvent, render } from '@testing-library/react-native';
 import { NetworkId } from '@/types/network';
 import { formatNativeBalance } from '@/utils/bigint';
@@ -82,7 +84,11 @@ jest.mock('@/components/transaction/TransactionAddressDisplay', () => ({
   default: () => null,
 }));
 jest.mock('expo-image', () => ({ Image: () => null }));
-jest.mock('@/components/common/Ionicons', () => ({ Ionicons: () => null }));
+jest.mock('@/utils/fetchBuffered');
+jest.mock('@/components/common/Ionicons', () => {
+  const { View } = require('react-native');
+  return { Ionicons: ({ name }: { name: string }) => <View testID={name} /> };
+});
 jest.mock('react-native-safe-area-context', () => ({
   SafeAreaView: ({ children }: { children: React.ReactNode }) => children,
 }));
@@ -132,6 +138,12 @@ jest.mock('@/components/common/UniversalHeader', () => {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  jest.mocked(fetchBuffered).mockResolvedValue({
+    ok: false,
+    status: 404,
+    statusText: '',
+    json: async () => null,
+  });
   mockParams = { assetName: 'Asset', assetId: 7, accountId: 'account' };
   mockCurrentNetwork = NetworkId.ALGORAND_MAINNET;
   mockSwapEnabled = false;
@@ -258,4 +270,47 @@ describe('the balance lines', () => {
       );
     }
   );
+});
+
+it('warns about a suspicious asset and opens its Pera Explorer page', async () => {
+  mockParams.assetId = 98;
+  jest.mocked(fetchBuffered).mockResolvedValueOnce({
+    ok: true,
+    status: 200,
+    statusText: '',
+    json: async () => ({ asset_id: 98, verification_tier: 'suspicious' }),
+  });
+  const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+  const screen = await render(<AssetDetailScreen />);
+  expect(screen.getByTestId('pera-suspicious-notice')).toBeTruthy();
+  expect(screen.getByText('Suspicious asset')).toBeTruthy();
+  expect(
+    screen.getByText(
+      'Pera flags this asset as suspicious. It may copy the name or logo of another asset. Check the asset ID before you send, swap or accept it.'
+    )
+  ).toBeTruthy();
+  expect(screen.getAllByTestId('pera-badge-suspicious')).toHaveLength(2);
+  expect(screen.getByTestId('pera-attribution')).toBeTruthy();
+  expect(screen.getByText('Data provided by Pera')).toBeTruthy();
+  await fireEvent.press(
+    screen.getByRole('link', { name: 'View on Pera Explorer' })
+  );
+  expect(open).toHaveBeenCalledWith('https://explorer.perawallet.app/asset/98');
+  open.mockRestore();
+});
+
+it('keeps the Mimir check on Voi without Pera', async () => {
+  mockCurrentNetwork = NetworkId.VOI_MAINNET;
+  mockBalanceView = {
+    balance: {
+      ...mockBalance,
+      assets: [
+        { assetId: 7, assetType: 'asa', amount: 1n, decimals: 0, verified: 1 },
+      ],
+    },
+  };
+  const screen = await render(<AssetDetailScreen />);
+  expect(screen.getByTestId('checkmark-circle')).toBeTruthy();
+  expect(screen.queryByTestId('pera-attribution')).toBeNull();
+  expect(fetchBuffered).not.toHaveBeenCalled();
 });

@@ -1,4 +1,8 @@
 import { Buffer } from 'buffer';
+import {
+  getPeraAssetMetadata,
+  isVerifiedTier,
+} from '@/services/assetMetadata/pera';
 import { getActiveNetworkId } from './activeNetwork';
 import { withTimeout } from '@/utils/withTimeout';
 import { safeDappText } from '@/utils/dappText';
@@ -13,6 +17,7 @@ import algosdk from 'algosdk';
 import {
   AccountBalance,
   AssetBalance,
+  AssetVerificationTier,
   AssetParams,
   TransactionInfo,
 } from '@/types/wallet';
@@ -53,6 +58,34 @@ import {
 export { toAssetSearchResult } from './assetSearchResult';
 export { NetworkIdentityError } from '@/types/network';
 export type { AssetSearchResult } from './assetSearchResult';
+
+// A first balance load waits at most this long for Pera's verified list; badges
+// then come from each asset's own Pera lookup.
+const PERA_TIERS_WAIT_MS = 4_000;
+
+function peraTiersFor(
+  networkId: NetworkId
+): Promise<ReadonlyMap<number, AssetVerificationTier> | undefined> | undefined {
+  const service = getPeraAssetMetadata(networkId);
+  if (!service) return undefined;
+  return withTimeout(
+    service.getVerifiedTiers(),
+    PERA_TIERS_WAIT_MS,
+    () => new Error('Pera verified list timed out')
+  ).catch(() => undefined);
+}
+
+function withPeraTier(
+  asset: AssetBalance,
+  tier?: AssetVerificationTier
+): AssetBalance {
+  if (!tier || asset.assetType === 'arc200') return asset;
+  return {
+    ...asset,
+    verificationTier: tier,
+    verified: isVerifiedTier(tier) ? 1 : 0,
+  };
+}
 
 export interface RekeyInfo {
   isRekeyed: boolean;
@@ -372,14 +405,13 @@ export class NetworkService {
       // request (not deduped against this snapshot): its authAddr read feeds
       // canSign/authAddress persisted to wallet metadata and consumed by signing
       // (DR-1), so it must observe the account's authority on its own fetch,
-      // byte-identical to pre-refactor behavior. All four still start
-      // concurrently, exactly as before.
+      // byte-identical to pre-refactor behavior.
       const accountInfoPromise = this.withTimeout(
         this.algodClient.accountInformation(address).do(),
         'account info'
       );
 
-      const [accountInfo, mimirAssets, priceData, rekeyInfo] =
+      const [accountInfo, mimirAssets, priceData, rekeyInfo, peraTiers] =
         await Promise.allSettled([
           accountInfoPromise,
           this.getMimirAssets(address),
@@ -388,6 +420,7 @@ export class NetworkService {
           // the wallet shows on the next refresh even inside the 10s cache
           // TTL (Codex pass C #3). The cache still serves signing lookups.
           this.getAccountRekeyInfo(address, false, true),
+          peraTiersFor(this.currentNetworkId),
         ]);
 
       if (accountInfo.status === 'rejected') {
@@ -546,6 +579,14 @@ export class NetworkService {
         console.warn('Failed to fetch Mimir assets:', mimirAssets.reason);
       }
 
+      const tiers =
+        peraTiers.status === 'fulfilled' ? peraTiers.value : undefined;
+      if (tiers?.size) {
+        assets = assets.map((asset) =>
+          withPeraTier(asset, tiers.get(asset.assetId))
+        );
+      }
+
       // Enhance assets with pricing data for Algorand network
       const pricing = priceData.status === 'fulfilled' ? priceData.value : {};
       assets = this.enhanceAssetsWithPricing(assets, pricing.assetPrices);
@@ -684,10 +725,13 @@ export class NetworkService {
     // Otherwise treat it as an ASA: algod holdings are the source of truth for
     // whether the account actually holds it (mirrors mergeAssetsWithMimirData,
     // which only surfaces ASAs present in the algod holdings).
-    const accountInfo = await this.withTimeout(
-      this.algodClient.accountInformation(address).do(),
-      'account info'
-    );
+    const [accountInfo, tiers] = await Promise.all([
+      this.withTimeout(
+        this.algodClient.accountInformation(address).do(),
+        'account info'
+      ),
+      peraTiersFor(this.currentNetworkId),
+    ]);
     // algosdk v3 exposes `assetId` (a uint64 bigint); compare as strings so
     // large IDs aren't collapsed by a lossy Number() cast.
     const holding = accountInfo.assets?.find(
@@ -739,19 +783,22 @@ export class NetworkService {
       return null;
     }
 
-    return {
-      assetId,
-      amount: holding.amount,
-      decimals,
-      name: safeAssetText(assetInfo?.params?.name) ?? mimirMeta?.name,
-      unitName: safeAssetText(assetInfo?.params?.unitName),
-      symbol: mimirMeta?.symbol,
-      imageUrl: mimirMeta?.imageUrl,
-      usdValue: mimirMeta?.usdValue,
-      verified: mimirMeta?.verified,
-      assetType: 'asa',
-      contractId: mimirMeta?.contractId,
-    };
+    return withPeraTier(
+      {
+        assetId,
+        amount: holding.amount,
+        decimals,
+        name: safeAssetText(assetInfo?.params?.name) ?? mimirMeta?.name,
+        unitName: safeAssetText(assetInfo?.params?.unitName),
+        symbol: mimirMeta?.symbol,
+        imageUrl: mimirMeta?.imageUrl,
+        usdValue: mimirMeta?.usdValue,
+        verified: mimirMeta?.verified,
+        assetType: 'asa',
+        contractId: mimirMeta?.contractId,
+      },
+      tiers?.get(assetId)
+    );
   }
 
   private async getMimirAssets(address: string): Promise<MimirAsset[]> {

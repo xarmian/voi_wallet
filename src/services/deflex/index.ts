@@ -3,6 +3,10 @@
  * Provides access to Deflex swap aggregator on Algorand Mainnet via SDK
  */
 
+import {
+  getPeraAssetMetadata,
+  isVerifiedTier,
+} from '@/services/assetMetadata/pera';
 import { DeflexClient } from '@txnlab/deflex';
 import algosdk from 'algosdk';
 import {
@@ -107,11 +111,14 @@ export class DeflexSwapService implements SwapProvider {
 
     try {
       // TASK-440 #9: the deadline covers the body read too.
-      const response = await fetchBuffered(
-        TINYMAN_ASA_LIST_URL,
-        {},
-        REQUEST_TIMEOUT
-      );
+      const [directory, verification] = await Promise.allSettled([
+        fetchBuffered(TINYMAN_ASA_LIST_URL, {}, REQUEST_TIMEOUT),
+        getPeraAssetMetadata(this.networkId)?.getVerifiedTiers(),
+      ]);
+      if (directory.status === 'rejected') throw directory.reason;
+      const response = directory.value;
+      const tiers =
+        verification.status === 'fulfilled' ? verification.value : undefined;
 
       if (!response.ok) {
         throw new DeflexApiError(
@@ -122,18 +129,23 @@ export class DeflexSwapService implements SwapProvider {
 
       const asaList: TinymanAsaList = await response.json();
 
-      // Convert to SwapToken array
+      // Pera supplies verification. Tinyman supplies only names, decimals and icons.
       const tokens: SwapToken[] = Object.entries(asaList)
         .filter(([_, token]) => !token.deleted) // Filter out deleted tokens
-        .map(([id, token]: [string, TinymanAsaToken]) => ({
-          id: parseInt(id, 10),
-          // Chosen by the token creator, so kept as safe text.
-          symbol: safeDappText(token.unit_name),
-          name: safeDappText(token.name),
-          decimals: token.decimals || 0,
-          logoUrl: token.logo?.png || token.logo?.svg,
-          verified: true, // Tinyman list is curated
-        }));
+        .map(([key, token]: [string, TinymanAsaToken]) => {
+          const id = parseInt(key, 10);
+          const verificationTier = tiers?.get(id);
+          return {
+            id,
+            // Chosen by the token creator, so kept as safe text.
+            symbol: safeDappText(token.unit_name),
+            name: safeDappText(token.name),
+            decimals: token.decimals || 0,
+            logoUrl: token.logo?.png || token.logo?.svg,
+            verificationTier,
+            verified: isVerifiedTier(verificationTier),
+          };
+        });
 
       // Update caches
       this.tokensCache = {

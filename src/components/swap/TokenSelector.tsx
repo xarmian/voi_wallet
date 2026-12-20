@@ -1,5 +1,6 @@
 import {
   getNetworkConfig,
+  networkCapability,
   DEFAULT_NETWORK_ID,
 } from '@/services/network/config';
 /**
@@ -7,6 +8,9 @@ import {
  * Allows users to select tokens for swapping
  */
 
+import { PeraAttribution } from '@/components/pera/PeraAttribution';
+import { PeraVerificationBadge } from '@/components/pera/PeraVerificationBadge';
+import { usePeraAssetDetails } from '@/hooks/usePeraAssetDetails';
 import { useMotion } from '@/hooks/useMotion';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
@@ -33,7 +37,10 @@ import { NetworkId } from '../../types/network';
 import { useWalletStore } from '../../store/walletStore';
 import { NetworkService } from '../../services/network';
 import { AccountBalance } from '../../types/wallet';
-import { getTokenImageSource } from '../../utils/tokenImages';
+import {
+  getTokenImageSource,
+  type TokenImageSource,
+} from '../../utils/tokenImages';
 import { redactError } from '@/utils/logRedaction';
 
 interface TokenSelectorProps {
@@ -52,6 +59,113 @@ interface TokenWithBalance extends SwapToken {
   balance?: string;
   balanceFormatted?: string;
   usdValue?: string;
+}
+
+function TokenRow({
+  item,
+  isSelected,
+  onPress,
+  styles,
+  theme,
+  networkId,
+}: {
+  item: TokenWithBalance;
+  isSelected: boolean;
+  onPress: () => void;
+  styles: ReturnType<typeof createStyles>;
+  theme: Theme;
+  networkId?: NetworkId;
+}) {
+  const hasBalance = parseFloat(item.balance || '0') > 0;
+  const peraEnabled =
+    item.id > 0 &&
+    !!networkCapability(networkId ?? DEFAULT_NETWORK_ID, 'assetMetadata');
+  const details = usePeraAssetDetails(
+    networkId ?? DEFAULT_NETWORK_ID,
+    item.id,
+    peraEnabled
+  );
+  const imageSource: TokenImageSource = details?.logoUrl
+    ? { type: 'uri', uri: details.logoUrl }
+    : getTokenImageSource(item, networkId);
+  const tier = details?.tier ?? item.verificationTier;
+
+  return (
+    <TouchableOpacity
+      style={[styles.tokenItem, isSelected && styles.tokenItemSelected]}
+      onPress={onPress}
+      activeOpacity={0.7}
+    >
+      {/* Token Icon */}
+      <View style={styles.tokenIconContainer}>
+        {imageSource ? (
+          imageSource.type === 'uri' ? (
+            <Image
+              source={{ uri: imageSource.uri }}
+              style={styles.tokenIcon}
+              contentFit="cover"
+              cachePolicy="memory-disk"
+              recyclingKey={imageSource.uri}
+              placeholder={require('../../../assets/icon.png')}
+            />
+          ) : (
+            <Image source={imageSource.source} style={styles.tokenIcon} />
+          )
+        ) : (
+          <View style={styles.tokenIconPlaceholder}>
+            <Text style={styles.tokenIconText}>{item.symbol[0]}</Text>
+          </View>
+        )}
+      </View>
+
+      {/* Token Info */}
+      <View style={styles.tokenInfo}>
+        <View style={styles.tokenNameRow}>
+          <Text style={styles.tokenSymbol}>{item.symbol}</Text>
+          {tier !== undefined ? (
+            <PeraVerificationBadge tier={tier} size={16} />
+          ) : (
+            item.verified && (
+              <Ionicons
+                name="checkmark-circle"
+                size={16}
+                color={theme.colors.success}
+              />
+            )
+          )}
+        </View>
+        <Text style={styles.tokenName} numberOfLines={2}>
+          {item.name}
+        </Text>
+        <Text style={styles.tokenId}>ID: {item.id}</Text>
+      </View>
+
+      {/* Balance */}
+      <View style={styles.balanceContainer}>
+        {hasBalance ? (
+          <>
+            <Text style={styles.balanceAmount}>{item.balanceFormatted}</Text>
+            {item.usdValue && parseFloat(item.usdValue) > 0 && (
+              <Text style={styles.balanceUsd}>${item.usdValue}</Text>
+            )}
+          </>
+        ) : (
+          <Text style={styles.noBalance}>-</Text>
+        )}
+      </View>
+
+      {/* Selection Indicator */}
+      {isSelected && (
+        <View style={styles.selectedIndicator}>
+          <Ionicons
+            name="checkmark"
+            size={20}
+            color={theme.colors.buttonText}
+          />
+        </View>
+      )}
+    </TouchableOpacity>
+  );
 }
 
 export const TokenSelector: React.FC<TokenSelectorProps> = ({
@@ -380,85 +494,16 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
     onClose();
   };
 
-  const renderTokenItem = ({ item }: { item: TokenWithBalance }) => {
-    const isSelected = item.id === selectedTokenId;
-    const hasBalance = parseFloat(item.balance || '0') > 0;
-
-    const imageSource = getTokenImageSource(item, networkId);
-
-    return (
-      <TouchableOpacity
-        style={[styles.tokenItem, isSelected && styles.tokenItemSelected]}
-        onPress={() => handleSelectToken(item)}
-        activeOpacity={0.7}
-      >
-        {/* Token Icon */}
-        <View style={styles.tokenIconContainer}>
-          {imageSource ? (
-            imageSource.type === 'uri' ? (
-              <Image
-                source={{ uri: imageSource.uri }}
-                style={styles.tokenIcon}
-                contentFit="cover"
-                cachePolicy="memory-disk"
-                recyclingKey={imageSource.uri}
-                placeholder={require('../../../assets/icon.png')}
-              />
-            ) : (
-              <Image source={imageSource.source} style={styles.tokenIcon} />
-            )
-          ) : (
-            <View style={styles.tokenIconPlaceholder}>
-              <Text style={styles.tokenIconText}>{item.symbol[0]}</Text>
-            </View>
-          )}
-        </View>
-
-        {/* Token Info */}
-        <View style={styles.tokenInfo}>
-          <View style={styles.tokenNameRow}>
-            <Text style={styles.tokenSymbol}>{item.symbol}</Text>
-            {item.verified && (
-              <Ionicons
-                name="checkmark-circle"
-                size={16}
-                color={theme.colors.success}
-              />
-            )}
-          </View>
-          <Text style={styles.tokenName} numberOfLines={2}>
-            {item.name}
-          </Text>
-          <Text style={styles.tokenId}>ID: {item.id}</Text>
-        </View>
-
-        {/* Balance */}
-        <View style={styles.balanceContainer}>
-          {hasBalance ? (
-            <>
-              <Text style={styles.balanceAmount}>{item.balanceFormatted}</Text>
-              {item.usdValue && parseFloat(item.usdValue) > 0 && (
-                <Text style={styles.balanceUsd}>${item.usdValue}</Text>
-              )}
-            </>
-          ) : (
-            <Text style={styles.noBalance}>-</Text>
-          )}
-        </View>
-
-        {/* Selection Indicator */}
-        {isSelected && (
-          <View style={styles.selectedIndicator}>
-            <Ionicons
-              name="checkmark"
-              size={20}
-              color={theme.colors.buttonText}
-            />
-          </View>
-        )}
-      </TouchableOpacity>
-    );
-  };
+  const renderTokenItem = ({ item }: { item: TokenWithBalance }) => (
+    <TokenRow
+      item={item}
+      isSelected={item.id === selectedTokenId}
+      onPress={() => handleSelectToken(item)}
+      styles={styles}
+      theme={theme}
+      networkId={networkId}
+    />
+  );
 
   const translateY = slideAnim.interpolate({
     inputRange: [0, 1],
@@ -576,6 +621,17 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
                   <FlatList
                     style={styles.tokenList}
                     data={filteredTokens}
+                    // Rows fetch Pera details when rendered: keep the
+                    // pre-rendered window near the screen.
+                    windowSize={5}
+                    ListFooterComponent={
+                      networkCapability(
+                        networkId ?? DEFAULT_NETWORK_ID,
+                        'assetMetadata'
+                      ) ? (
+                        <PeraAttribution />
+                      ) : undefined
+                    }
                     renderItem={renderTokenItem}
                     keyExtractor={(item) => item.id.toString()}
                     contentContainerStyle={styles.listContent}

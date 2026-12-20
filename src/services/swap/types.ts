@@ -3,6 +3,8 @@
  * Network-agnostic interfaces for swap operations across multiple DEX providers
  */
 
+import type { AssetVerificationTier } from '@/types/wallet';
+
 /**
  * Unified token representation for swap operations
  */
@@ -13,6 +15,7 @@ export interface SwapToken {
   decimals: number;
   logoUrl?: string;
   verified?: boolean;
+  verificationTier?: AssetVerificationTier;
 }
 
 /**

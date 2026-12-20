@@ -52,6 +52,8 @@ import { NetworkId } from '@/types/network';
 import AccountListModal from '@/components/account/AccountListModal';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import AddAccountModal from '@/components/account/AddAccountModal';
+import { PeraAttribution } from '@/components/pera/PeraAttribution';
+import { networkCapability } from '@/services/network/config';
 import AssetItem from '@/components/assets/AssetItem';
 import AccountAvatar from '@/components/account/AccountAvatar';
 import AccountAddressLine from '@/components/wallet/AccountAddressLine';
@@ -857,10 +859,15 @@ export default function HomeScreen() {
             }
           />
         ))}
+        {networkCapability(currentNetwork, 'assetMetadata') &&
+          filteredAndSortedAssets.some((asset) => asset.assetId !== 0) && (
+            <PeraAttribution />
+          )}
       </>
     );
   }, [
     accountBalance,
+    currentNetwork,
     currentNetworkConfig,
     handleAssetPress,
     filterAndSortSingleNetworkAssets,

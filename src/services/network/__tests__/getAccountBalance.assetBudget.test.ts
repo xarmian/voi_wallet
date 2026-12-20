@@ -13,6 +13,7 @@
 // publishes with every unresolved asset OMITTED (never a guessed decimals: 0).
 // What did resolve is cached, so each refresh makes progress.
 
+import { PeraAssetMetadataService } from '@/services/assetMetadata/pera';
 import algosdk from 'algosdk';
 import { NetworkService } from '../index';
 import { NetworkId } from '@/types/network';
@@ -92,6 +93,9 @@ describe('NetworkService.getAccountBalance: bounded ASA metadata pass (TASK-489)
 
   beforeEach(() => {
     jest.useFakeTimers();
+    jest
+      .spyOn(PeraAssetMetadataService.prototype, 'getVerifiedTiers')
+      .mockResolvedValue(new Map());
     service = NetworkService.getInstance(NetworkId.ALGORAND_MAINNET);
     (service as any).assetParamsCache.clear();
     (service as any).rekeyInfoCache.clear();

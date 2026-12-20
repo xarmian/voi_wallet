@@ -3,6 +3,7 @@ import {
   REKEY_STATUS_TTL,
 } from '@/services/wallet/networkRekeyStatus';
 import { invalidateRekeyStatus } from '@/services/wallet/rekeyStatusInvalidation';
+import { PeraAssetMetadataService } from '@/services/assetMetadata/pera';
 import algosdk from 'algosdk';
 import { NetworkService } from '../index';
 import { NetworkId } from '@/types/network';
@@ -72,6 +73,9 @@ describe('NetworkService.getAccountBalance (batch + dedupe, TASK-46)', () => {
   let service: NetworkService;
 
   beforeEach(() => {
+    jest
+      .spyOn(PeraAssetMetadataService.prototype, 'getVerifiedTiers')
+      .mockResolvedValue(new Map());
     service = NetworkService.getInstance(NetworkId.ALGORAND_MAINNET);
     // Wipe shared-singleton caches so each test starts clean.
     (service as any).assetParamsCache.clear();
@@ -86,6 +90,106 @@ describe('NetworkService.getAccountBalance (batch + dedupe, TASK-46)', () => {
 
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  it('adds Pera tiers to held ASAs and leaves unlisted holdings alone', async () => {
+    jest
+      .mocked(PeraAssetMetadataService.prototype.getVerifiedTiers)
+      .mockResolvedValue(
+        new Map([
+          [1000, 'verified'],
+          [1001, 'trusted'],
+          [1002, 'suspicious'],
+          [1003, 'unverified'],
+        ] as const)
+      );
+    (service as any).algodClient = makeAlgodProbe({
+      amount: 1n,
+      assets: makeAssets(5),
+    }).algodClient;
+    const { assets } = await service.getAccountBalance(ADDRESS);
+    expect(assets.map((a) => [a.verificationTier, a.verified])).toEqual([
+      ['verified', 1],
+      ['trusted', 1],
+      ['suspicious', 0],
+      ['unverified', 0],
+      [undefined, undefined],
+    ]);
+    expect(assets[4]).not.toHaveProperty('verificationTier');
+    expect(assets[4]).not.toHaveProperty('verified');
+  });
+
+  // Real timers: the balance path's other timers stall under fake ones.
+  it('loads balances without tiers when the Pera list hangs past 4 seconds', async () => {
+    jest
+      .mocked(PeraAssetMetadataService.prototype.getVerifiedTiers)
+      .mockReturnValue(new Promise(() => {}));
+    (service as any).algodClient = makeAlgodProbe({
+      amount: 1n,
+      assets: makeAssets(1),
+    }).algodClient;
+    const started = Date.now();
+    let settled = false;
+    const pending = service.getAccountBalance(ADDRESS).finally(() => {
+      settled = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 3500));
+    expect(settled).toBe(false);
+    const { assets } = await pending;
+    expect(Date.now() - started).toBeGreaterThanOrEqual(3990);
+    expect(assets[0]).toMatchObject({ assetId: 1000, amount: 100n });
+    expect(assets[0]).not.toHaveProperty('verificationTier');
+  }, 10000);
+
+  it('keeps balances when the Pera request rejects', async () => {
+    jest
+      .mocked(PeraAssetMetadataService.prototype.getVerifiedTiers)
+      .mockRejectedValue(new Error('offline'));
+    (service as any).algodClient = makeAlgodProbe({
+      amount: 1n,
+      assets: makeAssets(1),
+    }).algodClient;
+    const { assets } = await service.getAccountBalance(ADDRESS);
+    expect(assets[0]).toMatchObject({ assetId: 1000, amount: 100n });
+    expect(assets[0]).not.toHaveProperty('verificationTier');
+    expect(
+      PeraAssetMetadataService.prototype.getVerifiedTiers
+    ).toHaveBeenCalledTimes(1);
+  });
+
+  it('adds a Pera tier to a single ASA', async () => {
+    jest
+      .mocked(PeraAssetMetadataService.prototype.getVerifiedTiers)
+      .mockResolvedValue(new Map([[1000, 'trusted']] as const));
+    (service as any).algodClient = makeAlgodProbe({
+      amount: 1n,
+      assets: makeAssets(1),
+    }).algodClient;
+    jest
+      .spyOn(service as any, 'getAssetInfo')
+      .mockResolvedValue({ params: { decimals: 6 } });
+    expect(await service.getSingleAssetBalance(ADDRESS, 1000)).toMatchObject({
+      verificationTier: 'trusted',
+      verified: 1,
+    });
+  });
+
+  it('keeps Voi Mimir verification without calling Pera', async () => {
+    const voi = NetworkService.getInstance(NetworkId.VOI_MAINNET);
+    (voi as any).algodClient = makeAlgodProbe({
+      amount: 1n,
+      assets: makeAssets(1),
+    }).algodClient;
+    jest
+      .spyOn(voi as any, 'getMimirAssets')
+      .mockResolvedValue([{ assetType: 'asa', contractId: 1000, verified: 1 }]);
+    jest.spyOn(voi as any, 'getPricingData').mockResolvedValue({});
+    const { assets } = await voi.getAccountBalance(ADDRESS);
+    expect(assets[0].verified).toBe(1);
+    expect(assets[0]).not.toHaveProperty('verificationTier');
+    expect(
+      PeraAssetMetadataService.prototype.getVerifiedTiers
+    ).not.toHaveBeenCalled();
   });
 
   // TASK-421 (c): a failed rekey lookup must be distinguishable from "not

@@ -1,4 +1,7 @@
 import NativeTokenIcon from '@/components/common/NativeTokenIcon';
+import { PeraVerificationBadge } from '@/components/pera/PeraVerificationBadge';
+import { usePeraAssetDetails } from '@/hooks/usePeraAssetDetails';
+import { networkCapability } from '@/services/network/config';
 import React, { useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Image } from 'expo-image';
@@ -24,9 +27,21 @@ export default function AssetItem({
   nativePrice,
   onPress,
 }: AssetItemProps) {
-  const [imageError, setImageError] = useState(false);
   const currentNetworkConfig = useCurrentNetworkConfig();
   const styles = useThemedStyles(createStyles);
+  const networkId = currentNetworkConfig.id;
+  const showPera =
+    !isNative &&
+    asset.assetId > 0 &&
+    asset.assetType !== 'arc200' &&
+    !!networkCapability(networkId, 'assetMetadata');
+  const details = usePeraAssetDetails(networkId, asset.assetId, showPera);
+  const tier = showPera ? (details?.tier ?? asset.verificationTier) : undefined;
+  const normalizedImageUrl = normalizeAssetImageUrl(
+    asset.imageUrl || details?.logoUrl
+  );
+  const [failedUrl, setFailedUrl] = useState<string>();
+  if (failedUrl && failedUrl !== normalizedImageUrl) setFailedUrl(undefined);
 
   const formatBalance = () => {
     if (isNative) {
@@ -84,9 +99,7 @@ export default function AssetItem({
       );
     }
 
-    const normalizedImageUrl = normalizeAssetImageUrl(asset.imageUrl);
-
-    if (!normalizedImageUrl || imageError) {
+    if (!normalizedImageUrl || failedUrl === normalizedImageUrl) {
       return (
         <View style={styles.placeholderIcon}>
           <Ionicons
@@ -105,18 +118,29 @@ export default function AssetItem({
         contentFit="cover"
         cachePolicy="memory-disk"
         recyclingKey={normalizedImageUrl}
-        onError={() => setImageError(true)}
+        onError={() => setFailedUrl(normalizedImageUrl)}
       />
     );
   };
+
+  const name = (
+    <Text style={styles.assetName} numberOfLines={1}>
+      {getAssetName()}
+    </Text>
+  );
 
   return (
     <TouchableOpacity style={styles.container} onPress={onPress}>
       {renderAssetImage()}
       <View style={styles.assetInfo}>
-        <Text style={styles.assetName} numberOfLines={1}>
-          {getAssetName()}
-        </Text>
+        {showPera ? (
+          <View style={styles.nameRow}>
+            {name}
+            <PeraVerificationBadge tier={tier} size={14} />
+          </View>
+        ) : (
+          name
+        )}
         <Text style={styles.assetSymbol} numberOfLines={1}>
           {getAssetSymbol()}
         </Text>
@@ -168,7 +192,13 @@ const createStyles = (theme: Theme) =>
       gap: 2,
       marginRight: theme.spacing.sm,
     },
+    nameRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: theme.spacing.xs,
+    },
     assetName: {
+      flexShrink: 1,
       fontSize: 13,
       color: theme.colors.textMuted,
     },
