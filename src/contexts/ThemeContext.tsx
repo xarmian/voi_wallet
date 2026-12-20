@@ -126,9 +126,9 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({ children }) => {
     }
 
     if (wipedSince(epoch)) return;
-    await saveBackgroundImageEnabled(true);
+    await saveBackgroundImageEnabled(true, epoch);
     if (wipedSince(epoch)) return;
-    await saveNFTTheme(nftData, baseTheme.mode, true);
+    await saveNFTTheme(nftData, baseTheme.mode, true, epoch);
     if (wipedSince(epoch)) return;
     setNftThemeDataState(nftData);
     setNftBackgroundEnabledState(true);

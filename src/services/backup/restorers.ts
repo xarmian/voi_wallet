@@ -48,6 +48,7 @@ import {
 } from './types';
 import { redactAddress, redactError } from '@/utils/logRedaction';
 import { keyKindOf } from '@/utils/keyIdentity';
+import { restoreNFTThemePick } from '@/services/theme/themeStorage';
 import { wipeEpoch, wipedSince } from '@/services/wipe/gate';
 import { useExperimentalStore } from '@/store/experimentalStore';
 import {
@@ -72,7 +73,6 @@ import {
 const STORAGE_KEYS = {
   // Theme
   THEME_MODE: '@voi_wallet_theme_mode',
-  NFT_THEME: '@voi_wallet_nft_theme',
   NFT_THEME_ENABLED: '@voi_wallet_nft_theme_enabled',
   NFT_THEME_PALETTE_INDEX: '@voi_wallet_nft_theme_palette_index',
   NFT_THEME_BACKGROUND_ENABLED: '@voi_wallet_nft_theme_background_enabled',
@@ -1445,20 +1445,16 @@ export function restoreAccounts(
 /**
  * Restore settings from backup
  */
-export async function restoreSettings(settings: BackupSettings): Promise<void> {
+export async function restoreSettings(
+  settings: BackupSettings,
+  epoch: number = wipeEpoch()
+): Promise<void> {
   try {
     const keyValuePairs: [string, string][] = [];
 
     // Theme settings
     if (settings.theme) {
       keyValuePairs.push([STORAGE_KEYS.THEME_MODE, settings.theme.mode]);
-
-      if (settings.theme.nftTheme) {
-        keyValuePairs.push([
-          STORAGE_KEYS.NFT_THEME,
-          JSON.stringify(settings.theme.nftTheme),
-        ]);
-      }
 
       keyValuePairs.push([
         STORAGE_KEYS.NFT_THEME_ENABLED,
@@ -1514,9 +1510,12 @@ export async function restoreSettings(settings: BackupSettings): Promise<void> {
       ]);
     }
 
-    // Write all settings at once
+    // Batch the other settings before queuing the wallpaper pick.
     if (keyValuePairs.length > 0) {
       await AsyncStorage.multiSet(keyValuePairs);
+    }
+    if (settings.theme?.nftTheme) {
+      await restoreNFTThemePick(JSON.stringify(settings.theme.nftTheme), epoch);
     }
   } catch (error) {
     throw new BackupError(
@@ -1759,7 +1758,7 @@ export async function performFullRestore(
     // None of these writes goes through a store with its own wipe check: each
     // writes AsyncStorage directly.
     stopIfWiped();
-    await restoreSettings(settings);
+    await restoreSettings(settings, epoch);
     stopIfWiped();
     remoteSignerSettingsRestored = await restoreRemoteSignerSettings(
       settings.remoteSigner

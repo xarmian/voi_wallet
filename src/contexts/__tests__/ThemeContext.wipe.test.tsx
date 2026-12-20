@@ -5,17 +5,20 @@
  */
 import React, { useEffect } from 'react';
 import { act, render } from '@testing-library/react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import type * as themeStorage from '@/services/theme/themeStorage';
 
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
 );
 const mockSaveBackground = jest.fn(async () => {});
 const mockLoadNFTTheme = jest.fn();
-const mockSaveNFTTheme = jest.fn(async () => {});
+type SaveArgs = Parameters<typeof themeStorage.saveNFTTheme>;
+const mockSaveNFTTheme = jest.fn<Promise<void>, SaveArgs>(async () => {});
 jest.mock('@/services/theme/themeStorage', () => ({
   ...jest.requireActual('@/services/theme/themeStorage'),
   loadNFTTheme: () => mockLoadNFTTheme(),
-  saveNFTTheme: (...args: unknown[]) => mockSaveNFTTheme(...(args as [])),
+  saveNFTTheme: (...args: SaveArgs) => mockSaveNFTTheme(...args),
   loadNFTThemeEnabled: jest.fn(async () => true),
   saveNFTThemeEnabled: jest.fn(async () => {}),
   loadBackgroundImageEnabled: jest.fn(async () => true),
@@ -24,7 +27,7 @@ jest.mock('@/services/theme/themeStorage', () => ({
   saveOverlayIntensity: jest.fn(async () => {}),
   clearNFTTheme: jest.fn(async () => {}),
 }));
-import { legacy } from '@/services/theme/__tests__/wallpaperFixtures';
+import { key, legacy } from '@/services/theme/__tests__/wallpaperFixtures';
 import { ThemeProvider, useTheme } from '../ThemeContext';
 import {
   closeWipeWindow,
@@ -120,6 +123,38 @@ test('an NFT pick that started before the wipe is neither saved nor shown', asyn
     await picking;
   });
   expect(mockSaveNFTTheme).not.toHaveBeenCalled();
+  expect(context?.nftThemeData).toBeNull();
+  await view.unmount();
+});
+
+test('a wipe skips a context pick waiting behind another pick write', async () => {
+  mockLoadNFTTheme.mockResolvedValue(null);
+  const view = await render(
+    <ThemeProvider>
+      <Probe onContext={seeContext} />
+    </ThemeProvider>
+  );
+  await flush();
+  const { saveNFTTheme } = jest.requireActual<typeof themeStorage>(
+    '@/services/theme/themeStorage'
+  );
+  mockSaveNFTTheme.mockImplementationOnce(saveNFTTheme);
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  jest.mocked(AsyncStorage.setItem).mockReturnValueOnce(hold);
+  await act(async () => {
+    const first = saveNFTTheme(legacy.nftData);
+    const picking = context?.setNFTTheme(NFT);
+    await Promise.resolve();
+    expect(mockSaveNFTTheme).toHaveBeenCalledTimes(1);
+    runWipeResets();
+    await AsyncStorage.removeItem(key);
+    release();
+    await Promise.all([first, picking]);
+  });
+  expect(await AsyncStorage.getItem(key)).toBeNull();
   expect(context?.nftThemeData).toBeNull();
   await view.unmount();
 });
