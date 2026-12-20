@@ -770,6 +770,13 @@ describe('the salt scan after a file restore', () => {
       return EMPTY_ACCOUNT_STATE;
     };
     const runs: Promise<{ status: string }>[] = [];
+    // The second run starts only after the first settles, which takes real
+    // time (candidate hashing yields on timers), so wait for it to start
+    // rather than for a fixed number of event-loop turns.
+    let secondStarted!: () => void;
+    const bothStarted = new Promise<void>((resolve) => {
+      secondStarted = resolve;
+    });
     jest
       .spyOn(postQuantumScan, 'startBackgroundSaltScan')
       .mockImplementation(async (target) => {
@@ -780,6 +787,7 @@ describe('the salt scan after a file restore', () => {
           timeoutMs: 60_000,
         });
         runs.push(run);
+        if (runs.length === 2) secondStarted();
         return run;
       });
     await performFullRestore(
@@ -788,9 +796,7 @@ describe('the salt scan after a file restore', () => {
       [],
       {} as never
     );
-    for (let i = 0; i < 10_000 && runs.length < 2; i++) {
-      await new Promise((resolve) => setImmediate(resolve));
-    }
+    await bothStarted;
     expect(runs).toHaveLength(2);
     const results = await Promise.all(runs);
     expect(results.map((r) => r.status)).toEqual(['complete', 'complete']);
