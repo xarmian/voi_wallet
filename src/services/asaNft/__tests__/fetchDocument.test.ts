@@ -27,6 +27,14 @@ it('returns media for an image content-type without reading the body', async () 
   expect(text).not.toHaveBeenCalled();
   expect(request.mock.calls[0][1].signal.aborted).toBe(true);
 });
+it('returns media for a large image without applying the metadata size cap', async () => {
+  const text = response('', 'image/jpeg', '2500000');
+  expect(await fetchMetadataDocument(url)).toEqual({
+    kind: 'media',
+    contentType: 'image/jpeg',
+  });
+  expect(text).not.toHaveBeenCalled();
+});
 it('rejects a body over the size cap', async () => {
   response('é'.repeat(30000));
   await expect(fetchMetadataDocument(url)).rejects.toThrow();
