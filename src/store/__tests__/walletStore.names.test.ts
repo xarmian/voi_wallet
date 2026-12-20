@@ -1,0 +1,183 @@
+import type { NameInfo } from '@/services/names';
+import { setActiveNetworkResolver } from '@/services/network/activeNetwork';
+import { NetworkId } from '@/types/network';
+import type { AccountMetadata, Wallet } from '@/types/wallet';
+import { useWalletStore } from '../walletStore';
+
+let mockNetworkId: NetworkId;
+const mockNfd = { getName: jest.fn(), getNames: jest.fn() };
+const mockEnvoi = { getName: jest.fn(), getNames: jest.fn() };
+jest.mock('@/services/names/nfd', () => ({
+  NfdNameService: { forNetwork: () => mockNfd },
+}));
+jest.mock('@/services/envoi', () => ({
+  EnvoiService: { forNetwork: () => mockEnvoi },
+}));
+jest.mock('@/services/network', () => ({
+  NetworkService: {
+    getInstance: () => ({ getCurrentNetworkId: () => mockNetworkId }),
+  },
+}));
+
+let mockAccounts: AccountMetadata[];
+const mockUpdateAccountMetadata = jest.fn(
+  async (update: Partial<AccountMetadata>) => {
+    const account = mockAccounts.find(
+      (candidate) => candidate.id === update.id
+    );
+    Object.assign(account!, update);
+  }
+);
+jest.mock('@/services/wallet', () => ({
+  MultiAccountWalletService: {
+    getAccount: async (id: string) =>
+      mockAccounts.find((account) => account.id === id),
+    updateAccountMetadata: (update: Partial<AccountMetadata>) =>
+      mockUpdateAccountMetadata(update),
+  },
+}));
+jest.mock('@/services/wallet/rekeyManager', () => ({
+  __esModule: true,
+  default: {},
+}));
+jest.mock('@/services/mimir', () => ({ MimirApiService: {} }));
+jest.mock('@/services/notifications', () => ({
+  notificationService: { getDeviceId: () => null },
+  DEFAULT_NOTIFICATION_PREFERENCES: {},
+}));
+jest.mock('@/services/realtime', () => ({ realtimeService: {} }));
+jest.mock('@react-native-async-storage/async-storage', () => ({
+  removeItem: jest.fn(async () => {}),
+}));
+
+const id = 'acc-1';
+const address = 'ADDR-acc-1';
+const algo = {
+  address,
+  name: 'alice.algo',
+  avatar: 'https://example.org/algo',
+};
+const voi = { address, name: 'alice.voi', avatar: 'https://example.org/voi' };
+const store = () => useWalletStore.getState();
+const switchToVoi = () => {
+  mockNetworkId = NetworkId.VOI_MAINNET;
+  return store().clearSingleNetworkCache();
+};
+
+beforeEach(() => {
+  mockNetworkId = NetworkId.ALGORAND_MAINNET;
+  setActiveNetworkResolver(() => mockNetworkId);
+  mockAccounts = [
+    { id, address, type: 'standard' },
+    { id: 'acc-2', address: 'ADDR-acc-2', type: 'standard' },
+  ] as AccountMetadata[];
+  const wallet = {
+    id: 'w',
+    activeAccountId: id,
+    accounts: mockAccounts.map((account) => ({ ...account })),
+  } as Wallet;
+  useWalletStore.setState({
+    wallet,
+    accountStates: {
+      [id]: {
+        isLoading: false,
+        lastError: null,
+        balanceError: null,
+        transactionsError: null,
+        recentTransactions: [],
+        recentTransactionsScope: null,
+        isBalanceLoading: false,
+        isBackgroundRefreshing: false,
+        balanceLastUpdated: 0,
+        balanceRefreshStartedAt: 0,
+        isTransactionsLoading: false,
+        transactionsLoadScope: null,
+        envoiName: undefined,
+        isEnvoiLoading: false,
+      },
+    },
+  });
+  mockNfd.getName.mockResolvedValue(algo);
+  mockNfd.getNames.mockResolvedValue(new Map([[address, algo]]));
+});
+
+it('clears names and loading flags synchronously for every account', async () => {
+  await store().loadEnvoiName(id);
+  expect(store().accountStates[id].envoiName).toEqual(algo);
+  mockNfd.getName.mockResolvedValueOnce(null);
+  const pending = store().loadEnvoiName('acc-2');
+  await Promise.resolve();
+  expect(store().accountStates['acc-2'].isEnvoiLoading).toBe(true);
+
+  const clearing = switchToVoi();
+  for (const account of mockAccounts) {
+    expect(store().accountStates[account.id].envoiName).toBeUndefined();
+    expect(store().accountStates[account.id].isEnvoiLoading).toBe(false);
+  }
+  await Promise.all([clearing, pending]);
+});
+
+it('reloads a cached null in a batch after switching networks', async () => {
+  mockNfd.getNames.mockResolvedValueOnce(new Map());
+  await store().loadEnvoiNamesBatch([id]);
+  expect(store().accountStates[id].envoiName).toBeNull();
+
+  await switchToVoi();
+  mockEnvoi.getNames.mockResolvedValueOnce(new Map([[address, voi]]));
+  await store().loadEnvoiNamesBatch([id]);
+  expect(mockEnvoi.getNames).toHaveBeenCalledWith([address]);
+  expect(store().accountStates[id].envoiName).toEqual(voi);
+});
+
+describe.each(['single', 'batch'])('%s lookup', (mode) => {
+  const load = () =>
+    mode === 'single'
+      ? store().loadEnvoiName(id)
+      : store().loadEnvoiNamesBatch([id]);
+
+  it.each<[string, NameInfo | null]>([
+    ['replaces the avatar', voi],
+    ['clears the avatar for a name without one', { address, name: voi.name }],
+    ['clears the avatar for no name', null],
+  ])('%s after switching networks', async (_, result) => {
+    await load();
+    expect(mockAccounts[0].avatarUrl).toBe(algo.avatar);
+
+    await switchToVoi();
+    mockEnvoi.getName.mockResolvedValue(result);
+    mockEnvoi.getNames.mockResolvedValue(new Map([[address, result]]));
+    await load();
+
+    if (mode === 'single') {
+      expect(mockEnvoi.getName).toHaveBeenCalledWith(address);
+    } else {
+      expect(mockEnvoi.getNames).toHaveBeenCalledWith([address]);
+    }
+    expect(store().accountStates[id].envoiName).toEqual(result);
+    expect(store().wallet!.accounts[0].avatarUrl).toBe(result?.avatar);
+    expect(mockAccounts[0].avatarUrl).toBe(result?.avatar);
+  });
+
+  it('ignores a result from the previous network', async () => {
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    mockNfd.getName.mockReturnValue(pending.then(() => algo));
+    mockNfd.getNames.mockReturnValue(
+      pending.then(() => new Map([[address, algo]]))
+    );
+    const loading = load();
+    await Promise.resolve();
+    expect(store().accountStates[id].isEnvoiLoading).toBe(true);
+
+    await switchToVoi();
+    const cleared = store().accountStates;
+    finish();
+    await loading;
+    expect(store().accountStates).toBe(cleared);
+    expect(store().accountStates[id].envoiName).toBeUndefined();
+    expect(store().wallet!.accounts[0].avatarUrl).toBeUndefined();
+    expect(mockUpdateAccountMetadata).not.toHaveBeenCalled();
+  });
+});

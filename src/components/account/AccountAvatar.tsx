@@ -172,13 +172,14 @@ export default function AccountAvatar({
       return;
     }
 
+    const cacheKey = `${currentNetwork}:${address}`;
     let initialUrl: string | null = null;
 
     if (account?.avatarUrl) {
       initialUrl = account.avatarUrl;
       setEnvoiAvatarUrl(account.avatarUrl);
       setAvatarError(false);
-      avatarUrlCache.set(address, account.avatarUrl);
+      avatarUrlCache.set(cacheKey, account.avatarUrl);
     }
 
     // Check if store already has avatar data for this address (don't use as dependency to avoid loops)
@@ -197,9 +198,9 @@ export default function AccountAvatar({
       initialUrl = persistedAvatar;
       setEnvoiAvatarUrl(persistedAvatar);
       setAvatarError(false);
-      avatarUrlCache.set(address, persistedAvatar);
-    } else if (avatarUrlCache.has(address)) {
-      const cachedUrl = avatarUrlCache.get(address);
+      avatarUrlCache.set(cacheKey, persistedAvatar);
+    } else if (avatarUrlCache.has(cacheKey)) {
+      const cachedUrl = avatarUrlCache.get(cacheKey);
       initialUrl = cachedUrl || null;
       setEnvoiAvatarUrl(initialUrl);
       if (cachedUrl) {
@@ -215,26 +216,26 @@ export default function AccountAvatar({
       }
     };
 
-    if (!avatarCallbacks.has(address)) {
-      avatarCallbacks.set(address, new Set());
+    if (!avatarCallbacks.has(cacheKey)) {
+      avatarCallbacks.set(cacheKey, new Set());
     }
-    avatarCallbacks.get(address)!.add(updateCallback);
+    avatarCallbacks.get(cacheKey)!.add(updateCallback);
 
     if (initialUrl) {
       return () => {
-        avatarCallbacks.get(address)?.delete(updateCallback);
+        avatarCallbacks.get(cacheKey)?.delete(updateCallback);
       };
     }
 
     // Check if already loading
-    if (avatarLoadingState.get(address)) {
+    if (avatarLoadingState.get(cacheKey)) {
       return () => {
-        avatarCallbacks.get(address)?.delete(updateCallback);
+        avatarCallbacks.get(cacheKey)?.delete(updateCallback);
       };
     }
 
     // Start loading
-    avatarLoadingState.set(address, true);
+    avatarLoadingState.set(cacheKey, true);
 
     const loadEnvoiAvatar = async () => {
       try {
@@ -248,11 +249,11 @@ export default function AccountAvatar({
         const finalUrl: string | null = avatarUrl || null;
 
         // Update shared cache
-        avatarUrlCache.set(address, finalUrl);
-        avatarLoadingState.set(address, false);
+        avatarUrlCache.set(cacheKey, finalUrl);
+        avatarLoadingState.set(cacheKey, false);
 
         // Notify all instances
-        const callbacks = avatarCallbacks.get(address);
+        const callbacks = avatarCallbacks.get(cacheKey);
         if (callbacks) {
           callbacks.forEach((callback) => callback(finalUrl));
         }
@@ -260,11 +261,11 @@ export default function AccountAvatar({
         console.warn('Failed to load Envoi avatar:', error);
 
         // Update shared cache with null
-        avatarUrlCache.set(address, null);
-        avatarLoadingState.set(address, false);
+        avatarUrlCache.set(cacheKey, null);
+        avatarLoadingState.set(cacheKey, false);
 
         // Notify all instances
-        const callbacks = avatarCallbacks.get(address);
+        const callbacks = avatarCallbacks.get(cacheKey);
         if (callbacks) {
           callbacks.forEach((callback) => callback(null));
         }
@@ -274,13 +275,13 @@ export default function AccountAvatar({
     loadEnvoiAvatar();
 
     return () => {
-      avatarCallbacks.get(address)?.delete(updateCallback);
+      avatarCallbacks.get(cacheKey)?.delete(updateCallback);
     };
     // account?.avatarUrl is read to seed the avatar; include it so a prop-level
     // avatar change re-seeds instead of showing the previous account's avatar.
     // (The store lookup at getState() stays intentionally non-reactive per the
     // note above — it would loop.)
-  }, [address, useEnvoiAvatar, size, account?.avatarUrl]);
+  }, [currentNetwork, address, useEnvoiAvatar, size, account?.avatarUrl]);
 
   const handleAvatarError = () => {
     setAvatarError(true);
