@@ -3,7 +3,10 @@ import { clearCachedKey } from '@/services/messaging/keyDerivation';
 import { forgetLedgerChatKeys } from '@/services/messaging/ledgerChatKeyCache';
 import { forgetAccountGroups } from '@/services/messaging/groups/storage';
 import { getActiveNetworkId } from '@/services/network/activeNetwork';
-import { networkWithCapability } from '@/services/network/config';
+import {
+  getNetworkConfig,
+  networkWithCapability,
+} from '@/services/network/config';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { create } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
@@ -2453,10 +2456,12 @@ export const useWalletStore = create<WalletState>()(
 
         const nextAvatarUrl = envoiName?.avatar ?? undefined;
         const shouldUpdateAvatar =
+          !!getNetworkConfig(networkId).capabilities.envoi &&
           (account.avatarUrl ?? undefined) !== nextAvatarUrl;
-        const avatarUpdatedAt = nextAvatarUrl
-          ? new Date().toISOString()
-          : undefined;
+        const avatarUpdatedAt =
+          shouldUpdateAvatar && nextAvatarUrl
+            ? new Date().toISOString()
+            : undefined;
 
         set((state) => {
           const currentAccountState =
@@ -2592,29 +2597,31 @@ export const useWalletStore = create<WalletState>()(
         }[] = [];
         const accountMetadataMap: Record<string, AccountMetadata> = {};
 
-        for (const { id, address } of accountsToLoad) {
-          const envoiName = results.get(address) || null;
-          try {
-            const accountMetadata =
-              await MultiAccountWalletService.getAccount(id);
-            if (getActiveNetworkId() !== networkId) return;
-            accountMetadataMap[id] = accountMetadata;
-            const nextAvatarUrl = envoiName?.avatar ?? undefined;
-            if ((accountMetadata.avatarUrl ?? undefined) !== nextAvatarUrl) {
-              metadataUpdates.push({
-                accountId: id,
-                nextAvatarUrl,
-                avatarUpdatedAt: nextAvatarUrl
-                  ? new Date().toISOString()
-                  : undefined,
-              });
+        if (getNetworkConfig(networkId).capabilities.envoi) {
+          for (const { id, address } of accountsToLoad) {
+            const envoiName = results.get(address) || null;
+            try {
+              const accountMetadata =
+                await MultiAccountWalletService.getAccount(id);
+              if (getActiveNetworkId() !== networkId) return;
+              accountMetadataMap[id] = accountMetadata;
+              const nextAvatarUrl = envoiName?.avatar ?? undefined;
+              if ((accountMetadata.avatarUrl ?? undefined) !== nextAvatarUrl) {
+                metadataUpdates.push({
+                  accountId: id,
+                  nextAvatarUrl,
+                  avatarUpdatedAt: nextAvatarUrl
+                    ? new Date().toISOString()
+                    : undefined,
+                });
+              }
+            } catch (error) {
+              console.warn(
+                '[WalletStore] Failed to load account metadata for avatar update',
+                { accountId: id },
+                error
+              );
             }
-          } catch (error) {
-            console.warn(
-              '[WalletStore] Failed to load account metadata for avatar update',
-              { accountId: id },
-              error
-            );
           }
         }
 

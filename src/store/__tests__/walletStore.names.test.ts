@@ -58,17 +58,21 @@ const algo = {
   avatar: 'https://example.org/algo',
 };
 const voi = { address, name: 'alice.voi', avatar: 'https://example.org/voi' };
+const savedAvatar = {
+  avatarUrl: 'https://example.org/previous-voi',
+  avatarUpdatedAt: '2025-01-01T00:00:00.000Z',
+};
 const store = () => useWalletStore.getState();
 const switchToVoi = () => {
   mockNetworkId = NetworkId.VOI_MAINNET;
   return store().clearSingleNetworkCache();
 };
 
-beforeEach(() => {
+function setupWallet(avatar?: typeof savedAvatar) {
   mockNetworkId = NetworkId.ALGORAND_MAINNET;
   setActiveNetworkResolver(() => mockNetworkId);
   mockAccounts = [
-    { id, address, type: 'standard' },
+    { id, address, type: 'standard', ...avatar },
     { id: 'acc-2', address: 'ADDR-acc-2', type: 'standard' },
   ] as AccountMetadata[];
   const wallet = {
@@ -99,9 +103,10 @@ beforeEach(() => {
   });
   mockNfd.getName.mockResolvedValue(algo);
   mockNfd.getNames.mockResolvedValue(new Map([[address, algo]]));
-});
+}
 
 it('clears names and loading flags synchronously for every account', async () => {
+  setupWallet();
   await store().loadEnvoiName(id);
   expect(store().accountStates[id].envoiName).toEqual(algo);
   mockNfd.getName.mockResolvedValueOnce(null);
@@ -118,6 +123,7 @@ it('clears names and loading flags synchronously for every account', async () =>
 });
 
 it('reloads a cached null in a batch after switching networks', async () => {
+  setupWallet();
   mockNfd.getNames.mockResolvedValueOnce(new Map());
   await store().loadEnvoiNamesBatch([id]);
   expect(store().accountStates[id].envoiName).toBeNull();
@@ -136,12 +142,33 @@ describe.each(['single', 'batch'])('%s lookup', (mode) => {
       : store().loadEnvoiNamesBatch([id]);
 
   it.each<[string, NameInfo | null]>([
+    ['an NFD avatar', algo],
+    ['no NFD name', null],
+  ])('preserves the Envoi avatar with %s', async (_, result) => {
+    setupWallet(savedAvatar);
+    const accounts = store().wallet!.accounts;
+    mockNfd.getName.mockResolvedValue(result);
+    mockNfd.getNames.mockResolvedValue(
+      result ? new Map([[address, result]]) : new Map()
+    );
+    await load();
+
+    expect(store().accountStates[id].envoiName).toEqual(result);
+    expect(store().accountStates[id].isEnvoiLoading).toBe(false);
+    expect(store().wallet!.accounts).toBe(accounts);
+    expect(accounts[0]).toMatchObject(savedAvatar);
+    expect(mockAccounts[0]).toMatchObject(savedAvatar);
+    expect(mockUpdateAccountMetadata).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, NameInfo | null]>([
     ['replaces the avatar', voi],
     ['clears the avatar for a name without one', { address, name: voi.name }],
     ['clears the avatar for no name', null],
   ])('%s after switching networks', async (_, result) => {
+    setupWallet(savedAvatar);
     await load();
-    expect(mockAccounts[0].avatarUrl).toBe(algo.avatar);
+    expect(mockAccounts[0].avatarUrl).toBe(savedAvatar.avatarUrl);
 
     await switchToVoi();
     mockEnvoi.getName.mockResolvedValue(result);
@@ -159,6 +186,7 @@ describe.each(['single', 'batch'])('%s lookup', (mode) => {
   });
 
   it('ignores a result from the previous network', async () => {
+    setupWallet();
     let finish!: () => void;
     const pending = new Promise<void>((resolve) => {
       finish = resolve;
