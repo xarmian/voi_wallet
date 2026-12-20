@@ -216,5 +216,12 @@ it.each([
   } else await expect(result).rejects.toThrow(error as RegExp);
   expect(mockSign).toHaveBeenCalledTimes(count);
   expect(mockWrite).not.toHaveBeenCalled();
-  expect(secret?.some(Boolean) ?? false).toBe(false);
+  const derives = failure !== 'wrong account' && failure !== 'locked';
+  expect(keys.deriveLedgerChatKey).toHaveBeenCalledTimes(derives ? 1 : 0);
+  if (derives) {
+    expect(secret).toBeDefined();
+    expect(secret?.some(Boolean)).toBe(false);
+  } else {
+    expect(secret).toBeUndefined();
+  }
 });
