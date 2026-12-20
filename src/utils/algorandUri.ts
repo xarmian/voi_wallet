@@ -1,4 +1,4 @@
-import algosdk from 'algosdk';
+import { canonicalAddress } from '@/utils/canonicalAddress';
 
 export interface AlgorandUriParams {
   address?: string;
@@ -107,21 +107,12 @@ export function parseAlgorandUri(uri: string): ParsedAlgorandUri | null {
     // Use address from path or address parameter
     const finalAddress = address || params.address || '';
 
-    // Validate address format if provided using algosdk
-    let isValidAddress = true;
-    if (finalAddress) {
-      try {
-        isValidAddress = algosdk.isValidAddress(finalAddress);
-      } catch (error) {
-        console.error('Address validation error:', error);
-        isValidAddress = false;
-      }
-    }
+    const canonical = canonicalAddress(finalAddress);
 
     return {
-      address: finalAddress,
+      address: canonical ?? finalAddress,
       params,
-      isValid: isValidAddress,
+      isValid: !finalAddress || canonical !== null,
       scheme,
     };
   } catch (error) {

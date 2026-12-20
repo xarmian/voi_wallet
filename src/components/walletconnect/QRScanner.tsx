@@ -19,7 +19,7 @@ import { DeepLinkService } from '@/services/deeplink';
 import { isWalletConnectUri } from '@/services/walletconnect/utils';
 import { isArc0090Uri } from '@/utils/arc0090Uri';
 import { parseArc0300AccountImportUri } from '@/utils/arc0300';
-import algosdk from 'algosdk';
+import { canonicalAddress } from '@/utils/canonicalAddress';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme, scrims } from '@/constants/themes';
@@ -458,33 +458,9 @@ export default function QRScanner({
 
   const resolveAlgorandAddress = (value: string): string | null => {
     const candidate = value.trim();
-    if (!candidate) {
-      return null;
-    }
-
-    try {
-      if (algosdk.isValidAddress(candidate)) {
-        return candidate;
-      }
-    } catch (error) {
-      console.error('Address validation failed:', redactError(error));
-    }
-
-    const upperCandidate = candidate.toUpperCase();
-    if (upperCandidate !== candidate) {
-      try {
-        if (algosdk.isValidAddress(upperCandidate)) {
-          return upperCandidate;
-        }
-      } catch (error) {
-        console.error(
-          'Uppercase address validation failed:',
-          redactError(error)
-        );
-      }
-    }
-
-    return null;
+    return (
+      canonicalAddress(candidate) ?? canonicalAddress(candidate.toUpperCase())
+    );
   };
 
   const handleGenericUri = async (data: string) => {

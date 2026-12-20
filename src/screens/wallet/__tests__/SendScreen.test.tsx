@@ -33,6 +33,8 @@ import { TransactionService } from '@/services/transactions';
 import { SecureKeyManager } from '@/services/secure/keyManager';
 import { render, fireEvent, act, within } from '@testing-library/react-native';
 import type { AccountBalance } from '@/types/wallet';
+import { addressSpellings } from '@/utils/__tests__/addressSpellings';
+import { resolveAddressOrName } from '@/utils/address';
 
 const VOI = 'voi-mainnet';
 const ALGO = 'algorand-mainnet';
@@ -858,7 +860,7 @@ describe('SendScreen: a new payment request replaces the previous one', () => {
     mockRouteParams = { recipient: RECIPIENT_A, amount: '100000' };
     const screen = await render(<SendScreen />);
     await settle();
-    // Let the debounced recipient resolver settle on link 1's address.
+    // Let the debounce window for the first link pass.
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 600));
     });
@@ -876,25 +878,25 @@ describe('SendScreen: a new payment request replaces the previous one', () => {
         .filter((c) => c[0] === 'TransactionConfirmation')
         .map((c) => (c[1] as { recipient: string }).recipient);
 
-    // Link 2 arrives; Send is pressed before the resolver's debounce runs.
+    // The second link prefills both fields immediately.
     await deliver(screen, { recipient: RECIPIENT_B, amount: '100000' });
     await pressSend();
-    expect(confirmedRecipients()).not.toContain(RECIPIENT_A);
+    expect(confirmedRecipients()).toEqual([RECIPIENT_B]);
 
-    // Once the resolver has run, Send goes to link 2's recipient.
+    // The target stays the same after the debounce window.
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 600));
     });
     await settle();
     await pressSend();
-    expect(confirmedRecipients()).toEqual([RECIPIENT_B]);
+    expect(confirmedRecipients()).toEqual([RECIPIENT_B, RECIPIENT_B]);
   });
 
-  it("never sends to the previous link's recipient when its resolution finishes late", async () => {
+  it('ignores a typed recipient that resolves after a new link arrives', async () => {
     mockActiveAccount = { id: 'a1', address: 'ADDR_VOI', type: 'standard' };
     mockBalances[VOI] = bal(VOI, 5_000_000n, 900_000n);
     mockAlgodAmounts = { [VOI]: 5_000_000n, [ALGO]: 3_000_000n };
-    // Link 1's recipient resolves only when the test says so.
+    // Typed input still goes through the debounced resolver.
     const lateA = makeDeferred<string>();
     jest
       .mocked(require('@/utils/address').resolveAddressOrName)
@@ -902,17 +904,20 @@ describe('SendScreen: a new payment request replaces the previous one', () => {
         input === RECIPIENT_A ? lateA.promise : Promise.resolve(input)
       );
 
-    mockRouteParams = { recipient: RECIPIENT_A, amount: '100000' };
+    mockRouteParams = { amount: '100000' };
     const screen = await render(<SendScreen />);
-    await settle();
-    // The debounce fires and link 1's resolution starts, still pending.
+    await fireEvent.changeText(
+      screen.getByPlaceholderText(RECIPIENT_PLACEHOLDER),
+      RECIPIENT_A
+    );
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 600));
     });
     await settle();
+    expect(resolveAddressOrName).toHaveBeenCalledWith(RECIPIENT_A, VOI);
 
     await deliver(screen, { recipient: RECIPIENT_B, amount: '100000' });
-    // Link 1's resolution finishes after link 2 arrived.
+    // The old lookup finishes after the link replaced the input.
     await act(async () => {
       lateA.resolve(RECIPIENT_A);
     });
@@ -941,7 +946,7 @@ describe('SendScreen: a new payment request replaces the previous one', () => {
     expect(confirmedRecipients()).toEqual([RECIPIENT_B]);
   });
 
-  it('re-resolves the recipient when the new link names the same one', async () => {
+  it('keeps the recipient when the new link names the same one', async () => {
     mockActiveAccount = { id: 'a1', address: 'ADDR_VOI', type: 'standard' };
     mockBalances[VOI] = bal(VOI, 5_000_000n, 900_000n);
     mockAlgodAmounts = { [VOI]: 5_000_000n, [ALGO]: 3_000_000n };
@@ -962,7 +967,7 @@ describe('SendScreen: a new payment request replaces the previous one', () => {
     });
     await settle();
 
-    // The address is resolved again, so Send is not left without a target.
+    // Prefilling the same address keeps Send connected to its target.
     const send = mockButtonPress.get('Send Transaction');
     expect(send).toBeDefined();
     await act(async () => {
@@ -1476,6 +1481,74 @@ it('keeps the asset list inside one glass surface with no blur in any row', asyn
   } finally {
     mockShowAssets = false;
   }
+});
+
+describe('canonical send recipients', () => {
+  const resolver = jest.mocked(resolveAddressOrName);
+  const flushDebounce = () =>
+    act(async () => {
+      await jest.advanceTimersByTimeAsync(600);
+    });
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    mockActiveAccount = { id: 'a1', address: 'ADDR_VOI', type: 'standard' };
+    mockBalances[VOI] = bal(VOI, 5_000_000n, 900_000n);
+    mockAlgodAmounts[VOI] = 5_000_000n;
+  });
+
+  afterEach(() => {
+    resolver.mockReset().mockResolvedValue('');
+    jest.useRealTimers();
+  });
+
+  it('prefills and confirms the canonical route recipient', async () => {
+    const { canonical, alternatives } = addressSpellings();
+    resolver.mockImplementation(async (input) => input);
+    mockRouteParams = { recipient: alternatives[0], amount: '100000' };
+    const view = await render(<SendScreen />);
+    await flushDebounce();
+    await fireEvent.press(view.getByText('Send Transaction'));
+    expect(mockNavigate).toHaveBeenCalledWith(
+      'TransactionConfirmation',
+      expect.objectContaining({ recipient: canonical })
+    );
+    expect(view.getByPlaceholderText('Enter address').props.value).toBe(
+      canonical
+    );
+    expect(resolver).not.toHaveBeenCalled();
+  });
+
+  it('settles after resolving a typed non-canonical address and confirms the canonical recipient', async () => {
+    const { canonical, alternatives } = addressSpellings();
+    resolver.mockImplementation(
+      jest.requireActual('@/utils/address').resolveAddressOrName
+    );
+    const view = await render(<SendScreen />);
+    await fireEvent.changeText(
+      view.getByPlaceholderText('Enter address'),
+      alternatives[0]
+    );
+    await fireEvent.changeText(
+      view.getByPlaceholderText(AMOUNT_PLACEHOLDER),
+      '0.1'
+    );
+    await flushDebounce();
+    await flushDebounce();
+    const calls = resolver.mock.calls.length;
+    expect(calls).toBeGreaterThan(0);
+    expect(calls).toBeLessThanOrEqual(2);
+    await act(async () => {
+      await jest.runOnlyPendingTimersAsync();
+    });
+    await flushDebounce();
+    expect(resolver).toHaveBeenCalledTimes(calls);
+    await fireEvent.press(view.getByText('Send Transaction'));
+    expect(mockNavigate).toHaveBeenCalledWith(
+      'TransactionConfirmation',
+      expect.objectContaining({ recipient: canonical })
+    );
+  });
 });
 
 it('keeps the recipient, decimal input, Max and Send connected to confirmation', async () => {

@@ -1,5 +1,6 @@
 import { invalidateRekeyStatus } from '@/services/wallet/rekeyStatusInvalidation';
 import algosdk from 'algosdk';
+import { canonicalAddress } from '@/utils/canonicalAddress';
 import { Buffer } from 'buffer';
 import { storage, secureStorage } from '../../platform';
 import {
@@ -1473,21 +1474,22 @@ export class MultiAccountWalletService {
     // running is refused even if the wipe ends before it writes.
     const creationGen = AccountSecureStorage.getResetGeneration();
     try {
-      if (!algosdk.isValidAddress(request.address)) {
+      const address = canonicalAddress(request.address);
+      if (!address) {
         throw new InvalidAddressError('Invalid Algorand address');
       }
 
       // Check if account already exists
-      const existingAccount = await this.findAccountByAddress(request.address);
+      const existingAccount = await this.findAccountByAddress(address);
       if (existingAccount) {
         throw new AccountExistsError('Account already exists in wallet');
       }
 
-      const publicKey = algosdk.decodeAddress(request.address).publicKey;
+      const publicKey = algosdk.decodeAddress(address).publicKey;
 
       const accountMetadata: WatchAccountMetadata = {
         id: this.generateAccountId(),
-        address: request.address,
+        address,
         publicKey: Buffer.from(publicKey).toString('hex'),
         type: AccountType.WATCH,
         label:
@@ -1525,17 +1527,20 @@ export class MultiAccountWalletService {
     // first await (see addWatchAccount).
     const creationGen = AccountSecureStorage.getResetGeneration();
     try {
-      if (
-        !algosdk.isValidAddress(request.originalAddress) ||
-        !algosdk.isValidAddress(request.authAddress)
-      ) {
+      const originalAddress = canonicalAddress(request.originalAddress);
+      const authAddress = canonicalAddress(request.authAddress);
+      if (!originalAddress || !authAddress) {
         throw new InvalidAddressError('Invalid Algorand address');
       }
 
+      const rekeyedFrom = request.rekeyedFrom
+        ? (canonicalAddress(request.rekeyedFrom) ?? request.rekeyedFrom)
+        : request.rekeyedFrom;
+
       // Verify rekey relationship (this would need a network service)
       const isRekeyed = await this.verifyRekeyRelationship(
-        request.originalAddress,
-        request.authAddress
+        originalAddress,
+        authAddress
       );
       if (!isRekeyed) {
         throw new RekeyVerificationError('Cannot verify rekey relationship');
@@ -1546,20 +1551,17 @@ export class MultiAccountWalletService {
       // derived from a read that timed out.
       const confirmedWallet = await this.getCurrentWalletConfirmed();
       const authAccount =
-        confirmedWallet?.accounts.find(
-          (acc) => acc.address === request.authAddress
-        ) ?? null;
+        confirmedWallet?.accounts.find((acc) => acc.address === authAddress) ??
+        null;
       const canSign =
         request.canSign ??
         (!!authAccount && authAccount.type === AccountType.STANDARD);
 
-      const publicKey = algosdk.decodeAddress(
-        request.originalAddress
-      ).publicKey;
+      const publicKey = algosdk.decodeAddress(originalAddress).publicKey;
 
       const accountMetadata: RekeyedAccountMetadata = {
         id: this.generateAccountId(),
-        address: request.originalAddress,
+        address: originalAddress,
         publicKey: Buffer.from(publicKey).toString('hex'),
         type: AccountType.REKEYED,
         label:
@@ -1570,12 +1572,12 @@ export class MultiAccountWalletService {
         createdAt: new Date().toISOString(),
         importedAt: new Date().toISOString(),
         lastUsed: new Date().toISOString(),
-        authAddress: request.authAddress,
+        authAddress,
         // A detected account's own key is never stored here, so it is not a
         // converted STANDARD account (TASK-425 U4).
         originalOwner: false,
         canSign,
-        rekeyedFrom: request.rekeyedFrom,
+        rekeyedFrom,
       };
 
       await this.addAccountToWallet(accountMetadata, creationGen);
@@ -1601,19 +1603,20 @@ export class MultiAccountWalletService {
     // first await (see addWatchAccount).
     const creationGen = AccountSecureStorage.getResetGeneration();
     try {
-      if (!algosdk.isValidAddress(request.address)) {
+      const address = canonicalAddress(request.address);
+      if (!address) {
         throw new InvalidAddressError('Invalid Algorand address');
       }
 
       // Check if account already exists
-      const existingAccount = await this.findAccountByAddress(request.address);
+      const existingAccount = await this.findAccountByAddress(address);
       if (existingAccount) {
         throw new AccountExistsError('Account already exists in wallet');
       }
 
       const accountMetadata: RemoteSignerAccountMetadata = {
         id: this.generateAccountId(),
-        address: request.address,
+        address,
         publicKey: request.publicKey,
         type: AccountType.REMOTE_SIGNER,
         label:

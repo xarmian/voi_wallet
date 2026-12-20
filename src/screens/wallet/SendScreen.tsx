@@ -65,6 +65,7 @@ import {
   formatAddress,
 } from '@/utils/address';
 import { isAlgorandPaymentUri, parseAlgorandUri } from '@/utils/algorandUri';
+import { canonicalAddress } from '@/utils/canonicalAddress';
 import { toErrorAlert } from '@/utils/errorMapping';
 import { getNameProvider, type NameSearchResult } from '@/services/names';
 import AccountListModal from '@/components/account/AccountListModal';
@@ -293,10 +294,7 @@ function SendForm() {
         setNote('');
         setIsNoteReadOnly(false);
         setResolvedName(null);
-        // The resolved address is what Send actually sends to: clear it with
-        // the field, or the previous request's address stays the target until
-        // the debounced resolver catches up. Clearing it also re-runs the
-        // resolver when the new request names the same recipient.
+        // A new request without a valid recipient must clear the previous target.
         setRecipientAddress('');
         setNameResolutionError(null);
         setEstimatedFee(0);
@@ -305,11 +303,11 @@ function SendForm() {
       }
     }
     if (routeParams) {
-      if (
-        routeParams.recipient &&
-        algosdk.isValidAddress(routeParams.recipient)
-      ) {
-        setRecipientInput(routeParams.recipient);
+      const recipient =
+        routeParams.recipient && canonicalAddress(routeParams.recipient);
+      if (recipient) {
+        setRecipientInput(recipient);
+        setRecipientAddress(recipient);
       }
       if (routeParams.amount && /^\d+$/.test(routeParams.amount)) {
         // routeParams.amount is RAW base units. Resolve the asset's real
@@ -1037,9 +1035,10 @@ function SendForm() {
   }, [recipientInput, resolvedName, selectedNetworkId]);
 
   const handleSearchResultSelect = (result: NameSearchResult) => {
-    setRecipientInput(result.name);
+    const address = canonicalAddress(result.address);
+    setRecipientInput(address ?? result.name);
     setResolvedName(result.name);
-    setRecipientAddress(result.address);
+    setRecipientAddress(address ?? result.address);
     setNameResolutionError(null);
     setSearchResults([]);
     setIsSearchingNames(false);
@@ -1058,8 +1057,9 @@ function SendForm() {
     address: string,
     accountLabel?: string
   ) => {
-    setRecipientInput(address);
-    setRecipientAddress(address);
+    const recipient = canonicalAddress(address) ?? address;
+    setRecipientInput(recipient);
+    setRecipientAddress(recipient);
     setResolvedName(accountLabel || null);
     setNameResolutionError(null);
     setSearchResults([]);
@@ -1143,20 +1143,15 @@ function SendForm() {
                 setResolvedName(parsed.params.label);
               }
             }
-          } else if (algosdk.isValidAddress(qrData)) {
-            // Handle plain address
-            setRecipientInput(qrData);
-            setRecipientAddress(qrData);
-            setNameResolutionError(null);
-            setResolvedName(null);
-          } else if (qrData.match(/^(algorand|voi|perawallet):\/\/(.+)$/)) {
-            // Handle address from URI scheme without full payment params
+          } else {
+            // Plain address or a scheme without payment parameters.
             const match = qrData.match(
               /^(algorand|voi|perawallet):\/\/([A-Z2-7]{58})$/
             );
-            if (match && algosdk.isValidAddress(match[2])) {
-              setRecipientInput(match[2]);
-              setRecipientAddress(match[2]);
+            const address = canonicalAddress(match?.[2] ?? qrData);
+            if (address) {
+              setRecipientInput(address);
+              setRecipientAddress(address);
               setNameResolutionError(null);
               setResolvedName(null);
             }

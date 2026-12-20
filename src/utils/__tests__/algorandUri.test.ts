@@ -1,4 +1,5 @@
 import algosdk from 'algosdk';
+import { addressSpellings } from './addressSpellings';
 import {
   isAlgorandPaymentUri,
   parseAlgorandUri,
@@ -71,6 +72,17 @@ describe('algorandUri', () => {
   });
 
   describe('parseAlgorandUri - scheme + address handling', () => {
+    it.each(['voi://', 'voi://?address='])(
+      'canonicalizes a valid address after %s',
+      (prefix) => {
+        const { canonical, alternatives } = addressSpellings();
+        expect(parseAlgorandUri(prefix + alternatives[0])).toMatchObject({
+          address: canonical,
+          isValid: true,
+        });
+      }
+    );
+
     it('parses the address from the path for each scheme', () => {
       for (const scheme of ['algorand', 'voi', 'perawallet'] as const) {
         const parsed = parseAlgorandUri(`${scheme}://${VALID_ADDRESS}`);

@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import { scopedNavigation } from '@/services/navigation/scopedNavigation';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { CommonActions, RouteProp } from '@react-navigation/native';
-import algosdk from 'algosdk';
+import { canonicalAddress } from '@/utils/canonicalAddress';
 
 import { RootStackParamList } from '@/navigation/AppNavigator';
 import QRScanner from '@/components/walletconnect/QRScanner';
@@ -21,30 +21,9 @@ interface Props {
 
 const resolveAlgorandAddress = (value: string): string | null => {
   const candidate = value.trim();
-  if (!candidate) {
-    return null;
-  }
-
-  try {
-    if (algosdk.isValidAddress(candidate)) {
-      return candidate;
-    }
-  } catch (error) {
-    console.error('Address validation failed:', error);
-  }
-
-  const upperCandidate = candidate.toUpperCase();
-  if (upperCandidate !== candidate) {
-    try {
-      if (algosdk.isValidAddress(upperCandidate)) {
-        return upperCandidate;
-      }
-    } catch (error) {
-      console.error('Uppercase address validation failed:', error);
-    }
-  }
-
-  return null;
+  return (
+    canonicalAddress(candidate) ?? canonicalAddress(candidate.toUpperCase())
+  );
 };
 
 export default function QRScannerScreen({ navigation, route }: Props) {

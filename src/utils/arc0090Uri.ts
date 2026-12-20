@@ -5,7 +5,7 @@ import {
   networkByAlias,
   networkByUriScheme,
 } from '@/services/network/config';
-import algosdk from 'algosdk';
+import { canonicalAddress } from '@/utils/canonicalAddress';
 import { NetworkId } from '@/types/network';
 import { redactAddress } from '@/utils/logRedaction';
 
@@ -327,9 +327,6 @@ function parsePaymentUri(uri: string): Arc0090PaymentUri | null {
   // Split address and query params
   const [addressPart, queryString] = remainder.split('?');
 
-  // Address is the path (may be empty for opt-in)
-  const address = addressPart || '';
-
   // Parse query parameters
   const params: Arc0090PaymentUri['params'] = {};
 
@@ -373,18 +370,10 @@ function parsePaymentUri(uri: string): Arc0090PaymentUri | null {
     }
   }
 
-  // Validate address if provided
-  let isValidAddress = true;
-  if (address) {
-    try {
-      isValidAddress = algosdk.isValidAddress(address);
-    } catch {
-      isValidAddress = false;
-    }
-  }
-
-  if (!isValidAddress && address) {
-    console.warn('Invalid address in payment URI:', redactAddress(address));
+  // The path may be empty for an opt-in.
+  const address = addressPart ? canonicalAddress(addressPart) : '';
+  if (address === null) {
+    console.warn('Invalid address in payment URI:', redactAddress(addressPart));
     return null;
   }
 
@@ -408,10 +397,8 @@ function parseKeyregUri(uri: string): Arc0090KeyregUri | null {
   // Split address and query params
   const [addressPart, queryString] = remainder.split('?');
 
-  const address = addressPart || '';
-
-  // Validate address
-  if (!address || !algosdk.isValidAddress(address)) {
+  const address = canonicalAddress(addressPart);
+  if (!address) {
     console.warn('Invalid or missing address in keyreg URI');
     return null;
   }
@@ -502,10 +489,8 @@ function parseApplUri(uri: string): Arc0090ApplUri | null {
   // Split address and query params
   const [addressPart, queryString] = remainder.split('?');
 
-  const address = addressPart || '';
-
-  // Validate address (can be zero address for templates)
-  if (address && !algosdk.isValidAddress(address)) {
+  const address = addressPart ? canonicalAddress(addressPart) : ZERO_ADDRESS;
+  if (!address) {
     console.warn('Invalid address in appl URI');
     return null;
   }
@@ -549,7 +534,8 @@ function parseApplUri(uri: string): Arc0090ApplUri | null {
     // Foreign accounts (can have multiple)
     params.account = searchParams
       .getAll('account')
-      .filter((addr) => algosdk.isValidAddress(addr));
+      .map(canonicalAddress)
+      .filter((addr) => addr !== null);
 
     // Fee
     if (searchParams.has('fee')) {
@@ -573,7 +559,7 @@ function parseApplUri(uri: string): Arc0090ApplUri | null {
     type: 'appl',
     scheme,
     network,
-    address: address || ZERO_ADDRESS,
+    address,
     params,
     fragment,
   };
@@ -618,8 +604,8 @@ function parseAppQueryUri(uri: string): Arc0090AppQueryUri | null {
     }
 
     if (searchParams.has('algorandaddress')) {
-      const addr = searchParams.get('algorandaddress')!;
-      if (algosdk.isValidAddress(addr)) {
+      const addr = canonicalAddress(searchParams.get('algorandaddress')!);
+      if (addr) {
         params.algorandaddress = addr;
       }
     }
