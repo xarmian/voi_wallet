@@ -302,7 +302,7 @@ describe("SecuritySetup: I don't know the existing PIN", () => {
     await setNewPin(screen);
 
     await waitFor(() =>
-      expect(navigation.navigate).toHaveBeenCalledWith('Main')
+      expect(navigation.reset).toHaveBeenCalledWith(MAIN_RESET)
     );
     expect(await AccountSecureStorage.verifyPin(NEW_PIN)).toBe(true);
     const wallet = await MultiAccountWalletService.readWalletStrict();
@@ -554,7 +554,7 @@ describe("SecuritySetup: I don't know the existing PIN, and it can't be removed"
     await setNewPin(screen);
 
     await waitFor(() =>
-      expect(navigation.navigate).toHaveBeenCalledWith('Main')
+      expect(navigation.reset).toHaveBeenCalledWith(MAIN_RESET)
     );
     expect(await AccountSecureStorage.verifyPin(NEW_PIN)).toBe(true);
     const wallet = await MultiAccountWalletService.readWalletStrict();

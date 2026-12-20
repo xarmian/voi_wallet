@@ -30,6 +30,7 @@ import {
   mockRefresh,
   mockSetActiveAccount,
   mockStoreImportAccount,
+  MAIN_RESET,
   renderScreen,
   submitPin,
 } from './SecuritySetupScreen.harness';
@@ -53,15 +54,11 @@ import {
 
 const UNAVAILABLE = /recovery phrase is no longer available/;
 
-// A finished onboarding create replaces the stack, so no back reaches the phrase.
-const MAIN_RESET = { index: 0, routes: [{ name: 'Main' }] };
-function expectMain(
-  navigation: { navigate: jest.Mock; reset: jest.Mock },
-  source: string | undefined
-) {
-  if (source === 'create')
-    expect(navigation.reset).toHaveBeenCalledWith(MAIN_RESET);
-  else expect(navigation.navigate).toHaveBeenCalledWith('Main');
+// Every finished onboarding setup replaces the stack with Main: no back reaches
+// a phrase, and no guarded source screen stays mounted under Home (TASK-800).
+function expectMain(navigation: { navigate: jest.Mock; reset: jest.Mock }) {
+  expect(navigation.reset).toHaveBeenCalledWith(MAIN_RESET);
+  expect(navigation.navigate).not.toHaveBeenCalledWith('Main');
 }
 
 describe('SecuritySetupScreen — mnemonic secret carrier (TASK-224)', () => {
@@ -108,6 +105,7 @@ describe('SecuritySetupScreen — mnemonic secret carrier (TASK-224)', () => {
       expect.stringContaining('import boom')
     );
     expect(navigation.navigate).not.toHaveBeenCalled();
+    expect(navigation.reset).not.toHaveBeenCalled();
     // Kept for the retry (the unmount cleanup still guarantees release).
     expect(getAccountSecret(id)?.mnemonic).toBe(FAKE_MNEMONIC);
 
@@ -134,7 +132,7 @@ describe('SecuritySetupScreen — mnemonic secret carrier (TASK-224)', () => {
       expect.objectContaining({ mnemonic: FAKE_MNEMONIC })
     );
     expect(getAccountSecret(id)).toBeUndefined();
-    expect(navigation.navigate).toHaveBeenCalledWith('Main');
+    expect(navigation.reset).toHaveBeenCalledWith(MAIN_RESET);
     await screen.unmount();
   });
 
@@ -158,6 +156,7 @@ describe('SecuritySetupScreen — mnemonic secret carrier (TASK-224)', () => {
     expect(mockAuthSetupPin).toHaveBeenCalledTimes(1);
     expect(mockImportStandardAccount).toHaveBeenCalledTimes(1);
     expect(navigation.navigate).not.toHaveBeenCalled();
+    expect(navigation.reset).not.toHaveBeenCalled();
     await screen.unmount();
   });
 
@@ -296,6 +295,7 @@ describe('SecuritySetupScreen — mnemonic secret carrier (TASK-224)', () => {
     expect(mockImportStandardAccount).not.toHaveBeenCalled();
     expect(mockAuthSetupPin).not.toHaveBeenCalled();
     expect(navigation.navigate).not.toHaveBeenCalled();
+    expect(navigation.reset).not.toHaveBeenCalled();
     await screen.unmount();
   });
 
@@ -310,6 +310,7 @@ describe('SecuritySetupScreen — mnemonic secret carrier (TASK-224)', () => {
     );
     expect(mockImportStandardAccount).not.toHaveBeenCalled();
     expect(navigation.navigate).not.toHaveBeenCalled();
+    expect(navigation.reset).not.toHaveBeenCalled();
     await screen.unmount();
   });
 
@@ -332,6 +333,7 @@ describe('SecuritySetupScreen — mnemonic secret carrier (TASK-224)', () => {
       expect.stringMatching(UNAVAILABLE)
     );
     expect(navigation.navigate).not.toHaveBeenCalled();
+    expect(navigation.reset).not.toHaveBeenCalled();
     await screen.unmount();
   });
 });
@@ -368,7 +370,7 @@ describe('SecuritySetupScreen — QR secret ownership (TASK-422)', () => {
       label: 'QR account',
       mnemonic: FAKE_MNEMONIC,
     });
-    expect(retry.navigation.navigate).toHaveBeenCalledWith('Main');
+    expect(retry.navigation.reset).toHaveBeenCalledWith(MAIN_RESET);
     expect(Alert.alert).not.toHaveBeenCalled();
     expect(getAccountSecret(secretId)).toBeUndefined();
     await retry.screen.unmount();
@@ -401,6 +403,7 @@ describe('SecuritySetupScreen — QR secret ownership (TASK-422)', () => {
       expect(AccountSecureStorage.hasPinStrict).not.toHaveBeenCalled();
       expect(mockImportStandardAccount).not.toHaveBeenCalled();
       expect(navigation.navigate).not.toHaveBeenCalled();
+      expect(navigation.reset).not.toHaveBeenCalled();
       expect(getAccountSecret(validId)?.mnemonic).toBe(FAKE_MNEMONIC);
       await screen.unmount();
     }
@@ -459,7 +462,7 @@ describe('SecuritySetupScreen — import-time backupVerified (TASK-556)', () => 
     expect(mockImportStandardAccount.mock.calls[0][0]).toEqual(
       expect.objectContaining({ mnemonic: FAKE_MNEMONIC, backupVerified: want })
     );
-    expectMain(navigation, params.source);
+    expectMain(navigation);
     await screen.unmount();
   });
 
@@ -489,7 +492,7 @@ describe('SecuritySetupScreen — import-time backupVerified (TASK-556)', () => 
     const request = mockImportStandardAccount.mock.calls[0][0];
     expect(request.mnemonic).toBe(FAKE_MNEMONIC);
     expect(request).not.toHaveProperty('backupVerified');
-    expect(navigation.navigate).toHaveBeenCalledWith('Main');
+    expect(navigation.reset).toHaveBeenCalledWith(MAIN_RESET);
     await screen.unmount();
   });
 });
@@ -593,7 +596,7 @@ describe('SecuritySetupScreen — orphan PIN healing (TASK-413)', () => {
         });
         expect(mockImportStandardAccount).not.toHaveBeenCalled();
       }
-      expectMain(navigation, source);
+      expectMain(navigation);
       await screen.unmount();
     }
   );
@@ -668,6 +671,7 @@ describe('SecuritySetupScreen — orphan PIN healing (TASK-413)', () => {
     expect(mockAuthSetupPin).not.toHaveBeenCalled();
     expect(mockImportStandardAccount).not.toHaveBeenCalled();
     expect(navigation.navigate).not.toHaveBeenCalled();
+    expect(navigation.reset).not.toHaveBeenCalled();
     expect(Alert.alert).toHaveBeenCalledWith(
       'Error',
       'Failed to setup wallet security: ' + ORPHAN_PIN_UNVERIFIABLE_MESSAGE,
@@ -710,7 +714,7 @@ describe('SecuritySetupScreen — orphan PIN healing (TASK-413)', () => {
       expect(MultiAccountWalletService.addWatchAccount).toHaveBeenCalledTimes(
         1
       );
-      expectMain(navigation, 'watch');
+      expectMain(navigation);
       expect(Alert.alert).not.toHaveBeenCalledWith(
         'Error',
         expect.stringContaining(ORPHAN_PIN_UNVERIFIABLE_MESSAGE)
@@ -823,7 +827,7 @@ describe('TASK-514: refresh before leaving security setup', () => {
       await act(async () => {
         pending.resolve();
       });
-      expectMain(navigation, source);
+      expectMain(navigation);
       expect(events).toEqual(
         source === 'restore'
           ? ['setup', 'refresh', 'navigate']
@@ -1314,6 +1318,7 @@ describe('SecuritySetupScreen — found accounts need the existing PIN', () => {
     expectNothingStored();
     expect(mockImportStandardAccount).not.toHaveBeenCalled();
     expect(navigation.navigate).not.toHaveBeenCalled();
+    expect(navigation.reset).not.toHaveBeenCalled();
     expect(getAccountSecret(id)?.mnemonic).toBe(FAKE_MNEMONIC);
 
     jest.mocked(AccountSecureStorage.verifyPin).mockResolvedValue(true);
@@ -1323,7 +1328,7 @@ describe('SecuritySetupScreen — found accounts need the existing PIN', () => {
     expect(AccountSecureStorage.verifyPin).toHaveBeenLastCalledWith('246810');
     expectNothingStored();
     expect(mockImportStandardAccount).toHaveBeenCalledTimes(1);
-    expect(navigation.navigate).toHaveBeenCalledWith('Main');
+    expect(navigation.reset).toHaveBeenCalledWith(MAIN_RESET);
     await screen.unmount();
   });
 
@@ -1348,6 +1353,7 @@ describe('SecuritySetupScreen — found accounts need the existing PIN', () => {
     expectNothingStored();
     expect(mockImportStandardAccount).not.toHaveBeenCalled();
     expect(navigation.navigate).not.toHaveBeenCalled();
+    expect(navigation.reset).not.toHaveBeenCalled();
     await screen.unmount();
   });
 
@@ -1406,6 +1412,7 @@ describe('SecuritySetupScreen — found accounts need the existing PIN', () => {
     expectNothingStored();
     expect(mockImportStandardAccount).not.toHaveBeenCalled();
     expect(navigation.navigate).not.toHaveBeenCalled();
+    expect(navigation.reset).not.toHaveBeenCalled();
     expect(screen.getByText(STEP_COPY)).toBeTruthy();
     expect(screen.queryByPlaceholderText('Confirm PIN')).toBeNull();
 
@@ -1439,6 +1446,7 @@ describe('SecuritySetupScreen — found accounts need the existing PIN', () => {
     expect(AccountSecureStorage.setBiometricEnabled).not.toHaveBeenCalled();
     expect(mockImportStandardAccount).not.toHaveBeenCalled();
     expect(navigation.navigate).not.toHaveBeenCalled();
+    expect(navigation.reset).not.toHaveBeenCalled();
     expect(screen.getByText(STEP_COPY)).toBeTruthy();
     expect(screen.queryByPlaceholderText('Confirm PIN')).toBeNull();
 
@@ -1615,7 +1623,7 @@ describe('SecuritySetupScreen: a phrase whose accounts were resolved', () => {
     expect(mockImportStandardAccount).toHaveBeenCalledWith({ mnemonic: 'x' });
     expect(getAccountSecret(id)).toBeUndefined();
     expect(mockDropResolution).toHaveBeenCalledWith(id);
-    expect(navigation.navigate).toHaveBeenCalledWith('Main');
+    expect(navigation.reset).toHaveBeenCalledWith(MAIN_RESET);
     await screen.unmount();
   });
 

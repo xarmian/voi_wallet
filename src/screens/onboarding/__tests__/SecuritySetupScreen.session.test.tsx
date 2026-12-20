@@ -14,6 +14,7 @@ import {
   mockUnlock,
   renderScreen,
   submitPin,
+  MAIN_RESET,
 } from './SecuritySetupScreen.harness';
 import { act, fireEvent } from '@testing-library/react-native';
 import { Alert } from 'react-native';
@@ -63,8 +64,8 @@ it('unlocks a phrase import before navigating to Main', async () => {
   await submitPin(screen, TEST_PIN);
 
   expect(current).toBe(true);
-  expect(navigation.navigate).toHaveBeenCalledWith('Main');
-  expectUnlockBefore(navigation.navigate);
+  expect(navigation.reset).toHaveBeenCalledWith(MAIN_RESET);
+  expectUnlockBefore(navigation.reset);
   expect(screen.getByPlaceholderText('Enter PIN').props.value).toBe('');
   expect(screen.getByPlaceholderText('Confirm PIN').props.value).toBe('');
   const isCurrent = mockUnlock.mock.calls[0][1];
@@ -83,9 +84,9 @@ it('rechecks before Main when the wallet locks during phrase import', async () =
 
   expect(mockUnlock).toHaveBeenCalledTimes(0);
   expect(mockRecheckAuthState).toHaveBeenCalledTimes(1);
-  expect(navigation.navigate).toHaveBeenCalledWith('Main');
+  expect(navigation.reset).toHaveBeenCalledWith(MAIN_RESET);
   expect(mockRecheckAuthState.mock.invocationCallOrder[0]).toBeLessThan(
-    navigation.navigate.mock.invocationCallOrder[0]
+    navigation.reset.mock.invocationCallOrder[0]
   );
   expect(screen.getByPlaceholderText('Enter PIN').props.value).toBe('');
   expect(screen.getByPlaceholderText('Confirm PIN').props.value).toBe('');
@@ -103,9 +104,9 @@ it('rechecks before Main when an already locked wallet locks again during import
 
   expect(mockUnlock).toHaveBeenCalledTimes(0);
   expect(mockRecheckAuthState).toHaveBeenCalledTimes(1);
-  expect(navigation.navigate).toHaveBeenCalledWith('Main');
+  expect(navigation.reset).toHaveBeenCalledWith(MAIN_RESET);
   expect(mockRecheckAuthState.mock.invocationCallOrder[0]).toBeLessThan(
-    navigation.navigate.mock.invocationCallOrder[0]
+    navigation.reset.mock.invocationCallOrder[0]
   );
 });
 
@@ -127,9 +128,9 @@ it.each(['lock', 'vault epoch change', 'focus loss'])(
 
     expect(current).toBe(false);
     expect(mockRecheckAuthState).toHaveBeenCalledTimes(1);
-    expect(navigation.navigate).toHaveBeenCalledWith('Main');
+    expect(navigation.reset).toHaveBeenCalledWith(MAIN_RESET);
     expect(mockRecheckAuthState.mock.invocationCallOrder[0]).toBeLessThan(
-      navigation.navigate.mock.invocationCallOrder[0]
+      navigation.reset.mock.invocationCallOrder[0]
     );
   }
 );
@@ -160,8 +161,8 @@ it('unlocks a phrase import when setup starts locked and stays locked', async ()
   const { screen, navigation } = await renderPhrase();
   await submitPin(screen, TEST_PIN);
 
-  expect(navigation.navigate).toHaveBeenCalledWith('Main');
-  expectUnlockBefore(navigation.navigate);
+  expect(navigation.reset).toHaveBeenCalledWith(MAIN_RESET);
+  expectUnlockBefore(navigation.reset);
 });
 
 it('unlocks a verified create before resetting to Main', async () => {
@@ -187,8 +188,8 @@ it('unlocks with the entered passphrase', async () => {
   }
   await fireEvent.press(screen.getByTestId('complete-setup'));
 
-  expect(navigation.navigate).toHaveBeenCalledWith('Main');
-  expectUnlockBefore(navigation.navigate, passphrase);
+  expect(navigation.reset).toHaveBeenCalledWith(MAIN_RESET);
+  expectUnlockBefore(navigation.reset, passphrase);
 });
 
 it.each(['returns false', 'rejects', 'and recheck both reject'])(
@@ -210,11 +211,11 @@ it.each(['returns false', 'rejects', 'and recheck both reject'])(
 
     expect(mockUnlock).toHaveBeenCalledTimes(1);
     expect(mockRecheckAuthState).toHaveBeenCalledTimes(1);
-    expect(navigation.navigate).toHaveBeenCalledWith('Main');
+    expect(navigation.reset).toHaveBeenCalledWith(MAIN_RESET);
     const recheckOrder = mockRecheckAuthState.mock.invocationCallOrder[0];
     expect(mockUnlock.mock.invocationCallOrder[0]).toBeLessThan(recheckOrder);
     expect(recheckOrder).toBeLessThan(
-      navigation.navigate.mock.invocationCallOrder[0]
+      navigation.reset.mock.invocationCallOrder[0]
     );
     expect(screen.getByPlaceholderText('Enter PIN').props.value).toBe('');
     expect(screen.getByPlaceholderText('Confirm PIN').props.value).toBe('');
@@ -255,8 +256,8 @@ it.each(['qr', 'watch', 'ledger'])('unlocks %s before Main', async (source) => {
   const { screen, navigation } = await renderAccountSetup(source);
   await submitPin(screen, TEST_PIN);
 
-  expect(navigation.navigate).toHaveBeenCalledWith('Main');
-  expectUnlockBefore(navigation.navigate);
+  expect(navigation.reset).toHaveBeenCalledWith(MAIN_RESET);
+  expectUnlockBefore(navigation.reset);
 });
 
 it.each(['qr', 'watch'])(
@@ -298,8 +299,8 @@ it('unlocks with the verified existing PIN', async () => {
 
   expect(AccountSecureStorage.verifyPin).toHaveBeenCalledWith(TEST_PIN);
   expect(mockAuthSetupPin).not.toHaveBeenCalled();
-  expect(navigation.navigate).toHaveBeenCalledWith('Main');
-  expectUnlockBefore(navigation.navigate);
+  expect(navigation.reset).toHaveBeenCalledWith(MAIN_RESET);
+  expectUnlockBefore(navigation.reset);
 });
 
 it.each(['mnemonic', 'create'])(
@@ -347,8 +348,8 @@ it('unlocks after importing a post-quantum plan and before Main', async () => {
   });
   await submitPin(screen, TEST_PIN);
 
-  expect(navigation.navigate).toHaveBeenCalledWith('Main');
-  expectUnlockBefore(navigation.navigate);
+  expect(navigation.reset).toHaveBeenCalledWith(MAIN_RESET);
+  expectUnlockBefore(navigation.reset);
   expect(mockImportResolved.mock.invocationCallOrder[0]).toBeLessThan(
     mockUnlock.mock.invocationCallOrder[0]
   );
