@@ -130,9 +130,7 @@ const endPendingFullTransactionsLoad = (accountId: string, token: number) => {
 
 /**
  * A full load owns the shared list: raised flag, or still resolving the account
- * with the newest token. A full load that failed before raising its flag keeps
- * blocking pages until the next load of any kind, which is what the error state
- * offers anyway.
+ * with the newest token.
  */
 const isFullTransactionsLoadActive = (
   accountId: string,
@@ -1792,6 +1790,8 @@ export const useWalletStore = create<WalletState>()(
           },
         });
       } catch (error) {
+        // A failure before the flag was raised must not keep blocking pages.
+        endPendingFullTransactionsLoad(accountId, requestToken);
         // A superseded request must not blame the view that replaced it.
         if (
           requestToken &&
@@ -1916,6 +1916,8 @@ export const useWalletStore = create<WalletState>()(
           },
         });
       } catch (error) {
+        // A failure before the flag was raised must not keep blocking pages.
+        endPendingFullTransactionsLoad(accountId, requestToken);
         // A superseded request must not blame the view that replaced it.
         if (
           requestToken &&
@@ -2142,6 +2144,8 @@ export const useWalletStore = create<WalletState>()(
           },
         });
       } catch (error) {
+        // A failure before the flag was raised must not keep blocking pages.
+        endPendingFullTransactionsLoad(accountId, requestToken);
         // A superseded request must not blame the view that replaced it.
         if (
           requestToken &&

@@ -178,6 +178,16 @@ describe.each([
       expect(pagination()?.nextToken).toBe('new');
     });
 
+    it('lets pages load after a full load fails to resolve the account', async () => {
+      mockGetAccount.mockRejectedValueOnce(new Error('lookup failed'));
+      await fullLoad();
+      expect(account().isTransactionsLoading).toBe(false);
+      fetchPage.mockResolvedValueOnce(page([c], 'next'));
+      await loadMore();
+      expect(fetchPage).toHaveBeenCalledTimes(1);
+      expect(account().recentTransactions).toEqual([a, b, c]);
+    });
+
     it('deduplicates overlapping pages and places newer rows first', async () => {
       fetchPage.mockResolvedValueOnce(page([n, a, c]));
       await loadMore();
