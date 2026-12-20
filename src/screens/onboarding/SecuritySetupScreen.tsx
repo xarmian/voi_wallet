@@ -882,7 +882,11 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
         });
         if (successMessage) Alert.alert('Success', successMessage);
       } else {
-        navigation.navigate('Main');
+        // TASK-800: a reset, not a navigate, as finishCreate does. A pushed
+        // Main keeps the onboarding import screen mounted under Home, and
+        // its useSecureScreen (FLAG_SECURE on Android) then blocks every
+        // screenshot until the app restarts.
+        navigation.reset({ index: 0, routes: [{ name: 'Main' }] });
       }
     } catch (error) {
       if (source === 'create') {

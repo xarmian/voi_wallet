@@ -198,6 +198,9 @@ import SecuritySetupScreen from '../SecuritySetupScreen';
 import { clearAllAccountSecrets } from '@/utils/accountQRParser';
 
 export const FAKE_MNEMONIC = Array(25).fill('fake-word-not-real').join(' ');
+// A finished setup replaces the stack with Main (TASK-800: a pushed Main kept
+// the import screen, and its FLAG_SECURE, mounted under Home).
+export const MAIN_RESET = { index: 0, routes: [{ name: 'Main' }] };
 type BeforeRemove = (e: { preventDefault: () => void }) => void;
 
 function makeNavigation() {
