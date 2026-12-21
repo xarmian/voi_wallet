@@ -1,4 +1,4 @@
-import { useFriendsStore } from '@/store/friendsStore';
+import { useNetworkFriends, useFriendsStore } from '@/store/friendsStore';
 import { useAddressLabel } from '@/hooks/useAddressLabel';
 import { AddressName } from '@/components/social/AddressName';
 import {
@@ -199,7 +199,7 @@ function SendForm() {
   // Typed text that is part of a private nickname never reaches the name
   // service, so neither lookup below runs until the friends list is known:
   // loaded, or failed to load (then no nickname is known to protect).
-  const friends = useFriendsStore((s) => s.friends);
+  const friends = useNetworkFriends(selectedNetworkId);
   const friendsKnown = useFriendsStore(
     (s) => s.isInitialized || (!s.isLoading && !!s.lastError)
   );
@@ -1085,7 +1085,7 @@ function SendForm() {
         setSearchResults(uniqueResults);
       } catch (error) {
         if (!cancelled) {
-          console.error('Failed to search Envoi names:', error);
+          console.error('Failed to search names:', error);
           setSearchResults([]);
         }
       } finally {

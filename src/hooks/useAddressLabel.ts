@@ -1,13 +1,17 @@
 import { useEffect, useMemo } from 'react';
 import { findFriendByAddress, useFriendsStore } from '@/store/friendsStore';
+import { useCurrentNetwork } from '@/store/networkStore';
+import { friendOnNetwork } from '@/utils/friendOnNetwork';
 import { useWalletStore } from '@/store/walletStore';
 import { canonicalAddress } from '@/utils/canonicalAddress';
 import { friendLabel, safeNetworkName } from '@/utils/friendLabel';
 
 export function useAddressLabel(address: string) {
-  const friend = useFriendsStore((s) =>
+  const networkId = useCurrentNetwork();
+  const saved = useFriendsStore((s) =>
     address ? findFriendByAddress(s.friends, address) : undefined
   );
+  const friend = saved && friendOnNetwork(saved, networkId);
   // The wallet's own account label outranks a nickname on the same address.
   const ownLabeled = useWalletStore((s) => {
     if (!address) return false;
