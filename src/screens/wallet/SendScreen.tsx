@@ -481,7 +481,7 @@ function SendForm() {
     };
     const held = (storeBalance.assets ?? []).map((asset) => {
       const isArc200 = asset.assetType === 'arc200';
-      const label = asset.symbol || asset.name || '';
+      const label = asset.symbol || asset.unitName || asset.name || '';
       return {
         networkId: currentNetwork,
         assetId: (isArc200 ? asset.contractId : asset.assetId) ?? 0,
@@ -785,7 +785,7 @@ function SendForm() {
     }
 
     const asset = getCurrentAsset();
-    return asset?.symbol || contextAssetName || 'Token';
+    return asset?.symbol || asset?.unitName || contextAssetName || 'Token';
   };
 
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the rule reports THIS definition (it attributes an unstable useCallback dep at :1370 to getAssetDecimals itself), so the directive must sit here, not on the hook call. getAssetDecimals is deliberately left un-memoized so the file can hand-mirror its inputs at each call site (see the amountError memo at :1018 and the useFocusEffect at :1370 that lists it) rather than wrapping it in useCallback. It feeds the money path (parseAmountToBaseUnits at :981/:1025, the amount placeholder, and the review payload at :1598); restructuring it is owned by the SendScreen PRs (TASK-239/245), so this pass documents the omission without a logic change (TASK-246).
@@ -1564,7 +1564,7 @@ function SendForm() {
     const otherAssets = accountBalance.assets.map((asset: AssetBalance) => ({
       id: asset.assetType === 'arc200' ? asset.contractId : asset.assetId,
       name: asset.name || asset.symbol || `Asset ${asset.assetId}`,
-      symbol: asset.symbol || 'TOKEN',
+      symbol: asset.symbol || asset.unitName || 'TOKEN',
       balance: formatAssetBalance(asset.amount, asset.decimals),
       decimals: asset.decimals,
       assetType: asset.assetType,

@@ -313,7 +313,7 @@ jest.mock('@/components/send/NetworkAssetSelector', () => {
       onSelect,
       disabled,
     }: {
-      options: { networkId: string; assetId: number }[];
+      options: { networkId: string; assetId: number; symbol: string }[];
       selectedAssetId?: number;
       selectedNetworkId?: string;
       onSelect: (networkId: string, assetId: number) => void;
@@ -324,6 +324,7 @@ jest.mock('@/components/send/NetworkAssetSelector', () => {
           <Pressable
             key={`${o.networkId}-${o.assetId}`}
             testID={`asset-option-${o.networkId}-${o.assetId}`}
+            accessibilityLabel={o.symbol}
             accessibilityState={{
               selected:
                 o.networkId === selectedNetworkId &&
@@ -1102,6 +1103,53 @@ describe('options from the active account balance', () => {
     );
     expect(mockNavigate).toHaveBeenCalledWith('TransactionConfirmation', asAsa);
   });
+
+  it.each([
+    [ALGO, 'its unit name when it has no symbol', undefined, 'GLD', 'GLD'],
+    [VOI, 'its symbol over its unit name', 'GOLD', 'GLD', 'GOLD'],
+    [ALGO, 'its name when it has neither', undefined, undefined, 'Gold Token'],
+  ])(
+    'offers and sends an asset on %s under %s',
+    async (network, _what, symbol, unitName, label) => {
+      mockCurrentNetwork = network;
+      mockStoreBalance = storeBalance([
+        { ...holding(7), name: 'Gold Token', symbol, unitName },
+      ]);
+      mockRouteParams = { assetId: 7, networkId: network, recipient: PAYEE };
+      const screen = await render(<SendScreen />);
+      await settle();
+      expect(
+        screen.getByTestId(`asset-option-${network}-7`)
+      ).toHaveAccessibleName(label);
+      await prepareSend(screen);
+      await pressSend();
+      expect(mockNavigate).toHaveBeenCalledWith(
+        'TransactionConfirmation',
+        expect.objectContaining({ assetId: 7, assetSymbol: label })
+      );
+    }
+  );
+
+  it.each([
+    ['unit name', undefined, 'GLD'],
+    ['symbol', 'GOLD', 'GOLD'],
+  ])(
+    'labels the amount with the %s of an asset not yet among the options',
+    async (_what, symbol, label) => {
+      mockCurrentNetwork = ALGO;
+      mockGetAccountBalance.mockResolvedValue(
+        storeBalance([{ ...holding(7), symbol, unitName: 'GLD' }])
+      );
+      mockRouteParams = {
+        assetId: 7,
+        networkId: ALGO,
+        assetName: 'Gold Token',
+      };
+      const screen = await render(<SendScreen />);
+      await settle();
+      expect(screen.getByText(`Amount (${label})`)).toBeTruthy();
+    }
+  );
 
   it("passes Pera's logo to confirmation for an Algorand asset without an image", async () => {
     const logo = 'https://example.com/seven.png';
