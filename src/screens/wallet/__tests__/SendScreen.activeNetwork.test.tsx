@@ -543,33 +543,78 @@ describe('the form on the active network', () => {
     expect(mockResolveAddressOrName).toHaveBeenCalledWith('alice', VOI);
   });
 
-  it('does not send a typed nickname to the name search', async () => {
-    useFriendsStore.setState({
-      friends: [
-        {
-          id: 'friend_mom',
-          address: PAYEE,
-          nickname: 'Mom',
-          addedAt: 1,
-          isFavorite: false,
-          profileLastUpdated: 1,
-        },
-      ],
-      isInitialized: true,
-    });
+  const momFriend = {
+    id: 'friend_mom',
+    address: PAYEE,
+    nickname: 'Mom',
+    addedAt: 1,
+    isFavorite: false,
+    profileLastUpdated: 1,
+  };
+
+  it('does not send a typed nickname to the name search or the name lookup', async () => {
+    useFriendsStore.setState({ friends: [momFriend], isInitialized: true });
     try {
       const screen = await render(<SendScreen />);
       await settle();
       mockSearchNames.mockClear();
+      mockResolveAddressOrName.mockClear();
       await fireEvent.changeText(
         screen.getByPlaceholderText('Enter address'),
         'mom'
       );
       await new Promise((resolve) => setTimeout(resolve, 1500));
       expect(mockSearchNames).not.toHaveBeenCalled();
+      expect(mockResolveAddressOrName).not.toHaveBeenCalled();
+      expect(screen.getByText(/Matches one of your nicknames/)).toBeTruthy();
       await screen.unmount();
     } finally {
       useFriendsStore.setState({ friends: [], isInitialized: false });
+    }
+  });
+
+  it('looks nothing up until the friends list has loaded', async () => {
+    const initialize = useFriendsStore.getState().initialize;
+    let finishLoad = () => {};
+    useFriendsStore.setState({
+      friends: [],
+      isInitialized: false,
+      isLoading: false,
+      lastError: null,
+      initialize: jest.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            finishLoad = resolve;
+          })
+      ),
+    });
+    try {
+      const screen = await render(<SendScreen />);
+      await settle();
+      mockSearchNames.mockClear();
+      mockResolveAddressOrName.mockClear();
+      await fireEvent.changeText(
+        screen.getByPlaceholderText('Enter address'),
+        'mom'
+      );
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      expect(mockSearchNames).not.toHaveBeenCalled();
+      expect(mockResolveAddressOrName).not.toHaveBeenCalled();
+      // The list loads and holds the nickname: still nothing goes out.
+      await act(async () => {
+        useFriendsStore.setState({ friends: [momFriend], isInitialized: true });
+        finishLoad();
+      });
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      expect(mockSearchNames).not.toHaveBeenCalled();
+      expect(mockResolveAddressOrName).not.toHaveBeenCalled();
+      await screen.unmount();
+    } finally {
+      useFriendsStore.setState({
+        friends: [],
+        isInitialized: false,
+        initialize,
+      });
     }
   });
 

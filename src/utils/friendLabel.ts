@@ -36,6 +36,20 @@ export function parseNickname(input?: string): string | undefined {
   return value;
 }
 
+/**
+ * Whether typed recipient text is part of a saved nickname (case ignored).
+ * Such text stays on the device: no name search or lookup sends it.
+ */
+export function matchesNickname(
+  friends: readonly Pick<Friend, 'nickname'>[],
+  text: string
+): boolean {
+  const term = text.trim().toLowerCase();
+  return (
+    !!term && friends.some((f) => f.nickname?.toLowerCase().includes(term))
+  );
+}
+
 export function safeNetworkName(name?: string | null): string | undefined {
   if (!name || /[“”]/.test(name)) return undefined;
   return stripDappText(name) || undefined;

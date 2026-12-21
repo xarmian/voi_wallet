@@ -10,6 +10,9 @@ const mockState = {
     nameAddress?: string;
   }[],
   isInitialized: true,
+  isLoading: false,
+  lastError: null as string | null,
+  initialize: () => Promise.resolve(),
 };
 jest.mock('@/store/friendsStore', () => ({
   useFriendsStore: (selector: (state: typeof mockState) => unknown) =>
@@ -53,4 +56,19 @@ it('keeps a matching nickname query local', async () => {
   const { result } = await renderHook(() => useRecipientSearch());
   await act(async () => result.current.setSearchQuery('Mom'));
   expect(result.current.searchPending).toBe(false);
+});
+
+it('searches the network only once the friends list is known', async () => {
+  mockState.friends = [];
+  mockState.isInitialized = false;
+  try {
+    const { result, rerender } = await renderHook(() => useRecipientSearch());
+    await act(async () => result.current.setSearchQuery('alice'));
+    expect(result.current.searchPending).toBe(false);
+    mockState.isInitialized = true;
+    await rerender({});
+    expect(result.current.searchPending).toBe(true);
+  } finally {
+    mockState.isInitialized = true;
+  }
 });

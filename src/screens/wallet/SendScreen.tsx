@@ -1,7 +1,7 @@
 import { useFriendsStore } from '@/store/friendsStore';
 import { useAddressLabel } from '@/hooks/useAddressLabel';
 import { AddressName } from '@/components/social/AddressName';
-import { safeNetworkName } from '@/utils/friendLabel';
+import { matchesNickname, safeNetworkName } from '@/utils/friendLabel';
 import { columnStyle } from '@/constants/layout';
 import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
@@ -165,6 +165,9 @@ function nftAsset(nft: NFTToken) {
       };
 }
 
+const NICKNAME_NOT_LOOKED_UP =
+  "Matches one of your nicknames, so it wasn't looked up. Choose the friend from contacts, or type the full name or address.";
+
 function SendForm() {
   const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
@@ -185,6 +188,18 @@ function SendForm() {
   const [recipientInput, setRecipientInput] = useState('');
   const [recipientAddress, setRecipientAddress] = useState('');
   const recipientLabel = useAddressLabel(recipientAddress);
+  // Typed text that is part of a private nickname never reaches the name
+  // service, so neither lookup below runs until the friends list is known:
+  // loaded, or failed to load (then no nickname is known to protect).
+  const friends = useFriendsStore((s) => s.friends);
+  const friendsKnown = useFriendsStore(
+    (s) => s.isInitialized || (!s.isLoading && !!s.lastError)
+  );
+  const friendsInitialized = useFriendsStore((s) => s.isInitialized);
+  const initializeFriends = useFriendsStore((s) => s.initialize);
+  useEffect(() => {
+    if (!friendsInitialized) void initializeFriends();
+  }, [friendsInitialized, initializeFriends]);
   const [recipientInputFocused, setRecipientInputFocused] = useState(false);
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
@@ -909,6 +924,25 @@ function SendForm() {
         }
       }
 
+      // A name lookup would send the typed text to the name service: wait
+      // for the friends list, and never send text from a private nickname.
+      if (isNameServiceEnabled && !canonicalAddress(input)) {
+        if (!friendsKnown) {
+          setRecipientAddress('');
+          setResolvedName(null);
+          setNameResolutionError(null);
+          setIsResolvingName(true);
+          return;
+        }
+        if (matchesNickname(friends, input)) {
+          setRecipientAddress('');
+          setResolvedName(null);
+          setNameResolutionError(NICKNAME_NOT_LOOKED_UP);
+          setIsResolvingName(false);
+          return;
+        }
+      }
+
       try {
         setIsResolvingName(true);
         setNameResolutionError(null);
@@ -969,7 +1003,7 @@ function SendForm() {
       clearTimeout(timeoutId);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `isNameServiceEnabled` and `selectedNetworkId` intentionally omitted; the network is fixed for the life of this form.
-  }, [recipientInput, recipientAddress, resolvedName]);
+  }, [recipientInput, recipientAddress, resolvedName, friends, friendsKnown]);
 
   useEffect(() => {
     const trimmed = recipientInput.trim();
@@ -997,10 +1031,11 @@ function SendForm() {
     const looksLikeName =
       /^[a-z0-9-_.]+$/.test(normalized) && normalized.length >= 2;
     // A private nickname typed here must not reach the name service.
-    const matchesNickname = useFriendsStore
-      .getState()
-      .friends.some((f) => f.nickname?.toLowerCase().includes(normalized));
-    if (!looksLikeName || matchesNickname) {
+    if (
+      !looksLikeName ||
+      !friendsKnown ||
+      matchesNickname(friends, normalized)
+    ) {
       setSearchResults([]);
       setIsSearchingNames(false);
       return;
@@ -1046,7 +1081,7 @@ function SendForm() {
       clearTimeout(timeoutId);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `isNameServiceEnabled` is derived from `selectedNetworkId`, which is in the deps, so a change of the send's network re-runs the search; the search only suggests names, and the sent address is the one the user picks and confirms.
-  }, [recipientInput, resolvedName, selectedNetworkId]);
+  }, [recipientInput, resolvedName, selectedNetworkId, friends, friendsKnown]);
 
   const handleSearchResultSelect = (result: NameSearchResult) => {
     const address = canonicalAddress(result.address);

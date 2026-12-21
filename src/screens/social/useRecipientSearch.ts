@@ -1,4 +1,8 @@
-import { verifiedEnvoiName, safeNetworkName } from '@/utils/friendLabel';
+import {
+  matchesNickname,
+  verifiedEnvoiName,
+  safeNetworkName,
+} from '@/utils/friendLabel';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { canonicalAddress } from '@/utils/canonicalAddress';
 import { networkWithCapability } from '@/services/network/config';
@@ -79,6 +83,10 @@ export function useRecipientSearch() {
   const friends = useFriendsStore((s) => s.friends);
   const initialize = useFriendsStore((s) => s.initialize);
   const initialized = useFriendsStore((s) => s.isInitialized);
+  // Loaded, or failed to load (then no nickname is known to protect).
+  const friendsKnown = useFriendsStore(
+    (s) => s.isInitialized || (!s.isLoading && !!s.lastError)
+  );
   useEffect(() => {
     if (!initialized) void initialize();
   }, [initialized, initialize]);
@@ -90,18 +98,20 @@ export function useRecipientSearch() {
   const request = useMemo(() => {
     const query = input.text.trim();
     const address = canonicalAddress(query);
-    // A person can type a private nickname into the same field as a network name.
-    const term = query.toLowerCase();
-    const matchesNickname = friends.some((f) =>
-      f.nickname?.toLowerCase().includes(term)
-    );
+    // A person can type a private nickname into the same field as a network
+    // name: no remote search until the friends list is known, and none for
+    // text from a nickname.
     return {
       query,
       valid: address !== null,
-      remote: !address && query.length >= 2 && !matchesNickname,
+      remote:
+        !address &&
+        query.length >= 2 &&
+        friendsKnown &&
+        !matchesNickname(friends, query),
       local: localResults(friends, query, address),
     };
-  }, [input, friends]);
+  }, [input, friends, friendsKnown]);
   const [answer, setAnswer] = useState<{
     request: typeof request;
     status: 'loading' | 'failed' | 'done';
