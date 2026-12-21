@@ -127,8 +127,10 @@ export class LedgerTransportService {
   private usbSubscription: TransportSubscription | null = null;
   private currentTransport: Transport | null = null;
   private currentDeviceId: string | null = null;
-  // BLE close queues a disconnect of the shared peripheral for five seconds.
-  // Only a commit for the same device can cancel it.
+  // Transports this service closed, per device id, with when. BLE close()
+  // queues a disconnect of the shared peripheral five seconds later, and the
+  // library cancels it only on the instance it caches; a commit on the same
+  // device cancels the rest (cancelQueuedDisconnects).
   private closedTransports = new Map<string, Map<Transport, number>>();
   private connectingDeviceId: string | null = null;
   private currentDisconnectHandler: ((...args: any[]) => void) | null = null;
