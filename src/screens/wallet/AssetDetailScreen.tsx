@@ -1,6 +1,7 @@
 import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import NativeTokenIcon from '@/components/common/NativeTokenIcon';
 import WholeWordText from '@/components/common/WholeWordText';
+import { useAddressNames } from '@/hooks/useAddressNames';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import React, { useState, useEffect } from 'react';
 import {
@@ -566,6 +567,14 @@ function AssetDetailContent() {
   const pagination = accountState.assetTransactionsPagination?.[assetKey];
 
   const filteredTransactions = getFilteredTransactions(assetKey);
+  const counterpartyAddresses = React.useMemo(
+    () =>
+      filteredTransactions.map((tx) =>
+        tx.from === currentAccount?.address ? tx.to : tx.from
+      ),
+    [filteredTransactions, currentAccount?.address]
+  );
+  const names = useAddressNames(counterpartyAddresses);
 
   const isLoadingTransactions =
     !hasAttemptedLoad || accountState.isTransactionsLoading;
@@ -673,6 +682,7 @@ function AssetDetailContent() {
                     tx.from === currentAccount?.address ? tx.to : tx.from
                   }
                   isOutgoing={tx.from === currentAccount?.address}
+                  names={names}
                   style={styles.transactionAddress}
                   nameStyle={styles.transactionName}
                   addressStyle={styles.transactionAddressText}

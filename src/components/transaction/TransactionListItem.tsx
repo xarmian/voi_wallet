@@ -6,6 +6,7 @@ import { Image } from 'expo-image';
 import { Ionicons } from '@/components/common/Ionicons';
 import { TransactionInfo, AssetBalance, AssetParams } from '@/types/wallet';
 import { Arc200TokenMetadata } from '@/services/mimir';
+import type { NameInfo } from '@/services/names';
 import { formatNativeBalance, formatAssetBalance } from '@/utils/bigint';
 import TransactionAddressDisplay from './TransactionAddressDisplay';
 import { useCurrentNetworkConfig } from '@/store/networkStore';
@@ -24,6 +25,7 @@ import { useTheme } from '@/contexts/ThemeContext';
 interface TransactionListItemProps {
   transaction: TransactionInfo;
   activeAccountAddress: string;
+  names?: ReadonlyMap<string, NameInfo | null>;
   assets?: AssetBalance[];
   tokenMetadata?: Arc200TokenMetadata | null;
   /** Resolved ASA params for assets not in the active account's holdings. */
@@ -35,6 +37,7 @@ const TransactionListItem = React.memo(
   ({
     transaction,
     activeAccountAddress,
+    names,
     assets,
     tokenMetadata,
     assetMetadata,
@@ -353,6 +356,7 @@ const TransactionListItem = React.memo(
             ) : (
               <TransactionAddressDisplay
                 address={isOutgoing ? transaction.to : transaction.from}
+                names={names}
                 isOutgoing={isOutgoing}
                 style={styles.transactionAddress}
                 nameStyle={styles.transactionName}
