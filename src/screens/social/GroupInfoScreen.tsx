@@ -190,7 +190,7 @@ function GroupInfo({ group, address, ready }: GroupProps) {
               onPress={(account) =>
                 navigation.navigate('Chat', {
                   friendAddress: account,
-                  friendEnvoiName: name(account, { bare: true }),
+                  friendEnvoiName: name(account, { network: true, bare: true }),
                 })
               }
             >

@@ -97,7 +97,7 @@ jest.mock('@/store/networkStore', () => ({
   useCurrentNetworkConfig: () =>
     require('@/services/network/config').getNetworkConfig('voi-mainnet'),
 }));
-const mockFriends = [{ envoiName: 'pal.voi', address: 'PAL' }];
+const mockFriends = [{ id: 'pal', envoiName: 'pal.voi', address: 'PAL' }];
 jest.mock('@/store/friendsStore', () => ({
   useFriendsStore: (selector: (state: unknown) => unknown) =>
     selector({ friends: mockFriends, updateFriendNotes: async () => {} }),
@@ -181,7 +181,7 @@ const ROWS: {
   {
     name: 'Friend Profile, Quick Actions',
     Screen: FriendProfileScreen,
-    params: { envoiName: 'pal.voi' },
+    params: { friendId: 'pal' },
     labels: ['Message', 'Send', 'Explorer'],
     row: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
   },
@@ -278,7 +278,7 @@ it.each([1, 3.571])(
   "Friend Profile's Remove button fills its own row at font scale %s",
   async (fontScale) => {
     mockFontScale = fontScale;
-    mockRouteParams = { envoiName: 'pal.voi' };
+    mockRouteParams = { friendId: 'pal' };
     const view = await render(<FriendProfileScreen />);
 
     expect(
@@ -308,7 +308,7 @@ const mount = async (
   return view;
 };
 const ASSET = { assetName: 'Asset', assetId: 7, accountId: 'a' };
-const FRIEND = { envoiName: 'pal.voi' };
+const FRIEND = { friendId: 'pal' };
 
 // In a fitted text only the line count is checked, so an amount gets one line.
 describe.each([
@@ -408,7 +408,7 @@ describe('Friend Profile, a detail row', () => {
   const renderDetail = async (fontScale: number) => {
     const view = await mount(FriendProfileScreen, FRIEND, fontScale);
     const value = view.getByText('pal.voi');
-    expect(view.getByText('Envoi Name').parent).toBe(value.parent);
+    expect(view.getByText('Envoi name').parent).toBe(value.parent);
     return { value: styleOf(value), row: styleOf(value.parent!) };
   };
 

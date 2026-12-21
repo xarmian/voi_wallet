@@ -1,3 +1,4 @@
+import { MemberText } from '@/components/social/MemberText';
 import {
   TabBarKeyboardSpacer,
   useTabBarLayout,
@@ -312,10 +313,10 @@ function GroupChat({ group, address, ready }: GroupProps) {
                     size={20}
                     color={theme.colors.warning}
                   />
-                  <Text style={[styles.warning, styles.fundingText]}>
+                  <MemberText style={[styles.warning, styles.fundingText]}>
                     {name(a)} changed keys and hasn&apos;t updated chat yet.
                     They can&apos;t read new messages until they do.
-                  </Text>
+                  </MemberText>
                 </GlassSurface>
               ))}
             </ScrollView>

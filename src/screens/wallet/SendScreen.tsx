@@ -1,3 +1,6 @@
+import { useAddressLabel } from '@/hooks/useAddressLabel';
+import { AddressName } from '@/components/social/AddressName';
+import { safeNetworkName } from '@/utils/friendLabel';
 import { columnStyle } from '@/constants/layout';
 import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
@@ -180,6 +183,7 @@ function SendForm() {
 
   const [recipientInput, setRecipientInput] = useState('');
   const [recipientAddress, setRecipientAddress] = useState('');
+  const recipientLabel = useAddressLabel(recipientAddress);
   const [recipientInputFocused, setRecipientInputFocused] = useState(false);
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
@@ -381,7 +385,7 @@ function SendForm() {
       // label is display only, used for recipient name
       if (routeParams.label && routeParams.recipient) {
         const sanitizedLabel = routeParams.label.slice(0, 100); // Limit label length
-        setResolvedName(sanitizedLabel);
+        setResolvedName(safeNetworkName(sanitizedLabel) ?? null);
       }
       // Fee parameter from ARC-0090 URI
       if (routeParams.fee && /^\d+$/.test(routeParams.fee)) {
@@ -922,7 +926,7 @@ function SendForm() {
             isNameServiceEnabled &&
             isLikelyEnvoiName(input, selectedNetworkId)
           ) {
-            setResolvedName(input);
+            setResolvedName(safeNetworkName(input) ?? null);
           } else {
             setResolvedName(null);
           }
@@ -1010,6 +1014,7 @@ function SendForm() {
         }
 
         const uniqueResults = results
+          .filter((result) => safeNetworkName(result.name))
           .filter(
             (result, index, arr) =>
               arr.findIndex((item) => item.address === result.address) === index
@@ -1041,7 +1046,7 @@ function SendForm() {
   const handleSearchResultSelect = (result: NameSearchResult) => {
     const address = canonicalAddress(result.address);
     setRecipientInput(result.name);
-    setResolvedName(result.name);
+    setResolvedName(safeNetworkName(result.name) ?? null);
     setRecipientAddress(address ?? result.address);
     setNameResolutionError(null);
     setSearchResults([]);
@@ -1064,7 +1069,7 @@ function SendForm() {
     const recipient = canonicalAddress(address) ?? address;
     setRecipientInput(recipient);
     setRecipientAddress(recipient);
-    setResolvedName(accountLabel || null);
+    setResolvedName(safeNetworkName(accountLabel || null) ?? null);
     setNameResolutionError(null);
     setSearchResults([]);
     setIsSearchingNames(false);
@@ -1144,7 +1149,7 @@ function SendForm() {
 
               // Set resolved name if label provided
               if (parsed.params.label) {
-                setResolvedName(parsed.params.label);
+                setResolvedName(safeNetworkName(parsed.params.label) ?? null);
               }
             }
           } else {
@@ -1683,13 +1688,28 @@ function SendForm() {
               {nameResolutionError && !recipientInputFocused && (
                 <Text style={styles.errorText}>{nameResolutionError}</Text>
               )}
+              {recipientLabel.kind === 'nickname' && (
+                <GlassSurface level={2} style={styles.nicknameCard}>
+                  <Text style={styles.addressText}>Your nickname</Text>
+                  <AddressName
+                    variant="row"
+                    address={recipientAddress}
+                    label={recipientLabel}
+                    showAddress={false}
+                  />
+                  <Text selectable style={styles.addressText}>
+                    {recipientAddress}
+                  </Text>
+                </GlassSurface>
+              )}
               {isNameServiceEnabled && resolvedName && recipientAddress && (
                 <Text style={styles.successText}>
                   Resolved: {resolvedName} → {recipientAddress.slice(0, 6)}...
                   {recipientAddress.slice(-4)}
                 </Text>
               )}
-              {!resolvedName &&
+              {recipientLabel.kind !== 'nickname' &&
+                !resolvedName &&
                 recipientAddress &&
                 (!isNameServiceEnabled ||
                   !isLikelyEnvoiName(recipientInput, selectedNetworkId)) && (
@@ -2323,6 +2343,11 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.success,
       marginTop: theme.spacing.xs,
       fontWeight: '500',
+    },
+    nicknameCard: {
+      padding: theme.spacing.md,
+      gap: theme.spacing.xs,
+      borderRadius: theme.borderRadius.lg,
     },
     addressText: {
       fontSize: 14,

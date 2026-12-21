@@ -1,3 +1,5 @@
+import { spokenNames } from '@/utils/friendLabel';
+import { MemberText } from '@/components/social/MemberText';
 import { SocialRowButton } from './SocialListRow';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import WholeWordText from '@/components/common/WholeWordText';
@@ -280,9 +282,11 @@ export function ProposalCard({
       <GlassSurface level={2} noBlur style={styles.card}>
         <View style={[styles.content, tone === 'muted' && styles.dim]}>
           <View style={styles.between}>
-            <Text style={[styles.muted, tone === 'muted' && styles.inactive]}>
+            <MemberText
+              style={[styles.muted, tone === 'muted' && styles.inactive]}
+            >
               {name(proposer)} proposed
-            </Text>
+            </MemberText>
             {status === 'waiting' && (
               <View style={styles.inline}>
                 <Ionicons
@@ -304,7 +308,9 @@ export function ProposalCard({
                 {paymentAmount(view, balance)}
               </WholeWordText>
               {view.kind !== 'optIn' && (
-                <Text style={styles.status}>To {name(view.receiver)}</Text>
+                <MemberText style={styles.status}>
+                  To {name(view.receiver)}
+                </MemberText>
               )}
             </>
           )}
@@ -325,7 +331,8 @@ export function ProposalCard({
                   style={styles.member}
                   accessible
                   accessibilityLabel={
-                    label + (checked ? ', approved' : ', no approval')
+                    spokenNames(label) +
+                    (checked ? ', approved' : ', no approval')
                   }
                 >
                   <View style={!checked && styles.empty}>
@@ -515,10 +522,10 @@ export function ProposalCard({
       </GlassSurface>
       {synced &&
         [...synced.rejects].map(([member, reply]) => (
-          <Text style={styles.reply} key={member}>
+          <MemberText style={styles.reply} key={member}>
             {name(member)} declined
             {stripDappText(reply) ? ': ' + stripDappText(reply) : ''}
-          </Text>
+          </MemberText>
         ))}
       {rejecting && open && (
         <GlassSheet

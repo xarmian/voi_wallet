@@ -8,6 +8,9 @@ import FriendListItem from '@/components/social/FriendListItem';
 import CollectionListItem from '../CollectionListItem';
 import NFTGridView from '@/components/nft/NFTGridView';
 
+jest.mock('@react-native-async-storage/async-storage', () =>
+  require('@react-native-async-storage/async-storage/jest/async-storage-mock')
+);
 jest.mock('@/utils/bigint', () => ({ formatNativeBalance: () => '1' }));
 jest.mock('expo-blur', () => ({
   BlurView: (props: object) =>

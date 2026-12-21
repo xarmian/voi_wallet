@@ -33,6 +33,7 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
   },
 }));
 
+const mockGetName = jest.fn();
 const mockGetAddress = jest.fn();
 jest.mock('@/services/network/config', () => ({
   networkWithCapability: () => 'voi-mainnet',
@@ -40,6 +41,7 @@ jest.mock('@/services/network/config', () => ({
 jest.mock('@/services/envoi', () => ({
   EnvoiService: {
     forNetwork: () => ({
+      getName: (address: string) => mockGetName(address),
       getAddress: (name: string) => mockGetAddress(name),
     }),
   },
@@ -53,7 +55,9 @@ import {
   FriendStorageError,
   type Friend,
 } from '@/types/social';
-import { useFriendsStore } from '../friendsStore';
+import { renderHook } from '@testing-library/react-native';
+import { addressSpellings } from '@/utils/__tests__/addressSpellings';
+import { useFriendsStore, useSortedFriends } from '../friendsStore';
 
 const KEY = '@friends/list';
 const UNREADABLE =
@@ -87,17 +91,17 @@ function holdReads(): () => void {
 
 /** Each action that changes the list, applied to a saved friend. */
 const changes: [string, () => Promise<unknown>][] = [
-  ['removeFriend', () => store().removeFriend('alice')],
-  ['toggleFavorite', () => store().toggleFavorite('alice')],
-  ['updateFriendNotes', () => store().updateFriendNotes('alice', 'hi')],
+  ['removeFriend', () => store().removeFriend('id-alice')],
+  ['toggleFavorite', () => store().toggleFavorite('id-alice')],
+  ['updateFriendNotes', () => store().updateFriendNotes('id-alice', 'hi')],
 ];
 const refreshes: [string, () => Promise<void>][] = [
-  ['refreshFriendProfile', () => store().refreshFriendProfile('alice')],
+  ['refreshFriendProfile', () => store().refreshFriendProfile('id-alice')],
   ['refreshAllProfiles', () => store().refreshAllProfiles()],
 ];
 const quietChanges: [string, () => Promise<unknown>][] = [
   ...refreshes,
-  ['updateLastInteraction', () => store().updateLastInteraction('alice', 9)],
+  ['updateLastInteraction', () => store().updateLastInteraction('id-alice', 9)],
 ];
 
 beforeEach(() => {
@@ -194,7 +198,9 @@ describe('changes after a failed load', () => {
 
   test('an add of a friend who is already saved is refused', async () => {
     mockStored.set(KEY, SAVED);
-    await expect(store().addFriend('alice')).rejects.toThrow('already exists');
+    await expect(store().addFriend('alice')).rejects.toThrow(
+      '"alice" is already in your friends'
+    );
     expect(mockStored.get(KEY)).toBe(SAVED);
   });
 
@@ -396,14 +402,14 @@ describe('a saved address and its Envoi name', () => {
 
   test('keepSavedAddress dismisses the current address without changing the profile', async () => {
     seed(pending);
-    await store().keepSavedAddress('alice', pending.nameAddress!);
+    await store().keepSavedAddress('id-alice', pending.nameAddress!);
     expectSaved({ ...saved, dismissedNameAddress: pending.nameAddress });
   });
 
   test('switchToNameAddress saves the new address without the old profile before refreshing it', async () => {
     seed(pending);
     mockGetAddress.mockResolvedValue(profile);
-    await store().switchToNameAddress('alice', pending.nameAddress!);
+    await store().switchToNameAddress('id-alice', pending.nameAddress!);
     expect(JSON.parse(setItem.mock.calls[0][1])).toStrictEqual([
       { ...friend('alice'), address: pending.nameAddress },
     ]);
@@ -424,7 +430,7 @@ describe('a saved address and its Envoi name', () => {
     '%s leaves a friend without a pending address alone',
     async (action) => {
       seed(saved);
-      await store()[action]('alice', 'NEW-alice');
+      await store()[action]('id-alice', 'NEW-alice');
       expectSaved(saved);
       expect(mockGetAddress).not.toHaveBeenCalled();
     }
@@ -434,7 +440,7 @@ describe('a saved address and its Envoi name', () => {
     '%s leaves the friend alone when the pending address is no longer the one shown',
     async (action) => {
       seed(pending);
-      await store()[action]('alice', 'SHOWN-EARLIER');
+      await store()[action]('id-alice', 'SHOWN-EARLIER');
       expectSaved(pending);
       expect(mockGetAddress).not.toHaveBeenCalled();
     }
@@ -442,7 +448,7 @@ describe('a saved address and its Envoi name', () => {
 
   test.each(choices)('%s rejects an unknown friend', async (action) => {
     seed(pending);
-    await expect(store()[action]('bob', 'NEW-bob')).rejects.toThrow(
+    await expect(store()[action]('id-bob', 'NEW-bob')).rejects.toThrow(
       FriendNotFoundError
     );
     expectSaved(pending);
@@ -454,7 +460,7 @@ describe('a saved address and its Envoi name', () => {
       seed(pending);
       setItem.mockRejectedValueOnce(new Error('disk full'));
       await expect(
-        store()[action]('alice', pending.nameAddress!)
+        store()[action]('id-alice', pending.nameAddress!)
       ).rejects.toThrow(FriendStorageError);
       expect(store().lastError).toBe('disk full');
       expectSaved(pending);
@@ -525,7 +531,7 @@ describe('changes that overlap', () => {
       await store().initialize();
       mockGetAddress.mockResolvedValue({ name: 'alice', address: 'NEW-alice' });
       const finish = await holdAtLookup(refresh);
-      await store().switchToNameAddress('alice', 'NEW-alice');
+      await store().switchToNameAddress('id-alice', 'NEW-alice');
       await finish();
       expect(named('alice')).toMatchObject({
         address: 'NEW-alice',
@@ -558,7 +564,7 @@ describe('changes that overlap', () => {
     'a friend removed during %s stays removed',
     async (_, refresh) => {
       const finish = await holdAtLookup(refresh);
-      await store().removeFriend('alice');
+      await store().removeFriend('id-alice');
       await finish();
       expect(names(store().friends)).toEqual(['bob']);
       expect(names(storedFriends())).toEqual(['bob']);
@@ -569,9 +575,9 @@ describe('changes that overlap', () => {
     'a note, favorite and interaction changed during %s are kept',
     async (_, refresh) => {
       const finish = await holdAtLookup(refresh);
-      await store().updateFriendNotes('alice', 'hi');
-      await store().toggleFavorite('alice');
-      await store().updateLastInteraction('alice', 9);
+      await store().updateFriendNotes('id-alice', 'hi');
+      await store().toggleFavorite('id-alice');
+      await store().updateLastInteraction('id-alice', 9);
       await finish();
       const expected = {
         address: 'ADDRESS-alice',
@@ -597,7 +603,7 @@ describe('changes that overlap', () => {
 
   test('a friend removed during an add stays removed', async () => {
     const finish = await holdAtLookup(() => store().addFriend('carol'));
-    await store().removeFriend('alice');
+    await store().removeFriend('id-alice');
     await finish();
     expect(names(storedFriends())).toEqual(['bob', 'carol']);
   });
@@ -644,9 +650,9 @@ describe('changes that overlap', () => {
 
   test('changes to different friends at once are all stored', async () => {
     await Promise.all([
-      store().updateFriendNotes('alice', 'hi'),
-      store().toggleFavorite('bob'),
-      store().updateLastInteraction('bob', 9),
+      store().updateFriendNotes('id-alice', 'hi'),
+      store().toggleFavorite('id-bob'),
+      store().updateLastInteraction('id-bob', 9),
     ]);
     expect(storedFriends()).toMatchObject([
       { envoiName: 'alice', notes: 'hi', isFavorite: false },
@@ -656,8 +662,8 @@ describe('changes that overlap', () => {
 
   test('a friend removed first is not brought back by a later change', async () => {
     await Promise.all([
-      store().removeFriend('alice'),
-      store().updateFriendNotes('alice', 'hi'),
+      store().removeFriend('id-alice'),
+      store().updateFriendNotes('id-alice', 'hi'),
     ]);
     expect(names(storedFriends())).toEqual(['bob']);
     expect(names(store().friends)).toEqual(['bob']);
@@ -667,8 +673,8 @@ describe('changes that overlap', () => {
     setItem.mockImplementationOnce(async () => {
       throw new Error('disk full');
     });
-    const removing = store().removeFriend('alice');
-    const noting = store().updateFriendNotes('bob', 'hi');
+    const removing = store().removeFriend('id-alice');
+    const noting = store().updateFriendNotes('id-bob', 'hi');
     await expect(removing).rejects.toThrow('disk full');
     await expect(noting).resolves.toBeUndefined();
     expect(storedFriends()).toMatchObject([
@@ -689,7 +695,7 @@ describe('changes that overlap', () => {
     const release = holdNextSave();
     const saving = store().addFriend('carol');
     await flush();
-    const queued = store().toggleFavorite('alice');
+    const queued = store().toggleFavorite('id-alice');
     await flush();
     runWipeResets();
     release();
@@ -708,7 +714,7 @@ describe('changes that overlap', () => {
           (_, reject) => (fail = () => reject(new Error('disk full')))
         )
     );
-    const removing = store().removeFriend('alice');
+    const removing = store().removeFriend('id-alice');
     await flush();
     runWipeResets();
     fail();
@@ -718,12 +724,212 @@ describe('changes that overlap', () => {
 
   test('a save that never settles does not block friends after a wipe', async () => {
     holdNextSave();
-    void store().toggleFavorite('alice');
+    void store().toggleFavorite('id-alice');
     await flush();
     runWipeResets();
     mockStored.clear();
     void store().addFriend('carol');
     await flush();
     expect(names(storedFriends())).toEqual(['carol']);
+  });
+});
+
+describe('friends by address', () => {
+  const {
+    canonical: address,
+    alternatives: [alias],
+  } = addressSpellings();
+  const alice = { ...friend('alice'), address };
+  const bob = { ...friend('bob'), address: alias };
+  const seed = (...entries: unknown[]) =>
+    mockStored.set(KEY, JSON.stringify(entries));
+  beforeEach(() => {
+    mockGetName.mockReset().mockResolvedValue(null);
+  });
+  it('loads legacy rows exactly by id without rewriting storage', async () => {
+    seed(alice, bob);
+    await store().initialize();
+    expect(store().friends).toStrictEqual([alice, bob]);
+    expect(store().getFriend(alice.id)).toEqual(alice);
+    expect(store().getFriendByEnvoiName('ALICE')).toEqual(alice);
+    expect(setItem).not.toHaveBeenCalled();
+  });
+  it('normalizes restored rows and drops invalid nicknames without writing', async () => {
+    seed(
+      null,
+      9,
+      [],
+      { address, envoiName: '', nickname: 'bob.voi' },
+      { ...bob, nickname: '   Dr.  Bob ' }
+    );
+    await store().initialize();
+    expect(store().friends).toEqual([
+      { id: 'friend_legacy_' + address, address },
+      { ...bob, nickname: 'Dr. Bob' },
+    ]);
+    expect(setItem).not.toHaveBeenCalled();
+  });
+  it('stores canonical addresses with a rollback-safe empty name and reloads without a name', async () => {
+    const row = await store().addFriendByAddress(' ' + alias + ' ', '   Bob ');
+    expect(row.address).toBe(address);
+    expect(storedFriends()[0]).toMatchObject({
+      address,
+      nickname: 'Bob',
+      envoiName: '',
+    });
+    await store().initialize();
+    expect(store().getFriend(row.id)?.envoiName).toBeUndefined();
+    expect(store().getFriend(row.id)?.nickname).toBe('Bob');
+  });
+  it('rejects an invalid address or nickname before lookup', async () => {
+    await expect(store().addFriendByAddress('bad')).rejects.toMatchObject({
+      code: 'INVALID_ADDRESS',
+    });
+    await expect(
+      store().addFriendByAddress(address, 'alice.voi')
+    ).rejects.toMatchObject({ code: 'INVALID_NICKNAME' });
+    expect(mockGetName).not.toHaveBeenCalled();
+    expect(setItem).not.toHaveBeenCalled();
+  });
+  it('refuses the address of an Envoi friend before lookup', async () => {
+    seed(alice);
+    await expect(store().addFriendByAddress(alias)).rejects.toThrow(
+      '"alice" is already in your friends'
+    );
+    expect(mockGetName).not.toHaveBeenCalled();
+  });
+  it.each([alice, { ...alice, envoiName: '', nickname: 'Mom' }])(
+    'refuses another Envoi name for an existing address %j',
+    async (row) => {
+      seed(row);
+      mockGetAddress.mockResolvedValue({ name: 'second.voi', address: alias });
+      await expect(store().addFriend('second.voi')).rejects.toThrow(
+        row.envoiName || '“Mom”'
+      );
+      expect(setItem).not.toHaveBeenCalled();
+    }
+  );
+  it('adopts the reverse name and profile', async () => {
+    mockGetName.mockResolvedValue({
+      name: 'a.voi',
+      address,
+      bio: 'hello',
+      avatar: 'image',
+    });
+    expect(await store().addFriendByAddress(address)).toMatchObject({
+      envoiName: 'a.voi',
+      address,
+      bio: 'hello',
+      avatar: 'image',
+    });
+    expect(mockGetName).toHaveBeenCalledWith(address);
+  });
+  it('adds by address when lookup throws', async () => {
+    mockGetName.mockRejectedValue(new Error('offline'));
+    expect(
+      (await store().addFriendByAddress(address)).envoiName
+    ).toBeUndefined();
+    expect(storedFriends()).toHaveLength(1);
+  });
+  it('does not adopt a moved name or its profile on add or refresh', async () => {
+    seed(friend('alice'));
+    mockGetName.mockResolvedValue({ name: 'ALICE', address, bio: 'other' });
+    const added = await store().addFriendByAddress(address);
+    expect(added.envoiName).toBeUndefined();
+    await store().refreshFriendProfile(added.id);
+    expect(store().getFriend(added.id)?.envoiName).toBeUndefined();
+    expect(store().getFriend(added.id)?.bio).toBeUndefined();
+  });
+  it('writes nothing after a wipe during reverse lookup', async () => {
+    mockGetName.mockImplementation(async () => {
+      runWipeResets();
+      return { name: 'alice.voi', address };
+    });
+    await expect(store().addFriendByAddress(address)).rejects.toThrow(
+      'Friends were deleted'
+    );
+    expect(setItem).not.toHaveBeenCalled();
+  });
+  it('serializes concurrent adds of the same address', async () => {
+    const results = await Promise.allSettled([
+      store().addFriendByAddress(address),
+      store().addFriendByAddress(alias),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual([
+      'fulfilled',
+      'rejected',
+    ]);
+    expect(storedFriends()).toHaveLength(1);
+  });
+  it('sets and clears a nickname on all rows with the same canonical address', async () => {
+    seed(alice, bob, friend('other'));
+    await store().setFriendNickname(alice.id, ' Mom ');
+    expect(storedFriends().map((f) => f.nickname)).toEqual([
+      'Mom',
+      'Mom',
+      undefined,
+    ]);
+    await expect(
+      store().setFriendNickname(alice.id, 'a.voi')
+    ).rejects.toMatchObject({ code: 'INVALID_NICKNAME' });
+    expect(setItem).toHaveBeenCalledTimes(1);
+    await store().setFriendNickname(bob.id, '');
+    for (const row of store().friends)
+      expect(row).not.toHaveProperty('nickname');
+  });
+  it('skips a nickname save after a wipe', async () => {
+    seed(alice);
+    const release = holdReads();
+    const saving = store().setFriendNickname(alice.id, 'Mom');
+    runWipeResets();
+    release();
+    await saving;
+    expect(setItem).not.toHaveBeenCalled();
+  });
+  it.each(refreshes)(
+    '%s adopts a name only after a successful reverse lookup',
+    async (_, refresh) => {
+      seed({ ...alice, envoiName: '' });
+      await refresh();
+      expect(store().getFriend(alice.id)?.envoiName).toBeUndefined();
+      expect(setItem).not.toHaveBeenCalled();
+      mockGetName.mockResolvedValue({
+        name: 'alice.voi',
+        address,
+        bio: 'hello',
+      });
+      await refresh();
+      expect(store().getFriend(alice.id)).toMatchObject({
+        envoiName: 'alice.voi',
+        bio: 'hello',
+      });
+    }
+  );
+  it('searches nicknames and addresses and sorts favorites before local labels', async () => {
+    seed(
+      { ...alice, nickname: 'Zoe' },
+      { ...bob, isFavorite: true },
+      friend('Charlie'),
+      { ...friend('anon'), address: 'BBB', envoiName: '' }
+    );
+    await store().initialize();
+    expect(
+      store()
+        .searchFriends('zoE')
+        .map((f) => f.id)
+    ).toEqual([alice.id]);
+    expect(store().searchFriends('bbb')).toHaveLength(1);
+    const { result } = await renderHook(() => useSortedFriends());
+    expect(result.current.map((f) => f.id)).toEqual([
+      bob.id,
+      'id-anon',
+      'id-Charlie',
+      alice.id,
+    ]);
+  });
+  it('removes only the requested id', async () => {
+    seed(alice, bob);
+    await store().removeFriend(alice.id);
+    expect(storedFriends()).toStrictEqual([bob]);
   });
 });

@@ -3,7 +3,12 @@ import { addressSpellings } from '@/utils/__tests__/addressSpellings';
 import { useRecipientSearch } from '../useRecipientSearch';
 
 const mockState = {
-  friends: [] as { address: string; envoiName: string }[],
+  friends: [] as {
+    address: string;
+    envoiName: string;
+    nickname?: string;
+    nameAddress?: string;
+  }[],
   isInitialized: true,
 };
 jest.mock('@/store/friendsStore', () => ({
@@ -20,4 +25,32 @@ it('finds a friend by a non-canonical spelling of their address', async () => {
   expect(result.current.searchResults).toEqual([
     { address: canonical, name: 'alice.voi', isFriend: true },
   ]);
+});
+
+it.each([undefined, 'moved'])(
+  'finds the nickname without putting it in the network name (moved to %s)',
+  async (nameAddress) => {
+    const { canonical: address } = addressSpellings();
+    mockState.friends = [
+      { address, envoiName: 'alice.voi', nickname: 'Mom', nameAddress },
+    ];
+    const { result } = await renderHook(() => useRecipientSearch());
+    await act(async () => result.current.setSearchQuery('MOM'));
+    expect(result.current.searchResults).toEqual([
+      {
+        address,
+        isFriend: true,
+        name: nameAddress ? undefined : 'alice.voi',
+        nickname: 'Mom',
+      },
+    ]);
+  }
+);
+
+it('keeps a matching nickname query local', async () => {
+  const { canonical: address } = addressSpellings();
+  mockState.friends = [{ address, envoiName: 'alice.voi', nickname: 'Mom' }];
+  const { result } = await renderHook(() => useRecipientSearch());
+  await act(async () => result.current.setSearchQuery('Mom'));
+  expect(result.current.searchPending).toBe(false);
 });

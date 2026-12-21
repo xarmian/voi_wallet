@@ -19,15 +19,31 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import type { RouteProp } from '@react-navigation/native';
-import algosdk from 'algosdk';
+import type {
+  RouteProp,
+  CompositeNavigationProp,
+} from '@react-navigation/native';
+import { canonicalAddress } from '@/utils/canonicalAddress';
+import {
+  safeNetworkName,
+  alertNames,
+  labelText,
+  spokenNames,
+  NICKNAME_MAX,
+  friendLabel,
+} from '@/utils/friendLabel';
+import { AddressName } from '@/components/social/AddressName';
+import type { Friend } from '@/types/social';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { EnvoiService, EnvoiSearchResult } from '@/services/envoi';
-import { useFriendsStore } from '@/store/friendsStore';
+import { useFriendsStore, findFriendByAddress } from '@/store/friendsStore';
 import { formatAddress } from '@/utils/address';
 import AccountAvatar from '@/components/account/AccountAvatar';
-import type { FriendsStackParamList } from '@/navigation/AppNavigator';
+import type {
+  FriendsStackParamList,
+  RootStackParamList,
+} from '@/navigation/AppNavigator';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import UniversalHeader from '@/components/common/UniversalHeader';
@@ -46,7 +62,10 @@ export default function AddFriendScreen() {
   const { scrollY, onScroll } = useHeaderFrost();
   const navigation =
     useNavigation<
-      NativeStackNavigationProp<FriendsStackParamList, 'AddFriend'>
+      CompositeNavigationProp<
+        NativeStackNavigationProp<FriendsStackParamList, 'AddFriend'>,
+        NativeStackNavigationProp<RootStackParamList>
+      >
     >();
   const route = useRoute<RouteProp<FriendsStackParamList, 'AddFriend'>>();
   const [searchQuery, setSearchQuery] = useState(
@@ -62,47 +81,45 @@ export default function AddFriendScreen() {
   const searchRun = useRef(0);
 
   const addFriend = useFriendsStore((state) => state.addFriend);
-  const getFriend = useFriendsStore((state) => state.getFriend);
-
-  // Auto-search as user types (debounced)
+  const getFriendByEnvoiName = useFriendsStore(
+    (state) => state.getFriendByEnvoiName
+  );
+  const address = canonicalAddress(searchQuery.trim());
+  const initialized = useFriendsStore((s) => s.isInitialized);
+  const initialize = useFriendsStore((s) => s.initialize);
   useEffect(() => {
-    const trimmedQuery = searchQuery.trim();
-
-    setIsLoading(false);
-    setSearchFailed(false);
-    setHasSearched(false);
-
-    if (trimmedQuery.length === 0) {
-      setSearchResults([]);
-      return;
-    }
-
-    if (trimmedQuery.length < 2) {
-      setSearchResults([]);
-      return;
-    }
-
-    // Don't search if it's a full address
-    if (algosdk.isValidAddress(trimmedQuery)) {
-      setSearchResults([]);
-      setHasSearched(true);
-      return;
-    }
-
-    // Debounce the search
-    const timeoutId = setTimeout(() => {
-      handleSearch(trimmedQuery);
-    }, 400);
-
-    return () => {
-      clearTimeout(timeoutId);
-      searchRun.current += 1;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- debounced search keyed on searchQuery. handleSearch is declared BELOW this effect, so it cannot be listed here without a temporal-dead-zone error; the trailing setTimeout captures it from the scheduling render. It is a stable useCallback over the getFriend store action (a Zustand action, stable identity), so the captured reference never goes stale, and getFriend only annotates isAlreadyFriend on results — it never changes which query is searched.
-  }, [searchQuery]);
+    if (!initialized) void initialize();
+  }, [initialized, initialize]);
+  // Clearing a scan must not bring back the original search text.
+  const initialQuery = route.params?.initialQuery;
+  const previousQuery = useRef(initialQuery);
+  const qrResult = route.params?.qrResult;
+  useEffect(() => {
+    const nextQuery =
+      qrResult || (initialQuery !== previousQuery.current && initialQuery);
+    previousQuery.current = initialQuery;
+    if (nextQuery) setSearchQuery(nextQuery);
+    if (qrResult) navigation.setParams({ qrResult: undefined });
+  }, [navigation, qrResult, initialQuery]);
+  const showAdded = useCallback(
+    (friend: Friend) => {
+      Alert.alert(
+        'Friend Added',
+        `${alertNames(labelText(friendLabel(friend, friend.address)))} has been added to your friends!`,
+        [
+          {
+            text: 'View Profile',
+            onPress: () =>
+              navigation.navigate('FriendProfile', { friendId: friend.id }),
+          },
+          { text: 'OK' },
+        ]
+      );
+    },
+    [navigation]
+  );
 
   const handleSearch = useCallback(
-    // eslint-disable-next-line react-hooks/preserve-manual-memoization -- reported because the effect above uses this callback before its declaration and the failed-search notice uses it in render. The compiler already skips this component (the effect's exhaustive-deps disable), so this useCallback is what runs.
     async (query: string) => {
       const run = (searchRun.current += 1);
       setIsLoading(true);
@@ -129,7 +146,7 @@ export default function AddFriendScreen() {
             .slice(0, 10)
             .map((result) => ({
               ...result,
-              isAlreadyFriend: getFriend(result.name) !== null,
+              isAlreadyFriend: getFriendByEnvoiName(result.name) !== null,
             }));
 
           setSearchResults(resultsWithStatus);
@@ -147,29 +164,39 @@ export default function AddFriendScreen() {
         }
       }
     },
-    [getFriend]
+    [getFriendByEnvoiName]
   );
+
+  // Auto-search as user types (debounced)
+  useEffect(() => {
+    const trimmedQuery = searchQuery.trim();
+
+    setIsLoading(false);
+    setSearchFailed(false);
+    setHasSearched(false);
+
+    if (trimmedQuery.length < 2 || address) {
+      setSearchResults([]);
+      return;
+    }
+
+    // Debounce the search
+    const timeoutId = setTimeout(() => {
+      handleSearch(trimmedQuery);
+    }, 400);
+
+    return () => {
+      clearTimeout(timeoutId);
+      searchRun.current += 1;
+    };
+  }, [searchQuery, address, handleSearch]);
 
   const handleAddFriend = useCallback(
     async (result: SearchResultWithStatus) => {
       try {
         const newFriend = await addFriend(result.name);
 
-        Alert.alert(
-          'Friend Added',
-          `${result.name} has been added to your friends!`,
-          [
-            {
-              text: 'View Profile',
-              onPress: () => {
-                navigation.navigate('FriendProfile', {
-                  envoiName: newFriend.envoiName,
-                });
-              },
-            },
-            { text: 'OK' },
-          ]
-        );
+        showAdded(newFriend);
 
         // Update the search results to reflect the change
         setSearchResults((prev) =>
@@ -180,19 +207,11 @@ export default function AddFriendScreen() {
       } catch (error) {
         const errorMessage =
           error instanceof Error ? error.message : 'Failed to add friend';
-        Alert.alert('Error', errorMessage);
+        Alert.alert('Error', alertNames(errorMessage));
       }
     },
-    [addFriend, navigation]
+    [addFriend, showAdded]
   );
-
-  // Update search term if navigation provides an initial query
-  useEffect(() => {
-    const nextQuery = route.params?.initialQuery;
-    if (nextQuery) {
-      setSearchQuery(nextQuery);
-    }
-  }, [route.params?.initialQuery]);
 
   const renderSearchResult = (item: SearchResultWithStatus) => (
     <GlassSurface
@@ -221,7 +240,9 @@ export default function AddFriendScreen() {
           />
         )}
         <View style={styles.resultInfo}>
-          <Text style={styles.resultName}>{item.name}</Text>
+          <Text style={styles.resultName}>
+            {safeNetworkName(item.name) ?? formatAddress(item.address)}
+          </Text>
           <Text style={styles.resultAddress}>
             {formatAddress(item.address)}
           </Text>
@@ -269,7 +290,7 @@ export default function AddFriendScreen() {
           </View>
           <Text style={styles.emptyTitle}>Search for Friends</Text>
           <Text style={styles.emptyText}>
-            Enter an Envoi name to find users and add them as friends
+            Add friends by Envoi name or address.
           </Text>
         </GlassSurface>
       );
@@ -323,7 +344,7 @@ export default function AddFriendScreen() {
               />
               <TextInput
                 style={styles.searchInput}
-                placeholder="Enter Envoi name"
+                placeholder="Envoi name or address"
                 placeholderTextColor={theme.colors.textMuted}
                 value={searchQuery}
                 onChangeText={setSearchQuery}
@@ -331,6 +352,25 @@ export default function AddFriendScreen() {
                 autoCorrect={false}
                 autoFocus
               />
+              <TouchableOpacity
+                style={styles.clearButton}
+                accessibilityRole="button"
+                accessibilityLabel="Scan QR code"
+                onPress={() =>
+                  navigation.navigate('QRScanner', {
+                    returnTo: {
+                      routeKey: route.key,
+                      navigatorKey: navigation.getState().key,
+                    },
+                  })
+                }
+              >
+                <Ionicons
+                  name="qr-code-outline"
+                  size={22}
+                  color={theme.colors.primary}
+                />
+              </TouchableOpacity>
               {searchQuery.length > 0 && (
                 <TouchableOpacity
                   onPress={() => {
@@ -369,14 +409,131 @@ export default function AddFriendScreen() {
               contentContainerStyle={tabBar.content(styles.resultsList)}
               keyboardShouldPersistTaps="handled"
             >
-              {searchResults.length === 0
-                ? renderEmptyState()
-                : searchResults.map(renderSearchResult)}
+              {address ? (
+                <AddressCard
+                  key={address}
+                  address={address}
+                  onAdded={showAdded}
+                />
+              ) : searchResults.length === 0 ? (
+                renderEmptyState()
+              ) : (
+                searchResults.map(renderSearchResult)
+              )}
             </Animated.ScrollView>
           )}
         </KeyboardAvoidingView>
       </SafeAreaView>
     </NFTBackground>
+  );
+}
+
+function AddressCard({
+  address,
+  onAdded,
+}: {
+  address: string;
+  onAdded: (friend: Friend) => void;
+}) {
+  const styles = useThemedStyles(createStyles);
+  const { theme } = useTheme();
+  const existing = useFriendsStore((s) =>
+    findFriendByAddress(s.friends, address)
+  );
+  const add = useFriendsStore((s) => s.addFriendByAddress);
+  const [nickname, setNickname] = useState('');
+  const [name, setName] = useState<string>();
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const lookupRun = useRef(0);
+  useEffect(() => {
+    const run = ++lookupRun.current;
+    const timer = setTimeout(async () => {
+      try {
+        const service = EnvoiService.forNetwork(
+          networkWithCapability('messaging')
+        );
+        const profile = await service?.getName(address);
+        if (run === lookupRun.current) setName(safeNetworkName(profile?.name));
+      } catch {
+        // The address alone is enough to add this friend.
+      }
+    }, 400);
+    return () => {
+      clearTimeout(timer);
+      lookupRun.current += 1;
+    };
+  }, [address]);
+  const save = async () => {
+    setSaving(true);
+    try {
+      onAdded(await add(address, nickname));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Unable to add friend.');
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <GlassSurface level={2} noBlur style={styles.addressCard}>
+      <View style={styles.resultContent}>
+        <AccountAvatar
+          address={address}
+          size={48}
+          useEnvoiAvatar={false}
+          fallbackToGenerated
+          showActiveIndicator={false}
+          showRekeyIndicator={false}
+        />
+        <Text selectable style={[styles.resultAddress, styles.resultInfo]}>
+          {address}
+        </Text>
+      </View>
+      {name && <Text style={styles.resultName}>Envoi name: {name}</Text>}
+      {existing ? (
+        <View style={styles.alreadyFriendBadge}>
+          <Text style={styles.alreadyFriendText}>Already a friend</Text>
+          <AddressName
+            address={address}
+            label={friendLabel(existing, address)}
+            variant="row"
+            showAddress={false}
+          />
+        </View>
+      ) : (
+        <>
+          <TextInput
+            accessibilityLabel="Your nickname"
+            placeholder="Nickname (optional)"
+            placeholderTextColor={theme.colors.textMuted}
+            style={styles.nicknameInput}
+            maxLength={NICKNAME_MAX}
+            value={nickname}
+            autoCorrect={false}
+            onChangeText={(value) => {
+              setNickname(value);
+              setError('');
+            }}
+          />
+          {!!error && (
+            <Text
+              accessibilityRole="alert"
+              accessibilityLabel={spokenNames(error)}
+              style={{ color: theme.colors.error }}
+            >
+              {error}
+            </Text>
+          )}
+          <GlassButton
+            label="Add"
+            icon="person-add"
+            variant="primary"
+            disabled={saving}
+            onPress={save}
+          />
+        </>
+      )}
+    </GlassSurface>
   );
 }
 
@@ -429,6 +586,19 @@ const createStyles = (theme: Theme) =>
       padding: theme.spacing.md,
     },
     addButton: { minHeight: 44 },
+    addressCard: {
+      gap: theme.spacing.md,
+      padding: theme.spacing.md,
+      borderRadius: theme.borderRadius.xl,
+    },
+    nicknameInput: {
+      ...theme.typography.body,
+      color: theme.colors.text,
+      backgroundColor: theme.colors.surfacePressed,
+      minHeight: 44,
+      borderRadius: theme.borderRadius.md,
+      padding: theme.spacing.sm,
+    },
     resultItem: {
       borderRadius: theme.borderRadius.xl,
       gap: theme.spacing.sm,
@@ -465,6 +635,7 @@ const createStyles = (theme: Theme) =>
       fontFamily: 'monospace',
     },
     alreadyFriendBadge: {
+      flexWrap: 'wrap',
       backgroundColor: theme.colors.successLight,
       borderRadius: theme.borderRadius.pill,
       flexDirection: 'row',

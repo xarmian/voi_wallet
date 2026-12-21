@@ -105,6 +105,9 @@ const mockResolveAddressOrName = jest.fn(
 // ---------------------------------------------------------------------------
 // Module mocks
 // ---------------------------------------------------------------------------
+jest.mock('@react-native-async-storage/async-storage', () =>
+  require('@react-native-async-storage/async-storage/jest/async-storage-mock')
+);
 jest.mock('@/services/network', () => ({
   NetworkService: {
     getInstance: (networkId: string) => ({

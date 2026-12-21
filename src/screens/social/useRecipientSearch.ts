@@ -1,3 +1,4 @@
+import { verifiedEnvoiName, safeNetworkName } from '@/utils/friendLabel';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { canonicalAddress } from '@/utils/canonicalAddress';
 import { networkWithCapability } from '@/services/network/config';
@@ -8,6 +9,7 @@ import type { Friend } from '@/types/social';
 export interface RecipientOption {
   address: string;
   name?: string;
+  nickname?: string;
   avatar?: string;
   isFriend: boolean;
 }
@@ -15,7 +17,8 @@ export interface RecipientOption {
 function friendOption(friend: Friend): RecipientOption {
   return {
     address: friend.address,
-    name: friend.envoiName,
+    name: verifiedEnvoiName(friend),
+    nickname: friend.nickname,
     avatar: friend.avatar,
     isFriend: true,
   };
@@ -35,7 +38,8 @@ function localResults(
   return friends
     .filter(
       (f) =>
-        f.envoiName.toLowerCase().includes(term) ||
+        f.nickname?.toLowerCase().includes(term) ||
+        f.envoiName?.toLowerCase().includes(term) ||
         f.address.toLowerCase().includes(term)
     )
     .slice(0, 5)
@@ -55,13 +59,18 @@ async function searchNames(
     .filter((item, i, all) => all.findIndex((r) => r.name === item.name) === i)
     .slice(0, 10);
   for (const { address, name, avatar } of distinct) {
-    if (!combined.some((r) => r.address === address))
-      combined.push({
-        address,
-        name,
-        avatar,
-        isFriend: friends.some((f) => f.address === address),
-      });
+    if (combined.some((r) => r.address === address)) continue;
+    const friend = friends.find((f) => f.address === address);
+    combined.push(
+      friend
+        ? friendOption(friend)
+        : {
+            address,
+            name: safeNetworkName(name),
+            avatar,
+            isFriend: false,
+          }
+    );
   }
   return combined.slice(0, 10);
 }
@@ -81,10 +90,15 @@ export function useRecipientSearch() {
   const request = useMemo(() => {
     const query = input.text.trim();
     const address = canonicalAddress(query);
+    // A person can type a private nickname into the same field as a network name.
+    const term = query.toLowerCase();
+    const matchesNickname = friends.some((f) =>
+      f.nickname?.toLowerCase().includes(term)
+    );
     return {
       query,
       valid: address !== null,
-      remote: !address && query.length >= 2,
+      remote: !address && query.length >= 2 && !matchesNickname,
       local: localResults(friends, query, address),
     };
   }, [input, friends]);

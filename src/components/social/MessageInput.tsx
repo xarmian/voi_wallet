@@ -1,3 +1,4 @@
+import { MemberText } from '@/components/social/MemberText';
 import React, { useState, useCallback, useMemo, useRef } from 'react';
 import {
   View,
@@ -383,12 +384,12 @@ export default function MessageInput({
 
       {/* Fee notice */}
       <View style={styles.feeNotice}>
-        <Text
+        <MemberText
           style={[styles.feeText, limit && theme.typography.caption]}
           maxFontSizeMultiplier={enlarged ? FEE_LINE_MAX_FONT_SCALE : undefined}
         >
           {feeNotice}
-        </Text>
+        </MemberText>
         {fee === 'unavailable' && onRetryFee && (
           <TouchableOpacity
             style={styles.target}

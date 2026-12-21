@@ -1,3 +1,5 @@
+import { safeDappText } from '@/utils/dappText';
+import { MemberText } from '@/components/social/MemberText';
 import React from 'react';
 import {
   ActivityIndicator,
@@ -11,8 +13,12 @@ import { Image } from 'expo-image';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import type { Theme } from '@/constants/themes';
-import { safeDappText } from '@/utils/dappText';
-import { formatAddress } from '@/utils/address';
+import { AddressName } from '@/components/social/AddressName';
+import {
+  friendLabel,
+  addressAccessibilityLabel,
+  spokenNames,
+} from '@/utils/friendLabel';
 import AccountAvatar from '@/components/account/AccountAvatar';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import {
@@ -86,8 +92,13 @@ export function RecipientRow({
 } & RowPosition) {
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
-  const label = group ? safeDappText(recipient.name) : recipient.name;
-  const name = label || formatAddress(recipient.address);
+  const label = friendLabel(
+    {
+      envoiName: group ? safeDappText(recipient.name) : recipient.name,
+      nickname: recipient.nickname,
+    },
+    recipient.address
+  );
   return (
     <SocialListRow first={first} last={last}>
       <TouchableOpacity
@@ -95,10 +106,9 @@ export function RecipientRow({
         disabled={disabled}
         accessibilityRole="button"
         accessibilityLabel={[
-          name,
-          label && formatAddress(recipient.address),
+          addressAccessibilityLabel(label),
           recipient.isFriend && 'Friend',
-          reason ?? status,
+          reason ? spokenNames(reason) : status,
         ]
           .filter(Boolean)
           .join(', ')}
@@ -128,20 +138,12 @@ export function RecipientRow({
         </View>
 
         <View style={styles.recipientInfo}>
-          <Text
-            style={styles.recipientName}
-            numberOfLines={group ? undefined : 1}
-          >
-            {name}
-          </Text>
-          {label && (
-            <Text
-              style={styles.recipientAddress}
-              numberOfLines={group ? undefined : 1}
-            >
-              {formatAddress(recipient.address)}
-            </Text>
-          )}
+          <AddressName
+            address={recipient.address}
+            variant="row"
+            label={label}
+            embedded
+          />
         </View>
 
         {recipient.isFriend && (
@@ -186,7 +188,7 @@ export function RecipientRow({
           />
         )}
       </TouchableOpacity>
-      {reason && <Text style={styles.reason}>{reason}</Text>}
+      {reason && <MemberText style={styles.reason}>{reason}</MemberText>}
     </SocialListRow>
   );
 }
@@ -231,16 +233,6 @@ const createStyles = (theme: Theme) =>
     },
     recipientInfo: {
       flex: 1,
-    },
-    recipientName: {
-      fontSize: 16,
-      fontWeight: '600',
-      color: theme.colors.text,
-    },
-    recipientAddress: {
-      fontSize: 12,
-      color: theme.colors.textMuted,
-      marginTop: 2,
     },
     friendBadge: {
       paddingHorizontal: theme.spacing.sm,

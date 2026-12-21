@@ -1,3 +1,10 @@
+import {
+  friendLabel,
+  verifiedEnvoiName,
+  labelText,
+  addressAccessibilityLabel,
+} from '@/utils/friendLabel';
+import { AddressName } from '@/components/social/AddressName';
 import { bottomSheetColumnStyle } from '@/constants/layout';
 import { useContentWidth } from '@/hooks/useContentWidth';
 import React, { useCallback, useMemo, useRef } from 'react';
@@ -62,7 +69,7 @@ const tabs = [
     accessibilityLabel: 'Contacts',
     icon: 'people-outline',
     emptyTitle: 'No friends yet',
-    emptyMessage: 'Add friends by their Envoi name in the Friends screen.',
+    emptyMessage: 'Add friends by Envoi name or address.',
   },
   {
     id: 'groups',
@@ -193,7 +200,8 @@ export default function AccountRecipientModal({
     const lowerQuery = searchQuery.toLowerCase();
     return friends.filter(
       (friend) =>
-        friend.envoiName.toLowerCase().includes(lowerQuery) ||
+        friend.nickname?.toLowerCase().includes(lowerQuery) ||
+        friend.envoiName?.toLowerCase().includes(lowerQuery) ||
         friend.address.toLowerCase().includes(lowerQuery) ||
         friend.bio?.toLowerCase().includes(lowerQuery) ||
         friend.notes?.toLowerCase().includes(lowerQuery)
@@ -254,20 +262,15 @@ export default function AccountRecipientModal({
   );
 
   const renderName = useCallback(
-    (name: string, favorite = false) => (
+    (name: string) => (
       <Text
-        style={
-          enlarged && favorite
-            ? [styles.accountLabel, styles.favoriteLabel]
-            : styles.accountLabel
-        }
+        style={styles.accountLabel}
         maxFontSizeMultiplier={
           enlarged
             ? wordFitMultiplier(
                 name,
                 styles.accountLabel.fontSize,
-                rowTextWidth -
-                  (favorite ? STAR_SIZE + styles.friendNameRow.gap : 0)
+                rowTextWidth
               )
             : undefined
         }
@@ -313,59 +316,68 @@ export default function AccountRecipientModal({
 
   // Render friend item
   const renderFriendItem = useCallback(
-    ({ item }: { item: Friend }) => (
-      <TouchableOpacity
-        style={styles.accountItem}
-        onPress={() => selectRecipient(item.address, item.envoiName)}
-        activeOpacity={0.7}
-        accessible
-        accessibilityRole="button"
-        accessibilityLabel={`${item.envoiName}${item.isFavorite ? ', favorite' : ''}, ${formatAddress(item.address)}`}
-        accessibilityHint="Selects this contact as the recipient"
-      >
-        {item.avatar ? (
-          <Image
-            source={{ uri: item.avatar }}
-            style={styles.friendAvatar}
-            contentFit="cover"
-            cachePolicy="memory-disk"
-            recyclingKey={item.avatar}
-          />
-        ) : (
-          <View style={styles.friendAvatarFallback}>
-            <Text style={styles.friendAvatarText}>
-              {item.envoiName.charAt(0).toUpperCase()}
-            </Text>
-          </View>
-        )}
-        <View style={styles.accountInfo}>
-          <View style={styles.friendNameRow}>
-            {renderName(item.envoiName, item.isFavorite)}
-            {item.isFavorite && (
-              <Ionicons
-                name="star"
-                size={STAR_SIZE}
-                color={themeColors.warning}
+    ({ item }: { item: Friend }) => {
+      const label = friendLabel(item, item.address);
+      return (
+        <TouchableOpacity
+          style={styles.accountItem}
+          onPress={() => selectRecipient(item.address, verifiedEnvoiName(item))}
+          activeOpacity={0.7}
+          accessible
+          accessibilityRole="button"
+          accessibilityLabel={`${addressAccessibilityLabel(label)}${item.isFavorite ? ', favorite' : ''}`}
+          accessibilityHint="Selects this contact as the recipient"
+        >
+          {item.avatar ? (
+            <Image
+              source={{ uri: item.avatar }}
+              style={styles.friendAvatar}
+              contentFit="cover"
+              cachePolicy="memory-disk"
+              recyclingKey={item.avatar}
+            />
+          ) : (
+            <View style={styles.friendAvatarFallback}>
+              <Text style={styles.friendAvatarText}>
+                {labelText(label).charAt(0).toUpperCase()}
+              </Text>
+            </View>
+          )}
+          <View style={styles.accountInfo}>
+            <View style={styles.friendNameRow}>
+              <AddressName
+                embedded
+                address={item.address}
+                label={label}
+                variant="row"
+                textWidth={
+                  rowTextWidth -
+                  (item.isFavorite ? STAR_SIZE + styles.friendNameRow.gap : 0)
+                }
               />
-            )}
+              {item.isFavorite && (
+                <Ionicons
+                  name="star"
+                  size={STAR_SIZE}
+                  color={themeColors.warning}
+                />
+              )}
+            </View>
           </View>
-          <Text style={styles.accountAddress} {...(enlarged && FIT_ONE_LINE)}>
-            {formatAddress(item.address)}
-          </Text>
-        </View>
-        <Ionicons
-          name="chevron-forward"
-          size={CHEVRON_SIZE}
-          color={themeColors.textSecondary}
-        />
-      </TouchableOpacity>
-    ),
-    [styles, themeColors, selectRecipient, renderName, enlarged]
+          <Ionicons
+            name="chevron-forward"
+            size={CHEVRON_SIZE}
+            color={themeColors.textSecondary}
+          />
+        </TouchableOpacity>
+      );
+    },
+    [styles, themeColors, selectRecipient, rowTextWidth]
   );
 
   const renderListItem = useCallback<ListRenderItem<Recipient>>(
     ({ item }) => {
-      if ('envoiName' in item) return renderFriendItem({ item });
+      if ('isFavorite' in item) return renderFriendItem({ item });
       if (!('group' in item)) return renderAccountItem({ item });
 
       const name = groupName(item);
@@ -687,9 +699,6 @@ const createStyles = (theme: Theme) =>
       fontWeight: '600',
       color: theme.colors.text,
       marginBottom: 2,
-    },
-    favoriteLabel: {
-      flexShrink: 1,
     },
     groupDetails: {
       fontSize: 14,

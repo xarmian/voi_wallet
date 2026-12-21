@@ -26,7 +26,7 @@ jest.mock('@/store/friendsStore', () => {
     ],
     isInitialized: true,
     initialize: () => {},
-    getFriend: () => null,
+    getFriendByEnvoiName: () => null,
     addFriend: async () => ({}),
   };
   return {
@@ -125,7 +125,7 @@ describe.each([
   {
     name: 'Add Friend',
     Screen: AddFriendScreen,
-    placeholder: 'Enter Envoi name',
+    placeholder: 'Envoi name or address',
     noResults: /No Envoi names match your search/,
   },
   {
@@ -282,12 +282,12 @@ describe('Add Friend', () => {
     await wait(DEBOUNCE_MS);
     expect(mockSearchNames.mock.calls).toEqual([['bob']]);
 
-    const field = () => view.getByPlaceholderText('Enter Envoi name');
-    await search(view, 'Enter Envoi name', 'bobby');
+    const field = () => view.getByPlaceholderText('Envoi name or address');
+    await search(view, 'Envoi name or address', 'bobby');
     expect(field().props.value).toBe('bobby');
     expect(mockSearchNames).toHaveBeenLastCalledWith('bobby');
 
-    await type(view, 'Enter Envoi name', '');
+    await type(view, 'Envoi name or address', '');
     expect(field().props.value).toBe('');
   });
 });

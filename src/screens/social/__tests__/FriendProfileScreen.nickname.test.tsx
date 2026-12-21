@@ -1,0 +1,108 @@
+import React from 'react';
+
+import { fireEvent, render } from '@testing-library/react-native';
+import algosdk from 'algosdk';
+import { useFriendsStore } from '@/store/friendsStore';
+import FriendProfileScreen from '../FriendProfileScreen';
+
+jest.mock('@react-native-async-storage/async-storage', () => ({
+  setItem: jest.fn(),
+}));
+jest.mock('@/services/envoi', () => ({}));
+jest.mock('@/services/network', () => ({}));
+jest.mock('@/store/networkStore', () => ({
+  useCurrentNetworkConfig: () => null,
+}));
+jest.mock('@/store/experimentalStore', () => ({
+  useIsMessagingEnabled: () => true,
+}));
+const mockNavigate = jest.fn();
+jest.mock('@react-navigation/native', () => ({
+  useNavigation: () => ({
+    goBack: jest.fn(),
+    getParent: () => ({ navigate: mockNavigate }),
+  }),
+  useRoute: () => ({ params: { friendId: 'friend' } }),
+}));
+jest.mock('@/contexts/ThemeContext', () => ({
+  useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
+}));
+jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
+jest.mock('react-native-safe-area-context', () => ({
+  SafeAreaView: ({ children }: { children: React.ReactNode }) => children,
+}));
+jest.mock('@/components/common/UniversalHeader', () => () => null);
+jest.mock('@/components/envoi/EnvoiProfileCard', () => () => null);
+jest.mock('@/components/common/NFTBackground', () => ({
+  NFTBackground: ({ children }: { children: React.ReactNode }) => children,
+}));
+jest.mock(
+  '@/components/common/KeyboardAwareScrollView',
+  () =>
+    ({ children }: { children: React.ReactNode }) =>
+      children
+);
+jest.mock('@/components/common/BlurredContainer', () => ({
+  BlurredContainer: ({ children }: { children: React.ReactNode }) => children,
+}));
+jest.mock('@/components/common/GlassButton', () => {
+  const { Pressable, Text } = require('react-native');
+  return {
+    GlassButton: ({
+      label,
+      onPress,
+    }: {
+      label: string;
+      onPress: () => void;
+    }) => (
+      <Pressable accessibilityRole="button" onPress={onPress}>
+        <Text>{label}</Text>
+      </Pressable>
+    ),
+  };
+});
+
+const saved = {
+  id: 'friend',
+  envoiName: 'Alice.voi',
+  address: algosdk.encodeAddress(new Uint8Array(32).fill(1)),
+  addedAt: 1,
+  isFavorite: false,
+  profileLastUpdated: 1,
+};
+
+beforeEach(() => {
+  useFriendsStore.setState({ friends: [saved], isInitialized: true });
+});
+it.each(['blur', 'submitEditing'])('saves a nickname on %s', async (event) => {
+  const view = await render(<FriendProfileScreen />);
+  const input = view.getByLabelText('Your nickname');
+  await fireEvent.changeText(input, '  Mom ');
+  await fireEvent(input, event);
+  expect(useFriendsStore.getState().friends[0].nickname).toBe('Mom');
+});
+it('reports invalid nicknames inline without saving', async () => {
+  const view = await render(<FriendProfileScreen />);
+  const input = view.getByLabelText('Your nickname');
+  await fireEvent.changeText(input, 'bob.voi');
+  await fireEvent(input, 'blur');
+  expect(view.getByText(/Nicknames can't end/)).toBeTruthy();
+  expect(useFriendsStore.getState().friends[0].nickname).toBeUndefined();
+});
+it.each([undefined, 'moved'])(
+  'sends only the verified name when the address change is %s',
+  async (dismissedNameAddress) => {
+    useFriendsStore.setState({
+      friends: [{ ...saved, nickname: 'Mom', dismissedNameAddress }],
+    });
+    const view = await render(<FriendProfileScreen />);
+    await fireEvent.press(view.getByText('Send'));
+    expect(mockNavigate).toHaveBeenCalledWith('Home', {
+      screen: 'Send',
+      params: {
+        recipient: saved.address,
+        label: dismissedNameAddress ? undefined : saved.envoiName,
+      },
+    });
+  }
+);

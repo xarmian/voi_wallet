@@ -1,3 +1,5 @@
+import { spokenNames } from '@/utils/friendLabel';
+import { MemberText } from '@/components/social/MemberText';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import type { RowPosition } from '@/components/social/SocialListRow';
 import React, { useCallback, useState } from 'react';
@@ -228,10 +230,10 @@ function useGroupInbox(
       <Text style={styles.link}>Blocked from inviting you</Text>
       {senders.map((a) => (
         <View key={a} style={styles.line}>
-          <Text style={styles.name}>{name(a)}</Text>
+          <MemberText style={styles.name}>{name(a)}</MemberText>
           <TouchableOpacity
             accessibilityRole="button"
-            accessibilityLabel={`Unblock ${name(a)}`}
+            accessibilityLabel={`Unblock ${spokenNames(name(a))}`}
             style={styles.control}
             onPress={() => void run(() => useGroupsStore.getState().unblock(a))}
           >

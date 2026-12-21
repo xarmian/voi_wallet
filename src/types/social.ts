@@ -1,8 +1,9 @@
 // Social and Friends types for Envoi-based social features
 
 export interface Friend {
-  id: string; // UUID
-  envoiName: string; // PRIMARY KEY - e.g., "bagman.voi"
+  id: string; // Primary key
+  envoiName?: string; // Absent for a friend saved by address without a name
+  nickname?: string; // Private, included in encrypted backups like notes
   address: string; // Saved address used for chats, payments and groups
   nameAddress?: string; // Current Envoi address, set only when it differs from the saved address
   dismissedNameAddress?: string; // The user ignored this address. A different address still triggers a notice.
@@ -47,20 +48,26 @@ export class FriendError extends Error {
 }
 
 export class FriendAlreadyExistsError extends FriendError {
-  constructor(envoiName: string) {
-    super(
-      `Friend with Envoi name "${envoiName}" already exists`,
-      'FRIEND_ALREADY_EXISTS'
-    );
+  constructor(label: string) {
+    super(`"${label}" is already in your friends`, 'FRIEND_ALREADY_EXISTS');
+  }
+}
+
+export class InvalidAddressError extends FriendError {
+  constructor() {
+    super('Enter a valid address.', 'INVALID_ADDRESS');
+  }
+}
+
+export class InvalidNicknameError extends FriendError {
+  constructor(message: string) {
+    super(message, 'INVALID_NICKNAME');
   }
 }
 
 export class FriendNotFoundError extends FriendError {
-  constructor(envoiName: string) {
-    super(
-      `Friend with Envoi name "${envoiName}" not found`,
-      'FRIEND_NOT_FOUND'
-    );
+  constructor(id: string) {
+    super(`Friend "${id}" not found`, 'FRIEND_NOT_FOUND');
   }
 }
 

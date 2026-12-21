@@ -6,7 +6,8 @@ import { Friend } from '@/types/social';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import AccountAvatar from '@/components/account/AccountAvatar';
-import { formatAddress } from '@/utils/address';
+import { AddressName } from './AddressName';
+import { friendLabel, addressAccessibilityLabel } from '@/utils/friendLabel';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { useTheme } from '@/contexts/ThemeContext';
 
@@ -26,6 +27,7 @@ export default function FriendListItem({
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
 
+  const label = friendLabel(friend, friend.address);
   const formatLastInteraction = (timestamp?: number): string => {
     if (!timestamp) return 'No recent activity';
 
@@ -52,6 +54,11 @@ export default function FriendListItem({
     <GlassSurface level={2} noBlur style={styles.container}>
       <TouchableOpacity
         style={styles.touchable}
+        accessibilityLabel={
+          label.kind === 'nickname'
+            ? addressAccessibilityLabel(label)
+            : undefined
+        }
         onPress={() => onPress(friend)}
         activeOpacity={0.7}
       >
@@ -82,18 +89,13 @@ export default function FriendListItem({
         </View>
 
         <View style={styles.content}>
-          <View style={styles.header}>
-            <Text style={styles.name} numberOfLines={1}>
-              {friend.envoiName}
-            </Text>
-          </View>
-
-          {showAddress && (
-            <Text style={styles.addressText}>
-              {formatAddress(friend.address)}
-            </Text>
-          )}
-
+          <AddressName
+            embedded
+            variant="row"
+            address={friend.address}
+            label={label}
+            showAddress={showAddress}
+          />
           {friend.bio && (
             <Text style={styles.bio} numberOfLines={1}>
               {friend.bio}
@@ -155,17 +157,6 @@ const createStyles = (theme: Theme) =>
       flex: 1,
       justifyContent: 'center',
     },
-    header: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      marginBottom: 2,
-    },
-    name: {
-      ...theme.typography.body,
-      fontWeight: '600',
-      color: theme.colors.text,
-      flex: 1,
-    },
     bio: {
       fontSize: 14,
       color: theme.colors.textSecondary,
@@ -174,10 +165,5 @@ const createStyles = (theme: Theme) =>
     lastInteraction: {
       fontSize: 12,
       color: theme.colors.textSecondary,
-    },
-    addressText: {
-      fontSize: 12,
-      color: theme.colors.textSecondary,
-      fontFamily: 'monospace',
     },
   });

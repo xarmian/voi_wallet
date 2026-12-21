@@ -1,3 +1,5 @@
+import { spokenNames } from '@/utils/friendLabel';
+import { MemberText } from '@/components/social/MemberText';
 import React, { useState } from 'react';
 import { PublicAddressQR } from '@/components/common/PublicAddressQR';
 import * as Clipboard from 'expo-clipboard';
@@ -43,15 +45,15 @@ export function GroupDetails({
     <>
       <GlassSurface level={2} style={styles.heading}>
         <GroupAvatar address={data.group} size={64} />
-        <Text style={styles.title} accessibilityRole="header">
+        <MemberText style={styles.title} accessibilityRole="header">
           {title}
-        </Text>
+        </MemberText>
         {data.members && (
           <Text style={styles.center}>
             {data.threshold} of {data.members.length} people must approve
           </Text>
         )}
-        {subtitle && <Text style={styles.muted}>{subtitle}</Text>}
+        {subtitle && <MemberText style={styles.muted}>{subtitle}</MemberText>}
         {actions}
       </GlassSurface>
       {children}
@@ -70,7 +72,7 @@ export function GroupDetails({
                   showActiveIndicator={false}
                 />
                 <View style={styles.expand}>
-                  <Text style={styles.name}>{name(account)}</Text>
+                  <MemberText style={styles.name}>{name(account)}</MemberText>
                   {own && <Text style={styles.you}>You</Text>}
                 </View>
                 {detail && (
@@ -85,7 +87,7 @@ export function GroupDetails({
                     style={styles.row}
                     accessibilityRole="button"
                     accessibilityLabel={[
-                      name(account),
+                      spokenNames(name(account)),
                       own ? 'You' : '',
                       detail,
                     ]

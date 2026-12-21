@@ -42,14 +42,11 @@ export default function FriendsScreen() {
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   const sortedFriends = useSortedFriends();
-  const {
-    initialize,
-    isInitialized,
-    isLoading,
-    searchFriends,
-    refreshAllProfiles,
-  } = useFriendsStore();
-
+  const initialize = useFriendsStore((s) => s.initialize);
+  const isInitialized = useFriendsStore((s) => s.isInitialized);
+  const isLoading = useFriendsStore((s) => s.isLoading);
+  const searchFriends = useFriendsStore((s) => s.searchFriends);
+  const refreshAllProfiles = useFriendsStore((s) => s.refreshAllProfiles);
   // Initialize on mount
   useEffect(() => {
     if (!isInitialized) {
@@ -84,7 +81,7 @@ export default function FriendsScreen() {
   // Handle friend press
   const handleFriendPress = useCallback(
     (friend: Friend) => {
-      navigation.navigate('FriendProfile', { envoiName: friend.envoiName });
+      navigation.navigate('FriendProfile', { friendId: friend.id });
     },
     [navigation]
   );
@@ -127,7 +124,7 @@ export default function FriendsScreen() {
       <ListEmptyState
         icon="people-outline"
         title="No friends yet"
-        subtitle="Add friends by searching for their Envoi name"
+        subtitle="Add friends by Envoi name or address."
         style={styles.emptyState}
         action={
           <GlassButton

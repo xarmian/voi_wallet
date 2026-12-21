@@ -1,3 +1,6 @@
+import { useAddressLabel } from '@/hooks/useAddressLabel';
+import { AddressName } from '@/components/social/AddressName';
+import { safeNetworkName } from '@/utils/friendLabel';
 import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { HoldToApproveButton } from '@/components/common/HoldToApproveButton';
@@ -89,6 +92,8 @@ export default function TransactionConfirmationScreen() {
   // (extra display fields, and `fromAccount` typed as the real `AccountMetadata`
   // rather than the legacy `WalletAccount`), so assert through `unknown`.
   const params = route.params as unknown as TransactionConfirmationParams;
+  const label = useAddressLabel(params.recipient);
+  const recipientName = safeNetworkName(params.recipientName);
   const isNftTransfer = params.assetType === 'arc72' || !!params.nftToken;
   const homeRoute = isNftTransfer ? 'NFTMain' : 'HomeMain';
   const styles = useThemedStyles(createStyles);
@@ -372,12 +377,15 @@ export default function TransactionConfirmationScreen() {
 
   // Use a profile only for the address it was resolved for.
   const recipientProfile =
-    envoiProfile?.address === params.recipient ? envoiProfile : null;
+    envoiProfile?.address === params.recipient &&
+    safeNetworkName(envoiProfile.name)
+      ? envoiProfile
+      : null;
 
   const getDisplayName = () => {
     if (sendingToGroup) return groupName;
-    if (params.recipientName) {
-      return params.recipientName;
+    if (recipientName) {
+      return recipientName;
     }
     if (recipientProfile?.name) {
       return recipientProfile.name;
@@ -441,16 +449,25 @@ export default function TransactionConfirmationScreen() {
           )}
           {/* Recipient Profile */}
           <GlassSurface level={2} style={styles.recipient}>
+            {label.kind === 'nickname' && (
+              <AddressName
+                variant="title"
+                address={params.recipient}
+                label={label}
+                showAddress={false}
+              />
+            )}
             <EnvoiProfileCard
               embedded
               address={params.recipient}
-              name={params.recipientName}
+              name={recipientName}
               group={sendingToGroup ? { name: groupName } : undefined}
               caution={caution}
               envoiProfile={recipientProfile}
               showFullAddress={Boolean(
+                label.kind === 'nickname' ||
                 recipientProfile?.name ||
-                (!sendingToGroup && params.recipientName)
+                (!sendingToGroup && recipientName)
               )}
               isLoading={isLoadingProfile}
             />
