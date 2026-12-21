@@ -15,6 +15,7 @@ import { render, fireEvent, act, waitFor } from '@testing-library/react-native';
 import type { AccountBalance, AssetBalance } from '@/types/wallet';
 import type { useActiveAccountBalance } from '@/store/walletStore';
 import { TransactionService } from '@/services/transactions';
+import { canonicalAddress } from '@/utils/canonicalAddress';
 
 const VOI = 'voi-mainnet';
 const ALGO = 'algorand-mainnet';
@@ -640,6 +641,34 @@ describe('the form on the active network', () => {
       expect(
         screen.getByRole('button', { name: /^alice\.voi, .*, Friend$/ })
       ).toBeTruthy();
+      expect(screen.getAllByText('alice.voi')).toHaveLength(1);
+      await screen.unmount();
+    } finally {
+      useFriendsStore.setState({ friends: [], isInitialized: false });
+    }
+  });
+
+  it('lists a friend once when the remote result spells its address differently', async () => {
+    // The last character carries 2 unused bits: another valid spelling.
+    const variant = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
+      .split('')
+      .map((c) => PAYEE.slice(0, -1) + c)
+      .find((a) => a !== PAYEE && canonicalAddress(a) === PAYEE);
+    expect(variant).toBeDefined();
+    const alice = { ...momFriend, nickname: undefined, envoiName: 'alice.voi' };
+    useFriendsStore.setState({ friends: [alice], isInitialized: true });
+    try {
+      mockSearchNames.mockResolvedValueOnce([
+        { name: 'alice.voi', address: variant },
+      ]);
+      const screen = await render(<SendScreen />);
+      await settle();
+      await fireEvent.changeText(
+        screen.getByPlaceholderText('Enter address'),
+        'alic'
+      );
+      await waitFor(() => expect(mockSearchNames).toHaveBeenCalledWith('alic'));
+      await settle();
       expect(screen.getAllByText('alice.voi')).toHaveLength(1);
       await screen.unmount();
     } finally {

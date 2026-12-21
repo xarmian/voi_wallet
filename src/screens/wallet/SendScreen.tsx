@@ -229,10 +229,14 @@ function SendForm() {
     if (!trimmed || recipientAddress || canonicalAddress(trimmed)) return [];
     return matchingFriends(friends, recipientInput);
   }, [friends, recipientInput, recipientAddress]);
-  const remoteMatches = searchResults.filter(
-    (result) =>
-      !friendMatches.some((friend) => friend.address === result.address)
-  );
+  // An address has several valid spellings: compare canonical ones.
+  const remoteMatches = searchResults.filter((result) => {
+    const address = canonicalAddress(result.address) ?? result.address;
+    return !friendMatches.some(
+      (friend) =>
+        (canonicalAddress(friend.address) ?? friend.address) === address
+    );
+  });
   const [isSearchingNames, setIsSearchingNames] = useState(false);
   const [selectedAssetId, setSelectedAssetId] = useState<number | null>(null);
   const [showAssetSelector, setShowAssetSelector] = useState(false);
