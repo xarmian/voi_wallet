@@ -7,6 +7,7 @@ import { PeraAssetMetadataService } from '@/services/assetMetadata/pera';
 import algosdk from 'algosdk';
 import { NetworkService } from '../index';
 import { NetworkId } from '@/types/network';
+import VoiPriceService from '@/services/price';
 import AlgorandPriceService from '@/services/algorand-price';
 
 // A syntactically valid address (all-zero public key) so isValidAddress passes.
@@ -90,6 +91,32 @@ describe('NetworkService.getAccountBalance (batch + dedupe, TASK-46)', () => {
 
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  it('leaves nativePrice undefined when Algorand prices omit asset 0', async () => {
+    jest
+      .mocked(AlgorandPriceService.getAssetPrices)
+      .mockResolvedValue(new Map());
+    (service as any).algodClient = makeAlgodProbe({
+      amount: 1n,
+      assets: [],
+    }).algodClient;
+    const result = await service.getAccountBalance(ADDRESS);
+    expect(AlgorandPriceService.getAssetPrices).toHaveBeenCalledWith([0]);
+    expect(result.nativePrice).toBeUndefined();
+  });
+
+  it('leaves nativePrice undefined when Voi returns a zero price', async () => {
+    const voi = NetworkService.getInstance(NetworkId.VOI_MAINNET);
+    jest.spyOn(voi as any, 'getMimirAssets').mockResolvedValue([]);
+    jest.spyOn(VoiPriceService, 'getVoiPrice').mockResolvedValue(0);
+    (voi as any).algodClient = makeAlgodProbe({
+      amount: 1n,
+      assets: [],
+    }).algodClient;
+    const result = await voi.getAccountBalance(ADDRESS);
+    expect(VoiPriceService.getVoiPrice).toHaveBeenCalled();
+    expect(result.nativePrice).toBeUndefined();
   });
 
   it('adds Pera tiers to held ASAs and leaves unlisted holdings alone', async () => {

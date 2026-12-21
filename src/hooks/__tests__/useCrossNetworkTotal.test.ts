@@ -268,7 +268,7 @@ describe('fiatValueOfBalance', () => {
     ).toBe(3 + 10);
   });
 
-  it('a balance with no price is worth nothing, not NaN', () => {
-    expect(fiatValueOfBalance({ amount: 5n, assets: [] }, cfg)).toBe(0);
+  it('a positive unpriced native balance has an unknown value', () => {
+    expect(fiatValueOfBalance({ amount: 5n, assets: [] }, cfg)).toBeNull();
   });
 });

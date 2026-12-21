@@ -49,6 +49,7 @@ import {
   type AssetSearchResult,
 } from './assetSearchResult';
 import { MimirApiService, MimirAsset } from '@/services/mimir';
+import { usableNativePrice } from '@/utils/fiatValue';
 import VoiPriceService from '@/services/price';
 import AlgorandPriceService from '@/services/algorand-price';
 import {
@@ -829,7 +830,7 @@ export class NetworkService {
       if (this.config.capabilities.pricing?.provider === 'voirewards') {
         // For Voi, just get the native VOI price
         const nativePrice = await VoiPriceService.getVoiPrice();
-        return { nativePrice: nativePrice };
+        return { nativePrice: usableNativePrice(nativePrice) };
       } else if (this.config.capabilities.pricing?.provider === 'vestige') {
         // For Algorand, get prices for ALGO and all user's assets. Reuse the
         // caller's in-flight account request when provided so this path doesn't
@@ -851,9 +852,10 @@ export class NetworkService {
 
         // Fetch prices for ALGO and all user assets
         const assetPrices = await AlgorandPriceService.getAssetPrices(assetIds);
-        const nativePrice = assetPrices.get(0) || 0;
-
-        return { nativePrice: nativePrice, assetPrices };
+        return {
+          nativePrice: usableNativePrice(assetPrices.get(0)),
+          assetPrices,
+        };
       }
 
       return {};
