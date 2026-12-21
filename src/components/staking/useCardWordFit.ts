@@ -1,5 +1,5 @@
+import { useContentWidth } from '@/hooks/useContentWidth';
 import { useCallback } from 'react';
-import { useWindowDimensions } from 'react-native';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useEnlargedText, wordFitMultiplier } from '@/hooks/useEnlargedText';
 
@@ -13,9 +13,9 @@ export function useCardWordFit(): (
   fontSize: number
 ) => number | undefined {
   const enlarged = useEnlargedText();
-  const { width } = useWindowDimensions();
+  const width = useContentWidth();
   const { theme } = useTheme();
-  // The window less the screen's padding and the card's, each spacing.md on
+  // The column less the screen's padding and the card's, each spacing.md on
   // both sides.
   const contentWidth = width - 4 * theme.spacing.md;
   return useCallback(

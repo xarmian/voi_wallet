@@ -50,6 +50,11 @@ it('renders the grabber, title, content and labeled modal container', async () =
     width: 38,
     height: 5,
   });
+  expect(screen.getByTestId('sheet')).toHaveStyle({
+    width: '100%',
+    maxWidth: 640,
+    alignSelf: 'center',
+  });
   expect(screen.getByTestId('sheet').props).toMatchObject({
     accessibilityViewIsModal: true,
     accessibilityLabel: 'Filter',

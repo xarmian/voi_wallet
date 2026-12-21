@@ -1,3 +1,4 @@
+import { columnStyle } from '@/constants/layout';
 import { GlassButton } from '@/components/common/GlassButton';
 import { NoticeSurface } from '@/components/common/NoticeSurface';
 import { GlassSurface } from '@/components/common/GlassSurface';
@@ -546,6 +547,7 @@ const createStyles = (theme: Theme) =>
       borderColor: theme.glassLevels[3].border,
     },
     header: {
+      ...columnStyle,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
@@ -567,6 +569,7 @@ const createStyles = (theme: Theme) =>
       width: 44,
     },
     scrollView: {
+      ...columnStyle,
       flex: 1,
       paddingHorizontal: theme.spacing.md,
       paddingVertical: theme.spacing.md,

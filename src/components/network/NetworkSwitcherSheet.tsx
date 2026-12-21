@@ -1,3 +1,4 @@
+import { bottomSheetColumnStyle } from '@/constants/layout';
 import React, { useCallback, useRef } from 'react';
 import { Alert, StyleSheet, Text } from 'react-native';
 import {
@@ -75,6 +76,7 @@ export default function NetworkSwitcherSheet({
 
   return (
     <BottomSheetModal
+      containerStyle={bottomSheetColumnStyle}
       ref={sheetRef}
       onChange={handleChange}
       onDismiss={onDismiss}

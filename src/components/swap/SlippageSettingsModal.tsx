@@ -3,6 +3,7 @@
  * Allows users to configure slippage tolerance for swaps
  */
 
+import { columnStyle } from '@/constants/layout';
 import { NoticeSurface } from '@/components/common/NoticeSurface';
 import { useMotion } from '@/hooks/useMotion';
 import { GlassButton } from '@/components/common/GlassButton';
@@ -292,6 +293,7 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'flex-end',
     },
     modalContainer: {
+      ...columnStyle,
       backgroundColor: theme.colors.modalBackground,
       borderTopLeftRadius: theme.borderRadius.xxl,
       borderTopRightRadius: theme.borderRadius.xxl,

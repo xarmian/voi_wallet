@@ -5,6 +5,7 @@
  * using the BC-UR protocol with fountain codes.
  */
 
+import { useContentWidth } from '@/hooks/useContentWidth';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { redactError } from '@/utils/logRedaction';
 import { useCoverPaused } from '@/hooks/useCoverPaused';
@@ -16,7 +17,6 @@ import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  Dimensions,
 } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useFocusEffect } from '@react-navigation/native';
@@ -28,10 +28,6 @@ import {
   AnimatedQRService,
   AnimatedQRDecodeState,
 } from '@/services/remoteSigner/animatedQR';
-
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
-const SCAN_AREA_SIZE = SCREEN_WIDTH * 0.75;
-const SCAN_AREA_SIZE_COMPACT = Math.min(SCREEN_WIDTH * 0.55, 220);
 
 interface AnimatedQRScannerProps {
   /** Called when a complete payload is decoded (static or animated) */
@@ -69,7 +65,8 @@ export function AnimatedQRScanner({
   compact = false,
 }: AnimatedQRScannerProps) {
   const { theme } = useTheme();
-  const scanAreaSize = compact ? SCAN_AREA_SIZE_COMPACT : SCAN_AREA_SIZE;
+  const width = useContentWidth();
+  const scanAreaSize = compact ? Math.min(width * 0.55, 220) : width * 0.75;
   const [permission, requestPermission] = useCameraPermissions();
 
   // Decoder state
@@ -457,11 +454,8 @@ const styles = StyleSheet.create({
   },
   middleSection: {
     flexDirection: 'row',
-    height: SCAN_AREA_SIZE,
   },
   scanArea: {
-    width: SCAN_AREA_SIZE,
-    height: SCAN_AREA_SIZE,
     position: 'relative',
   },
   corner: {
@@ -513,7 +507,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   progressContainer: {
-    width: SCAN_AREA_SIZE,
     alignItems: 'center',
     gap: 4,
   },

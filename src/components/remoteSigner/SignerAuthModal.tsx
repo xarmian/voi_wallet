@@ -1,3 +1,4 @@
+import { columnStyle } from '@/constants/layout';
 import { PinKeypad, pinStyles } from '@/components/common/PinKeypad';
 /**
  * SignerAuthModal - Authentication modal for signer device signing
@@ -498,6 +499,7 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'flex-end',
     },
     container: {
+      ...columnStyle,
       maxHeight: '90%',
       backgroundColor: theme.glassLevels[3].fill,
       borderColor: theme.glassLevels[3].border,

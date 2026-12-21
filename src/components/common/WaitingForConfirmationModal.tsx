@@ -1,3 +1,4 @@
+import { columnStyle } from '@/constants/layout';
 import { ChromeGlass } from '@/components/common/ChromeGlass';
 import React from 'react';
 import { ActivityIndicator, Modal, StyleSheet, Text, View } from 'react-native';
@@ -63,7 +64,7 @@ const createStyles = (theme: Theme) =>
       padding: theme.spacing.lg,
     },
     container: {
-      width: '100%',
+      ...columnStyle,
       borderRadius: theme.borderRadius.xl,
       padding: theme.spacing.xl,
       overflow: 'hidden',

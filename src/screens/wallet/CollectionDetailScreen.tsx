@@ -1,3 +1,4 @@
+import { useContentWidth } from '@/hooks/useContentWidth';
 import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Animated from 'react-native-reanimated';
@@ -11,7 +12,6 @@ import {
   TouchableOpacity,
   RefreshControl,
   ActivityIndicator,
-  Dimensions,
   Alert,
 } from 'react-native';
 import { Image } from 'expo-image';
@@ -28,9 +28,6 @@ import UniversalHeader from '@/components/common/UniversalHeader';
 import { useTheme } from '@/contexts/ThemeContext';
 import { safeDappText } from '@/utils/dappText';
 
-const { width } = Dimensions.get('window');
-const itemSize = (width - 60) / 2; // 2 columns with padding
-
 type TabType = 'my-nfts' | 'all-nfts';
 
 interface CollectionDetailRouteParams {
@@ -39,6 +36,7 @@ interface CollectionDetailRouteParams {
 
 export default function CollectionDetailScreen() {
   const tabBar = useTabBarLayout();
+  const itemSize = (useContentWidth() - 60) / 2;
   const route = useRoute();
   const navigation = useNavigation<NativeStackNavigationProp<any>>();
   const { collection } = route.params as CollectionDetailRouteParams;
@@ -266,7 +264,7 @@ export default function CollectionDetailScreen() {
 
     return (
       <TouchableOpacity
-        style={styles.nftItem}
+        style={[styles.nftItem, { width: itemSize }]}
         onPress={() => handleNFTPress(item)}
         onLongPress={() => handleNFTPressLong(item)}
         activeOpacity={0.8}
@@ -490,7 +488,7 @@ const styles = StyleSheet.create({
   row: {
     justifyContent: 'space-between',
   },
-  nftItem: { marginBottom: 16, width: itemSize },
+  nftItem: { marginBottom: 16 },
   nftImageContainer: {
     width: '100%',
     aspectRatio: 1,

@@ -25,6 +25,12 @@ jest.mock('react-native-reanimated', () =>
   require('react-native-reanimated/mock')
 );
 
+let mockWidth = 390;
+jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
+  __esModule: true,
+  default: () => ({ width: mockWidth, height: 1366, scale: 2, fontScale: 1 }),
+}));
+
 const bottom = 34;
 const emit = jest.fn();
 const dispatch = jest.fn();
@@ -292,3 +298,21 @@ describe('highlightMove', () => {
     expect(highlightMove(120, null)).toBe(120);
   });
 });
+
+it.each([1032, 390])(
+  'centers the floating pill at %i points',
+  async (width) => {
+    mockWidth = width;
+    await renderTabs();
+    const bar = screen.getByTestId('glass-tab-bar');
+    expect(bar.props.pointerEvents).toBe('box-none');
+    expect(bar).toHaveStyle({ left: 0, right: 0, paddingHorizontal: 14 });
+    const pill = bar.props.children;
+    expect(StyleSheet.flatten(pill.props.style)).toMatchObject({
+      width: '100%',
+      maxWidth: 640,
+      alignSelf: 'center',
+    });
+    expect(screen.getByTestId('discover-spacer')).toBeTruthy();
+  }
+);

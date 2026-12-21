@@ -856,9 +856,9 @@ describe('UniversalTransactionSigningScreen — the button bar', () => {
     await cleanup();
 
     const enlarged = await renderBar(3.571);
-    // 4 characters on the 750 window's line, less 16 + 8 + 8 on each side.
+    // 4 characters in the 640-point column, less 16 + 8 + 8 on each side.
     expect(enlarged.labels[1].props.maxFontSizeMultiplier).toBeCloseTo(
-      686 / (4 * 16 * 0.62),
+      (640 - 64) / (4 * 16 * 0.62),
       5
     );
   });
@@ -927,8 +927,8 @@ describe('UniversalTransactionSigningScreen — the button bar', () => {
   });
 
   describe('while a signed in-app group is being sent', () => {
-    // 11 characters on the 750 window's line, less 16 + 8 + 8 on each side.
-    const SUBMITTING_FIT = 686 / (11 * 16 * 0.62);
+    // 11 characters in the 640-point column, less 16 + 8 + 8 on each side.
+    const SUBMITTING_FIT = (640 - 64) / (11 * 16 * 0.62);
 
     /** An in-app review, and a way to hand it a signature that stays sending. */
     const renderInApp = async (fontScale: number, label: string) => {

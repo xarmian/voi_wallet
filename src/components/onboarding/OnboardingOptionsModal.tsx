@@ -1,3 +1,4 @@
+import { columnStyle } from '@/constants/layout';
 import React from 'react';
 import { scrims } from '@/constants/themes';
 import {
@@ -203,6 +204,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   modalContainer: {
+    ...columnStyle,
     overflow: 'hidden',
     maxHeight: height * 0.7,
     minHeight: height * 0.5,

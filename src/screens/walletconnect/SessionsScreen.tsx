@@ -1,3 +1,4 @@
+import { useContentWidth } from '@/hooks/useContentWidth';
 import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { GlassButton } from '@/components/common/GlassButton';
@@ -12,7 +13,6 @@ import {
   TouchableOpacity,
   Alert,
   RefreshControl,
-  useWindowDimensions,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -61,7 +61,7 @@ export default function SessionsScreen({ navigation }: Props) {
   const styles = useThemedStyles(createStyles);
   const labelStyle = useWallpaperLabelStyle();
   const { scrollY, onScroll } = useHeaderFrost();
-  const { width: windowWidth } = useWindowDimensions();
+  const columnWidth = useContentWidth();
   const enlarged = useEnlargedText();
 
   useEffect(() => {
@@ -257,7 +257,7 @@ export default function SessionsScreen({ navigation }: Props) {
                         'Active Connections',
                         20,
                         // Less the list's padding, 16 on each side.
-                        windowWidth - 32
+                        columnWidth - 32
                       )
                     : undefined
                 }

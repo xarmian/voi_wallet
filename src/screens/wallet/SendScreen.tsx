@@ -1,3 +1,4 @@
+import { columnStyle } from '@/constants/layout';
 import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import algosdk from 'algosdk';
@@ -2409,6 +2410,7 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'flex-end',
     },
     assetSelectorModal: {
+      ...columnStyle,
       borderTopLeftRadius: theme.borderRadius.xxl,
       borderTopRightRadius: theme.borderRadius.xxl,
       paddingBottom: theme.spacing.lg,

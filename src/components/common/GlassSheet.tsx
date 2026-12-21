@@ -1,3 +1,4 @@
+import { columnStyle } from '@/constants/layout';
 import React, { useEffect, useState } from 'react';
 import {
   KeyboardAvoidingView,
@@ -110,7 +111,7 @@ export function GlassSheet({
           testID={testID}
           accessibilityViewIsModal
           accessibilityLabel={title}
-          style={[{ maxHeight: height - insets.top }, sheetStyle]}
+          style={[columnStyle, { maxHeight: height - insets.top }, sheetStyle]}
         >
           <ChromeGlass
             level={3}

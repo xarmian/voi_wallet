@@ -5,6 +5,7 @@
  * in a circular arc, providing quick access to key wallet actions.
  */
 
+import { useContentWidth } from '@/hooks/useContentWidth';
 import React, { useCallback, useMemo, useState } from 'react';
 import {
   useIsSwapEnabled,
@@ -244,7 +245,8 @@ export const FABRadialMenu: React.FC = () => {
     return MENU_ITEMS.filter((item) => shown.includes(item.id));
   }, [networkConfig, swapEnabled, messagingEnabled, stakingEnabled]);
 
-  const { fontScale, width, height } = useWindowDimensions();
+  const { fontScale, height } = useWindowDimensions();
+  const width = useContentWidth();
   const layout = fabMenuLayout({
     fontScale,
     width,

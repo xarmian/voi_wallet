@@ -1,3 +1,4 @@
+import { columnStyle } from '@/constants/layout';
 import { PinKeypad, pinStyles } from '@/components/common/PinKeypad';
 import { isCovered } from '@/utils/lockCover';
 import { useCoverPaused } from '@/hooks/useCoverPaused';
@@ -1306,6 +1307,7 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'flex-end',
     },
     bottomSheetContainer: {
+      ...columnStyle,
       maxHeight: '90%',
       backgroundColor: theme.glassLevels[3].fill,
       borderColor: theme.glassLevels[3].border,

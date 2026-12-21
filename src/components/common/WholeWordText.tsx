@@ -1,3 +1,4 @@
+import { useContentWidth } from '@/hooks/useContentWidth';
 import React, { useState } from 'react';
 import { Text, type TextProps, useWindowDimensions } from 'react-native';
 import { useEnlargedText } from '@/hooks/useEnlargedText';
@@ -78,7 +79,8 @@ export function splitsWord(
 
 export function WholeWordText(props: TextProps) {
   const enlarged = useEnlargedText();
-  const { fontScale, width } = useWindowDimensions();
+  const { fontScale } = useWindowDimensions();
+  const width = useContentWidth();
   const source = textContent(props.children);
   const key = JSON.stringify([fontScale, width, source]);
   const [fit, setFit] = useState<{ key: string; cap: number | null }>({

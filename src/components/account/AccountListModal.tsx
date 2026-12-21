@@ -1,3 +1,4 @@
+import { bottomSheetColumnStyle } from '@/constants/layout';
 import React, { useCallback, useMemo, useRef } from 'react';
 import {
   View,
@@ -266,6 +267,7 @@ export default function AccountListModal({
 
   return (
     <BottomSheetModal
+      containerStyle={bottomSheetColumnStyle}
       ref={bottomSheetRef}
       snapPoints={snapPoints}
       onChange={handleSheetChanges}

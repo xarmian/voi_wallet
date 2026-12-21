@@ -3,6 +3,7 @@
  * phrase was used for (neither has activity, or the network couldn't be
  * checked). Nothing is preselected; Cancel goes back to the words.
  */
+import { columnStyle } from '@/constants/layout';
 import React from 'react';
 import { Modal, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -127,6 +128,7 @@ const styles = StyleSheet.create({
     padding: 24,
   },
   card: {
+    ...columnStyle,
     borderWidth: 1,
   },
   title: {

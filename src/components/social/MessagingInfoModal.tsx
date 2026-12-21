@@ -1,3 +1,4 @@
+import { columnStyle } from '@/constants/layout';
 import React from 'react';
 import {
   View,
@@ -198,6 +199,7 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'flex-end',
     },
     modal: {
+      ...columnStyle,
       borderTopLeftRadius: theme.borderRadius.xxl,
       borderTopRightRadius: theme.borderRadius.xxl,
       paddingHorizontal: 20,

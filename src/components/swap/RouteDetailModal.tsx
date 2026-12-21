@@ -3,6 +3,7 @@
  * Displays hop-by-hop route information for a swap
  */
 
+import { columnStyle } from '@/constants/layout';
 import { useMotion } from '@/hooks/useMotion';
 import React, { useState, useEffect } from 'react';
 import {
@@ -482,6 +483,7 @@ const createStyles = (theme: Theme) =>
       width: '100%',
     },
     modalContainer: {
+      ...columnStyle,
       backgroundColor: theme.colors.modalBackground,
       borderTopLeftRadius: theme.borderRadius.xxl,
       borderTopRightRadius: theme.borderRadius.xxl,

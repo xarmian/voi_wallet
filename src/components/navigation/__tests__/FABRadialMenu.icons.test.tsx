@@ -116,3 +116,14 @@ it('draws the unread count in the ink for the error fill', async () => {
     FILL_INK_THEME.colors.onError
   );
 });
+
+it('centers the FAB across the full window above the tab spacer', async () => {
+  const { getByTestId } = await render(<FABRadialMenu />);
+  const wrapper = getByTestId('fab-button').parent!;
+  expect(wrapper.parent).toHaveStyle({
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+  });
+});

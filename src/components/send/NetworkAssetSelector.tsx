@@ -1,3 +1,4 @@
+import { columnStyle } from '@/constants/layout';
 import NativeTokenIcon from '@/components/common/NativeTokenIcon';
 import React, { useMemo, useState } from 'react';
 import {
@@ -593,6 +594,7 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'flex-end',
     },
     sheet: {
+      ...columnStyle,
       borderTopLeftRadius: theme.borderRadius.xxl,
       borderTopRightRadius: theme.borderRadius.xxl,
       paddingHorizontal: theme.spacing.lg,

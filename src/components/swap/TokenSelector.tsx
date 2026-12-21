@@ -1,3 +1,4 @@
+import { columnStyle } from '@/constants/layout';
 import {
   getNetworkConfig,
   networkCapability,
@@ -662,6 +663,7 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'flex-end',
     },
     modalContainer: {
+      ...columnStyle,
       backgroundColor: theme.colors.modalBackground,
       borderTopLeftRadius: theme.borderRadius.xxl,
       borderTopRightRadius: theme.borderRadius.xxl,
