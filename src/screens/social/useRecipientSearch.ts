@@ -1,3 +1,4 @@
+import { messagingNetworkId } from '@/services/messaging/messagingNetwork';
 import {
   matchesNickname,
   verifiedEnvoiName,
@@ -5,9 +6,8 @@ import {
 } from '@/utils/friendLabel';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { canonicalAddress } from '@/utils/canonicalAddress';
-import { networkWithCapability } from '@/services/network/config';
-import { EnvoiService } from '@/services/envoi';
-import { useFriendsStore } from '@/store/friendsStore';
+import { getNameProvider } from '@/services/names';
+import { useNetworkFriends, useFriendsStore } from '@/store/friendsStore';
 import type { Friend } from '@/types/social';
 
 export interface RecipientOption {
@@ -55,7 +55,7 @@ async function searchNames(
   friends: Friend[],
   local: RecipientOption[]
 ) {
-  const service = EnvoiService.forNetwork(networkWithCapability('messaging'));
+  const service = getNameProvider(messagingNetworkId());
   const results = await service?.searchNames(query);
   if (!results?.length) return local;
   const combined = local.slice(0, 3);
@@ -80,7 +80,7 @@ async function searchNames(
 }
 
 export function useRecipientSearch() {
-  const friends = useFriendsStore((s) => s.friends);
+  const friends = useNetworkFriends(messagingNetworkId());
   const initialize = useFriendsStore((s) => s.initialize);
   const initialized = useFriendsStore((s) => s.isInitialized);
   // Loaded, or failed to load (then no nickname is known to protect).

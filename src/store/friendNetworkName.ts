@@ -1,3 +1,5 @@
+import { messagingNetworkId } from '@/services/messaging/messagingNetwork';
+import { friendOnNetwork } from '@/utils/friendOnNetwork';
 import { verifiedEnvoiName } from '@/utils/friendLabel';
 import { findFriendByAddress, useFriendsStore } from './friendsStore';
 
@@ -7,5 +9,7 @@ export function friendNetworkName(address: string): string | undefined {
     useFriendsStore.getState().friends,
     address
   );
-  return friend && verifiedEnvoiName(friend);
+  return (
+    friend && verifiedEnvoiName(friendOnNetwork(friend, messagingNetworkId()))
+  );
 }

@@ -55,6 +55,9 @@ jest.mock('@/store/walletStore', () => ({
   useAccounts: () => [mockAccount],
   useActiveAccount: () => null,
 }));
+jest.mock('@/store/networkStore', () => ({
+  useCurrentNetwork: () => 'voi-mainnet',
+}));
 jest.mock('@/store/friendsStore', () => ({
   useSortedFriends: () => [mockFriend],
   useFriendsStore: (select: (state: unknown) => unknown) =>

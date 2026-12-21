@@ -142,6 +142,7 @@ jest.mock('@/store/messagesStore', () => ({
   useIsCatchingUp: () => false,
 }));
 jest.mock('@/store/friendsStore', () => ({
+  useNetworkFriends: () => mockFriends.friends,
   useFriendsStore: (select: (state: unknown) => unknown) => select(mockFriends),
 }));
 jest.mock('@/store/experimentalStore', () => ({

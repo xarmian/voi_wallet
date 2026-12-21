@@ -46,8 +46,7 @@ jest.mock('@/store/messagesStore', () => ({
   useThread: () => ({ messages: mockMessages }),
 }));
 jest.mock('@/store/friendsStore', () => ({
-  useFriendsStore: (select: (state: unknown) => unknown) =>
-    select({ friends: [{ address: 'FRIEND', envoiName: 'Friend' }] }),
+  useNetworkFriends: () => [{ address: 'FRIEND', envoiName: 'Friend' }],
 }));
 jest.mock('@/store/walletStore', () => ({
   useActiveAccount: () => ({ id: mockMe, address: mockMe }),

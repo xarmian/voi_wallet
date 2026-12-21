@@ -108,6 +108,13 @@ jest.mock('@/services/network/offline', () => ({
 }));
 const mockNames = jest.fn();
 jest.mock('@/services/envoi', () => ({
+  EnvoiService: {
+    forNetwork: () => ({
+      getNames: mockNames,
+      getAvatarUrl: async () => null,
+      getName: async () => null,
+    }),
+  },
   getEnvoi: () => ({
     getNames: mockNames,
     getAvatarUrl: async () => null,

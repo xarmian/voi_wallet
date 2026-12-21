@@ -6,6 +6,8 @@
  * or a WalletConnect review) leaves navigation alone, so the screen that asked
  * for it renders on the new network.
  */
+import { customConfig } from '@/__tests__/fixtures/customNetwork';
+import { setCustomNetworks } from '@/services/network/config';
 import { NetworkId } from '@/types/network';
 
 const mockOrder: string[] = [];
@@ -38,7 +40,7 @@ import {
 } from '../networkSwitchNavigation';
 
 const ALL_TABS = ['Home', 'Friends', 'Discover', 'NFTs', 'Settings'];
-const ALGORAND_TABS = ['Home', 'Discover', 'Settings'];
+const CUSTOM_TABS = ['Home', 'Discover', 'Settings'];
 
 const stack = (key: string, names: string[]): NavState => ({
   key,
@@ -106,7 +108,7 @@ const focusedTab = (state: NavState | null) => {
 
 describe('tabRootsAfterSwitch', () => {
   it('keeps the current tab when it is still shown, at its root', () => {
-    const next = tabRootsAfterSwitch(rootState('Settings'), ALGORAND_TABS);
+    const next = tabRootsAfterSwitch(rootState('Settings'), CUSTOM_TABS);
     expect(focusedTab(next)).toBe('Settings');
     const settings = tabsOf(next).routes.find((r) => r.name === 'Settings')!;
     expect(settings.key).toBe('Settings-t');
@@ -115,9 +117,9 @@ describe('tabRootsAfterSwitch', () => {
   });
 
   it('goes to Home when the current tab is hidden on the new network', () => {
-    const next = tabRootsAfterSwitch(rootState('Friends'), ALGORAND_TABS);
+    const next = tabRootsAfterSwitch(rootState('Friends'), CUSTOM_TABS);
     expect(focusedTab(next)).toBe('Home');
-    expect(tabsOf(next).routes.map((r) => r.name)).toEqual(ALGORAND_TABS);
+    expect(tabsOf(next).routes.map((r) => r.name)).toEqual(CUSTOM_TABS);
   });
 
   it('takes every tab stack back to its root', () => {
@@ -160,7 +162,7 @@ describe('tabRootsAfterSwitch', () => {
     const settings = main.state!.routes[4];
     settings.params = { screen: 'NetworkSettings', keep: 1 };
 
-    const next = tabRootsAfterSwitch(state, ALGORAND_TABS)!;
+    const next = tabRootsAfterSwitch(state, CUSTOM_TABS)!;
 
     expect(next.routes[0]).not.toHaveProperty('params');
     const nextHome = tabsOf(next).routes.find((r) => r.name === 'Home')!;
@@ -210,10 +212,25 @@ describe('who resets navigation', () => {
     expect(resetRoot).toHaveBeenCalledTimes(1);
     const state = resetRoot.mock.calls[0][0];
     expect(state.routes.map((r) => r.name)).toEqual(['Main']);
-    // Friends is hidden on Algorand: Home.
-    expect(focusedTab(state)).toBe('Home');
+    expect(focusedTab(state)).toBe('Friends');
+    expect(
+      tabsOf(state)
+        .routes.find((r) => r.name === 'Friends')
+        ?.state?.routes.map((r) => r.name)
+    ).toEqual(['FriendsList']);
     expect(mockRefreshAllBalances).toHaveBeenCalledTimes(1);
     expect(mockRefreshAllBalances).toHaveBeenCalledWith({ force: true });
+  });
+
+  it('returns to Home when a custom network hides Friends', async () => {
+    const cfg = customConfig();
+    setCustomNetworks([cfg]);
+    try {
+      await switchNetworkByPerson(cfg.id);
+      expect(focusedTab(resetRoot.mock.calls[0][0])).toBe('Home');
+    } finally {
+      setCustomNetworks([]);
+    }
   });
 
   it('a failed switch does not reset', async () => {

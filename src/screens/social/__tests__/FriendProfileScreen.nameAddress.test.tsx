@@ -9,7 +9,8 @@ jest.mock('@react-native-async-storage/async-storage', () => ({}));
 jest.mock('@/services/envoi', () => ({}));
 jest.mock('@/services/network', () => ({}));
 jest.mock('@/store/networkStore', () => ({
-  useCurrentNetworkConfig: () => null,
+  useCurrentNetworkConfig: () =>
+    require('@/services/network/config').getNetworkConfig('voi-mainnet'),
 }));
 jest.mock('@/store/experimentalStore', () => ({
   useIsMessagingEnabled: () => true,

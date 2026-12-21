@@ -1,5 +1,6 @@
 import {
   friendLabel,
+  addFriendHint,
   verifiedEnvoiName,
   labelText,
   addressAccessibilityLabel,
@@ -41,6 +42,8 @@ import { useAccounts, useActiveAccount } from '@/store/walletStore';
 import { AccountMetadata } from '@/types/wallet';
 import AccountAvatar from './AccountAvatar';
 import { formatAddress } from '@/utils/address';
+import { nameServiceOf } from '@/utils/friendOnNetwork';
+import { useCurrentNetwork } from '@/store/networkStore';
 import { useSortedFriends, useFriendsStore } from '@/store/friendsStore';
 import {
   useGroupRows,
@@ -69,7 +72,6 @@ const tabs = [
     accessibilityLabel: 'Contacts',
     icon: 'people-outline',
     emptyTitle: 'No friends yet',
-    emptyMessage: 'Add friends by Envoi name or address.',
   },
   {
     id: 'groups',
@@ -108,7 +110,8 @@ export default function AccountRecipientModal({
     useBottomSheetModalVisibility(bottomSheetRef, isVisible);
   const accounts = useAccounts();
   const activeAccount = useActiveAccount();
-  const friends = useSortedFriends();
+  const networkId = useCurrentNetwork();
+  const friends = useSortedFriends(networkId);
   const friendsInitialized = useFriendsStore((state) => state.isInitialized);
   const initializeFriends = useFriendsStore((state) => state.initialize);
   const insets = useSafeAreaInsets();
@@ -591,7 +594,9 @@ export default function AccountRecipientModal({
               <Text style={styles.emptyMessage}>
                 {hasSearch
                   ? 'Try adjusting your search query.'
-                  : activeTab.emptyMessage}
+                  : activeTab.id === 'friends'
+                    ? addFriendHint(nameServiceOf(networkId))
+                    : activeTab.emptyMessage}
               </Text>
             )}
           </GlassSurface>

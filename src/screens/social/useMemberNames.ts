@@ -1,3 +1,4 @@
+import { messagingNetworkId } from '@/services/messaging/messagingNetwork';
 import {
   friendLabel,
   labelText,
@@ -5,14 +6,14 @@ import {
   verifiedEnvoiName,
 } from '@/utils/friendLabel';
 import { useEffect, useState } from 'react';
-import { getEnvoi } from '@/services/envoi';
-import { useFriendsStore } from '@/store/friendsStore';
+import { getNameProvider } from '@/services/names';
+import { useNetworkFriends } from '@/store/friendsStore';
 import { useWalletStore } from '@/store/walletStore';
 import { safeDappText } from '@/utils/dappText';
 import { formatAddress } from '@/utils/address';
 
 export function useMemberNames(addresses: string[]) {
-  const friends = useFriendsStore((s) => s.friends);
+  const friends = useNetworkFriends(messagingNetworkId());
   const accounts = useWalletStore((s) => s.wallet?.accounts);
   const [remote, setRemote] = useState(new Map<string, string>());
   const names = new Map<string, string>();
@@ -36,7 +37,7 @@ export function useMemberNames(addresses: string[]) {
   useEffect(() => {
     if (query === '[]') return;
     let active = true;
-    getEnvoi()
+    getNameProvider(messagingNetworkId())
       ?.getNames(JSON.parse(query))
       .then((results) => {
         if (!active) return;

@@ -8,10 +8,17 @@ export interface AddressLabel {
   kind: AddressLabelKind;
   text: string;
   envoiName?: string;
+  nameService?: 'Envoi' | 'NFD' | null;
   short: string;
   address: string;
 }
 export const NICKNAME_MAX = 32;
+
+export function addFriendHint(service: AddressLabel['nameService']): string {
+  return service
+    ? `Add friends by ${service} name or address.`
+    : 'Add friends by address.';
+}
 
 export function parseNickname(input?: string): string | undefined {
   const value = stripDappText(input).replace(/\s+/g, ' ').trim();
@@ -31,7 +38,7 @@ export function parseNickname(input?: string): string | undefined {
     );
   if (/[.\uFF0E\u2024\u3002\uFE52][\p{L}\p{N}]+$/u.test(value))
     throw new InvalidNicknameError(
-      "Nicknames can't end like an Envoi name (.voi)."
+      "Nicknames can't end like .voi or .algo names."
     );
   return value;
 }
@@ -93,7 +100,11 @@ export function matchingFriends<
 }
 
 export function friendLabel(
-  f: (NameFields & Pick<Friend, 'nickname'>) | undefined,
+  f:
+    | (NameFields &
+        Pick<Friend, 'nickname'> &
+        Pick<AddressLabel, 'nameService'>)
+    | undefined,
   address: string
 ): AddressLabel {
   const envoiName = f && verifiedEnvoiName(f);
@@ -102,6 +113,7 @@ export function friendLabel(
     kind: f?.nickname ? 'nickname' : envoiName ? 'envoi' : 'address',
     text: f?.nickname || envoiName || short,
     envoiName,
+    nameService: f?.nameService,
     short,
     address,
   };
@@ -119,7 +131,8 @@ export function addressAccessibilityLabel(label: AddressLabel): string {
   return [
     label.text,
     'your nickname',
-    label.envoiName && `Envoi name ${label.envoiName}`,
+    label.envoiName &&
+      `${label.nameService ?? 'Envoi'} name ${label.envoiName}`,
     `address ${label.short}`,
   ]
     .filter(Boolean)

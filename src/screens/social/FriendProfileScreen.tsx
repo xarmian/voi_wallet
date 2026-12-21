@@ -39,6 +39,7 @@ import { useButtonRowStyles } from '@/hooks/useButtonRowStyles';
 import { WRAPPED_ROW_ITEM, useEnlargedText } from '@/hooks/useEnlargedText';
 import { Theme } from '@/constants/themes';
 import EnvoiProfileCard from '@/components/envoi/EnvoiProfileCard';
+import { friendOnNetwork } from '@/utils/friendOnNetwork';
 import { useFriendsStore } from '@/store/friendsStore';
 import type { FriendsStackParamList } from '@/navigation/AppNavigator';
 import { useCurrentNetworkConfig } from '@/store/networkStore';
@@ -79,9 +80,10 @@ export default function FriendProfileScreen() {
   const isMessagingEnabled = useIsMessagingEnabled();
 
   const { friendId } = route.params;
-  const friend = useFriendsStore((s) =>
+  const savedFriend = useFriendsStore((s) =>
     s.friends.find((f) => f.id === friendId)
   );
+  const friend = savedFriend && friendOnNetwork(savedFriend, networkConfig.id);
   const label = friend && friendLabel(friend, friend.address);
   const setFriendNickname = useFriendsStore((s) => s.setFriendNickname);
   const [nicknameDraft, setNicknameDraft] = useState<string>();
@@ -196,13 +198,13 @@ export default function FriendProfileScreen() {
   const handleRefresh = useCallback(async () => {
     setIsRefreshing(true);
     try {
-      await refreshFriendProfile(friendId);
+      await refreshFriendProfile(friendId, networkConfig.id);
     } catch (error) {
       console.error('Failed to refresh friend profile:', error);
     } finally {
       setIsRefreshing(false);
     }
-  }, [friendId, refreshFriendProfile]);
+  }, [friendId, networkConfig.id, refreshFriendProfile]);
 
   const handleToggleFavorite = useCallback(async () => {
     try {
@@ -328,10 +330,11 @@ export default function FriendProfileScreen() {
       screen: 'Send',
       params: {
         recipient: friend.address,
+        networkId: networkConfig.id,
         label: verifiedEnvoiName(friend),
       },
     });
-  }, [friend, navigation]);
+  }, [friend, navigation, networkConfig.id]);
 
   if (!friend || !label) {
     return (
@@ -419,6 +422,7 @@ export default function FriendProfileScreen() {
           <EnvoiProfileCard
             address={friend.address}
             envoiProfile={envoiProfile}
+            lookupAvatar={friend.nameService === 'Envoi'}
             isLoading={false}
             title="Friend Profile"
             showVerifiedBadge={false}
@@ -466,7 +470,7 @@ export default function FriendProfileScreen() {
           <GlassSurface style={styles.card} level={2}>
             <Text style={styles.cardTitle}>Quick Actions</Text>
             <View style={[styles.actionRow, buttonRow.row]}>
-              {isMessagingEnabled && (
+              {isMessagingEnabled && networkConfig.capabilities.messaging && (
                 <GlassButton
                   variant="secondary"
                   size="action"
@@ -545,12 +549,16 @@ export default function FriendProfileScreen() {
                 {nicknameError}
               </Text>
             )}
-            <View style={detailRow}>
-              <Text style={styles.detailLabel}>Envoi name</Text>
-              <Text style={detailValue}>
-                {verifiedEnvoiName(friend) ?? 'None'}
-              </Text>
-            </View>
+            {friend.nameService && (
+              <View style={detailRow}>
+                <Text style={styles.detailLabel}>
+                  {friend.nameService} name
+                </Text>
+                <Text style={detailValue}>
+                  {verifiedEnvoiName(friend) ?? 'None'}
+                </Text>
+              </View>
+            )}
             <TouchableOpacity
               style={styles.addressContainer}
               onPress={handleCopyAddress}

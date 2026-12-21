@@ -77,7 +77,11 @@ const mockButtonPress = new Map<string, () => unknown>();
 
 const mockNetworkConfigs: Record<
   string,
-  { name: string; nativeToken: string; capabilities: { envoi: boolean } }
+  {
+    name: string;
+    nativeToken: string;
+    capabilities: { envoi: boolean; names?: { provider: string } };
+  }
 > = {
   [VOI]: {
     name: 'Voi Network',
@@ -87,7 +91,7 @@ const mockNetworkConfigs: Record<
   [ALGO]: {
     name: 'Algorand',
     nativeToken: 'ALGO',
-    capabilities: { envoi: false },
+    capabilities: { envoi: false, names: { provider: 'nfd' } },
   },
 };
 const mockGoBack = jest.fn();
@@ -556,6 +560,45 @@ describe('the form on the active network', () => {
     isFavorite: false,
     profileLastUpdated: 1,
   };
+
+  it.each([false, true])(
+    'uses only Algorand friend suggestions and resolution (NFD saved: %s)',
+    async (hasName) => {
+      mockCurrentNetwork = ALGO;
+      const alice = {
+        ...momFriend,
+        nickname: undefined,
+        envoiName: 'alice.voi',
+        avatar: 'voi.png',
+        networkNames: hasName
+          ? { [ALGO]: { name: 'alice.algo', checkedAt: 1 } }
+          : undefined,
+      };
+      useFriendsStore.setState({ friends: [alice], isInitialized: true });
+      try {
+        const screen = await render(<SendScreen />);
+        await settle();
+        const input = screen.getByPlaceholderText('Enter address');
+        await fireEvent.changeText(input, 'alic');
+        const row = screen.queryByRole('button', { name: /, Friend$/ });
+        if (hasName) {
+          expect(screen.getByText('alice.algo')).toBeTruthy();
+          await fireEvent.press(row!);
+          expect(screen.getByText(/Resolved: alice.algo/)).toBeTruthy();
+        } else {
+          expect(row).toBeNull();
+          await fireEvent.changeText(input, PAYEE);
+        }
+        expect(screen.queryByText(/Resolved: alice.voi/)).toBeNull();
+        expect(JSON.stringify(screen.toJSON())).not.toMatch(
+          /alice\.voi|voi\.png/
+        );
+        await screen.unmount();
+      } finally {
+        useFriendsStore.setState({ friends: [], isInitialized: false });
+      }
+    }
+  );
 
   it('does not send a typed nickname to the name search or the name lookup', async () => {
     useFriendsStore.setState({ friends: [momFriend], isInitialized: true });

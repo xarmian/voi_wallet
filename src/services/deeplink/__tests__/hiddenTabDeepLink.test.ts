@@ -4,7 +4,7 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 
 /**
  * A link or notification tap to a tab the active network doesn't have (Friends
- * on Algorand, for one) does not navigate there: it tells the person the
+ * on custom networks, for one) does not navigate there: it tells the person the
  * feature isn't available on the active network.
  */
 
@@ -30,6 +30,8 @@ jest.mock('@/store/walletStore', () => ({
   useWalletStore: { getState: () => mockState },
 }));
 
+import { customConfig } from '@/__tests__/fixtures/customNetwork';
+import { setCustomNetworks } from '@/services/network/config';
 import { Alert } from 'react-native';
 import { DeepLinkService } from '../index';
 
@@ -99,6 +101,44 @@ describe('a tab the active network does not have', () => {
     expect(Alert.alert).toHaveBeenCalledWith(
       'Not Available',
       "NFTs aren't available on Algorand Testnet.",
+      expect.any(Array)
+    );
+  });
+
+  it('refuses Friends on a custom network', async () => {
+    const cfg = customConfig();
+    mockNetwork = cfg.id;
+    setCustomNetworks([cfg]);
+    try {
+      expect(
+        await (service as any).navigateToRoute({
+          screen: 'Main',
+          params: { screen: 'Friends' },
+          intoTab: { tab: 'Friends', screen: 'FriendsList' },
+        })
+      ).toBe(false);
+      expect(navigate).not.toHaveBeenCalled();
+      expect(Alert.alert).toHaveBeenCalledWith(
+        'Not Available',
+        "Friends aren't available on Fixture (Unverified).",
+        expect.any(Array)
+      );
+    } finally {
+      setCustomNetworks([]);
+    }
+  });
+
+  it('refuses a group proposal link even when Friends is visible', async () => {
+    expect(
+      await (service as any).navigateToRoute({
+        screen: 'Main',
+        intoTab: { tab: 'Friends', screen: 'GroupProposalReview' },
+      })
+    ).toBe(false);
+    expect(navigate).not.toHaveBeenCalled();
+    expect(Alert.alert).toHaveBeenCalledWith(
+      'Not Available',
+      "Messaging isn't available on Algorand.",
       expect.any(Array)
     );
   });
