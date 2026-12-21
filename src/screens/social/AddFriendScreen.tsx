@@ -159,7 +159,10 @@ export default function AddFriendScreen() {
     [networkId]
   );
 
-  // Clear results before painting a new network, then debounce the new search.
+  // Results belong to the network that returned them: clear them before a new
+  // network paints. While typing, the previous results stay up until the
+  // debounced search replaces them.
+  const resultsNetwork = useRef(networkId);
   useLayoutEffect(() => {
     const trimmedQuery = searchQuery.trim();
 
@@ -167,8 +170,12 @@ export default function AddFriendScreen() {
     setSearchFailed(false);
     setHasSearched(false);
 
-    setSearchResults([]);
-    if (!service || trimmedQuery.length < 2 || address) return;
+    const searchable = !!service && trimmedQuery.length >= 2 && !address;
+    if (!searchable || resultsNetwork.current !== networkId) {
+      resultsNetwork.current = networkId;
+      setSearchResults([]);
+    }
+    if (!searchable) return;
 
     // Debounce the search
     const timeoutId = setTimeout(() => {
@@ -179,7 +186,7 @@ export default function AddFriendScreen() {
       clearTimeout(timeoutId);
       searchRun.current += 1;
     };
-  }, [searchQuery, address, handleSearch, service]);
+  }, [searchQuery, address, handleSearch, service, networkId]);
 
   const handleAddFriend = useCallback(
     async (result: NameSearchResult) => {

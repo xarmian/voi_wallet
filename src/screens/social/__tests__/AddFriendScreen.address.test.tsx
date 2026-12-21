@@ -181,6 +181,18 @@ it('clears results on switch and reruns the query, recognizing a saved address',
   expect(view.getByText('Friend')).toBeTruthy();
   expect(view.queryByText('Add')).toBeNull();
 });
+it('keeps the previous results on screen while the next keystroke debounces', async () => {
+  mockSearchNames.mockResolvedValue([
+    { name: 'alice.voi', address: makeAddress(2) },
+  ]);
+  const view = await render(<AddFriendScreen />);
+  await fireEvent.changeText(view.getByPlaceholderText(field), 'alic');
+  await debounce();
+  expect(view.getByText('alice.voi')).toBeTruthy();
+  await fireEvent.changeText(view.getByPlaceholderText(field), 'alice');
+  expect(view.getByText('alice.voi')).toBeTruthy();
+  expect(view.queryByText('Search for Friends')).toBeNull();
+});
 it('rechecks a scanned address when the network changes', async () => {
   mockQrResult = address;
   mockNfd.getName.mockResolvedValue({ address, name: 'alice.algo' });
