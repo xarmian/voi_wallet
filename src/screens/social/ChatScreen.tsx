@@ -168,13 +168,11 @@ function Chat() {
   const canSend =
     canUseMessaging && sender === 'ready' && recipient === 'ready';
   const thread = useThread(friendAddress);
-  const {
-    fetchThreadMessages,
-    markThreadAsRead,
-    addPendingMessage,
-    updateMessageStatus,
-    isInitialized,
-  } = useMessagesStore();
+  const fetchThreadMessages = useMessagesStore((s) => s.fetchThreadMessages);
+  const markThreadAsRead = useMessagesStore((s) => s.markThreadAsRead);
+  const addPendingMessage = useMessagesStore((s) => s.addPendingMessage);
+  const updateMessageStatus = useMessagesStore((s) => s.updateMessageStatus);
+  const isInitialized = useMessagesStore((s) => s.isInitialized);
   const friends = useFriendsStore((state) => state.friends);
 
   // Get friend info

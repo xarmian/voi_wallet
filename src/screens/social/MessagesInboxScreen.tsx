@@ -133,19 +133,19 @@ function MessagesInbox() {
     address: string;
     status: OwnChatKeyStatus;
   }>();
-  const {
-    initialize,
-    isInitialized,
-    isKeyRegistered,
-    checkKeyRegistration,
-    fetchAllThreads,
-    startPolling,
-    stopPolling,
-    hideThread,
-    unhideThread,
-    toggleShowHiddenThreads,
-    hiddenThreads,
-  } = useMessagesStore();
+  const initialize = useMessagesStore((s) => s.initialize);
+  const isInitialized = useMessagesStore((s) => s.isInitialized);
+  const isKeyRegistered = useMessagesStore((s) => s.isKeyRegistered);
+  const checkKeyRegistration = useMessagesStore((s) => s.checkKeyRegistration);
+  const fetchAllThreads = useMessagesStore((s) => s.fetchAllThreads);
+  const startPolling = useMessagesStore((s) => s.startPolling);
+  const stopPolling = useMessagesStore((s) => s.stopPolling);
+  const hideThread = useMessagesStore((s) => s.hideThread);
+  const unhideThread = useMessagesStore((s) => s.unhideThread);
+  const toggleShowHiddenThreads = useMessagesStore(
+    (s) => s.toggleShowHiddenThreads
+  );
+  const hiddenThreads = useMessagesStore((s) => s.hiddenThreads);
   const friends = useFriendsStore((state) => state.friends);
   const friendsInitialize = useFriendsStore((state) => state.initialize);
   const friendsIsInitialized = useFriendsStore((state) => state.isInitialized);

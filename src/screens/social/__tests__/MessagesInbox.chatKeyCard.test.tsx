@@ -314,6 +314,21 @@ afterEach(async () => {
   jest.restoreAllMocks();
 });
 
+it('does not render the inbox again when only the store error changes', async () => {
+  const onRender = jest.fn();
+  const view = await render(
+    <React.Profiler id="inbox" onRender={onRender}>
+      <MessagesInboxScreen />
+    </React.Profiler>
+  );
+  expect(view.getByText('cached hello')).toBeTruthy();
+  onRender.mockClear();
+  await act(async () => useMessagesStore.setState({ lastError: 'offline' }));
+  expect(onRender).not.toHaveBeenCalled();
+  await act(async () => store().toggleShowHiddenThreads());
+  expect(onRender).toHaveBeenCalled();
+});
+
 describe('the chat key card', () => {
   it.each<[string, OwnChatKeyStatus, string[]]>([
     ['a current key', status('current'), []],
