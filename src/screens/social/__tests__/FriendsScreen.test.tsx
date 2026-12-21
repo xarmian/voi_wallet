@@ -53,6 +53,8 @@ it('switches the list, search and profile controls without looking up names unti
   mockNetwork = 'algorand-mainnet';
   await view.rerender(<FriendsScreen />);
   expect(view.queryByLabelText('My profile')).toBeNull();
+  // The header keeps the button's space so the title does not move.
+  expect(view.getByTestId('profile-placeholder')).toBeTruthy();
   expect(view.getByText(/alice\.algo/)).toBeTruthy();
   expect(view.queryByText(/alice\.voi/)).toBeNull();
   expect(view.getByText('“Mom”')).toBeTruthy();

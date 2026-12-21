@@ -185,7 +185,7 @@ export default function FriendsScreen() {
           showAccountSelector={false}
           onAccountSelectorPress={() => {}}
           rightAction={
-            service === 'Envoi' && (
+            service === 'Envoi' ? (
               <TouchableOpacity
                 style={styles.profileButton}
                 onPress={handleMyProfile}
@@ -198,6 +198,9 @@ export default function FriendsScreen() {
                   color={theme.colors.primary}
                 />
               </TouchableOpacity>
+            ) : (
+              // Holds the header's height so the title stays put across networks.
+              <View style={styles.profileButton} testID="profile-placeholder" />
             )
           }
         />
