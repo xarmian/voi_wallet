@@ -1549,8 +1549,9 @@ export const useWalletStore = create<WalletState>()(
 
       // If we have cached data and not forcing refresh, check if we need background update
       if (!forceRefresh && hasExistingBalance) {
-        // If cache is fresh, don't refresh at all
-        if (!isCacheExpired) {
+        // If cache is fresh, don't refresh at all, unless the last load failed:
+        // its error stays on screen until a load succeeds.
+        if (!isCacheExpired && !accountState.balanceError) {
           return;
         }
         // If cache is stale, do background refresh (don't show loading state)

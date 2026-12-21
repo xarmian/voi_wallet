@@ -360,6 +360,23 @@ describe('refreshAllBalances', () => {
     expect(mockGetAccountBalance).not.toHaveBeenCalled();
   });
 
+  it('retries a fresh balance whose last load failed, and clears the error', async () => {
+    know('acc-1', 1n, 1_000);
+    know('acc-2', 2n, 1_000);
+    mockGetAccountBalance.mockRejectedValueOnce(new Error('offline'));
+    await store().loadAccountBalance('acc-1', true);
+    expect(stateOf('acc-1').balanceError).toBe('offline');
+    mockGetAccountBalance.mockClear();
+    mockGetAccountBalance.mockResolvedValue(balanceOf(5n));
+
+    await store().refreshAllBalances();
+
+    expect(mockGetAccountBalance).toHaveBeenCalledTimes(1);
+    expect(mockGetAccountBalance).toHaveBeenCalledWith('ADDR-acc-1');
+    expect(stateOf('acc-1').balanceError).toBeNull();
+    expect(stateOf('acc-1').balance?.amount).toBe(5n);
+  });
+
   it('fetches only stale and missing balances, once each', async () => {
     useWalletStore.setState({
       wallet: walletOf({
