@@ -84,6 +84,7 @@ const POLLING_INTERVAL_MS = 30000; // 30 seconds (used when chat is open)
 // Page size for conversation fetches. A full sync pulls the newest window of
 // this many messages; incremental polls drain every page in the new range.
 const CONVERSATION_FETCH_LIMIT = 100;
+const MAX_PERSISTED_MESSAGES_PER_THREAD = 200;
 
 // Page size when reading back through a chat, and how many pages one call reads
 // while they show nothing new.
@@ -129,6 +130,22 @@ let accountEpoch = 0;
 // result must land.
 let keyCheckSeq = 0;
 let accountSwitches = 0;
+
+let lastWrite: {
+  address: string;
+  threads: Record<string, MessageThread>;
+} | null = null;
+
+function sameThreads(
+  a: Record<string, MessageThread>,
+  b: Record<string, MessageThread>
+): boolean {
+  const keys = Object.keys(a);
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every((key) => a[key] === b[key])
+  );
+}
 
 interface KeyCheck {
   seq: number;
@@ -723,7 +740,6 @@ export const useMessagesStore = create<MessagesState>()(
           existingThread?.messages || [],
           messages
         );
-        allMessages.sort((a, b) => a.timestamp - b.timestamp);
 
         const lastMsg = allMessages[allMessages.length - 1];
 
@@ -734,6 +750,7 @@ export const useMessagesStore = create<MessagesState>()(
             threads: {
               ...threads,
               [friendAddress]: {
+                ...existingThread,
                 friendAddress,
                 friendEnvoiName: envoiName,
                 messages: allMessages,
@@ -850,7 +867,6 @@ export const useMessagesStore = create<MessagesState>()(
             existingThread?.messages || [],
             readable
           );
-          allMessages.sort((a, b) => a.timestamp - b.timestamp);
 
           const lastMsg = allMessages[allMessages.length - 1];
 
@@ -1042,29 +1058,33 @@ export const useMessagesStore = create<MessagesState>()(
 
           for (const [friendAddress, messages] of conversations) {
             const existing = existingThreads[friendAddress];
-            const envoiName = friendNetworkName(friendAddress);
 
             // Merge messages (dedupe by ID; reconcile pending->confirmed)
             const allMessages = mergeMessagesById(
               existing?.messages || [],
               messages
             );
-            allMessages.sort((a, b) => a.timestamp - b.timestamp);
-
-            const lastMsg = allMessages[allMessages.length - 1];
 
             // Count new received messages, but not history read only now
             const existingUnread = existing?.unreadCount || 0;
+            const oldest = existing?.messages[0]?.timestamp ?? -Infinity;
             const newReceived = messages.filter(
               (m) =>
                 m.direction === 'received' &&
+                m.timestamp >= oldest &&
                 (m.sourceId ?? Infinity) > floor &&
                 !existing?.messages.some((em) => em.id === m.id)
             ).length;
 
+            if (existing && existing.messages === allMessages && !newReceived) {
+              newThreads[friendAddress] = existing;
+              continue;
+            }
+            const lastMsg = allMessages[allMessages.length - 1];
             newThreads[friendAddress] = {
+              ...existing,
               friendAddress,
-              friendEnvoiName: envoiName,
+              friendEnvoiName: friendNetworkName(friendAddress),
               messages: allMessages,
               lastMessage: lastMsg,
               lastMessageTimestamp: lastMsg?.timestamp || 0,
@@ -1082,7 +1102,9 @@ export const useMessagesStore = create<MessagesState>()(
             }
           }
 
-          set({ threads: newThreads, currentUserAddress: userAddress });
+          if (!sameThreads(newThreads, get().threads)) {
+            set({ threads: newThreads });
+          }
 
           // Persist the message rows BEFORE the cursor, and only advance the
           // cursor if the rows actually persisted. The cursor must never be ahead
@@ -1174,6 +1196,7 @@ export const useMessagesStore = create<MessagesState>()(
 
       // A cache load still in flight must not re-install the cleared account.
       accountEpoch++;
+      lastWrite = null;
       set({
         threads: {},
         currentUserAddress: null,
@@ -1205,6 +1228,7 @@ registerWipeReset('messages', () => {
   if (pollingInterval) clearInterval(pollingInterval);
   accountEpoch++;
   accountSwitches++;
+  lastWrite = null;
   loadingOwner++;
   inFlightThreadFetches.clear();
   MessagingService.clearKeyCache();
@@ -1238,15 +1262,17 @@ function mergeMessagesById(
   incoming: Message[],
   now: number = Date.now()
 ): Message[] {
-  const merged = [...existing];
+  let merged = existing;
   for (const msg of incoming) {
     const idx = merged.findIndex((m) => m.id === msg.id);
     if (idx === -1) {
+      if (merged === existing) merged = [...existing];
       merged.push(msg);
     } else if (
       merged[idx].status !== 'confirmed' &&
       msg.status === 'confirmed'
     ) {
+      if (merged === existing) merged = [...existing];
       merged[idx] = {
         ...merged[idx],
         status: 'confirmed',
@@ -1256,6 +1282,7 @@ function mergeMessagesById(
       };
     }
   }
+  if (merged !== existing) merged.sort((a, b) => a.timestamp - b.timestamp);
   return reconcilePlaceholders(merged, now);
 }
 
@@ -1335,26 +1362,12 @@ function isMemoryOnlyPlaceholder(m: Message): boolean {
   return m.status === 'pending' && m.id.startsWith(PENDING_PLACEHOLDER_PREFIX);
 }
 
-function withoutMemoryOnlyPlaceholders(
-  threads: Record<string, MessageThread>
-): Record<string, MessageThread> {
-  const out: Record<string, MessageThread> = {};
-  for (const [addr, thread] of Object.entries(threads)) {
-    if (!thread.messages.some(isMemoryOnlyPlaceholder)) {
-      out[addr] = thread;
-      continue;
-    }
-    const messages = thread.messages.filter((m) => !isMemoryOnlyPlaceholder(m));
-    if (messages.length === 0) continue;
-    const lastMsg = messages[messages.length - 1];
-    out[addr] = {
-      ...thread,
-      messages,
-      lastMessage: lastMsg,
-      lastMessageTimestamp: lastMsg?.timestamp || 0,
-    };
-  }
-  return out;
+function withoutMemoryOnlyPlaceholders(thread: MessageThread): MessageThread {
+  if (!thread.messages.some(isMemoryOnlyPlaceholder)) return thread;
+  return withMessages(
+    thread,
+    thread.messages.filter((m) => !isMemoryOnlyPlaceholder(m))
+  );
 }
 
 type SetState = (partial: Partial<MessagesState>) => void;
@@ -1401,6 +1414,7 @@ async function adoptAccount(
     return false;
 
   accountSwitches++;
+  lastWrite = null;
   set({
     threads: storedThreads,
     currentUserAddress: userAddress,
@@ -1443,9 +1457,9 @@ function deduplicateThreads(threads: Record<string, MessageThread>): {
   const deduped: Record<string, MessageThread> = {};
 
   // A placeholder stored by an older build can't be resolved (TASK-454).
-  for (const [friendAddress, thread] of Object.entries(
-    withoutMemoryOnlyPlaceholders(threads)
-  )) {
+  for (const [friendAddress, raw] of Object.entries(threads)) {
+    const thread = withoutMemoryOnlyPlaceholders(raw);
+    if (!thread.messages.length) continue;
     // Deduplicate messages by ID
     const byId = new Map<string, Message>();
     for (const msg of thread.messages) {
@@ -1476,6 +1490,32 @@ function deduplicateThreads(threads: Record<string, MessageThread>): {
   return { threads: deduped };
 }
 
+// Filtering or trimming can create a new object. Reuse it while the immutable
+// source thread is unchanged, including on polls after a failed write.
+const storageThreads = new WeakMap<MessageThread, MessageThread>();
+
+function threadForStorage(source: MessageThread): MessageThread {
+  const cached = storageThreads.get(source);
+  if (cached) return cached;
+  let thread = withoutMemoryOnlyPlaceholders(source);
+  // Threads are sorted by timestamp, oldest first. Keep older sends that
+  // still need confirmation or can be retried.
+  const start = thread.messages.length - MAX_PERSISTED_MESSAGES_PER_THREAD;
+  if (start > 0) {
+    const messages = thread.messages.filter(
+      (message, i) => i >= start || message.status !== 'confirmed'
+    );
+    // A late-indexed row can have an old timestamp and the highest ID.
+    const maxId = maxSourceId(thread.messages, thread.trimmedMaxSourceId);
+    thread = { ...thread, messages };
+    if (maxId !== null && maxId > (maxSourceId(messages) ?? -Infinity))
+      thread.trimmedMaxSourceId = maxId;
+    else delete thread.trimmedMaxSourceId;
+  }
+  storageThreads.set(source, thread);
+  return thread;
+}
+
 /**
  * Persist threads to AsyncStorage for a specific account.
  * Filters out empty threads (threads with no messages) to prevent clutter.
@@ -1491,12 +1531,21 @@ async function persistThreads(
     const storageKey = getStorageKey(userAddress);
     // Only persist threads that have actual messages, and never a
     // memory-only placeholder (TASK-454)
-    const threadsToSave = Object.fromEntries(
-      Object.entries(withoutMemoryOnlyPlaceholders(threads)).filter(
-        ([, thread]) => thread.messages.length > 0
-      )
-    );
+    const threadsToSave: Record<string, MessageThread> = {};
+    for (const [addr, source] of Object.entries(threads)) {
+      const thread = threadForStorage(source);
+      if (thread.messages.length) threadsToSave[addr] = thread;
+    }
+    if (
+      lastWrite?.address === userAddress &&
+      sameThreads(threadsToSave, lastWrite.threads)
+    )
+      return true;
+    const switches = accountSwitches;
     await AsyncStorage.setItem(storageKey, JSON.stringify(threadsToSave));
+    if (switches === accountSwitches && storeHolds(userAddress)) {
+      lastWrite = { address: userAddress, threads: threadsToSave };
+    }
     return true;
   } catch (error) {
     console.error('Failed to persist messages:', error);
@@ -1549,8 +1598,21 @@ async function persistSyncState(
   }
 }
 
+function maxSourceId(
+  messages: Message[],
+  trimmedMaxSourceId?: number
+): number | null {
+  let max = trimmedMaxSourceId ?? null;
+  for (const msg of messages) {
+    if (msg.sourceId != null && (max === null || msg.sourceId > max)) {
+      max = msg.sourceId;
+    }
+  }
+  return max;
+}
+
 /**
- * Greatest MIMIR ingestion id (`sourceId`) across all held threads, or null.
+ * Greatest MIMIR ingestion ID across all threads, including trimmed history.
  * Used as the safe cursor watermark when an explicit cursor is missing on load.
  */
 function maxSourceIdOfThreads(
@@ -1558,11 +1620,8 @@ function maxSourceIdOfThreads(
 ): number | null {
   let max: number | null = null;
   for (const thread of Object.values(threads)) {
-    for (const msg of thread.messages) {
-      if (msg.sourceId != null && (max === null || msg.sourceId > max)) {
-        max = msg.sourceId;
-      }
-    }
+    const id = maxSourceId(thread.messages, thread.trimmedMaxSourceId);
+    if (id !== null && (max === null || id > max)) max = id;
   }
   return max;
 }

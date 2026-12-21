@@ -78,6 +78,8 @@ export interface MessageThread {
   unreadCount: number;
   /** All messages in this thread, sorted by timestamp */
   messages: Message[];
+  /** Greatest ingestion ID if trimming older messages removed it from the cache. */
+  trimmedMaxSourceId?: number;
 }
 
 /** Base message fee and network minimum in microVOI for the same account quote. */
