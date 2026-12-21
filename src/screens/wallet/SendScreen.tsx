@@ -1,5 +1,6 @@
 import { useNetworkFriends, useFriendsStore } from '@/store/friendsStore';
 import { useAddressLabel } from '@/hooks/useAddressLabel';
+import { useAssetImageUrl } from '@/hooks/useAssetImageUrl';
 import { AddressName } from '@/components/social/AddressName';
 import {
   addressAccessibilityLabel,
@@ -731,6 +732,10 @@ function SendForm() {
         opt.assetId === selectedAsset.assetId
     );
   };
+  const selectedAssetImageUrl = useAssetImageUrl(
+    effectiveNetworkId,
+    getCurrentAssetOption() ?? undefined
+  );
 
   const getCurrentAsset = () => {
     if (effectiveAssetId === 0 || !effectiveAssetId) {
@@ -1458,7 +1463,6 @@ function SendForm() {
           ? 'arc200'
           : 'asa';
       const contractId = assetOption.contractId;
-      const assetImageUrl = assetOption.imageUrl;
 
       // Validate transaction
       const validationErrors = await TransactionService.validateTransaction(
@@ -1495,7 +1499,7 @@ function SendForm() {
         fromAccount: activeAccount as unknown as WalletAccount,
         networkId: effectiveNetworkId,
         ...requestParams,
-        assetImageUrl: assetImageUrl,
+        assetImageUrl: selectedAssetImageUrl,
       });
     } catch (error) {
       console.error('Error preparing transaction:', redactError(error));

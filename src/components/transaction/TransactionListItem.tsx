@@ -1,3 +1,4 @@
+import { useAssetImageUrl } from '@/hooks/useAssetImageUrl';
 import { useContentWidth } from '@/hooks/useContentWidth';
 import NativeTokenIcon from '@/components/common/NativeTokenIcon';
 import React, { useState } from 'react';
@@ -43,8 +44,33 @@ const TransactionListItem = React.memo(
     assetMetadata,
     onPress,
   }: TransactionListItemProps) => {
-    const [imageError, setImageError] = useState(false);
     const currentNetworkConfig = useCurrentNetworkConfig();
+    const asaId = transaction.isArc200 ? undefined : transaction.assetId;
+    const asaImageUrl = useAssetImageUrl(
+      currentNetworkConfig.id,
+      asaId
+        ? {
+            assetId: asaId,
+            assetType: 'asa',
+            // An asset that isn't held has no image of its own here.
+            imageUrl: assets?.find(
+              (a) => a.assetType === 'asa' && a.assetId === asaId
+            )?.imageUrl,
+          }
+        : undefined
+    );
+    // For ARC-200 tokens, prefer cached metadata
+    const imageUrl =
+      transaction.isArc200 && transaction.contractId
+        ? tokenMetadata?.imageUrl ||
+          assets?.find(
+            (a) =>
+              a.assetType === 'arc200' &&
+              a.contractId === transaction.contractId
+          )?.imageUrl
+        : asaImageUrl;
+    const [failedUrl, setFailedUrl] = useState<string>();
+    if (failedUrl && failedUrl !== imageUrl) setFailedUrl(undefined);
     const styles = useThemedStyles(createStyles);
     const themeColors = useThemeColors();
     const { theme } = useTheme();
@@ -200,29 +226,8 @@ const TransactionListItem = React.memo(
         );
       }
 
-      // For ARC-200 tokens, prefer cached metadata
-      let imageUrl: string | undefined;
-
-      if (transaction.isArc200 && transaction.contractId) {
-        if (tokenMetadata?.imageUrl) {
-          imageUrl = tokenMetadata.imageUrl;
-        } else {
-          const asset = assets?.find(
-            (a) =>
-              a.assetType === 'arc200' &&
-              a.contractId === transaction.contractId
-          );
-          imageUrl = asset?.imageUrl;
-        }
-      } else if (transaction.assetId && transaction.assetId !== 0) {
-        const asset = assets?.find(
-          (a) => a.assetType === 'asa' && a.assetId === transaction.assetId
-        );
-        imageUrl = asset?.imageUrl;
-      }
-
-      // If we have an image URL and no error, show it
-      if (imageUrl && !imageError) {
+      // If we have an image URL that hasn't failed to load, show it
+      if (imageUrl && failedUrl !== imageUrl) {
         return (
           <Image
             source={{ uri: imageUrl }}
@@ -230,7 +235,7 @@ const TransactionListItem = React.memo(
             contentFit="cover"
             cachePolicy="memory-disk"
             recyclingKey={imageUrl}
-            onError={() => setImageError(true)}
+            onError={() => setFailedUrl(imageUrl)}
           />
         );
       }

@@ -15,7 +15,9 @@ import { render, fireEvent, act, waitFor } from '@testing-library/react-native';
 import type { AccountBalance, AssetBalance } from '@/types/wallet';
 import type { useActiveAccountBalance } from '@/store/walletStore';
 import { TransactionService } from '@/services/transactions';
+import { __resetPeraAssetMetadataForTests } from '@/services/assetMetadata/pera';
 import { canonicalAddress } from '@/utils/canonicalAddress';
+import { fetchBuffered } from '@/utils/fetchBuffered';
 
 const VOI = 'voi-mainnet';
 const ALGO = 'algorand-mainnet';
@@ -80,7 +82,11 @@ const mockNetworkConfigs: Record<
   {
     name: string;
     nativeToken: string;
-    capabilities: { envoi: boolean; names?: { provider: string } };
+    capabilities: {
+      envoi: boolean;
+      names?: { provider: string };
+      assetMetadata?: { provider: string; apiUrl: string };
+    };
   }
 > = {
   [VOI]: {
@@ -91,7 +97,11 @@ const mockNetworkConfigs: Record<
   [ALGO]: {
     name: 'Algorand',
     nativeToken: 'ALGO',
-    capabilities: { envoi: false, names: { provider: 'nfd' } },
+    capabilities: {
+      envoi: false,
+      names: { provider: 'nfd' },
+      assetMetadata: { provider: 'pera', apiUrl: 'https://pera.test/v1' },
+    },
   },
 };
 const mockGoBack = jest.fn();
@@ -136,7 +146,10 @@ jest.mock('@/services/network/config', () => ({
   getNetworkConfig: (networkId: string) =>
     mockNetworkConfigs[networkId] ?? mockNetworkConfigs[VOI],
   isNetworkAvailable: (networkId: string) => networkId in mockNetworkConfigs,
+  networkCapability: (networkId: string, capability: 'assetMetadata') =>
+    mockNetworkConfigs[networkId]?.capabilities[capability],
 }));
+jest.mock('@/utils/fetchBuffered');
 
 jest.mock('@/services/network/ensureActiveNetwork', () => ({
   ensureActiveNetwork: (id: string) => mockEnsureActiveNetwork(id),
@@ -375,6 +388,14 @@ beforeEach(() => {
   mockResolveAddressOrName.mockReset();
   mockResolveAddressOrName.mockResolvedValue('');
   mockButtonPress.clear();
+  __resetPeraAssetMetadataForTests();
+  // No Pera record unless a test gives one.
+  jest.mocked(fetchBuffered).mockResolvedValue({
+    ok: false,
+    status: 404,
+    statusText: '',
+    json: async () => null,
+  });
 });
 
 describe('a route network that is not active', () => {
@@ -1080,6 +1101,46 @@ describe('options from the active account balance', () => {
       expect.anything()
     );
     expect(mockNavigate).toHaveBeenCalledWith('TransactionConfirmation', asAsa);
+  });
+
+  it("passes Pera's logo to confirmation for an Algorand asset without an image", async () => {
+    const logo = 'https://example.com/seven.png';
+    jest.mocked(fetchBuffered).mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: '',
+      json: async () => ({
+        asset_id: 7,
+        verification_tier: 'verified',
+        logo,
+      }),
+    });
+    mockCurrentNetwork = ALGO;
+    mockStoreBalance = storeBalance([holding(7)]);
+    mockRouteParams = { assetId: 7, networkId: ALGO, recipient: PAYEE };
+    const screen = await render(<SendScreen />);
+    await settle();
+    await prepareSend(screen);
+    await pressSend();
+    expect(mockNavigate).toHaveBeenCalledWith(
+      'TransactionConfirmation',
+      expect.objectContaining({ assetId: 7, assetImageUrl: logo })
+    );
+  });
+
+  it("passes a Voi asset's own image to confirmation without a request", async () => {
+    const imageUrl = 'https://example.com/own.png';
+    mockStoreBalance = storeBalance([{ ...holding(7), imageUrl }]);
+    mockRouteParams = { assetId: 7, networkId: VOI, recipient: PAYEE };
+    const screen = await render(<SendScreen />);
+    await settle();
+    await prepareSend(screen);
+    await pressSend();
+    expect(mockNavigate).toHaveBeenCalledWith(
+      'TransactionConfirmation',
+      expect.objectContaining({ assetId: 7, assetImageUrl: imageUrl })
+    );
+    expect(fetchBuffered).not.toHaveBeenCalled();
   });
 
   it('drops a manual pick when a new payment request names the same asset and network', async () => {
