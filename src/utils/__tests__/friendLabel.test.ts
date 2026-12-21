@@ -2,6 +2,7 @@ import { makeAddress } from '@/__tests__/fixtures/algorand';
 import { InvalidNicknameError } from '@/types/social';
 import { formatAddress } from '../address';
 import {
+  addressAccessibilityLabel,
   friendLabel,
   labelText,
   matchingFriends,
@@ -119,7 +120,7 @@ describe('parseNickname', () => {
       'a。рус',
       'a﹒é',
       'x.\u200bvoi ',
-    ].map((name) => [name, 'Envoi name']),
+    ].map((name) => [name, '.voi or .algo']),
     [address, 'an address'],
     ['A'.repeat(58), 'look like an address'],
     ['x ' + 'z'.repeat(58) + '!', 'look like an address'],
@@ -131,3 +132,17 @@ describe('parseNickname', () => {
     expect(() => parseNickname(input)).toThrow(reason);
   });
 });
+
+it.each(['Envoi', 'NFD'] as const)(
+  'speaks the %s name alongside a nickname',
+  (nameService) => {
+    const envoiName = nameService === 'NFD' ? 'alice.algo' : 'alice.voi';
+    const label = friendLabel(
+      { ...saved, envoiName, nickname: 'Mom', nameService },
+      address
+    );
+    expect(addressAccessibilityLabel(label)).toContain(
+      nameService + ' name ' + envoiName
+    );
+  }
+);

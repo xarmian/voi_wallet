@@ -1,12 +1,20 @@
-// Social and Friends types for Envoi-based social features
+import type { NetworkId } from './network';
+
+export interface FriendNetworkName {
+  name: string;
+  avatar?: string;
+  checkedAt: number;
+}
 
 export interface Friend {
   id: string; // Primary key
-  envoiName?: string; // Absent for a friend saved by address without a name
+  envoiName?: string; // Name on the Envoi network only
+  // Names from other services belong to the network that verified them.
+  networkNames?: Partial<Record<NetworkId, FriendNetworkName>>;
   nickname?: string; // Private, included in encrypted backups like notes
   address: string; // Saved address used for chats, payments and groups
   nameAddress?: string; // Current Envoi address, set only when it differs from the saved address
-  dismissedNameAddress?: string; // The user ignored this address. A different address still triggers a notice.
+  dismissedNameAddress?: string; // Envoi address dismissed until the name moves again
   avatar?: string; // Cached from Envoi metadata
   bio?: string; // Cached from Envoi metadata
   socialLinks?: Record<string, string>; // Cached from Envoi metadata
@@ -72,11 +80,8 @@ export class FriendNotFoundError extends FriendError {
 }
 
 export class InvalidEnvoiNameError extends FriendError {
-  constructor(envoiName: string) {
-    super(
-      `Invalid or non-existent Envoi name: "${envoiName}"`,
-      'INVALID_ENVOI_NAME'
-    );
+  constructor(name: string) {
+    super(`Invalid or unresolved name "${name}"`, 'INVALID_ENVOI_NAME');
   }
 }
 

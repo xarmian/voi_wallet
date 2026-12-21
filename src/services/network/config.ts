@@ -493,6 +493,9 @@ export function getNetworkCurrency(id: NetworkId): string {
 export function validateRegistry(
   registry: readonly NetworkConfiguration[] = NETWORK_REGISTRY
 ): void {
+  if (networksWithCapability('envoi', registry).length > 1) {
+    throw new Error('Only one network may offer Envoi');
+  }
   const ids = new Set<string>();
   const hashes = new Set<string>();
   const chains = new Set<string>();

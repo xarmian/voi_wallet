@@ -72,6 +72,16 @@ describe('network registry', () => {
     }
   );
 
+  it('rejects two networks offering Envoi', () => {
+    const [first, second] = NETWORK_REGISTRY;
+    expect(() =>
+      validateRegistry([
+        first,
+        { ...second, capabilities: { envoi: first.capabilities.envoi } },
+      ])
+    ).toThrow('Only one network may offer Envoi');
+  });
+
   it('allows only one name service on a network', () => {
     const cfg = NETWORK_REGISTRY[0];
     expect(() =>
