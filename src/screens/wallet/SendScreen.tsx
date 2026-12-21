@@ -166,7 +166,7 @@ function nftAsset(nft: NFTToken) {
 }
 
 const NICKNAME_NOT_LOOKED_UP =
-  "Matches one of your nicknames, so it wasn't looked up. Choose the friend from contacts, or type the full name or address.";
+  "Matches one of your nicknames, so it wasn't looked up. Choose the friend from contacts, or enter their address.";
 
 function SendForm() {
   const tabBar = useTabBarLayout();
