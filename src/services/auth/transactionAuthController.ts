@@ -185,6 +185,7 @@ export class TransactionAuthController {
   private hasStartedSigning: boolean = false;
   private startDeferredByCover = false;
   private ledgerListenersSetup: boolean = false;
+  private ledgerListenerUnsubscribes: (() => void)[] = [];
   private ledgerVerificationCache: {
     deviceId: string;
     timestamp: number;
@@ -1486,11 +1487,8 @@ export class TransactionAuthController {
       }
     };
 
-    ledgerTransportService.on('connected', onConnected);
-    ledgerTransportService.on('disconnected', onDisconnected);
-    ledgerTransportService.on('deviceDiscovered', onDeviceDiscovered);
     // React to device updates (e.g., after unlocking or opening app)
-    ledgerTransportService.on('deviceUpdated', async (info) => {
+    const onDeviceUpdated = async (info: LedgerDeviceInfo) => {
       // All signed (and sent, outside a batch): the device is not needed.
       if (this.hasSubmittedToNetwork) return;
       if (this.reviewFlowEnded) return;
@@ -1524,9 +1522,29 @@ export class TransactionAuthController {
           await this.maybeStartSigningIfReady();
         } catch {}
       }
-    });
+    };
 
-    // Store cleanup functions (in a real implementation, you'd want to clean these up)
+    this.ledgerListenerUnsubscribes.push(
+      ledgerTransportService.on('connected', onConnected),
+      ledgerTransportService.on('disconnected', onDisconnected),
+      ledgerTransportService.on('deviceDiscovered', onDeviceDiscovered),
+      ledgerTransportService.on('deviceUpdated', onDeviceUpdated)
+    );
+  }
+
+  private teardownLedgerEventListeners(): void {
+    const unsubscribes = this.ledgerListenerUnsubscribes;
+    this.ledgerListenerUnsubscribes = [];
+    this.ledgerListenersSetup = false;
+
+    for (const unsubscribe of unsubscribes) {
+      if (typeof unsubscribe !== 'function') continue;
+      try {
+        unsubscribe();
+      } catch {
+        // One failed unsubscribe must not prevent the remaining cleanup.
+      }
+    }
   }
 
   /**
@@ -3293,6 +3311,7 @@ export class TransactionAuthController {
       this.signingAbortController = null;
     }
     this.endLedgerFlowScope();
+    this.teardownLedgerEventListeners();
 
     this.isSigningInProgress = false;
     this.stateListeners.length = 0;
