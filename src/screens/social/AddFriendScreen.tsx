@@ -38,6 +38,7 @@ import {
   spokenNames,
   NICKNAME_MAX,
   friendLabel,
+  matchesNickname,
 } from '@/utils/friendLabel';
 import { AddressName } from '@/components/social/AddressName';
 import type { Friend } from '@/types/social';
@@ -92,6 +93,12 @@ export default function AddFriendScreen() {
   const getFriendByName = useFriendsStore((state) => state.getFriendByName);
   const address = canonicalAddress(searchQuery.trim());
   const initialized = useFriendsStore((s) => s.isInitialized);
+  // Loaded, or failed to load (then no nickname is known to protect).
+  const friendsKnown = useFriendsStore(
+    (s) => s.isInitialized || (!s.isLoading && !!s.lastError)
+  );
+  // Text from a private nickname never reaches the name service.
+  const nicknameTyped = matchesNickname(friends, searchQuery);
   const initialize = useFriendsStore((s) => s.initialize);
   useEffect(() => {
     if (!initialized) void initialize();
@@ -170,7 +177,12 @@ export default function AddFriendScreen() {
     setSearchFailed(false);
     setHasSearched(false);
 
-    const searchable = !!service && trimmedQuery.length >= 2 && !address;
+    const searchable =
+      !!service &&
+      trimmedQuery.length >= 2 &&
+      !address &&
+      friendsKnown &&
+      !nicknameTyped;
     if (!searchable || resultsNetwork.current !== networkId) {
       resultsNetwork.current = networkId;
       setSearchResults([]);
@@ -186,7 +198,15 @@ export default function AddFriendScreen() {
       clearTimeout(timeoutId);
       searchRun.current += 1;
     };
-  }, [searchQuery, address, handleSearch, service, networkId]);
+  }, [
+    searchQuery,
+    address,
+    handleSearch,
+    service,
+    networkId,
+    friendsKnown,
+    nicknameTyped,
+  ]);
 
   const handleAddFriend = useCallback(
     async (result: NameSearchResult) => {
@@ -269,6 +289,30 @@ export default function AddFriendScreen() {
     if (searchFailed) {
       return (
         <NameSearchFailed onRetry={() => handleSearch(searchQuery.trim())} />
+      );
+    }
+
+    if (
+      nicknameTyped &&
+      service &&
+      !address &&
+      searchQuery.trim().length >= 2
+    ) {
+      return (
+        <GlassSurface level={2} noBlur style={styles.emptyState}>
+          <View style={styles.iconTile}>
+            <Ionicons
+              name="pricetag-outline"
+              size={40}
+              color={theme.colors.textMuted}
+            />
+          </View>
+          <Text style={styles.emptyText}>
+            Matches one of your nicknames, so it wasn&apos;t searched. Nicknames
+            stay on this device. Find this friend in your list, or enter their
+            address.
+          </Text>
+        </GlassSurface>
       );
     }
 

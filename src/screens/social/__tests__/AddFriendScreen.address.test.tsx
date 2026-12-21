@@ -193,6 +193,29 @@ it('keeps the previous results on screen while the next keystroke debounces', as
   expect(view.getByText('alice.voi')).toBeTruthy();
   expect(view.queryByText('Search for Friends')).toBeNull();
 });
+it('never sends text from a saved nickname to the name service', async () => {
+  useFriendsStore.setState({ friends: [saved] });
+  const view = await render(<AddFriendScreen />);
+  await fireEvent.changeText(view.getByPlaceholderText(field), 'mom');
+  await debounce();
+  expect(mockSearchNames).not.toHaveBeenCalled();
+  expect(view.getByText(/matches one of your nicknames/i)).toBeTruthy();
+  mockNetwork = 'algorand-mainnet';
+  await view.rerender(<AddFriendScreen />);
+  await debounce();
+  expect(mockNfd.searchNames).not.toHaveBeenCalled();
+});
+it('waits for the friends list before searching names', async () => {
+  useFriendsStore.setState({
+    isInitialized: false,
+    isLoading: true,
+    initialize: jest.fn(async () => {}),
+  });
+  const view = await render(<AddFriendScreen />);
+  await fireEvent.changeText(view.getByPlaceholderText(field), 'alice');
+  await debounce();
+  expect(mockSearchNames).not.toHaveBeenCalled();
+});
 it('rechecks a scanned address when the network changes', async () => {
   mockQrResult = address;
   mockNfd.getName.mockResolvedValue({ address, name: 'alice.algo' });
