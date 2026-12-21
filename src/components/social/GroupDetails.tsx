@@ -273,7 +273,7 @@ export function GroupAddress({ group }: { group: string }) {
           onPress={() => setShow(!show)}
         />
       </View>
-      {show && <PublicAddressQR address={group} />}
+      {show && <PublicAddressQR value={group} />}
     </GlassSurface>
   );
 }

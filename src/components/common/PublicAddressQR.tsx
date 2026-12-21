@@ -1,10 +1,11 @@
 import React from 'react';
 import QRCode from 'react-native-qrcode-svg';
 
-export function PublicAddressQR({ address }: { address: string }) {
+export function PublicAddressQR({ value }: { value: string }) {
   return (
     <QRCode
-      value={address}
+      value={value}
+      ecl="M"
       size={180}
       quietZone={12}
       backgroundColor="white"
