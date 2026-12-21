@@ -890,6 +890,10 @@ export class TransactionAuthController {
     try {
       await this.acquireFlowDiscovery();
     } catch {}
+    // A cancel or cleanup() during discovery ended this flow. Register no
+    // listeners or timeout for it: cleanup()'s teardown has already run, so
+    // nothing would remove them.
+    if (generation !== this.cancelledFlowGeneration) return;
 
     try {
       // Listen for device connection events first

@@ -245,6 +245,36 @@ describe('Ledger transport listener teardown', () => {
     expectListenerCount(0);
   });
 
+  it('registers no listeners when cleanup runs while discovery is starting', async () => {
+    let finishDiscovery: (release: () => void) => void = () => {};
+    (ledgerTransportService.startDiscovery as jest.Mock).mockImplementationOnce(
+      () =>
+        new Promise<() => void>((resolve) => {
+          finishDiscovery = resolve;
+        })
+    );
+    const controller = new TransactionAuthController();
+    const flow = controller.initializeSigningFlow(request());
+    for (
+      let i = 0;
+      i < 50 &&
+      (ledgerTransportService.startDiscovery as jest.Mock).mock.calls.length ===
+        0;
+      i++
+    ) {
+      await Promise.resolve();
+    }
+    expect(ledgerTransportService.startDiscovery).toHaveBeenCalledTimes(1);
+
+    controller.cleanup();
+    const release = jest.fn();
+    finishDiscovery(release);
+    await flow;
+
+    expectListenerCount(0);
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
   it('continues removing listeners when one unsubscribe throws', async () => {
     const controller = await startFlow();
     throwingEvent = 'connected';
