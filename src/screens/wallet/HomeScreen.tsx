@@ -406,8 +406,14 @@ export default function HomeScreen() {
     // balance failures rendered as "no balance" (TASK-40 / U-03).
     error: balanceError,
   } = useActiveAccountBalance();
+  // The network the balance was read on, as the store recorded it, so a
+  // network switch can never file one network's value under another's.
+  const activeBalanceNetworkId = useWalletStore(
+    (state) =>
+      state.accountStates[state.wallet?.activeAccountId ?? '']?.balanceNetworkId
+  );
   const crossNetworkTotal = useCrossNetworkTotal(activeAccount?.address, {
-    networkId: currentNetwork,
+    networkId: activeBalanceNetworkId,
     balance: accountBalance,
   });
   const {

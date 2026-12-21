@@ -720,6 +720,22 @@ describe('the total across networks', () => {
     });
   });
 
+  it('passes the network the balance was read on, not the selected one', async () => {
+    useCrossNetworkTotalStore.setState({ enabled: true });
+    mockCrossTotal = { total: 12.5, pending: false, unavailable: [] };
+    // Mid-switch: Algorand is selected while the account still holds the
+    // balance read on Voi.
+    useNetworkStore.setState({ currentNetwork: ALGO as NetworkId });
+    await render(<HomeScreen />);
+    await flush();
+    const state = useWalletStore.getState().accountStates[account.id];
+    expect(state.balanceNetworkId).toBe(VOI);
+    expect(mockUseCrossNetworkTotal).toHaveBeenLastCalledWith(account.address, {
+      networkId: VOI,
+      balance: state.balance,
+    });
+  });
+
   it('pull-to-refresh reads it again for the active account', async () => {
     useCrossNetworkTotalStore.setState({ enabled: true });
     mockCrossTotal = { total: 2.5, pending: false, unavailable: ['Algorand'] };

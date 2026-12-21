@@ -154,7 +154,10 @@ function totalFor(address: string): CrossNetworkTotal {
  */
 export function useCrossNetworkTotal(
   address?: string,
-  active?: { networkId: string; balance: AccountBalance | undefined }
+  active?: {
+    networkId: string | undefined;
+    balance: AccountBalance | undefined;
+  }
 ): CrossNetworkTotal {
   const enabled = useCrossNetworkTotalStore((state) => state.enabled);
   const snapshot = useCallback(
