@@ -118,6 +118,7 @@ import {
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { secureStorage } from '@/platform';
+import { WRITE_TIMEOUT_MS } from '@/services/secure/boundedWrites';
 import { mockThreadStorage } from '@/services/messaging/__tests__/mockThreadStorage';
 
 const items = mockThreadStorage();
@@ -184,6 +185,37 @@ describe('walletStore.deleteAccount — cancels the deferred subscribe pass (TAS
     expect(warn).toHaveBeenCalled();
     expect(warn.mock.calls.flat().join(' ')).not.toContain('private message');
     expect(useWalletStore.getState().lastError).toBeNull();
+  });
+
+  it('finishes account removal when thread key deletion never settles', async () => {
+    const address = 'D'.repeat(58);
+    useWalletStore.setState({
+      wallet: { accounts: [{ id: 'acct-1', address }] } as never,
+    });
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    jest.useFakeTimers();
+    try {
+      jest
+        .mocked(secureStorage.deleteItem)
+        .mockReturnValueOnce(new Promise(() => {}));
+      const removed = jest.fn();
+      void useWalletStore
+        .getState()
+        .deleteAccount('acct-1', { ...EXPECTED, address })
+        .then(removed);
+      await jest.advanceTimersByTimeAsync(WRITE_TIMEOUT_MS);
+      expect(secureStorage.deleteItem).toHaveBeenCalledWith(
+        'voi_messages_key_' + address
+      );
+      expect(removed).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(
+        'Failed to clear chat history for deleted account'
+      );
+      expect(mockForgetLedger).toHaveBeenCalledWith(address);
+      expect(useWalletStore.getState().lastError).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('forgets Ledger keys after the last record at an address is deleted', async () => {

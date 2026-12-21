@@ -2,8 +2,10 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import nacl from 'tweetnacl';
 import { decodeBase64, encodeBase64 } from 'tweetnacl-util';
 import { crypto, secureStorage } from '@/platform';
+import { WRITE_TIMEOUT_MS } from '@/services/secure/boundedWrites';
 import { registerWipeReset, wipeEpoch, wipedSince } from '@/services/wipe/gate';
 import { errorKind } from '@/utils/logRedaction';
+import { withTimeout } from '@/utils/withTimeout';
 import {
   getHiddenStorageKey,
   getStorageKey,
@@ -15,6 +17,8 @@ import type { MessageThread } from './types';
 
 type Threads = Record<string, MessageThread>;
 const VERSION = 'vmc1:';
+const knownMarkers = new Set<string>();
+class ThreadCacheTimeout extends Error {}
 
 // Keep first-key creation and history writes in issue order, including writes
 // from synchronous store actions. Separate accounts can load independently.
@@ -28,12 +32,19 @@ function serialize<T>(address: string, job: () => Promise<T>): Promise<T> {
       if (pending.get(address) === run) pending.delete(address);
     });
   pending.set(address, run);
-  return run;
+  // Bound the caller's entire wait. The next job and the wipe must still
+  // wait for the native operation, since a late key write can still land.
+  return withTimeout(
+    run,
+    WRITE_TIMEOUT_MS,
+    () => new ThreadCacheTimeout('Thread cache timed out')
+  );
 }
 
-registerWipeReset('threadCache', () =>
-  Promise.allSettled([...pending.values()])
-);
+registerWipeReset('threadCache', () => {
+  knownMarkers.clear();
+  return Promise.allSettled([...pending.values()]);
+});
 
 function open(blob: string, encodedKey: string): Threads | null {
   try {
@@ -82,6 +93,9 @@ export function readThreadCache(
     if (wipedSince(epoch)) return null;
     await AsyncStorage.multiRemove(threadStorageKeys(address));
     return { threads: {} };
+  }).catch((error) => {
+    if (error instanceof ThreadCacheTimeout) return null;
+    throw error;
   });
 }
 
@@ -99,12 +113,20 @@ export function writeThreadCache(
       encoded === null
         ? await crypto.getRandomBytes(nacl.secretbox.keyLength)
         : decodeBase64(encoded);
+    // An iOS key can survive a reinstall without its marker. Record the name
+    // before creating a key or saving history so a wipe can always find it.
+    const marker = THREAD_KEY_MARKER_PREFIX + address;
+    if (
+      encoded === null ||
+      (!knownMarkers.has(address) &&
+        (await AsyncStorage.getItem(marker)) === null)
+    ) {
+      if (!canWrite()) return false;
+      await AsyncStorage.setItem(marker, '1');
+    }
+    if (!canWrite()) return false;
+    knownMarkers.add(address);
     if (encoded === null) {
-      // Record the name first. A crash or a failed blob write must not leave
-      // an unlisted key on iOS. The marker survives an ordinary cache clear.
-      if (!canWrite()) return false;
-      await AsyncStorage.setItem(THREAD_KEY_MARKER_PREFIX + address, '1');
-      if (!canWrite()) return false;
       await secureStorage.setItem(threadKeyName(address), encodeBase64(key));
     }
     const nonce = await crypto.getRandomBytes(nacl.secretbox.nonceLength);
@@ -144,11 +166,10 @@ export function forgetThreadCache(address: string): Promise<void> {
         ...threadStorageKeys(address),
         getHiddenStorageKey(address),
       ]),
-      secureStorage
-        .deleteItem(threadKeyName(address))
-        .then(() =>
-          AsyncStorage.removeItem(THREAD_KEY_MARKER_PREFIX + address)
-        ),
+      secureStorage.deleteItem(threadKeyName(address)).then(async () => {
+        knownMarkers.delete(address);
+        await AsyncStorage.removeItem(THREAD_KEY_MARKER_PREFIX + address);
+      }),
     ]);
     if (results.some((result) => result.status === 'rejected'))
       throw new Error('Thread cache removal incomplete');

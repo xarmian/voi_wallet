@@ -1,7 +1,9 @@
 import {
   forgetThreadCache,
   readThreadCache,
+  writeThreadCache,
 } from '@/services/messaging/threadCache';
+import { WRITE_TIMEOUT_MS } from '@/services/secure/boundedWrites';
 import { mockThreadStorage } from '@/services/messaging/__tests__/mockThreadStorage';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { Message, MessageThread } from '@/services/messaging/types';
@@ -439,6 +441,39 @@ it('drops a pending history write if the cache is cleared during the key read', 
   await store().clearCache();
   release(items.get(keyName)!);
   await saving;
+  expect(await AsyncStorage.getItem(historyKey)).toBeNull();
+  expect(await AsyncStorage.getItem(syncKey)).toBeNull();
+});
+
+it('finishes sync without advancing the cursor behind a stuck key read', async () => {
+  await poll([message]);
+  let release!: (key: string) => void;
+  const pending = new Promise<string>((resolve) => {
+    release = resolve;
+  });
+  jest.useFakeTimers();
+  try {
+    jest.mocked(secureStorage.getItem).mockReturnValueOnce(pending);
+    const saved = jest.fn();
+    const current = () => store().currentUserAddress === 'ME';
+    void writeThreadCache('ME', store().threads, current).then(saved);
+    await jest.advanceTimersByTimeAsync(WRITE_TIMEOUT_MS);
+    expect(saved).toHaveBeenCalledWith(false);
+    for (const id of [8, 9]) {
+      const finished = jest.fn();
+      void poll([received(id)]).then(finished);
+      await jest.advanceTimersByTimeAsync(WRITE_TIMEOUT_MS);
+      expect(finished).toHaveBeenCalledTimes(1);
+      expect(store().syncState.cursor).toBe(7);
+      expect(writes()).toHaveLength(0);
+    }
+    expect(mockFetch).toHaveBeenCalledTimes(3);
+  } finally {
+    jest.useRealTimers();
+    await store().clearCache();
+    release(items.get(keyName)!);
+    await readThreadCache('ME');
+  }
   expect(await AsyncStorage.getItem(historyKey)).toBeNull();
   expect(await AsyncStorage.getItem(syncKey)).toBeNull();
 });
