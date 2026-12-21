@@ -361,7 +361,10 @@ it('a load begun before a wipe keeps nothing', async () => {
 });
 
 describe('fiatValueOfBalance', () => {
-  const cfg = { nativeDecimals: 6 };
+  const cfg = {
+    nativeDecimals: 6,
+    capabilities: { pricing: { provider: 'vestige' as const, apiUrl: '' } },
+  };
 
   it('converts BigInt amounts explicitly, above 2^53 too', () => {
     const big = 2n ** 60n;
@@ -394,7 +397,7 @@ describe('fiatValueOfBalance', () => {
             { assetId: 2, amount: 9, decimals: 0 },
           ],
         },
-        { nativeDecimals: 3 }
+        { ...cfg, nativeDecimals: 3 }
       )
     ).toBe(3 + 10);
   });
