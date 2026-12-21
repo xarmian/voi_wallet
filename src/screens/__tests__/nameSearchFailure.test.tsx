@@ -35,7 +35,9 @@ jest.mock('@/store/friendsStore', () => {
 });
 jest.mock('@/store/messagesStore', () => {
   const state = { checkKeyRegistration: async () => true };
-  return { useMessagesStore: () => state };
+  return {
+    useMessagesStore: (select: (s: typeof state) => unknown) => select(state),
+  };
 });
 jest.mock('@/store/walletStore', () => {
   const account = { id: 'me', address: 'ME' };

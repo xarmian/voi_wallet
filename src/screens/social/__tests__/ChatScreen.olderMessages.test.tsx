@@ -21,9 +21,12 @@ const mockStore = {
 };
 let mockMessages: object[] = [];
 jest.mock('@/store/messagesStore', () => ({
-  useMessagesStore: Object.assign(() => mockStore, {
-    getState: () => mockStore,
-  }),
+  useMessagesStore: Object.assign(
+    (select: (state: typeof mockStore) => unknown) => select(mockStore),
+    {
+      getState: () => mockStore,
+    }
+  ),
   useThread: () => ({ messages: mockMessages }),
 }));
 jest.mock('@/store/friendsStore', () => ({

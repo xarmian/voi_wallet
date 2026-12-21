@@ -133,7 +133,8 @@ jest.mock('@react-navigation/native', () => ({
   },
 }));
 jest.mock('@/store/messagesStore', () => ({
-  useMessagesStore: () => mockMessages,
+  useMessagesStore: (select: (state: typeof mockMessages) => unknown) =>
+    select(mockMessages),
   useThread: () => undefined,
   useSortedThreads: () => [],
   useHiddenThreadsCount: () => 0,

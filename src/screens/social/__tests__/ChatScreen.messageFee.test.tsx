@@ -44,9 +44,12 @@ const mockStore = {
 };
 jest.mock('@/store/messagesStore', () => ({
   PENDING_PLACEHOLDER_PREFIX: 'pending-',
-  useMessagesStore: Object.assign(() => mockStore, {
-    getState: () => mockStore,
-  }),
+  useMessagesStore: Object.assign(
+    (select: (state: typeof mockStore) => unknown) => select(mockStore),
+    {
+      getState: () => mockStore,
+    }
+  ),
   useThread: () => ({ messages: mockMessages }),
 }));
 jest.mock('@/store/friendsStore', () => ({

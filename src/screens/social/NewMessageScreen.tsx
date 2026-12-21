@@ -67,7 +67,7 @@ export default function NewMessageScreen() {
   const activeAccount = useActiveAccount();
   const signer = useMessagingSigner(activeAccount);
   const { ready: signerReady, isLedgerLocked, canUseMessaging } = signer;
-  const { checkKeyRegistration } = useMessagesStore();
+  const checkKeyRegistration = useMessagesStore((s) => s.checkKeyRegistration);
   const address = activeAccount?.address;
   const [pending, setPending] = useState(false);
   useFocusEffect(
