@@ -351,15 +351,15 @@ function parsePaymentUri(uri: string): Arc0090PaymentUri | null {
     }
 
     if (searchParams.has('label')) {
-      params.label = decodeURIComponent(searchParams.get('label')!);
+      params.label = searchParams.get('label')!;
     }
 
     if (searchParams.has('note')) {
-      params.note = decodeURIComponent(searchParams.get('note')!);
+      params.note = searchParams.get('note')!;
     }
 
     if (searchParams.has('xnote')) {
-      params.xnote = decodeURIComponent(searchParams.get('xnote')!);
+      params.xnote = searchParams.get('xnote')!;
     }
 
     if (searchParams.has('fee')) {
@@ -450,11 +450,11 @@ function parseKeyregUri(uri: string): Arc0090KeyregUri | null {
     }
 
     if (searchParams.has('note')) {
-      params.note = decodeURIComponent(searchParams.get('note')!);
+      params.note = searchParams.get('note')!;
     }
 
     if (searchParams.has('xnote')) {
-      params.xnote = decodeURIComponent(searchParams.get('xnote')!);
+      params.xnote = searchParams.get('xnote')!;
     }
   }
 
@@ -547,11 +547,11 @@ function parseApplUri(uri: string): Arc0090ApplUri | null {
 
     // Notes
     if (searchParams.has('note')) {
-      params.note = decodeURIComponent(searchParams.get('note')!);
+      params.note = searchParams.get('note')!;
     }
 
     if (searchParams.has('xnote')) {
-      params.xnote = decodeURIComponent(searchParams.get('xnote')!);
+      params.xnote = searchParams.get('xnote')!;
     }
   }
 
