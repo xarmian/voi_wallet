@@ -23,6 +23,7 @@ import {
   SECURE_LEFTOVER_KEYS,
   isKeptKey,
 } from '../allowList';
+import { THREAD_KEY_PREFIX } from '@/services/messaging/threadCacheKeys';
 import { LEGACY_WALLET_SECURE_KEY } from '../constants';
 
 const SRC = path.join(__dirname, '../../..');
@@ -245,6 +246,13 @@ const SECURE_COVERED_PREFIXES = clearAllBody.includes(
     ]
   : [];
 
+if (
+  files
+    .find((file) => file.file === 'services/wipe/index.ts')!
+    .text.includes('threadKeyName(address)')
+)
+  SECURE_COVERED_PREFIXES.push(THREAD_KEY_PREFIX);
+
 const isKnownWiped = (value: string) =>
   KNOWN_WIPED_KEYS.has(value) ||
   KNOWN_WIPED_PREFIXES.some((prefix) => value.startsWith(prefix));
@@ -260,6 +268,7 @@ test('the scan sees the population (guards against a scan that silently finds no
     '@messages/groups/group/',
     '@messages/groups/notes/',
     '@messages/',
+    'voi_messages_key_',
     'voi_wallet_pin',
     'experimental-features',
     '@wallet-asset-network-filter',
@@ -321,6 +330,11 @@ test('every key written to secure storage is deleted by name or kept on purpose'
       if (own) value = constantsByFile.get(file)?.get(own[1]);
       else if (/^this\.secretKey\(/.test(arg))
         value = accountConstants.get('STORAGE_KEY_PREFIX');
+      else if (
+        file === 'services/messaging/threadCache.ts' &&
+        arg === 'threadKeyName(address)'
+      )
+        value = THREAD_KEY_PREFIX;
       else if (/^[A-Z][A-Z0-9_]*$/.test(arg))
         value = constantsByFile.get(file)?.get(arg) ?? globalConstants.get(arg);
       if (value === undefined || !isSecureCovered(value))
@@ -343,6 +357,7 @@ test('clearAll still deletes the PIN, salt and biometric secret by name (drift c
   expect(SECURE_COVERED_PREFIXES).toEqual([
     'voi_account_secret_',
     'voi_account_',
+    'voi_messages_key_',
   ]);
 });
 

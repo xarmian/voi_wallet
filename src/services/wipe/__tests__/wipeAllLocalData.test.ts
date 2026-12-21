@@ -417,6 +417,32 @@ describe('wipe by default', () => {
 });
 
 describe('secure leftovers', () => {
+  test('deletes thread keys with no Android sentinel, including a key without rows', async () => {
+    const other = 'B'.repeat(58);
+    mockSecure.set('voi_messages_key_' + ADDRESS, 'key');
+    mockSecure.set('voi_messages_key_' + other, 'key');
+    seed({
+      ['@messages/' + ADDRESS]: 'vmc1:rows',
+      ['@messages/key/' + other]: '1',
+    });
+    await wipeAllLocalData();
+    expect(
+      [...mockSecure.keys()].filter((key) =>
+        key.startsWith('voi_messages_key_')
+      )
+    ).toEqual([]);
+    expect(mockPlain.has('@messages/key/' + other)).toBe(false);
+  });
+
+  test('keeps the thread key reference through a failed listing for the next wipe', async () => {
+    mockSecure.set('voi_messages_key_' + ADDRESS, 'key');
+    seed({ ['@messages/key/' + ADDRESS]: '1' });
+    mockListFailuresLeft = 1;
+    await expect(wipeAllLocalData()).rejects.toThrow();
+    await wipeAllLocalData();
+    expect(mockSecure.has('voi_messages_key_' + ADDRESS)).toBe(false);
+  });
+
   test('the custom network token record is deleted by name, and the custom network list is swept', async () => {
     mockSecure.set(
       'voi_custom_network_tokens',

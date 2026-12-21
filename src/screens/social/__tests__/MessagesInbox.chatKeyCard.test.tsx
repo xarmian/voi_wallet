@@ -15,6 +15,7 @@ import { act, fireEvent, render } from '@testing-library/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { lightTheme as mockTheme } from '@/constants/themes';
 import type { OwnChatKeyStatus } from '@/services/messaging/types';
+import { mockThreadStorage } from '@/services/messaging/__tests__/mockThreadStorage';
 import { useMessagesStore } from '@/store/messagesStore';
 import MessagesInboxScreen from '../MessagesInboxScreen';
 
@@ -286,6 +287,8 @@ function hang() {
   hanging.push(fetching);
   return fetching;
 }
+
+mockThreadStorage();
 
 beforeEach(async () => {
   hanging = [];

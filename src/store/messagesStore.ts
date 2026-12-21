@@ -31,12 +31,23 @@ import {
   syncStart,
   type SyncState,
 } from '@/services/messaging/syncState';
+import {
+  onThreadCacheForgotten,
+  readThreadCache,
+  writeThreadCache,
+} from '@/services/messaging/threadCache';
+import {
+  getCommittedIdStorageKey,
+  getHiddenStorageKey,
+  getSyncStorageKey,
+  threadStorageKeys,
+} from '@/services/messaging/threadCacheKeys';
 import { AppLockSignal } from '@/services/secure/appLockState';
 import { shouldSkipForOffline } from '@/services/network/offline';
 import { friendNetworkName } from './friendNetworkName';
 import { useWalletStore } from './walletStore';
-import { registerWipeReset } from '@/services/wipe/gate';
-import { redactError } from '@/utils/logRedaction';
+import { registerWipeReset, wipeEpoch, wipedSince } from '@/services/wipe/gate';
+import { errorKind, redactError } from '@/utils/logRedaction';
 
 // TASK-462: account adoption follows the wallet's active account.
 function activeWalletAddress(): string | null {
@@ -70,14 +81,6 @@ function useVisibleThreads(): Record<string, MessageThread> {
   const active = useActiveWalletAddress();
   return owner !== null && owner === active ? threads : NO_THREADS;
 }
-
-const STORAGE_KEY_PREFIX = '@messages/';
-const HIDDEN_THREADS_STORAGE_KEY_PREFIX = '@messages/hidden/';
-// The durable sync state, persisted separately from message rows so that its
-// cursor is NEVER recomputed forward from persisted data.
-const SYNC_STORAGE_KEY_PREFIX = '@messages/sync/';
-// Where older versions saved the cursor, with no keys.
-const COMMITTED_ID_STORAGE_KEY_PREFIX = '@messages/committedid/';
 
 const POLLING_INTERVAL_MS = 30000; // 30 seconds (used when chat is open)
 
@@ -131,6 +134,10 @@ let accountEpoch = 0;
 let keyCheckSeq = 0;
 let accountSwitches = 0;
 
+// An unavailable cache can display legacy rows, but cannot sync or save.
+let cacheUnavailable = false;
+
+let writeSequence = 0;
 let lastWrite: {
   address: string;
   threads: Record<string, MessageThread>;
@@ -203,23 +210,16 @@ function failedLoading(
   };
 }
 
-// Helper to get storage key for a specific account
-const getStorageKey = (userAddress: string) =>
-  `${STORAGE_KEY_PREFIX}${userAddress}`;
-const getHiddenStorageKey = (userAddress: string) =>
-  `${HIDDEN_THREADS_STORAGE_KEY_PREFIX}${userAddress}`;
-const getSyncStorageKey = (userAddress: string) =>
-  `${SYNC_STORAGE_KEY_PREFIX}${userAddress}`;
-const getCommittedIdStorageKey = (userAddress: string) =>
-  `${COMMITTED_ID_STORAGE_KEY_PREFIX}${userAddress}`;
-
 /**
  * Persist only for the account the store holds (TASK-492). A wipe or a
  * clearCache drops the account first, so data read before it is not written
  * back after it.
  */
 const storeHolds = (userAddress: string) =>
-  useMessagesStore.getState().currentUserAddress === userAddress;
+  useMessagesStore.getState().currentUserAddress === userAddress &&
+  !!useWalletStore
+    .getState()
+    .wallet?.accounts.some((account) => account.address === userAddress);
 
 /** What one call of fetchOlderMessages covered. */
 export interface OlderMessagesRead {
@@ -1113,9 +1113,8 @@ export const useMessagesStore = create<MessagesState>()(
           // skip the just-fetched rows below the advanced cursor.
           // A clearCache or switch while the rows were being written leaves the
           // durable cursor where it was, which is the safe direction (TASK-460).
-          // This check suffices because AsyncStorage runs operations in issue
-          // order (a serial queue on iOS and Android): a write issued here,
-          // before a clearCache, lands before that clearCache's removals.
+          // The cache checks ownership again after awaiting the key and nonce.
+          // AsyncStorage runs the resulting writes and removals in issue order.
           const rowsPersisted = await persistThreads(userAddress, newThreads);
           if (
             !rowsPersisted ||
@@ -1196,6 +1195,8 @@ export const useMessagesStore = create<MessagesState>()(
 
       // A cache load still in flight must not re-install the cleared account.
       accountEpoch++;
+      accountSwitches++;
+      cacheUnavailable = false;
       lastWrite = null;
       set({
         threads: {},
@@ -1210,9 +1211,7 @@ export const useMessagesStore = create<MessagesState>()(
       if (currentUserAddress) {
         // In one operation: a cursor left without its rows would skip them.
         await AsyncStorage.multiRemove([
-          getSyncStorageKey(currentUserAddress),
-          getCommittedIdStorageKey(currentUserAddress),
-          getStorageKey(currentUserAddress),
+          ...threadStorageKeys(currentUserAddress),
           getHiddenStorageKey(currentUserAddress),
         ]);
       }
@@ -1223,15 +1222,15 @@ export const useMessagesStore = create<MessagesState>()(
 // TASK-492: forget the previous wallet's messages without persisting. The
 // account, loading and key-check counters move on, so no action in flight can
 // commit into the reset store.
-registerWipeReset('messages', () => {
+function resetMessages() {
   const { pollingInterval } = useMessagesStore.getState();
   if (pollingInterval) clearInterval(pollingInterval);
   accountEpoch++;
   accountSwitches++;
+  cacheUnavailable = false;
   lastWrite = null;
   loadingOwner++;
   inFlightThreadFetches.clear();
-  MessagingService.clearKeyCache();
   useMessagesStore.setState({
     threads: {},
     currentUserAddress: null,
@@ -1246,6 +1245,16 @@ registerWipeReset('messages', () => {
     hiddenThreads: new Set<string>(),
     showHiddenThreads: false,
   });
+}
+
+registerWipeReset('messages', () => {
+  resetMessages();
+  MessagingService.clearKeyCache();
+});
+
+onThreadCacheForgotten((address) => {
+  if (useMessagesStore.getState().currentUserAddress === address)
+    resetMessages();
 });
 
 /**
@@ -1377,7 +1386,7 @@ type GetState = () => MessagesState;
  * Make userAddress the store's account, loading its cache when the store
  * holds another one (TASK-460). TASK-462 refuses stale calls for a non-active
  * account before taking an epoch. Resolves false when clearCache or a newer
- * active-account adoption superseded this call.
+ * active-account adoption superseded this call, or the cache is unavailable.
  */
 async function adoptAccount(
   userAddress: string,
@@ -1385,15 +1394,18 @@ async function adoptAccount(
   get: GetState
 ): Promise<boolean> {
   if (activeWalletAddress() !== userAddress) return false;
+  const wipe = wipeEpoch();
   const epoch = ++accountEpoch;
-  if (get().currentUserAddress === userAddress) return true;
+  if (get().currentUserAddress === userAddress && !cacheUnavailable)
+    return true;
 
-  const storedThreadsJson = await AsyncStorage.getItem(
-    getStorageKey(userAddress)
-  );
-  const rawStoredThreads = storedThreadsJson
-    ? JSON.parse(storedThreadsJson)
-    : {};
+  const isCurrent = () =>
+    epoch === accountEpoch &&
+    activeWalletAddress() === userAddress &&
+    !wipedSince(wipe);
+  const cache = await readThreadCache(userAddress);
+  if (!isCurrent()) return false;
+  const rawStoredThreads = cache?.threads ?? {};
 
   // Also load hidden threads for the new account
   const storedHiddenJson = await AsyncStorage.getItem(
@@ -1408,13 +1420,23 @@ async function adoptAccount(
   // recomputed forward from these rows — so a persisted partial drain can't
   // advance it past rows we never fetched.
   const { threads: storedThreads } = deduplicateThreads(rawStoredThreads);
-  const syncState = await loadSyncState(userAddress, storedThreads);
-
-  if (epoch !== accountEpoch || activeWalletAddress() !== userAddress)
-    return false;
+  // A failed read cannot install a cursor over missing rows. Stop fetches
+  // before syncStart or an incomplete key ring can save a cursor on its own.
+  const syncState = cache
+    ? await loadSyncState(userAddress, storedThreads)
+    : { cursor: null };
+  if (!isCurrent()) return false;
+  const migrated = cache?.legacy
+    ? await writeThreadCache(userAddress, storedThreads, isCurrent)
+    : true;
+  if (!isCurrent()) return false;
 
   accountSwitches++;
-  lastWrite = null;
+  cacheUnavailable = !cache || !migrated;
+  lastWrite =
+    cache?.legacy && migrated
+      ? { address: userAddress, threads: storedThreads }
+      : null;
   set({
     threads: storedThreads,
     currentUserAddress: userAddress,
@@ -1427,8 +1449,12 @@ async function adoptAccount(
     showHiddenThreads: false, // Reset to default when switching accounts
   });
 
-  // Re-persist if deduplication changed anything
-  if (JSON.stringify(storedThreads) !== JSON.stringify(rawStoredThreads)) {
+  if (cacheUnavailable) return false;
+  // Migration already saved the deduplicated rows.
+  if (
+    !cache?.legacy &&
+    JSON.stringify(storedThreads) !== JSON.stringify(rawStoredThreads)
+  ) {
     await persistThreads(userAddress, storedThreads);
   }
   return get().currentUserAddress === userAddress;
@@ -1526,9 +1552,8 @@ async function persistThreads(
   userAddress: string,
   threads: Record<string, MessageThread>
 ): Promise<boolean> {
-  if (!storeHolds(userAddress)) return false;
+  if (cacheUnavailable || !storeHolds(userAddress)) return false;
   try {
-    const storageKey = getStorageKey(userAddress);
     // Only persist threads that have actual messages, and never a
     // memory-only placeholder (TASK-454)
     const threadsToSave: Record<string, MessageThread> = {};
@@ -1544,14 +1569,18 @@ async function persistThreads(
     const switches = accountSwitches;
     // Storage holds neither copy for sure until this write lands, so a write
     // issued meanwhile must not be skipped against the older record.
+    const sequence = ++writeSequence;
     lastWrite = null;
-    await AsyncStorage.setItem(storageKey, JSON.stringify(threadsToSave));
-    if (switches === accountSwitches && storeHolds(userAddress)) {
+    const isCurrent = () =>
+      switches === accountSwitches && storeHolds(userAddress);
+    if (!(await writeThreadCache(userAddress, threadsToSave, isCurrent)))
+      return false;
+    if (sequence === writeSequence && isCurrent()) {
       lastWrite = { address: userAddress, threads: threadsToSave };
     }
     return true;
   } catch (error) {
-    console.error('Failed to persist messages:', error);
+    console.error('Failed to persist messages:', errorKind(error));
     return false;
   }
 }
@@ -1588,7 +1617,7 @@ async function persistSyncState(
   userAddress: string,
   state: SyncState
 ): Promise<boolean> {
-  if (!storeHolds(userAddress)) return false;
+  if (cacheUnavailable || !storeHolds(userAddress)) return false;
   try {
     await AsyncStorage.setItem(
       getSyncStorageKey(userAddress),
@@ -1650,7 +1679,7 @@ async function persistHiddenThreads(
     // Convert Set to array for JSON serialization
     await AsyncStorage.setItem(storageKey, JSON.stringify([...hiddenThreads]));
   } catch (error) {
-    console.error('Failed to persist hidden threads:', error);
+    console.error('Failed to persist hidden threads:', errorKind(error));
   }
 }
 

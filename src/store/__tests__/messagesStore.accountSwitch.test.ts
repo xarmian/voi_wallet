@@ -49,6 +49,8 @@ jest.mock('@/store/walletStore', () => ({
   },
 }));
 
+import { readThreadCache } from '@/services/messaging/threadCache';
+import { mockThreadStorage } from '@/services/messaging/__tests__/mockThreadStorage';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useMessagesStore } from '@/store/messagesStore';
 import type { Message, MessageThread } from '@/services/messaging/types';
@@ -130,6 +132,8 @@ const drain = (maxId: number, messages: Message[]) => ({
   maxId,
 });
 
+mockThreadStorage();
+
 const store = () => useMessagesStore.getState();
 const activate = (address: string) => {
   mockActiveAddress = address;
@@ -140,7 +144,7 @@ const switchTo = (address: string) => {
   return store().loadCachedThreads(address);
 };
 const stored = async (account: string) =>
-  JSON.parse((await AsyncStorage.getItem(`@messages/${account}`)) ?? '{}');
+  (await readThreadCache(account))!.threads;
 const storedIds = async (account: string) =>
   Object.values(await stored(account)).flatMap((t) =>
     (t as MessageThread).messages.map((m) => m.id)
@@ -279,9 +283,7 @@ describe('messagesStore account switches (TASK-460)', () => {
 
     await store().markThreadAsRead(FA, A);
     expect(store().threads[FA].unreadCount).toBe(0);
-    const persisted = JSON.parse(
-      (await AsyncStorage.getItem(`@messages/${A}`))!
-    );
+    const persisted = await stored(A);
     expect(persisted[FA].unreadCount).toBe(0);
   });
 

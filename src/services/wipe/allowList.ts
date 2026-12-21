@@ -16,6 +16,10 @@ import {
   WC_WIPE_SWEEP_MARKER_KEY,
 } from './constants';
 
+import {
+  THREAD_KEY_MARKER_PREFIX,
+  THREAD_KEY_PREFIX,
+} from '@/services/messaging/threadCacheKeys';
 import { redactAddress } from '@/utils/logRedaction';
 
 /** Exact general-storage keys kept, with the reason each one is kept. */
@@ -118,6 +122,8 @@ export function isKeptKey(key: string): boolean {
  * key reported by the wipe keeps the prefix; the rest is redacted.
  */
 const IDENTIFYING_PREFIXES = [
+  THREAD_KEY_MARKER_PREFIX,
+  THREAD_KEY_PREFIX,
   '@messages/hidden/',
   '@messages/committedid/',
   '@messages/sync/',

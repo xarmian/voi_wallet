@@ -1,3 +1,8 @@
+import {
+  forgetThreadCache,
+  readThreadCache,
+} from '@/services/messaging/threadCache';
+import { mockThreadStorage } from '@/services/messaging/__tests__/mockThreadStorage';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { Message, MessageThread } from '@/services/messaging/types';
 import { useMessagesStore } from '@/store/messagesStore';
@@ -37,6 +42,9 @@ jest.mock('@/store/walletStore', () => ({
   },
 }));
 
+import { secureStorage } from '@/platform';
+
+const items = mockThreadStorage();
 const store = useMessagesStore.getState;
 const historyKey = '@messages/ME';
 const syncKey = '@messages/sync/ME';
@@ -45,7 +53,7 @@ const writes = () =>
     .mocked(AsyncStorage.setItem)
     .mock.calls.filter(([key]) => key === historyKey);
 const saved = async (): Promise<Record<string, MessageThread>> =>
-  JSON.parse((await AsyncStorage.getItem(historyKey)) ?? '{}');
+  (await readThreadCache('ME'))!.threads;
 
 const received = (n: number, threadId = 'A'): Message => ({
   id: threadId + n,
@@ -259,4 +267,178 @@ it('does not skip a write issued while an earlier one is still landing', async (
   } finally {
     setItem.mockImplementation(write);
   }
+});
+
+const body = 'private message 📨 from a friend';
+const message = { ...received(7), content: body };
+const keyName = 'voi_messages_key_ME';
+const oldSyncKey = '@messages/committedid/ME';
+const legacy = JSON.stringify({
+  A: {
+    friendAddress: 'A',
+    messages: [message],
+    lastMessage: message,
+    lastMessageTimestamp: message.timestamp,
+    unreadCount: 1,
+  },
+});
+
+it('loads an empty account without creating a data key', async () => {
+  await reload();
+  expect(store().threads).toEqual({});
+  expect(secureStorage.setItem).not.toHaveBeenCalled();
+});
+
+it('saves ciphertext, skips unchanged rows and restores the same threads on adoption', async () => {
+  await poll([message]);
+  const threads = store().threads;
+  expect(writes()).toHaveLength(1);
+  expect(writes()[0][1]).toMatch(/^vmc1:/);
+  expect(writes()[0][1]).not.toContain(body);
+  await poll([message]);
+  expect(writes()).toHaveLength(0);
+  await reload();
+  expect(store().threads).toEqual(threads);
+  expect(store().syncState.cursor).toBe(7);
+});
+
+it('displays and replaces legacy history in place', async () => {
+  await AsyncStorage.setItem(historyKey, legacy);
+  await reload();
+  expect(store().threads.A.messages).toEqual([message]);
+  expect(await AsyncStorage.getItem(historyKey)).toMatch(/^vmc1:/);
+  expect(await AsyncStorage.getItem(historyKey)).not.toContain(body);
+  expect(store().syncState.cursor).toBe(7);
+});
+
+it.each(['write', 'key read'])(
+  'leaves legacy history readable after a failed %s and retries on the next load',
+  async (failure) => {
+    await AsyncStorage.setItem(historyKey, legacy);
+    if (failure === 'key read') {
+      jest.mocked(secureStorage.getItem).mockRejectedValueOnce(Error('locked'));
+    } else {
+      const set = jest.mocked(AsyncStorage.setItem);
+      const real = set.getMockImplementation()!;
+      set.mockImplementation((key, value) => {
+        if (key !== historyKey) return real(key, value);
+        set.mockImplementation(real);
+        return Promise.reject(Error('full'));
+      });
+    }
+    jest.mocked(AsyncStorage.setItem).mockClear();
+    await reload();
+    expect(store().threads.A.messages).toEqual([message]);
+    expect(await AsyncStorage.getItem(historyKey)).toBe(legacy);
+    if (failure === 'key read') {
+      expect(secureStorage.setItem).not.toHaveBeenCalled();
+      expect(AsyncStorage.setItem).not.toHaveBeenCalled();
+    }
+    await store().loadCachedThreads('ME');
+    expect(await AsyncStorage.getItem(historyKey)).toMatch(/^vmc1:/);
+  }
+);
+
+it.each(['absent key', 'unknown format', 'failed authentication'])(
+  'resets history and both cursors together for %s',
+  async (problem) => {
+    await poll([message]);
+    await AsyncStorage.setItem(oldSyncKey, '5');
+    if (problem === 'absent key') items.delete(keyName);
+    if (problem === 'unknown format')
+      await AsyncStorage.setItem(historyKey, 'vmc2:future');
+    if (problem === 'failed authentication') {
+      const blob = (await AsyncStorage.getItem(historyKey))!;
+      await AsyncStorage.setItem(
+        historyKey,
+        blob.slice(0, 5) + (blob[5] === 'A' ? 'B' : 'A') + blob.slice(6)
+      );
+    }
+    const original = items.get(keyName);
+    jest.clearAllMocks();
+    await reload();
+    expect(AsyncStorage.multiRemove).toHaveBeenCalledTimes(1);
+    expect(AsyncStorage.multiRemove).toHaveBeenCalledWith(
+      expect.arrayContaining([historyKey, syncKey, oldSyncKey])
+    );
+    for (const key of [historyKey, syncKey, oldSyncKey])
+      expect(await AsyncStorage.getItem(key)).toBeNull();
+    expect(secureStorage.setItem).not.toHaveBeenCalled();
+    expect(secureStorage.deleteItem).not.toHaveBeenCalled();
+    expect(items.get(keyName)).toBe(original);
+    expect(store().syncState.cursor).toBeNull();
+    expect(store().threads).toEqual({});
+  }
+);
+
+it('blocks writes and sync while the key is unreadable and retries adoption after unlock', async () => {
+  await poll([message]);
+  const original = await AsyncStorage.getItem(historyKey);
+  const cursor = await AsyncStorage.getItem(syncKey);
+  jest.clearAllMocks();
+  jest
+    .mocked(secureStorage.getItem)
+    .mockRejectedValueOnce(Error('locked'))
+    .mockRejectedValueOnce(Error('locked'));
+  await reload();
+  expect(store().syncState.cursor).toBeNull();
+  store().addMessage(received(8));
+  await store().markThreadAsRead('A', 'ME');
+  await store().fetchAllThreads('ME');
+  expect(mockFetch).not.toHaveBeenCalled();
+  expect(AsyncStorage.multiRemove).not.toHaveBeenCalled();
+  expect(AsyncStorage.removeItem).not.toHaveBeenCalled();
+  expect(AsyncStorage.setItem).not.toHaveBeenCalled();
+  expect(secureStorage.setItem).not.toHaveBeenCalled();
+  expect(await AsyncStorage.getItem(historyKey)).toBe(original);
+  expect(await AsyncStorage.getItem(syncKey)).toBe(cursor);
+  await store().loadCachedThreads('ME');
+  expect(store().threads.A.messages).toEqual([message]);
+  expect(store().syncState.cursor).toBe(7);
+});
+
+it('keeps the previous cursor and blob if the key read throws during a write', async () => {
+  await poll([message]);
+  const original = await AsyncStorage.getItem(historyKey);
+  jest.clearAllMocks();
+  jest.mocked(secureStorage.getItem).mockRejectedValueOnce(Error('locked'));
+  await poll([received(8)]);
+  expect(secureStorage.setItem).not.toHaveBeenCalled();
+  expect(writes()).toHaveLength(0);
+  expect(await AsyncStorage.getItem(historyKey)).toBe(original);
+  expect(store().syncState.cursor).toBe(7);
+});
+
+it('cannot restore forgotten rows or their cursor when the address is added again', async () => {
+  await poll([message]);
+  await forgetThreadCache('ME');
+  await store().loadCachedThreads('ME');
+  expect(store().threads).toEqual({});
+  expect(store().syncState.cursor).toBeNull();
+  expect(await AsyncStorage.getItem(historyKey)).toBeNull();
+  expect(await AsyncStorage.getItem('@messages/key/ME')).toBeNull();
+  expect(items.has(keyName)).toBe(false);
+});
+
+it('drops a pending history write if the cache is cleared during the key read', async () => {
+  await poll([message]);
+  let release!: (key: string) => void;
+  const pending = new Promise<string>((resolve) => {
+    release = resolve;
+  });
+  let reached!: () => void;
+  const reading = new Promise<void>((resolve) => {
+    reached = resolve;
+  });
+  jest.mocked(secureStorage.getItem).mockImplementationOnce(() => {
+    reached();
+    return pending;
+  });
+  const saving = poll([received(8)]);
+  await reading;
+  await store().clearCache();
+  release(items.get(keyName)!);
+  await saving;
+  expect(await AsyncStorage.getItem(historyKey)).toBeNull();
+  expect(await AsyncStorage.getItem(syncKey)).toBeNull();
 });
