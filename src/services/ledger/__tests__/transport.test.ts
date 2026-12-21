@@ -1195,6 +1195,134 @@ describe('connect claim is released on every exit', () => {
     expect(claim()).toEqual(RELEASED);
   });
 
+  /** BLE close queues a disconnect of the shared peripheral. */
+  function makeFakeBleTransport(id: string, disconnectDevice: jest.Mock) {
+    const transport = {
+      ...makeFakeTransport(),
+      disconnectTimeout: null as ReturnType<typeof setTimeout> | null,
+    };
+    transport.close = jest.fn(() => {
+      if (transport.disconnectTimeout !== null) {
+        clearTimeout(transport.disconnectTimeout);
+      }
+      transport.disconnectTimeout = setTimeout(
+        () => disconnectDevice(id),
+        5000
+      );
+      return Promise.resolve();
+    });
+    return transport;
+  }
+
+  async function connectFakeBle(id: string, disconnectDevice: jest.Mock) {
+    const transport = makeFakeBleTransport(id, disconnectDevice);
+    mockBleTransport.open.mockResolvedValueOnce(transport);
+    const call = track(service.connect(id, { transportType: 'ble' }));
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(call.value).toBe(transport);
+    expect(currentTransport()).toBe(transport);
+    return transport;
+  }
+
+  it('an overlapping BLE commit cancels the disconnect queued by a canceled open', async () => {
+    const disconnectDevice = jest.fn();
+    const abortA = new AbortController();
+    const { first, second, opens } = await twoOverlappingClaims(
+      { first: abortA.signal },
+      'ble'
+    );
+    const fakeA = makeFakeBleTransport(BLE_OVERLAP_ID, disconnectDevice);
+    const fakeB = makeFakeBleTransport(BLE_OVERLAP_ID, disconnectDevice);
+
+    abortA.abort();
+    opens[0].resolve(fakeA);
+    await flushMicrotasks();
+    expect(first.status).toBe('rejected');
+    expect(fakeA.close).toHaveBeenCalledTimes(1);
+    expect(fakeA.disconnectTimeout).not.toBeNull();
+    expect(currentTransport()).toBeNull();
+
+    opens[1].resolve(fakeB);
+    await flushMicrotasks();
+    expect(second.value).toBe(fakeB);
+    expect(currentTransport()).toBe(fakeB);
+
+    jest.advanceTimersByTime(5000);
+    expect(disconnectDevice).not.toHaveBeenCalled();
+    expect(fakeA.disconnectTimeout).toBeNull();
+  });
+
+  it('reconnecting after a BLE duplicate cancels the disconnect queued by the original transport', async () => {
+    const disconnectDevice = jest.fn();
+    const { first, second, opens } = await twoOverlappingClaims({}, 'ble');
+    const original = makeFakeBleTransport(BLE_OVERLAP_ID, disconnectDevice);
+    opens[0].resolve(original);
+    await flushMicrotasks();
+    expect(first.value).toBe(original);
+
+    const duplicate = makeFakeBleTransport(BLE_OVERLAP_ID, disconnectDevice);
+    opens[1].resolve(duplicate);
+    await flushMicrotasks();
+    expect(second.value).toBe(original);
+    expect(duplicate.close).not.toHaveBeenCalled();
+
+    await service.disconnect();
+    expect(original.close).toHaveBeenCalledTimes(1);
+    expect(original.disconnectTimeout).not.toBeNull();
+    await connectFakeBle(BLE_OVERLAP_ID, disconnectDevice);
+
+    jest.advanceTimersByTime(5000);
+    expect(disconnectDevice).not.toHaveBeenCalled();
+    expect(original.disconnectTimeout).toBeNull();
+  });
+
+  it('a canceled BLE open disconnects the device if no transport commits', async () => {
+    stubBleConnect();
+    const disconnectDevice = jest.fn();
+    const abort = new AbortController();
+    abortAfterBleOpen(abort, 1);
+    const fake = makeFakeBleTransport(BLE_OVERLAP_ID, disconnectDevice);
+    mockBleTransport.open.mockResolvedValueOnce(fake);
+
+    const call = track(
+      service.connect(BLE_OVERLAP_ID, {
+        transportType: 'ble',
+        signal: abort.signal,
+      })
+    );
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(call.status).toBe('rejected');
+    expect(fake.close).toHaveBeenCalledTimes(1);
+    expect(currentTransport()).toBeNull();
+
+    jest.advanceTimersByTime(5000);
+    expect(disconnectDevice).toHaveBeenCalledTimes(1);
+    expect(disconnectDevice).toHaveBeenCalledWith(BLE_OVERLAP_ID);
+  });
+
+  it('an explicit BLE disconnect fires when there is no reconnect', async () => {
+    stubBleConnect();
+    const disconnectDevice = jest.fn();
+    await connectFakeBle(BLE_OVERLAP_ID, disconnectDevice);
+    await service.disconnect();
+
+    jest.advanceTimersByTime(5000);
+    expect(disconnectDevice).toHaveBeenCalledTimes(1);
+    expect(disconnectDevice).toHaveBeenCalledWith(BLE_OVERLAP_ID);
+  });
+
+  it('committing a different BLE device leaves the disconnect queued for the first device', async () => {
+    stubBleConnect();
+    const disconnectDevice = jest.fn();
+    await connectFakeBle(BLE_OVERLAP_ID, disconnectDevice);
+    await service.disconnect();
+    await connectFakeBle('ble-device-2', disconnectDevice);
+
+    jest.advanceTimersByTime(5000);
+    expect(disconnectDevice).toHaveBeenCalledTimes(1);
+    expect(disconnectDevice).toHaveBeenCalledWith(BLE_OVERLAP_ID);
+  });
+
   /** The per-claim counter connect() keeps. */
   const counters = () => {
     const s = service as unknown as { connectClaim: number };

@@ -127,6 +127,9 @@ export class LedgerTransportService {
   private usbSubscription: TransportSubscription | null = null;
   private currentTransport: Transport | null = null;
   private currentDeviceId: string | null = null;
+  // BLE close queues a disconnect of the shared peripheral for five seconds.
+  // Only a commit for the same device can cancel it.
+  private closedTransports = new Map<string, Map<Transport, number>>();
   private connectingDeviceId: string | null = null;
   private currentDisconnectHandler: ((...args: any[]) => void) | null = null;
   private listeners: {
@@ -503,6 +506,7 @@ export class LedgerTransportService {
             return committed;
           }
 
+          this.cancelQueuedDisconnects(deviceId, transport);
           this.attachDisconnectListener(transport, deviceId);
           this.currentTransport = transport;
           this.currentDeviceId = deviceId;
@@ -598,6 +602,7 @@ export class LedgerTransportService {
     if (this.currentTransport !== transport) {
       return null;
     }
+    const deviceId = this.currentDeviceId;
     const handler = this.currentDisconnectHandler;
     this.currentTransport = null;
     this.currentDeviceId = null;
@@ -628,7 +633,10 @@ export class LedgerTransportService {
     // close() may reject on an already-gone device (and .then() captures a sync
     // throw too); emit, never throw, so fire-and-forget callers stay safe.
     return Promise.resolve()
-      .then(() => transport.close())
+      .then(() => {
+        if (deviceId !== null) this.recordClosedTransport(deviceId, transport);
+        return transport.close();
+      })
       .catch((error) =>
         this.emit(
           'error',
@@ -1058,6 +1066,43 @@ export class LedgerTransportService {
     }
   }
 
+  private recordClosedTransport(deviceId: string, transport: Transport): void {
+    const now = Date.now();
+    for (const [id, transports] of this.closedTransports) {
+      for (const [closed, closedAt] of transports) {
+        if (now - closedAt > 10_000) transports.delete(closed);
+      }
+      if (transports.size === 0) this.closedTransports.delete(id);
+    }
+
+    let transports = this.closedTransports.get(deviceId);
+    if (!transports) {
+      transports = new Map();
+      this.closedTransports.set(deviceId, transports);
+    }
+    transports.set(transport, now);
+  }
+
+  private cancelQueuedDisconnects(
+    deviceId: string,
+    committed: Transport
+  ): void {
+    const transports = this.closedTransports.get(deviceId);
+    if (!transports) return;
+
+    for (const transport of transports.keys()) {
+      if (transport === committed) continue;
+      const closed = transport as {
+        disconnectTimeout?: ReturnType<typeof setTimeout> | null;
+      };
+      if (closed.disconnectTimeout != null) {
+        clearTimeout(closed.disconnectTimeout);
+        closed.disconnectTimeout = null;
+      }
+    }
+    this.closedTransports.delete(deviceId);
+  }
+
   // Close a transport a cancelled connect opened, unless it is the committed
   // one or, over BLE, shares the committed device: BLE close() schedules a
   // disconnect of the physical device, which would drop the committed link.
@@ -1071,6 +1116,7 @@ export class LedgerTransportService {
       return;
     }
     try {
+      this.recordClosedTransport(deviceId, transport);
       await transport.close();
     } catch {}
   }
