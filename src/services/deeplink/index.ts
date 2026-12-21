@@ -62,7 +62,11 @@ import {
 import type { AppMode } from '@/types/remoteSigner';
 import { NetworkId } from '@/types/network';
 import { findNetworkConfig } from '@/services/network/config';
-import { visibleTabs, type TabName } from '@/navigation/tabVisibility';
+import {
+  MESSAGING_SCREENS,
+  visibleTabs,
+  type TabName,
+} from '@/navigation/tabVisibility';
 import { tabLinkParams, type LinkTab } from '@/navigation/tabLink';
 import type { NavState } from '@/navigation/networkSwitchNavigation';
 import { createPendingRouteQueue, PendingRouteQueue } from './pendingRoute';
@@ -214,7 +218,7 @@ function notificationTargetTab(data: NotificationData): string | undefined {
 
 // The tabs a network can hide, with how to say it isn't there.
 const HIDEABLE_TABS: Partial<Record<TabName, string>> = {
-  Friends: "Messaging isn't",
+  Friends: "Friends aren't",
   NFTs: "NFTs aren't",
 };
 
@@ -225,18 +229,6 @@ const HIDEABLE_TABS: Partial<Record<TabName, string>> = {
 async function currentAppMode(): Promise<AppMode> {
   const { isInitialized, appMode } = useRemoteSignerStore.getState();
   return isInitialized ? appMode : getAppModeEarly();
-}
-
-/**
- * The tab a route opens when the active network doesn't show it (Friends or
- * NFTs on a network without messaging or NFTs), else null.
- */
-function hiddenTabOf(route: DeepLinkRoute): TabName | null {
-  if (route.screen !== 'Main') return null;
-  const tab = route.params?.screen as TabName | undefined;
-  if (!tab || !(tab in HIDEABLE_TABS)) return null;
-  const cfg = findNetworkConfig(useNetworkStore.getState().currentNetwork);
-  return cfg && !visibleTabs(cfg).includes(tab) ? tab : null;
 }
 
 // Cross-platform alert helper
@@ -1678,13 +1670,23 @@ export class DeepLinkService {
    * told the feature isn't available on that network. True when refused.
    */
   private refuseHiddenTab(route: DeepLinkRoute): boolean {
-    const tab = hiddenTabOf(route);
-    if (!tab) return false;
-    const { currentNetwork } = useNetworkStore.getState();
-    void showAlert(
-      'Not Available',
-      `${HIDEABLE_TABS[tab]} available on ${findNetworkConfig(currentNetwork)?.name ?? 'this network'}.`
-    );
+    if (route.screen !== 'Main' && !route.intoTab) return false;
+    const tab =
+      route.intoTab?.tab ?? (route.params?.screen as TabName | undefined);
+    if (!tab || !(tab in HIDEABLE_TABS)) return false;
+    const cfg = findNetworkConfig(useNetworkStore.getState().currentNetwork);
+    if (!cfg) return false;
+    let refusal = HIDEABLE_TABS[tab];
+    if (visibleTabs(cfg).includes(tab)) {
+      if (
+        cfg.capabilities.messaging ||
+        !route.intoTab ||
+        !MESSAGING_SCREENS.has(route.intoTab.screen)
+      )
+        return false;
+      refusal = "Messaging isn't";
+    }
+    void showAlert('Not Available', `${refusal} available on ${cfg.name}.`);
     return true;
   }
 
@@ -1715,6 +1717,7 @@ export class DeepLinkService {
       // DR-10: wait for the navigation container's ready signal instead of a
       // fixed 100 ms. The wait logs on a timeout but does not give up.
       await this.routeQueue.whenReady();
+      if (this.refuseHiddenTab(route)) return false;
       if (!this.navigationRef?.isReady()) {
         // Unreachable in practice: whenReady() resolves only while ready.
         console.error('[DeepLink] Navigation not ready; route not delivered');

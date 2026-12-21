@@ -900,7 +900,8 @@ function SettingsStackNavigator() {
   );
 }
 
-function FriendsStackNavigator() {
+export function FriendsStackNavigator() {
+  const { capabilities } = useCurrentNetworkConfig();
   const { push } = useStackAnimation();
   return (
     <NFTBackground behindNavigator>
@@ -920,26 +921,41 @@ function FriendsStackNavigator() {
           name="FriendProfile"
           component={FriendProfileScreen}
         />
-        <FriendsStack.Screen name="MyProfile" component={MyProfileScreen} />
-        <FriendsStack.Screen
-          name="MessagesInbox"
-          component={MessagesInboxScreen}
-        />
-        <FriendsStack.Screen name="NewGroup" component={NewGroupScreen} />
-        <FriendsStack.Screen name="NewMessage" component={NewMessageScreen} />
-        <FriendsStack.Screen name="GroupInvite" component={GroupInviteScreen} />
-        <FriendsStack.Screen name="GroupChat" component={GroupChatScreen} />
-        <FriendsStack.Screen
-          name="GroupPropose"
-          component={GroupProposeScreen}
-        />
-        <FriendsStack.Screen
-          name="GroupProposalReview"
-          component={GroupProposalReviewScreen}
-        />
-        <FriendsStack.Screen name="GroupChange" component={GroupChangeScreen} />
-        <FriendsStack.Screen name="GroupInfo" component={GroupInfoScreen} />
-        <FriendsStack.Screen name="Chat" component={ChatScreen} />
+        {capabilities.envoi && (
+          <FriendsStack.Screen name="MyProfile" component={MyProfileScreen} />
+        )}
+        {capabilities.messaging && (
+          <>
+            <FriendsStack.Screen
+              name="MessagesInbox"
+              component={MessagesInboxScreen}
+            />
+            <FriendsStack.Screen name="NewGroup" component={NewGroupScreen} />
+            <FriendsStack.Screen
+              name="NewMessage"
+              component={NewMessageScreen}
+            />
+            <FriendsStack.Screen
+              name="GroupInvite"
+              component={GroupInviteScreen}
+            />
+            <FriendsStack.Screen name="GroupChat" component={GroupChatScreen} />
+            <FriendsStack.Screen
+              name="GroupPropose"
+              component={GroupProposeScreen}
+            />
+            <FriendsStack.Screen
+              name="GroupProposalReview"
+              component={GroupProposalReviewScreen}
+            />
+            <FriendsStack.Screen
+              name="GroupChange"
+              component={GroupChangeScreen}
+            />
+            <FriendsStack.Screen name="GroupInfo" component={GroupInfoScreen} />
+            <FriendsStack.Screen name="Chat" component={ChatScreen} />
+          </>
+        )}
       </FriendsStack.Navigator>
     </NFTBackground>
   );
@@ -1025,7 +1041,7 @@ function MainTabs() {
   const appMode = useAppMode();
   // Initializes the remote signer store (the app mode) while mounted.
   const isInitialized = useRemoteSignerReady();
-  // Friends and NFTs show only on a network with messaging and NFTs.
+  // Friends needs messaging or names. NFTs needs NFT support.
   const shownTabs = visibleTabs(useCurrentNetworkConfig());
 
   // Wait for remote signer store to initialize before rendering

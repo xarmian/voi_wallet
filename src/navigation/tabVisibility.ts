@@ -7,17 +7,31 @@ export type TabName = 'Home' | 'Friends' | 'Discover' | 'NFTs' | 'Settings';
 export type FabItemId =
   'discover' | 'swap' | 'send' | 'receive' | 'stake' | 'claim' | 'messages';
 
+export const MESSAGING_SCREENS: ReadonlySet<string> = new Set([
+  'MessagesInbox',
+  'NewGroup',
+  'NewMessage',
+  'GroupInvite',
+  'GroupChat',
+  'GroupPropose',
+  'GroupProposalReview',
+  'GroupChange',
+  'GroupInfo',
+  'Chat',
+]);
+
 type CapabilitySource = Pick<NetworkConfiguration, 'capabilities'>;
 
 /**
- * The tabs a network shows. Home and Settings always; Friends only with
- * messaging and NFTs only with NFTs. The Discover tab is the FAB's slot in
+ * Home and Settings always appear. Friends needs messaging or a name service.
+ * NFTs needs NFT support. The Discover tab is the FAB's slot in
  * the tab bar, so it stays whatever the network.
  */
 export function visibleTabs(cfg: CapabilitySource): TabName[] {
   const { capabilities } = cfg;
   const tabs: TabName[] = ['Home'];
-  if (capabilities.messaging) tabs.push('Friends');
+  if (capabilities.messaging || capabilities.envoi || capabilities.names)
+    tabs.push('Friends');
   tabs.push('Discover');
   if (capabilities.nfts) tabs.push('NFTs');
   tabs.push('Settings');

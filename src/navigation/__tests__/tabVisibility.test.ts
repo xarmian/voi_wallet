@@ -1,6 +1,6 @@
 /**
  * Tabs and FAB items follow the active network's capabilities: a network
- * without messaging has no Friends tab and no Messages item, one without NFTs
+ * without messaging has no Messages item, one without NFTs
  * no NFTs tab, and the FAB offers Discover, Swap and Claim only where the
  * network has them, and Stake only where it has Réti staking and the staking
  * setting is on. Home, Settings
@@ -8,7 +8,12 @@
  */
 import { getNetworkConfig } from '@/services/network/config';
 import { NetworkId } from '@/types/network';
-import { visibleFabItems, visibleTabs } from '../tabVisibility';
+import { customConfig } from '@/__tests__/fixtures/customNetwork';
+import {
+  MESSAGING_SCREENS,
+  visibleFabItems,
+  visibleTabs,
+} from '../tabVisibility';
 
 const voi = getNetworkConfig(NetworkId.VOI_MAINNET);
 const algorand = getNetworkConfig(NetworkId.ALGORAND_MAINNET);
@@ -34,9 +39,31 @@ describe('visibleTabs', () => {
     ]);
   });
 
-  it('shows NFTs on Algorand, keeping Friends hidden', () => {
+  it('hides Friends on a custom network without names or messaging', () => {
+    expect(visibleTabs(customConfig())).not.toContain('Friends');
+  });
+
+  it('identifies all messaging routes', () => {
+    expect([...MESSAGING_SCREENS].sort()).toEqual(
+      [
+        'MessagesInbox',
+        'NewGroup',
+        'NewMessage',
+        'GroupInvite',
+        'GroupChat',
+        'GroupPropose',
+        'GroupProposalReview',
+        'GroupChange',
+        'GroupInfo',
+        'Chat',
+      ].sort()
+    );
+  });
+
+  it('shows Friends and NFTs on Algorand', () => {
     expect(visibleTabs(algorand)).toEqual([
       'Home',
+      'Friends',
       'Discover',
       'NFTs',
       'Settings',
