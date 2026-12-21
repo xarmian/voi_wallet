@@ -21,11 +21,11 @@ import { Image } from 'expo-image';
 import { Ionicons } from '@/components/common/Ionicons';
 import { NetworkId } from '@/types/network';
 import { getNetworkConfig } from '@/services/network/config';
+import { useAssetImageUrl } from '@/hooks/useAssetImageUrl';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useTheme } from '@/contexts/ThemeContext';
 import { Theme } from '@/constants/themes';
 import { formatAssetBalance } from '@/utils/bigint';
-import { normalizeAssetImageUrl } from '@/utils/assetImages';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import {
   customNetworkTagColor,
@@ -39,6 +39,7 @@ interface AssetOption {
   decimals: number;
   symbol: string;
   name: string;
+  assetType?: 'asa' | 'arc200' | 'arc72';
   imageUrl?: string;
 }
 
@@ -75,8 +76,8 @@ type Styles = ReturnType<typeof createStyles>;
 
 /**
  * An asset's image: the network's native token image for asset 0, otherwise
- * the asset's own image, with a generic mark when it has none or it fails to
- * load. Each icon keeps its own load-failure state.
+ * the asset's own image or Pera's logo, with a generic mark when it has neither
+ * or the image fails to load. A failure belongs to the URL that failed.
  */
 function AssetIcon({
   option,
@@ -91,7 +92,9 @@ function AssetIcon({
   placeholderStyle: StyleProp<ViewStyle>;
   placeholderIconSize: number;
 }) {
-  const [imageError, setImageError] = useState(false);
+  const imageUrl = useAssetImageUrl(option.networkId, option);
+  const [failedUrl, setFailedUrl] = useState<string>();
+  if (failedUrl && failedUrl !== imageUrl) setFailedUrl(undefined);
 
   if (option.assetId === 0) {
     return (
@@ -102,9 +105,7 @@ function AssetIcon({
     );
   }
 
-  const normalizedImageUrl = normalizeAssetImageUrl(option.imageUrl);
-
-  if (!normalizedImageUrl || imageError) {
+  if (!imageUrl || failedUrl === imageUrl) {
     return (
       <View style={placeholderStyle}>
         <Ionicons
@@ -118,12 +119,12 @@ function AssetIcon({
 
   return (
     <Image
-      source={{ uri: normalizedImageUrl }}
+      source={{ uri: imageUrl }}
       style={imageStyle}
       contentFit="cover"
       cachePolicy="memory-disk"
-      recyclingKey={normalizedImageUrl}
-      onError={() => setImageError(true)}
+      recyclingKey={imageUrl}
+      onError={() => setFailedUrl(imageUrl)}
     />
   );
 }

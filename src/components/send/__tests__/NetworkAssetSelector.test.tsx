@@ -6,16 +6,35 @@
  * the native token, so a USDC row on Algorand doesn't read "ALGO".
  */
 import React from 'react';
-import { fireEvent, render, within } from '@testing-library/react-native';
+import { act, fireEvent, render, within } from '@testing-library/react-native';
 import { NetworkId } from '@/types/network';
+import { __resetPeraAssetMetadataForTests } from '@/services/assetMetadata/pera';
 import { formatAssetBalance } from '@/utils/bigint';
+import { fetchBuffered } from '@/utils/fetchBuffered';
 import NetworkAssetSelector from '../NetworkAssetSelector';
 
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
 );
-jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
-jest.mock('expo-image', () => ({ Image: () => null }));
+jest.mock('@expo/vector-icons', () => {
+  const { View } = require('react-native');
+  return {
+    Ionicons: ({ name }: { name: string }) => <View testID={`icon-${name}`} />,
+  };
+});
+jest.mock('expo-image', () => {
+  const { View } = require('react-native');
+  return {
+    Image: ({
+      source,
+      onError,
+    }: {
+      source: { uri?: string };
+      onError?: () => void;
+    }) => <View testID={source.uri} onError={onError} />,
+  };
+});
+jest.mock('@/utils/fetchBuffered');
 jest.mock('@/components/common/BlurredContainer', () => {
   const { View } = require('react-native');
   return { BlurredContainer: View };
@@ -26,6 +45,26 @@ jest.mock('@/hooks/useThemedStyles', () => ({
 jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
 }));
+
+const logoOf = (assetId: number) => `https://example.com/logo-${assetId}.png`;
+
+beforeEach(() => {
+  __resetPeraAssetMetadataForTests();
+  // Pera answers for any asset id, with a logo of its own per asset.
+  jest.mocked(fetchBuffered).mockImplementation(async (url) => {
+    const assetId = Number(/\/assets\/(\d+)\/$/.exec(String(url))?.[1]);
+    return {
+      ok: true,
+      status: 200,
+      statusText: '',
+      json: async () => ({
+        asset_id: assetId,
+        verification_tier: 'verified',
+        logo: logoOf(assetId),
+      }),
+    };
+  });
+});
 
 const native = (networkId: NetworkId, symbol: string) => ({
   networkId,
@@ -305,5 +344,101 @@ describe('a large balance', () => {
     const rows = view.getAllByRole('radio');
     expect(rows).toHaveLength(2);
     expectTwoLineRow(rows[1]);
+  });
+});
+
+describe('token images', () => {
+  const ALGO = NetworkId.ALGORAND_MAINNET;
+  const VOI = NetworkId.VOI_MAINNET;
+  const PLACEHOLDER = 'icon-disc';
+  const token = (assetId: number, networkId: NetworkId = ALGO) => ({
+    ...native(networkId, `T${assetId}`),
+    assetId,
+  });
+  type Props = Partial<React.ComponentProps<typeof NetworkAssetSelector>>;
+  const selector = (props: Props) => (
+    <NetworkAssetSelector
+      tokenName="Network Tokens"
+      options={[]}
+      onSelect={jest.fn()}
+      {...props}
+    />
+  );
+  const renderSelector = async (props: Props) => {
+    const view = await render(selector(props));
+    await act(async () => {});
+    return view;
+  };
+
+  it("shows Pera's logo on the selected card and the picker rows", async () => {
+    const view = await renderSelector({
+      options: [native(ALGO, 'ALGO'), token(11), token(12)],
+      selectedAssetId: 11,
+      selectedNetworkId: ALGO,
+    });
+    const card = view.getByLabelText(/change token/);
+    expect(within(card).getByTestId(logoOf(11))).toBeTruthy();
+    expect(within(card).queryByTestId(PLACEHOLDER)).toBeNull();
+
+    await fireEvent.press(card);
+    await act(async () => {});
+    const rows = view.getAllByRole('radio');
+    expect(within(rows[1]).getByTestId(logoOf(11))).toBeTruthy();
+    expect(within(rows[2]).getByTestId(logoOf(12))).toBeTruthy();
+    // The native row has the network's image, and is not looked up.
+    expect(within(rows[0]).queryByTestId(PLACEHOLDER)).toBeNull();
+    expect(
+      jest.mocked(fetchBuffered).mock.calls.map(([url]) => String(url))
+    ).toEqual([
+      expect.stringMatching(/\/assets\/11\/$/),
+      expect.stringMatching(/\/assets\/12\/$/),
+    ]);
+  });
+
+  it.each([
+    ['single-option card', {}],
+    [
+      'compact chip',
+      { compact: true, selectedAssetId: 11, selectedNetworkId: ALGO },
+    ],
+  ])("shows Pera's logo on the %s", async (_what, props) => {
+    const view = await renderSelector({ options: [token(11)], ...props });
+    expect(view.getByTestId(logoOf(11))).toBeTruthy();
+  });
+
+  it("prefers the option's own image and makes no request", async () => {
+    const imageUrl = 'https://example.com/own.png';
+    const view = await renderSelector({
+      options: [{ ...token(11), imageUrl }],
+    });
+    expect(view.getByTestId(imageUrl)).toBeTruthy();
+    expect(fetchBuffered).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a Voi token', token(11, VOI)],
+    ['an ARC-200 token', { ...token(11), assetType: 'arc200' as const }],
+  ])('makes no request for %s without an image', async (_what, option) => {
+    const view = await renderSelector({ options: [option] });
+    expect(view.getByTestId(PLACEHOLDER)).toBeTruthy();
+    expect(fetchBuffered).not.toHaveBeenCalled();
+  });
+
+  it('makes no request for the native token', async () => {
+    const view = await renderSelector({ options: [native(ALGO, 'ALGO')] });
+    expect(view.queryByTestId(PLACEHOLDER)).toBeNull();
+    expect(fetchBuffered).not.toHaveBeenCalled();
+  });
+
+  it('shows the placeholder when the logo fails to load, until the URL changes', async () => {
+    const view = await renderSelector({ options: [token(11)] });
+    await fireEvent(view.getByTestId(logoOf(11)), 'error');
+    expect(view.queryByTestId(logoOf(11))).toBeNull();
+    expect(view.getByTestId(PLACEHOLDER)).toBeTruthy();
+
+    const imageUrl = 'https://example.com/new.png';
+    await view.rerender(selector({ options: [{ ...token(11), imageUrl }] }));
+    expect(view.getByTestId(imageUrl)).toBeTruthy();
+    expect(view.queryByTestId(PLACEHOLDER)).toBeNull();
   });
 });

@@ -114,6 +114,7 @@ jest.mock('@/services/network/config', () => ({
     capability === 'messaging' ? VOI : undefined,
   getNetworkConfig: (networkId: string) =>
     mockNetworkConfigs[networkId] ?? mockNetworkConfigs[VOI],
+  networkCapability: () => undefined,
   // A route network that isn't active gets the switch prompt.
   isNetworkAvailable: () => true,
 }));
