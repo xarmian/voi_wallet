@@ -15,6 +15,7 @@ import { render, fireEvent, act, waitFor } from '@testing-library/react-native';
 import type { AccountBalance, AssetBalance } from '@/types/wallet';
 import type { useActiveAccountBalance } from '@/store/walletStore';
 import { TransactionService } from '@/services/transactions';
+import { canonicalAddress } from '@/utils/canonicalAddress';
 
 const VOI = 'voi-mainnet';
 const ALGO = 'algorand-mainnet';
@@ -263,6 +264,10 @@ jest.mock('@/components/common/GlassButton', () => {
     },
   };
 });
+jest.mock('@/components/account/AccountAvatar', () => ({
+  __esModule: true,
+  default: () => null,
+}));
 jest.mock('@/components/account/AccountListModal', () => ({
   __esModule: true,
   default: () => null,
@@ -567,6 +572,123 @@ describe('the form on the active network', () => {
       expect(mockSearchNames).not.toHaveBeenCalled();
       expect(mockResolveAddressOrName).not.toHaveBeenCalled();
       expect(screen.getByText(/Matches one of your nicknames/)).toBeTruthy();
+      await screen.unmount();
+    } finally {
+      useFriendsStore.setState({ friends: [], isInitialized: false });
+    }
+  });
+
+  const momRow = { name: /^Mom, your nickname.*, Friend$/ };
+
+  it('lists the nickname match without searching or resolving it', async () => {
+    useFriendsStore.setState({ friends: [momFriend], isInitialized: true });
+    try {
+      const screen = await render(<SendScreen />);
+      await settle();
+      await fireEvent.changeText(
+        screen.getByPlaceholderText('Enter address'),
+        'mom'
+      );
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      expect(screen.getByRole('button', momRow)).toBeTruthy();
+      expect(mockSearchNames).not.toHaveBeenCalled();
+      expect(mockResolveAddressOrName).not.toHaveBeenCalled();
+      await screen.unmount();
+    } finally {
+      useFriendsStore.setState({ friends: [], isInitialized: false });
+    }
+  });
+
+  it('selects the friend by address and keeps the nickname local', async () => {
+    useFriendsStore.setState({ friends: [momFriend], isInitialized: true });
+    try {
+      const screen = await render(<SendScreen />);
+      await settle();
+      const input = screen.getByPlaceholderText('Enter address');
+      await fireEvent.changeText(input, 'mom');
+      await fireEvent.press(screen.getByRole('button', momRow));
+      await settle();
+      expect(input.props.value).toBe(PAYEE);
+      expect(screen.getByText('Your nickname')).toBeTruthy();
+      expect(screen.queryByRole('button', momRow)).toBeNull();
+      expect(mockSearchNames.mock.calls.flat()).not.toContainEqual(
+        expect.stringMatching(/mom/i)
+      );
+      expect(mockResolveAddressOrName.mock.calls.flat()).not.toContainEqual(
+        expect.stringMatching(/mom/i)
+      );
+      await screen.unmount();
+    } finally {
+      useFriendsStore.setState({ friends: [], isInitialized: false });
+    }
+  });
+
+  it('lists a verified Envoi name once when the remote address matches', async () => {
+    const alice = { ...momFriend, nickname: undefined, envoiName: 'alice.voi' };
+    useFriendsStore.setState({ friends: [alice], isInitialized: true });
+    try {
+      mockSearchNames.mockResolvedValueOnce([
+        { name: 'alice.voi', address: PAYEE },
+      ]);
+      const screen = await render(<SendScreen />);
+      await settle();
+      await fireEvent.changeText(
+        screen.getByPlaceholderText('Enter address'),
+        'alic'
+      );
+      await waitFor(() => expect(mockSearchNames).toHaveBeenCalledWith('alic'));
+      await settle();
+      expect(
+        screen.getByRole('button', { name: /^alice\.voi, .*, Friend$/ })
+      ).toBeTruthy();
+      expect(screen.getAllByText('alice.voi')).toHaveLength(1);
+      await screen.unmount();
+    } finally {
+      useFriendsStore.setState({ friends: [], isInitialized: false });
+    }
+  });
+
+  it('lists a friend once when the remote result spells its address differently', async () => {
+    // The last character carries 2 unused bits: another valid spelling.
+    const variant = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
+      .split('')
+      .map((c) => PAYEE.slice(0, -1) + c)
+      .find((a) => a !== PAYEE && canonicalAddress(a) === PAYEE);
+    expect(variant).toBeDefined();
+    const alice = { ...momFriend, nickname: undefined, envoiName: 'alice.voi' };
+    useFriendsStore.setState({ friends: [alice], isInitialized: true });
+    try {
+      mockSearchNames.mockResolvedValueOnce([
+        { name: 'alice.voi', address: variant },
+      ]);
+      const screen = await render(<SendScreen />);
+      await settle();
+      await fireEvent.changeText(
+        screen.getByPlaceholderText('Enter address'),
+        'alic'
+      );
+      await waitFor(() => expect(mockSearchNames).toHaveBeenCalledWith('alic'));
+      await settle();
+      expect(
+        screen.getByRole('button', { name: /^alice\.voi, .*, Friend$/ })
+      ).toBeTruthy();
+      expect(screen.getAllByText('alice.voi')).toHaveLength(1);
+      await screen.unmount();
+    } finally {
+      useFriendsStore.setState({ friends: [], isInitialized: false });
+    }
+  });
+
+  it('hides the friend match when the full address is entered', async () => {
+    useFriendsStore.setState({ friends: [momFriend], isInitialized: true });
+    try {
+      const screen = await render(<SendScreen />);
+      await settle();
+      const input = screen.getByPlaceholderText('Enter address');
+      await fireEvent.changeText(input, PAYEE.slice(0, 8));
+      expect(screen.getByRole('button', momRow)).toBeTruthy();
+      await fireEvent.changeText(input, PAYEE);
+      expect(screen.queryByRole('button', { name: /, Friend$/ })).toBeNull();
       await screen.unmount();
     } finally {
       useFriendsStore.setState({ friends: [], isInitialized: false });
