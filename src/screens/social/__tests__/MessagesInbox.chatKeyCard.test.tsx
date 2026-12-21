@@ -11,7 +11,7 @@ import {
   Text as MockText,
   View as MockView,
 } from 'react-native';
-import { act, fireEvent, render } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { lightTheme as mockTheme } from '@/constants/themes';
 import type { OwnChatKeyStatus } from '@/services/messaging/types';
@@ -325,6 +325,13 @@ it('does not render the inbox again when only the store error changes', async ()
     </React.Profiler>
   );
   expect(view.getByText('cached hello')).toBeTruthy();
+  // The mount starts a sync that migrates and saves the cached history. Let
+  // it finish so only the store change below can render.
+  await waitFor(async () => {
+    expect(store().isLoading).toBe(false);
+    expect(await AsyncStorage.getItem('@messages/ME')).toMatch(/^vmc1:/);
+  });
+  await act(async () => {});
   onRender.mockClear();
   await act(async () => useMessagesStore.setState({ lastError: 'offline' }));
   expect(onRender).not.toHaveBeenCalled();
