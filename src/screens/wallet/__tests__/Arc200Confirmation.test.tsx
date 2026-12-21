@@ -89,6 +89,8 @@ jest.mock('@react-navigation/native', () => ({
 }));
 jest.mock('@/store/walletStore', () => ({
   useActiveAccount: () => mockAccount,
+  useWalletStore: (select: (state: unknown) => unknown) =>
+    select({ wallet: { accounts: [] } }),
 }));
 jest.mock('@/store/groupsStore', () => {
   const useGroupsStore = require('zustand').create(() => ({

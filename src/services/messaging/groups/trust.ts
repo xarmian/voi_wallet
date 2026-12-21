@@ -7,7 +7,7 @@ import { listBytes, commit, keyId, open, unwrap } from './groupKeys';
 import type { AcceptedChange, GroupHistory } from './history';
 import { classifyProposal } from './proposalShape';
 import { verifiesApproval, type ProposalEvent } from './proposals';
-import { safeDappText } from '@/utils/dappText';
+import { plainQuotes, safeDappText } from '@/utils/dappText';
 import { isSmallOrderPublicKey } from '@/utils/ed25519';
 import { wipeEpoch } from '@/services/wipe/gate';
 import { selectRegistration, type ChatKeyRecords } from '../chatKeyRecords';
@@ -244,7 +244,9 @@ async function checkCreate(
 }
 
 export function cleanGroupName(name: string) {
-  return Array.from(safeDappText(name)).slice(0, MAX_NAME_CHARACTERS).join('');
+  return Array.from(plainQuotes(safeDappText(name)))
+    .slice(0, MAX_NAME_CHARACTERS)
+    .join('');
 }
 
 export function displayList(list: GroupList) {

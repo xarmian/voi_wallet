@@ -6,7 +6,7 @@ import WholeWordText from '@/components/common/WholeWordText';
 import { GlassSheet } from '@/components/common/GlassSheet';
 import { Ionicons } from '@/components/common/Ionicons';
 import { proposalStatusTone } from './proposalStatusTone';
-import { stripDappText } from '@/utils/dappText';
+import { plainQuotes, stripDappText } from '@/utils/dappText';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
@@ -524,7 +524,9 @@ export function ProposalCard({
         [...synced.rejects].map(([member, reply]) => (
           <MemberText style={styles.reply} key={member}>
             {name(member)} declined
-            {stripDappText(reply) ? ': ' + stripDappText(reply) : ''}
+            {stripDappText(reply)
+              ? ': ' + plainQuotes(stripDappText(reply))
+              : ''}
           </MemberText>
         ))}
       {rejecting && open && (

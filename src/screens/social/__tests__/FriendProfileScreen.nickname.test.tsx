@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { fireEvent, render } from '@testing-library/react-native';
+import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import algosdk from 'algosdk';
 import { useFriendsStore } from '@/store/friendsStore';
 import FriendProfileScreen from '../FriendProfileScreen';
@@ -80,6 +80,21 @@ it.each(['blur', 'submitEditing'])('saves a nickname on %s', async (event) => {
   await fireEvent.changeText(input, '  Mom ');
   await fireEvent(input, event);
   expect(useFriendsStore.getState().friends[0].nickname).toBe('Mom');
+});
+it('saves a typed nickname when the screen closes without a blur', async () => {
+  const view = await render(<FriendProfileScreen />);
+  await fireEvent.changeText(view.getByLabelText('Your nickname'), 'Mom');
+  await view.unmount();
+  await waitFor(() =>
+    expect(useFriendsStore.getState().friends[0].nickname).toBe('Mom')
+  );
+});
+it('drops an invalid draft when the screen closes', async () => {
+  const view = await render(<FriendProfileScreen />);
+  await fireEvent.changeText(view.getByLabelText('Your nickname'), 'bob.voi');
+  await view.unmount();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(useFriendsStore.getState().friends[0].nickname).toBeUndefined();
 });
 it('reports invalid nicknames inline without saving', async () => {
   const view = await render(<FriendProfileScreen />);

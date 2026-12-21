@@ -153,6 +153,31 @@ export default function FriendProfileScreen() {
     };
   }, [updateFriendNotes]);
 
+  // Leaving the screen with the field focused unmounts it without a blur, so
+  // a typed nickname is saved here too. An invalid draft has nowhere to show
+  // its error once the screen is gone, so it is not saved.
+  const nicknameRef = useRef<{ draft?: string; saved?: string }>({});
+  useEffect(() => {
+    nicknameRef.current = { draft: nicknameDraft, saved: friend?.nickname };
+  }, [nicknameDraft, friend?.nickname]);
+  useEffect(() => {
+    return () => {
+      const { draft, saved } = nicknameRef.current;
+      if (draft === undefined) return;
+      let value: string | undefined;
+      try {
+        value = parseNickname(draft);
+      } catch {
+        return;
+      }
+      if (value !== saved) {
+        setFriendNickname(friendId, value).catch(() => {
+          console.error('Failed to save nickname on unmount');
+        });
+      }
+    };
+  }, [friendId, setFriendNickname]);
+
   const envoiProfile: EnvoiNameInfo | null = useMemo(() => {
     const name = friend && verifiedEnvoiName(friend);
     if (!friend || !name) {
