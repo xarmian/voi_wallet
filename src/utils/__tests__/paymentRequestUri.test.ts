@@ -171,3 +171,20 @@ it('accepts 2,331 encoded characters and rejects one more', () => {
     errors: { note: 'This link is too long for a QR code. Shorten the entry.' },
   });
 });
+
+it.each([0, -1, Number.MAX_SAFE_INTEGER + 1])(
+  'rejects invalid ASA ID %s',
+  (assetId) => {
+    expect(buildPaymentRequestUri({ ...base, assetId })).toEqual({
+      uri: null,
+      errors: { amount: 'Enter a numeric asset ID above 0.' },
+    });
+  }
+);
+
+it.each([-1, 1.5, 20])('rejects an unsupported precision of %s', (decimals) => {
+  expect(buildPaymentRequestUri({ ...base, assetId: 7, decimals })).toEqual({
+    uri: null,
+    errors: { amount: 'Enter a whole number from 0 to 19.' },
+  });
+});

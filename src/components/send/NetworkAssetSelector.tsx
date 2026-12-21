@@ -35,7 +35,7 @@ import {
 interface AssetOption {
   networkId: NetworkId;
   assetId: number;
-  balance: bigint;
+  balance: number | bigint;
   decimals: number;
   symbol: string;
   name: string;
@@ -49,6 +49,8 @@ interface NetworkAssetSelectorProps {
   selectedNetworkId?: NetworkId;
   onSelect: (networkId: NetworkId, assetId: number) => void;
   disabled?: boolean;
+  /** A token chip beside an amount, with no spending balances in the list. */
+  compact?: boolean;
 }
 
 /**
@@ -133,6 +135,7 @@ export default function NetworkAssetSelector({
   selectedNetworkId,
   onSelect,
   disabled = false,
+  compact = false,
 }: NetworkAssetSelectorProps) {
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
@@ -166,7 +169,7 @@ export default function NetworkAssetSelector({
   };
 
   // If only one option, show enhanced card
-  if (options.length === 1) {
+  if (!compact && options.length === 1) {
     const option = options[0];
     const config = getNetworkConfig(option.networkId);
 
@@ -250,14 +253,20 @@ export default function NetworkAssetSelector({
   const renderPickerRow = ({ item }: { item: AssetOption }) => {
     const isSelected =
       item.assetId === selectedAssetId && item.networkId === selectedNetworkId;
-    const balance = formatAssetBalance(item.balance, item.decimals);
+    const balance = compact
+      ? null
+      : formatAssetBalance(item.balance, item.decimals);
     return (
       <TouchableOpacity
         onPress={() => choose(item)}
         activeOpacity={0.7}
         style={[styles.pickerRow, isSelected && styles.pickerRowSelected]}
         accessibilityRole="radio"
-        accessibilityLabel={`${item.symbol}, ${item.name}, balance ${balance}`}
+        accessibilityLabel={
+          balance === null
+            ? `${item.symbol}, ${item.name}${item.assetId ? ', ID ' + item.assetId : ''}`
+            : `${item.symbol}, ${item.name}, balance ${balance}`
+        }
         // A radio reports its chosen state through `checked`.
         accessibilityState={{ checked: isSelected }}
       >
@@ -277,7 +286,7 @@ export default function NetworkAssetSelector({
             >
               {item.symbol}
             </Text>
-            {renderBalance(balance)}
+            {balance !== null && renderBalance(balance)}
           </View>
           <View style={styles.rowNameLine}>
             <Text style={styles.rowName} numberOfLines={1} ellipsizeMode="tail">
@@ -303,7 +312,36 @@ export default function NetworkAssetSelector({
     );
   };
 
-  return (
+  const chip =
+    compact && selected ? (
+      <TouchableOpacity
+        onPress={openPicker}
+        disabled={disabled}
+        accessibilityRole="button"
+        accessibilityLabel={`${selected.symbol}, ${selected.name}, change token`}
+        accessibilityState={{ disabled }}
+        style={[styles.selectedRow, styles.chip]}
+      >
+        <AssetIcon
+          key={`${selected.networkId}-${selected.assetId}`}
+          option={selected}
+          styles={styles}
+          imageStyle={styles.singleOptionImage}
+          placeholderStyle={styles.singleOptionPlaceholder}
+          placeholderIconSize={18}
+        />
+        <Text style={styles.rowSymbol} numberOfLines={1} adjustsFontSizeToFit>
+          {selected.symbol}
+        </Text>
+        <Ionicons
+          name="chevron-down"
+          size={16}
+          color={theme.colors.textSecondary}
+        />
+      </TouchableOpacity>
+    ) : null;
+
+  const renderCard = () => (
     <View style={styles.container}>
       <Text style={styles.label}>Select Asset</Text>
       <TouchableOpacity
@@ -394,7 +432,12 @@ export default function NetworkAssetSelector({
           />
         </View>
       </TouchableOpacity>
+    </View>
+  );
 
+  return (
+    <>
+      {chip ?? renderCard()}
       <Modal
         visible={pickerOpen}
         transparent
@@ -481,7 +524,7 @@ export default function NetworkAssetSelector({
           </View>
         </KeyboardAvoidingView>
       </Modal>
-    </View>
+    </>
   );
 }
 
@@ -508,6 +551,11 @@ const createStyles = (theme: Theme) =>
       borderRadius: 4,
     },
     // The selected-token row
+    chip: {
+      maxWidth: '55%',
+      borderRadius: theme.borderRadius.pill,
+      paddingHorizontal: theme.spacing.sm,
+    },
     selectedRow: {
       flexDirection: 'row',
       alignItems: 'center',

@@ -29,7 +29,14 @@ export function buildPaymentRequestUri(input: PaymentRequestInput): {
   const errors: RequestErrors = {};
   const params: string[] = [];
   let units = '';
-  if (amount) {
+  if (
+    assetId !== undefined &&
+    (!Number.isSafeInteger(assetId) || assetId <= 0)
+  ) {
+    errors.amount = 'Enter a numeric asset ID above 0.';
+  } else if (!Number.isInteger(decimals) || decimals < 0 || decimals > 19) {
+    errors.amount = 'Enter a whole number from 0 to 19.';
+  } else if (amount) {
     const [whole, fraction = ''] = amount.split('.');
     if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(amount)) {
       errors.amount = 'Enter an amount of zero or more, such as 25.5.';
