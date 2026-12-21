@@ -169,15 +169,36 @@ it('uses the active balance immediately and tracks updates without reading its n
   expect(calls(VOI)).toBe(1);
 });
 
-it.each([
-  ['unpriced', { ...algoBalance, nativePrice: undefined }],
-  ['other address', { ...algoBalance, address: 'OTHER', nativePrice: 2 }],
-] as const)('ignores an active balance (%s)', async (_, balance) => {
+it('ignores an active balance for another address', async () => {
+  const balance = { ...algoBalance, address: 'OTHER', nativePrice: 2 };
   const { result } = await renderHook(() =>
     useCrossNetworkTotal('ADDR', { networkId: ALGO, balance })
   );
   expect(result.current.total).toBe(6);
   expect(calls(ALGO)).toBe(1);
+});
+
+it('turns pending when the active balance loses its price, then retries it', async () => {
+  jest.useFakeTimers({ now });
+  let balance = { ...algoBalance, nativePrice: 2 as number | undefined };
+  const { result, rerender } = await renderHook(() =>
+    useCrossNetworkTotal('ADDR', { networkId: ALGO, balance })
+  );
+  expect(result.current.total).toBe(13);
+  expect(calls(ALGO)).toBe(0);
+  // The next store balance arrives without a price: not the old 13.
+  balance = { ...algoBalance, nativePrice: undefined };
+  await rerender(undefined);
+  expect(result.current).toEqual({
+    total: null,
+    pending: true,
+    unavailable: [],
+  });
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(CROSS_NETWORK_UNPRICED_RETRY_MS);
+  });
+  expect(calls(ALGO)).toBe(1);
+  expect(result.current).toEqual({ total: 6, pending: false, unavailable: [] });
 });
 
 it('clears a fed balance on wipe without replaying it', async () => {

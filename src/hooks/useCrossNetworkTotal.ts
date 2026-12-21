@@ -150,7 +150,8 @@ function totalFor(address: string): CrossNetworkTotal {
  * off. A network that fails is named in `unavailable` and left out of the sum.
  * On focus, reread values and failures older than CROSS_NETWORK_TOTAL_TTL.
  * While focused, retry unpriced balances every CROSS_NETWORK_UNPRICED_RETRY_MS.
- * A priced active balance updates the sum without waiting for another read.
+ * The active balance updates the sum without waiting for another read; an
+ * unpriced one makes its network pending.
  */
 export function useCrossNetworkTotal(
   address?: string,
@@ -174,8 +175,9 @@ export function useCrossNetworkTotal(
     if (!address || balance?.address !== address) return;
     const cfg = totalNetworks().find((network) => network.id === networkId);
     if (!cfg) return;
-    const value = fiatValueOfBalance(balance, cfg);
-    if (value === null) return;
+    // An unpriced balance makes this network pending, as Home shows it, so a
+    // value kept from an earlier read is not presented beside "Loading".
+    const value = fiatValueOfBalance(balance, cfg) ?? ('unpriced' as const);
     return { generation, key: keyOf(cfg.id, address), value };
   }, [address, balance, networkId]);
 
