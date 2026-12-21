@@ -14,15 +14,14 @@ const mockFriends = [
 const mockAccounts: { address: string; label: string }[] = [];
 const mockGetNames = jest.fn();
 jest.mock('@/store/friendsStore', () => ({
-  useFriendsStore: (select: (state: unknown) => unknown) =>
-    select({ friends: mockFriends }),
+  useNetworkFriends: () => mockFriends,
 }));
 jest.mock('@/store/walletStore', () => ({
   useWalletStore: (select: (state: unknown) => unknown) =>
     select({ wallet: { accounts: mockAccounts } }),
 }));
-jest.mock('@/services/envoi', () => ({
-  getEnvoi: () => ({ getNames: mockGetNames }),
+jest.mock('@/services/names', () => ({
+  getNameProvider: () => ({ getNames: mockGetNames }),
 }));
 
 beforeEach(() => {

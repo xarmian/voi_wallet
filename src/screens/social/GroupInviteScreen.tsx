@@ -1,3 +1,4 @@
+import { messagingNetworkId } from '@/services/messaging/messagingNetwork';
 import { alertNames, spokenNames } from '@/utils/friendLabel';
 import { MemberText } from '@/components/social/MemberText';
 import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
@@ -17,7 +18,7 @@ import {
   useGroupsStore,
   useGroupThread,
 } from '@/store/groupsStore';
-import { useFriendsStore } from '@/store/friendsStore';
+import { useNetworkFriends } from '@/store/friendsStore';
 import { useAccounts } from '@/store/walletStore';
 import { MessageFeeChangedError } from '@/services/messaging/types';
 import { useMemberNames } from './useMemberNames';
@@ -64,7 +65,7 @@ function GroupInvite({ group, address, ready }: GroupProps) {
   const invite = useGroupInvite(group);
   const joined = !!useGroupThread(group);
   const run = useGroupAction(address);
-  const friends = useFriendsStore((s) => s.friends);
+  const friends = useNetworkFriends(messagingNetworkId());
   const accounts = useAccounts();
   const [answer, setAnswer] = useState<{ attempt: number; result: Check }>();
   const [attempt, setAttempt] = useState(0);

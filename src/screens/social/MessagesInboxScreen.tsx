@@ -39,7 +39,7 @@ import {
   useIsCatchingUp,
   useShowHiddenThreads,
 } from '@/store/messagesStore';
-import { useFriendsStore } from '@/store/friendsStore';
+import { useNetworkFriends, useFriendsStore } from '@/store/friendsStore';
 import { useActiveAccount } from '@/store/walletStore';
 import { ChatKeyCard, chatKeyNotice } from './ChatKeyCard';
 import { useChatKeyRegistration } from './useChatKeyRegistration';
@@ -146,7 +146,7 @@ function MessagesInbox() {
     (s) => s.toggleShowHiddenThreads
   );
   const hiddenThreads = useMessagesStore((s) => s.hiddenThreads);
-  const friends = useFriendsStore((state) => state.friends);
+  const friends = useNetworkFriends(messagingNetworkId());
   const friendsInitialize = useFriendsStore((state) => state.initialize);
   const friendsIsInitialized = useFriendsStore((state) => state.isInitialized);
 

@@ -15,6 +15,7 @@ const mockState = {
   initialize: () => Promise.resolve(),
 };
 jest.mock('@/store/friendsStore', () => ({
+  useNetworkFriends: () => mockState.friends,
   useFriendsStore: (selector: (state: typeof mockState) => unknown) =>
     selector(mockState),
 }));

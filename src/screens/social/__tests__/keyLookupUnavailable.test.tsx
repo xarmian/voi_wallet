@@ -96,6 +96,7 @@ jest.mock('@/store/friendsStore', () => {
     isInitialized: true,
   };
   return {
+    useNetworkFriends: () => state.friends,
     useFriendsStore: Object.assign(
       (select: (s: typeof state) => unknown) => select(state),
       { getState: () => state }

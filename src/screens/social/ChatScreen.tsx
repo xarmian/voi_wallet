@@ -44,7 +44,7 @@ import {
   useMessagesStore,
   useThread,
 } from '@/store/messagesStore';
-import { useFriendsStore } from '@/store/friendsStore';
+import { useNetworkFriends } from '@/store/friendsStore';
 import { useActiveAccount } from '@/store/walletStore';
 import { ChatKeyBanner, type KeyCheck } from './ChatKeyBanner';
 import { useChatKeyRegistration } from './useChatKeyRegistration';
@@ -173,7 +173,7 @@ function Chat() {
   const addPendingMessage = useMessagesStore((s) => s.addPendingMessage);
   const updateMessageStatus = useMessagesStore((s) => s.updateMessageStatus);
   const isInitialized = useMessagesStore((s) => s.isInitialized);
-  const friends = useFriendsStore((state) => state.friends);
+  const friends = useNetworkFriends(messagingNetworkId());
 
   // Get friend info
   const friend = friends.find((f) => f.address === friendAddress);
