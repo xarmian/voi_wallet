@@ -1245,11 +1245,20 @@ describe('connect claim is released on every exit', () => {
     return cached;
   }
 
+  /**
+   * Connect by id (discovery is stubbed, so the service opens by id). With no
+   * transport given, the open misses the library's cache and a new instance
+   * is constructed, which is only faithful while nothing is cached for the
+   * device; a reopen that hits the cache passes reopenCachedBle(id).
+   */
   async function connectFakeBle(
     id: string,
     disconnectDevice: jest.Mock,
     transport: FakeBleTransport | null = null
   ) {
+    if (!transport && bleCache.has(id)) {
+      throw new Error(`an open by id hits the cached ${id}: reopenCachedBle`);
+    }
     const opened = transport ?? makeFakeBleTransport(id, disconnectDevice);
     mockBleTransport.open.mockResolvedValueOnce(opened);
     const call = track(service.connect(id, { transportType: 'ble' }));
@@ -1323,7 +1332,12 @@ describe('connect claim is released on every exit', () => {
     await service.disconnect();
     expect(original.close).toHaveBeenCalledTimes(1);
     expect(original.disconnectTimeout).not.toBeNull();
-    await connectFakeBle(BLE_OVERLAP_ID, disconnectDevice);
+    // The open by id hits the cache and hands the duplicate back.
+    await connectFakeBle(
+      BLE_OVERLAP_ID,
+      disconnectDevice,
+      reopenCachedBle(BLE_OVERLAP_ID)
+    );
 
     jest.advanceTimersByTime(5000);
     expect(disconnectDevice).not.toHaveBeenCalled();
@@ -1342,8 +1356,12 @@ describe('connect claim is released on every exit', () => {
     await flushMicrotasks();
     expect(original.close).toHaveBeenCalledTimes(1);
     expect(disconnecting.status).toBe('pending');
-    // The new instance's construction clears only the cached duplicate's timer.
-    await connectFakeBle(BLE_OVERLAP_ID, disconnectDevice);
+    // The open by id hits the cache: it clears only the duplicate's timer.
+    await connectFakeBle(
+      BLE_OVERLAP_ID,
+      disconnectDevice,
+      reopenCachedBle(BLE_OVERLAP_ID)
+    );
 
     await jest.advanceTimersByTimeAsync(5000);
     expect(disconnecting.status).toBe('resolved');
