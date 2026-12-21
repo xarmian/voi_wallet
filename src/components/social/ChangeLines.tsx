@@ -1,3 +1,4 @@
+import { MemberText } from '@/components/social/MemberText';
 import React from 'react';
 import { Text } from 'react-native';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
@@ -25,19 +26,19 @@ export function ChangeLines({
   return (
     <>
       {added.map((m) => (
-        <Text style={styles.change} key={m.account}>
+        <MemberText style={styles.change} key={m.account}>
           Add {name(m.account)}
-        </Text>
+        </MemberText>
       ))}
       {removed.map((m) => (
-        <Text style={styles.change} key={m.account}>
+        <MemberText style={styles.change} key={m.account}>
           Remove {name(m.account)}
-        </Text>
+        </MemberText>
       ))}
       {updated.map(({ after }) => (
-        <Text style={styles.change} key={after.account}>
+        <MemberText style={styles.change} key={after.account}>
           Update {name(after.account)}&apos;s key
-        </Text>
+        </MemberText>
       ))}
       <Text style={styles.change}>
         Approvals needed: {old} of {before} → {k} of {n}

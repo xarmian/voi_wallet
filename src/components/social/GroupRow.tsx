@@ -1,3 +1,4 @@
+import { spokenNames } from '@/utils/friendLabel';
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import ReanimatedSwipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
@@ -34,16 +35,18 @@ export function GroupRow({
   const { theme } = useTheme();
   const last = row.messages.at(-1);
   const draft = row.outgoing.at(-1);
-  const preview =
-    draft && (!last || draft.attemptedAt >= last.time)
-      ? `You: ${safeDappText(draft.text)}`
-      : last
-        ? `${last.direction === 'sent' ? 'You' : name(last.sender)}: ${safeDappText(last.text)}`
-        : row.members
-          ? 'No messages yet'
-          : row.failed
-            ? "Couldn't load this group"
-            : 'Loading...';
+  const sender =
+    last && (last.direction === 'sent' ? 'You' : name(last.sender));
+  const showDraft = draft && (!last || draft.attemptedAt >= last.time);
+  const preview = showDraft
+    ? `You: ${safeDappText(draft.text)}`
+    : last
+      ? `${sender}: ${safeDappText(last.text)}`
+      : row.members
+        ? 'No messages yet'
+        : row.failed
+          ? "Couldn't load this group"
+          : 'Loading...';
   const title = row.name ?? 'Group chat';
   const { hidden, unreadCount } = row;
   const ink = hidden ? theme.colors.buttonText : theme.colors.onError;
@@ -82,7 +85,7 @@ export function GroupRow({
           onPress={onOpen}
           onLongPress={() => onHide(true)}
           accessibilityRole="button"
-          accessibilityLabel={`${title}, ${preview}, ${unreadCount} unread${time ? ', ' + time : ''}`}
+          accessibilityLabel={`${title}, ${sender && !showDraft ? preview.replace(sender, () => spokenNames(sender)) : preview}, ${unreadCount} unread${time ? ', ' + time : ''}`}
           accessibilityHint="Opens the conversation. Long press for more options"
         >
           <GroupAvatar address={row.group} />

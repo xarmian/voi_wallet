@@ -1,3 +1,7 @@
+import { useFriendsStore } from '@/store/friendsStore';
+import { useAddressLabel } from '@/hooks/useAddressLabel';
+import { AddressName } from '@/components/social/AddressName';
+import { matchesNickname, safeNetworkName } from '@/utils/friendLabel';
 import { columnStyle } from '@/constants/layout';
 import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
@@ -161,6 +165,9 @@ function nftAsset(nft: NFTToken) {
       };
 }
 
+const NICKNAME_NOT_LOOKED_UP =
+  "Matches one of your nicknames, so it wasn't looked up. Choose the friend from contacts, or enter their address.";
+
 function SendForm() {
   const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
@@ -180,6 +187,19 @@ function SendForm() {
 
   const [recipientInput, setRecipientInput] = useState('');
   const [recipientAddress, setRecipientAddress] = useState('');
+  const recipientLabel = useAddressLabel(recipientAddress);
+  // Typed text that is part of a private nickname never reaches the name
+  // service, so neither lookup below runs until the friends list is known:
+  // loaded, or failed to load (then no nickname is known to protect).
+  const friends = useFriendsStore((s) => s.friends);
+  const friendsKnown = useFriendsStore(
+    (s) => s.isInitialized || (!s.isLoading && !!s.lastError)
+  );
+  const friendsInitialized = useFriendsStore((s) => s.isInitialized);
+  const initializeFriends = useFriendsStore((s) => s.initialize);
+  useEffect(() => {
+    if (!friendsInitialized) void initializeFriends();
+  }, [friendsInitialized, initializeFriends]);
   const [recipientInputFocused, setRecipientInputFocused] = useState(false);
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
@@ -381,7 +401,7 @@ function SendForm() {
       // label is display only, used for recipient name
       if (routeParams.label && routeParams.recipient) {
         const sanitizedLabel = routeParams.label.slice(0, 100); // Limit label length
-        setResolvedName(sanitizedLabel);
+        setResolvedName(safeNetworkName(sanitizedLabel) ?? null);
       }
       // Fee parameter from ARC-0090 URI
       if (routeParams.fee && /^\d+$/.test(routeParams.fee)) {
@@ -904,6 +924,25 @@ function SendForm() {
         }
       }
 
+      // A name lookup would send the typed text to the name service: wait
+      // for the friends list, and never send text from a private nickname.
+      if (isNameServiceEnabled && !canonicalAddress(input)) {
+        if (!friendsKnown) {
+          setRecipientAddress('');
+          setResolvedName(null);
+          setNameResolutionError(null);
+          setIsResolvingName(true);
+          return;
+        }
+        if (matchesNickname(friends, input)) {
+          setRecipientAddress('');
+          setResolvedName(null);
+          setNameResolutionError(NICKNAME_NOT_LOOKED_UP);
+          setIsResolvingName(false);
+          return;
+        }
+      }
+
       try {
         setIsResolvingName(true);
         setNameResolutionError(null);
@@ -922,7 +961,7 @@ function SendForm() {
             isNameServiceEnabled &&
             isLikelyEnvoiName(input, selectedNetworkId)
           ) {
-            setResolvedName(input);
+            setResolvedName(safeNetworkName(input) ?? null);
           } else {
             setResolvedName(null);
           }
@@ -964,7 +1003,7 @@ function SendForm() {
       clearTimeout(timeoutId);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `isNameServiceEnabled` and `selectedNetworkId` intentionally omitted; the network is fixed for the life of this form.
-  }, [recipientInput, recipientAddress, resolvedName]);
+  }, [recipientInput, recipientAddress, resolvedName, friends, friendsKnown]);
 
   useEffect(() => {
     const trimmed = recipientInput.trim();
@@ -991,7 +1030,12 @@ function SendForm() {
 
     const looksLikeName =
       /^[a-z0-9-_.]+$/.test(normalized) && normalized.length >= 2;
-    if (!looksLikeName) {
+    // A private nickname typed here must not reach the name service.
+    if (
+      !looksLikeName ||
+      !friendsKnown ||
+      matchesNickname(friends, normalized)
+    ) {
       setSearchResults([]);
       setIsSearchingNames(false);
       return;
@@ -1010,6 +1054,7 @@ function SendForm() {
         }
 
         const uniqueResults = results
+          .filter((result) => safeNetworkName(result.name))
           .filter(
             (result, index, arr) =>
               arr.findIndex((item) => item.address === result.address) === index
@@ -1036,12 +1081,12 @@ function SendForm() {
       clearTimeout(timeoutId);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `isNameServiceEnabled` is derived from `selectedNetworkId`, which is in the deps, so a change of the send's network re-runs the search; the search only suggests names, and the sent address is the one the user picks and confirms.
-  }, [recipientInput, resolvedName, selectedNetworkId]);
+  }, [recipientInput, resolvedName, selectedNetworkId, friends, friendsKnown]);
 
   const handleSearchResultSelect = (result: NameSearchResult) => {
     const address = canonicalAddress(result.address);
     setRecipientInput(result.name);
-    setResolvedName(result.name);
+    setResolvedName(safeNetworkName(result.name) ?? null);
     setRecipientAddress(address ?? result.address);
     setNameResolutionError(null);
     setSearchResults([]);
@@ -1064,7 +1109,7 @@ function SendForm() {
     const recipient = canonicalAddress(address) ?? address;
     setRecipientInput(recipient);
     setRecipientAddress(recipient);
-    setResolvedName(accountLabel || null);
+    setResolvedName(safeNetworkName(accountLabel || null) ?? null);
     setNameResolutionError(null);
     setSearchResults([]);
     setIsSearchingNames(false);
@@ -1144,7 +1189,7 @@ function SendForm() {
 
               // Set resolved name if label provided
               if (parsed.params.label) {
-                setResolvedName(parsed.params.label);
+                setResolvedName(safeNetworkName(parsed.params.label) ?? null);
               }
             }
           } else {
@@ -1683,13 +1728,28 @@ function SendForm() {
               {nameResolutionError && !recipientInputFocused && (
                 <Text style={styles.errorText}>{nameResolutionError}</Text>
               )}
+              {recipientLabel.kind === 'nickname' && (
+                <GlassSurface level={2} style={styles.nicknameCard}>
+                  <Text style={styles.addressText}>Your nickname</Text>
+                  <AddressName
+                    variant="row"
+                    address={recipientAddress}
+                    label={recipientLabel}
+                    showAddress={false}
+                  />
+                  <Text selectable style={styles.addressText}>
+                    {recipientAddress}
+                  </Text>
+                </GlassSurface>
+              )}
               {isNameServiceEnabled && resolvedName && recipientAddress && (
                 <Text style={styles.successText}>
                   Resolved: {resolvedName} → {recipientAddress.slice(0, 6)}...
                   {recipientAddress.slice(-4)}
                 </Text>
               )}
-              {!resolvedName &&
+              {recipientLabel.kind !== 'nickname' &&
+                !resolvedName &&
                 recipientAddress &&
                 (!isNameServiceEnabled ||
                   !isLikelyEnvoiName(recipientInput, selectedNetworkId)) && (
@@ -2323,6 +2383,11 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.success,
       marginTop: theme.spacing.xs,
       fontWeight: '500',
+    },
+    nicknameCard: {
+      padding: theme.spacing.md,
+      gap: theme.spacing.xs,
+      borderRadius: theme.borderRadius.lg,
     },
     addressText: {
       fontSize: 14,

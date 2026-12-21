@@ -1,3 +1,4 @@
+import { spokenNames } from '@/utils/friendLabel';
 import React from 'react';
 import { Text, TouchableOpacity, View } from 'react-native';
 import {
@@ -32,7 +33,13 @@ export function GroupInviteRow({
       <TouchableOpacity
         style={styles.row}
         accessibilityRole="button"
-        accessibilityLabel={[title, count, ignored].filter(Boolean).join(', ')}
+        accessibilityLabel={[
+          title.replace(creator, () => spokenNames(creator)),
+          count,
+          ignored,
+        ]
+          .filter(Boolean)
+          .join(', ')}
         onPress={onOpen}
       >
         <GroupAvatar address={invite.group} />

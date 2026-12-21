@@ -1,3 +1,4 @@
+import { MemberText } from '@/components/social/MemberText';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import React from 'react';
 import {
@@ -64,13 +65,13 @@ export function ChatKeyBanner({
       <GlassSurface level={2} style={styles.errorCard}>
         <View style={styles.warning}>
           <Ionicons name="warning" size={16} color={theme.colors.onError} />
-          <Text style={styles.warningText}>
+          <MemberText style={styles.warningText}>
             {problem === 'unchecked'
               ? `${owner} chat key can't be checked on this device, so messages can't be sent.`
               : problem === 'none'
                 ? `${contactName} hasn't enabled encrypted messaging yet`
                 : `${contactName} changed keys and hasn't updated chat yet.`}
-          </Text>
+          </MemberText>
         </View>
       </GlassSurface>
     );

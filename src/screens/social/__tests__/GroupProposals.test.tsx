@@ -424,7 +424,7 @@ it('reviews the decoded payment, fees, window and balance before fresh authentic
       /Expires in about/,
       /76\.542211 VOI/,
       /Garden wrote:/,
-      /“Private trip amount”/,
+      /"Private trip amount"/,
       "Approvals can't be taken back. If enough people approve, this is sent.",
     ])
       expect(v.getByText(copy)).toBeTruthy();
@@ -939,7 +939,7 @@ it('reviews a decoded replacement and spells out leaving and single approval bef
       'Remove Me',
       'Approvals needed: 2 of 3 → 1 of 3',
       'Garden wrote:',
-      '“Private trip amount”',
+      '"Private trip amount"',
       'Group fee: 0.001 VOI',
       'Note fee: 0.001 VOI',
       /Expires in about/,

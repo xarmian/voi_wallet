@@ -1,3 +1,4 @@
+import { spokenNames } from '@/utils/friendLabel';
 import AccountAvatar from '@/components/account/AccountAvatar';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -217,7 +218,7 @@ export default function MessageBubble({
             }
             accessibilityLabel={
               group
-                ? `${senderName}: ${message.content}, ${message.unsettled ? 'unsettled' : message.status}, ${formatTime(message.timestamp)}`
+                ? `${spokenNames(senderName)}: ${message.content}, ${message.unsettled ? 'unsettled' : message.status}, ${formatTime(message.timestamp)}`
                 : undefined
             }
             onPress={

@@ -1,3 +1,11 @@
+import {
+  friendLabel,
+  alertNames,
+  verifiedEnvoiName,
+  labelText,
+  spokenNames,
+  safeNetworkName,
+} from '@/utils/friendLabel';
 import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
@@ -59,7 +67,7 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { GlassButton } from '@/components/common/GlassButton';
 import AccountAvatar from '@/components/account/AccountAvatar';
 import AccountListModal from '@/components/account/AccountListModal';
-import { formatAddress } from '@/utils/address';
+
 import { useIsMessagingEnabled } from '@/store/experimentalStore';
 import { RouteNetworkGate } from '@/components/network/NetworkSwitchPrompt';
 import { messagingNetworkId } from '@/services/messaging/messagingNetwork';
@@ -272,7 +280,8 @@ function MessagesInbox() {
         return (
           thread.friendAddress.toLowerCase().includes(query) ||
           thread.friendEnvoiName?.toLowerCase().includes(query) ||
-          friend?.envoiName.toLowerCase().includes(query)
+          friend?.nickname?.toLowerCase().includes(query) ||
+          friend?.envoiName?.toLowerCase().includes(query)
         );
       })
     : sortedThreads;
@@ -284,12 +293,15 @@ function MessagesInbox() {
   const handleThreadPress = useCallback(
     (thread: MessageThread) => {
       if (!canUseMessaging) return;
+      const friend = friends.find((f) => f.address === thread.friendAddress);
       navigation.navigate('Chat', {
         friendAddress: thread.friendAddress,
-        friendEnvoiName: thread.friendEnvoiName,
+        friendEnvoiName: friend
+          ? verifiedEnvoiName(friend)
+          : safeNetworkName(thread.friendEnvoiName),
       });
     },
-    [navigation, canUseMessaging]
+    [navigation, canUseMessaging, friends]
   );
 
   // Handle new message
@@ -387,10 +399,12 @@ function MessagesInbox() {
     (thread: MessageThread) => {
       const friend = friends.find((f) => f.address === thread.friendAddress);
       return {
-        name:
-          friend?.envoiName ||
-          thread.friendEnvoiName ||
-          formatAddress(thread.friendAddress),
+        name: labelText(
+          friendLabel(
+            friend ?? { envoiName: thread.friendEnvoiName },
+            thread.friendAddress
+          )
+        ),
         avatar: friend?.avatar,
         address: thread.friendAddress,
       };
@@ -402,7 +416,7 @@ function MessagesInbox() {
   const handleThreadLongPress = useCallback(
     (thread: MessageThread) => {
       const friendInfo = getFriendInfo(thread);
-      handleHideThread(thread.friendAddress, friendInfo.name);
+      handleHideThread(thread.friendAddress, alertNames(friendInfo.name));
     },
     [getFriendInfo, handleHideThread]
   );
@@ -490,7 +504,7 @@ function MessagesInbox() {
             delayLongPress={500}
             accessible
             accessibilityRole="button"
-            accessibilityLabel={`Conversation with ${friendInfo.name}${
+            accessibilityLabel={`Conversation with ${spokenNames(friendInfo.name)}${
               hasUnread
                 ? `, ${thread.unreadCount} unread message${thread.unreadCount === 1 ? '' : 's'}`
                 : ''

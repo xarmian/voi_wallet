@@ -1,3 +1,5 @@
+import { spokenNames } from '@/utils/friendLabel';
+import { MemberText } from '@/components/social/MemberText';
 import { TabBarKeyboardSpacer } from '@/components/navigation/TabBarInsets';
 import { SocialRowButton } from '@/components/social/SocialListRow';
 import { GlassSurface } from '@/components/common/GlassSurface';
@@ -92,12 +94,14 @@ function ChangeMembers(props: GroupProps) {
                     key={account}
                   >
                     <View style={styles.row}>
-                      <Text style={[styles.name, styles.expand]}>
+                      <MemberText style={[styles.name, styles.expand]}>
                         {name(account)}
-                      </Text>
+                      </MemberText>
                       <SocialRowButton
                         label={label}
-                        accessibilityLabel={label + ' ' + name(account)}
+                        accessibilityLabel={
+                          label + ' ' + spokenNames(name(account))
+                        }
                         disabled={busy || (removed ? full : n <= 2)}
                         variant="secondary"
                         onPress={() => form.toggleRemoval(account)}
@@ -111,8 +115,8 @@ function ChangeMembers(props: GroupProps) {
                           label={update ? 'Undo key update' : 'Update key'}
                           accessibilityLabel={
                             update
-                              ? `Undo key update for ${name(account)}`
-                              : `Update ${name(account)}'s key`
+                              ? `Undo key update for ${spokenNames(name(account))}`
+                              : `Update ${spokenNames(name(account))}'s key`
                           }
                           disabled={busy}
                           variant={update ? 'primary' : 'secondary'}
@@ -129,13 +133,13 @@ function ChangeMembers(props: GroupProps) {
                   key={person.address}
                   style={styles.section}
                 >
-                  <Text style={styles.name}>{person.name}</Text>
+                  <MemberText style={styles.name}>{person.name}</MemberText>
                   {person.checking && (
                     <Text style={styles.muted}>Checking chat keys...</Text>
                   )}
                   <SocialRowButton
                     label="Remove"
-                    accessibilityLabel={'Remove ' + person.name}
+                    accessibilityLabel={'Remove ' + spokenNames(person.name)}
                     disabled={busy}
                     variant="secondary"
                     onPress={() => additions.remove(person.address)}
@@ -204,7 +208,9 @@ function ChangeMembers(props: GroupProps) {
               )}
             </>
           )}
-          {form.problem && <Text style={styles.warning}>{form.problem}</Text>}
+          {form.problem && (
+            <MemberText style={styles.warning}>{form.problem}</MemberText>
+          )}
           {form.retry && (
             <GlassButton
               label="Retry"

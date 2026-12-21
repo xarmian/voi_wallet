@@ -1,3 +1,11 @@
+import { MemberText } from '@/components/social/MemberText';
+import {
+  friendLabel,
+  alertNames,
+  labelText,
+  safeNetworkName,
+  spokenNames,
+} from '@/utils/friendLabel';
 import { TabBarKeyboardSpacer } from '@/components/navigation/TabBarInsets';
 import React, {
   useState,
@@ -101,7 +109,7 @@ export default function ChatScreen() {
   return (
     <RouteNetworkGate
       networkId={messagingNetworkId()}
-      title={friendEnvoiName || formatAddress(friendAddress)}
+      title={safeNetworkName(friendEnvoiName) || formatAddress(friendAddress)}
       cancelLabel="Cancel"
     >
       <Chat />
@@ -171,8 +179,11 @@ function Chat() {
 
   // Get friend info
   const friend = friends.find((f) => f.address === friendAddress);
-  const displayName =
-    friend?.envoiName || friendEnvoiName || formatAddress(friendAddress);
+  const label = friendLabel(
+    friend ?? { envoiName: friendEnvoiName },
+    friendAddress
+  );
+  const displayName = labelText(label);
 
   // The list is inverted, so its end is the top.
   const { isLoadingMore, onEndReached, onScrollBeginDrag } = useOlderMessages(
@@ -449,7 +460,7 @@ function Chat() {
           Alert.alert(
             'Message Failed',
             isContactOutOfDate
-              ? `${displayName} changed keys and hasn't updated chat yet. Your message was not sent.`
+              ? `${alertNames(displayName)} changed keys and hasn't updated chat yet. Your message was not sent.`
               : error instanceof Error
                 ? error.message
                 : 'Failed to send message. Tap the retry button to try again.'
@@ -537,9 +548,14 @@ function Chat() {
           />
         }
         title={displayName}
+        titleAccessibilityLabel={
+          label.kind === 'nickname' ? spokenNames(displayName) : undefined
+        }
         subtitle={
           displayName !== formatAddress(friendAddress)
-            ? formatAddress(friendAddress)
+            ? [label.kind === 'nickname' && label.envoiName, label.short]
+                .filter(Boolean)
+                .join(' · ')
             : undefined
         }
         showBackButton
@@ -602,9 +618,9 @@ function Chat() {
                   color={theme.colors.textMuted}
                 />
                 <Text style={styles.emptyTitle}>No messages yet</Text>
-                <Text style={styles.emptyText}>
+                <MemberText style={styles.emptyText}>
                   Start the conversation with {displayName}
-                </Text>
+                </MemberText>
               </View>
             </View>
           }

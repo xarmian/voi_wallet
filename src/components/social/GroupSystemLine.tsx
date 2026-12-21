@@ -1,6 +1,7 @@
+import { MemberText } from '@/components/social/MemberText';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import React from 'react';
-import { Text, StyleSheet } from 'react-native';
+import { StyleSheet } from 'react-native';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import type { Theme } from '@/constants/themes';
 
@@ -8,7 +9,7 @@ export function GroupSystemLine({ children }: { children: string }) {
   const styles = useThemedStyles(createStyles);
   return (
     <GlassSurface level={1} noBlur style={styles.capsule}>
-      <Text style={styles.line}>{children}</Text>
+      <MemberText style={styles.line}>{children}</MemberText>
     </GlassSurface>
   );
 }

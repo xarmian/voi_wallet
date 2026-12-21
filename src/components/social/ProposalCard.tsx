@@ -1,10 +1,12 @@
+import { spokenNames } from '@/utils/friendLabel';
+import { MemberText } from '@/components/social/MemberText';
 import { SocialRowButton } from './SocialListRow';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import WholeWordText from '@/components/common/WholeWordText';
 import { GlassSheet } from '@/components/common/GlassSheet';
 import { Ionicons } from '@/components/common/Ionicons';
 import { proposalStatusTone } from './proposalStatusTone';
-import { stripDappText } from '@/utils/dappText';
+import { plainQuotes, stripDappText } from '@/utils/dappText';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
@@ -280,9 +282,11 @@ export function ProposalCard({
       <GlassSurface level={2} noBlur style={styles.card}>
         <View style={[styles.content, tone === 'muted' && styles.dim]}>
           <View style={styles.between}>
-            <Text style={[styles.muted, tone === 'muted' && styles.inactive]}>
+            <MemberText
+              style={[styles.muted, tone === 'muted' && styles.inactive]}
+            >
               {name(proposer)} proposed
-            </Text>
+            </MemberText>
             {status === 'waiting' && (
               <View style={styles.inline}>
                 <Ionicons
@@ -304,13 +308,15 @@ export function ProposalCard({
                 {paymentAmount(view, balance)}
               </WholeWordText>
               {view.kind !== 'optIn' && (
-                <Text style={styles.status}>To {name(view.receiver)}</Text>
+                <MemberText style={styles.status}>
+                  To {name(view.receiver)}
+                </MemberText>
               )}
             </>
           )}
           {!!proposal.description && (
             <Text style={styles.body}>
-              “{stripDappText(proposal.description)}”
+              {'"' + plainQuotes(stripDappText(proposal.description)) + '"'}
             </Text>
           )}
           <View style={[styles.row, styles.members]}>
@@ -325,7 +331,8 @@ export function ProposalCard({
                   style={styles.member}
                   accessible
                   accessibilityLabel={
-                    label + (checked ? ', approved' : ', no approval')
+                    spokenNames(label) +
+                    (checked ? ', approved' : ', no approval')
                   }
                 >
                   <View style={!checked && styles.empty}>
@@ -515,10 +522,12 @@ export function ProposalCard({
       </GlassSurface>
       {synced &&
         [...synced.rejects].map(([member, reply]) => (
-          <Text style={styles.reply} key={member}>
+          <MemberText style={styles.reply} key={member}>
             {name(member)} declined
-            {stripDappText(reply) ? ': ' + stripDappText(reply) : ''}
-          </Text>
+            {stripDappText(reply)
+              ? ': ' + plainQuotes(stripDappText(reply))
+              : ''}
+          </MemberText>
         ))}
       {rejecting && open && (
         <GlassSheet

@@ -1,3 +1,5 @@
+import { spokenNames } from '@/utils/friendLabel';
+import { MemberText } from '@/components/social/MemberText';
 import { TabBarKeyboardSpacer } from '@/components/navigation/TabBarInsets';
 import { ApprovalStepper } from './GroupProposalFields';
 import React, { useEffect, useRef, useState } from 'react';
@@ -345,9 +347,13 @@ function Picker({
               <TouchableOpacity
                 key={person.address}
                 accessibilityRole="button"
-                accessibilityLabel={`Remove ${person.name}`}
+                accessibilityLabel={`Remove ${spokenNames(person.name)}`}
                 accessibilityHint={
-                  person.reason ?? (person.checking ? 'Checking' : 'Ready')
+                  person.reason
+                    ? spokenNames(person.reason)
+                    : person.checking
+                      ? 'Checking'
+                      : 'Ready'
                 }
                 style={styles.chipTarget}
                 onPress={() => remove(person.address)}
@@ -394,9 +400,12 @@ function Picker({
             contentContainerStyle={styles.noticeContent}
           >
             <GlassSurface level={2} style={styles.banner}>
-              <Text accessibilityLiveRegion="polite" style={styles.center}>
+              <MemberText
+                accessibilityLiveRegion="polite"
+                style={styles.center}
+              >
                 {problem}
-              </Text>
+              </MemberText>
             </GlassSurface>
             {blocking?.error?.reason === 'failed' && (
               <GlassButton

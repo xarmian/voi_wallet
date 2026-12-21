@@ -1,3 +1,5 @@
+import { alertNames, spokenNames } from '@/utils/friendLabel';
+import { MemberText } from '@/components/social/MemberText';
 import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import Animated from 'react-native-reanimated';
@@ -176,7 +178,7 @@ function GroupInvite({ group, address, ready }: GroupProps) {
   const block = () => {
     if (!invite) return;
     Alert.alert(
-      `Block ${creator}?`,
+      `Block ${alertNames(creator)}?`,
       "You won't see group invites from this account again. They aren't told, and you can still message each other.",
       [
         { text: 'Cancel', style: 'cancel' },
@@ -247,9 +249,9 @@ function GroupInvite({ group, address, ready }: GroupProps) {
           </GlassSurface>
         ) : check && check.kind !== 'allowed' ? (
           <>
-            <Text style={styles.warning}>
+            <MemberText style={styles.warning}>
               {explanation(check, creator, name)}
-            </Text>
+            </MemberText>
             {check.kind === 'retry' && (
               <GlassButton label="Retry" onPress={retry} />
             )}
@@ -272,7 +274,7 @@ function GroupInvite({ group, address, ready }: GroupProps) {
             <TouchableOpacity
               style={[styles.block, styles.blockButton]}
               accessibilityRole="button"
-              accessibilityLabel={`Block ${creator}`}
+              accessibilityLabel={`Block ${spokenNames(creator)}`}
               onPress={block}
             >
               <Text style={styles.danger}>Block {creator}</Text>

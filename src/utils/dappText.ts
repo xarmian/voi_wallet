@@ -35,3 +35,9 @@ export function stripDappText(value: unknown): string {
 export function safeDappText(value: unknown): string {
   return stripDappText(value).slice(0, 60);
 }
+
+// Curly quotes mark the wallet's own private labels on screen, so text that
+// others choose shows straight quotes instead.
+export function plainQuotes(text: string) {
+  return text.replace(/[\u201C\u201D]/g, '"');
+}

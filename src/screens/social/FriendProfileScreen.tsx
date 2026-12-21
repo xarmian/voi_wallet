@@ -1,3 +1,12 @@
+import {
+  friendLabel,
+  alertNames,
+  labelText,
+  verifiedEnvoiName,
+  safeNetworkName,
+  addressAccessibilityLabel,
+  parseNickname,
+} from '@/utils/friendLabel';
 import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import { GlassBanner } from '@/components/common/GlassBanner';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
@@ -69,14 +78,30 @@ export default function FriendProfileScreen() {
   const networkConfig = useCurrentNetworkConfig();
   const isMessagingEnabled = useIsMessagingEnabled();
 
-  const { envoiName } = route.params;
-
-  const friend = useFriendsStore(
-    (state) =>
-      state.friends.find(
-        (f) => f.envoiName.toLowerCase() === envoiName.toLowerCase()
-      ) || null
+  const { friendId } = route.params;
+  const friend = useFriendsStore((s) =>
+    s.friends.find((f) => f.id === friendId)
   );
+  const label = friend && friendLabel(friend, friend.address);
+  const setFriendNickname = useFriendsStore((s) => s.setFriendNickname);
+  const [nicknameDraft, setNicknameDraft] = useState<string>();
+  const [nicknameError, setNicknameError] = useState('');
+  const [editing, setEditing] = useState(false);
+  const saveNickname = async () => {
+    if (nicknameDraft === undefined) return;
+    try {
+      const value = parseNickname(nicknameDraft);
+      if (value !== friend?.nickname) await setFriendNickname(friendId, value);
+      setNicknameDraft((current) =>
+        current === nicknameDraft ? undefined : current
+      );
+      setNicknameError('');
+    } catch (e) {
+      setNicknameError(
+        e instanceof Error ? e.message : 'Unable to save nickname.'
+      );
+    }
+  };
 
   const refreshFriendProfile = useFriendsStore(
     (state) => state.refreshFriendProfile
@@ -105,12 +130,12 @@ export default function FriendProfileScreen() {
   }
 
   // Save notes on unmount using ref to avoid dependency issues
-  const notesRef = useRef({ envoiName: '', notes: '', draft: '' });
+  const notesRef = useRef({ friendId: '', notes: '', draft: '' });
 
   useEffect(() => {
     if (friend) {
       notesRef.current = {
-        envoiName: friend.envoiName,
+        friendId: friend.id,
         notes: friend.notes?.trim() ?? '',
         draft: notesDraft.trim(),
       };
@@ -119,22 +144,48 @@ export default function FriendProfileScreen() {
 
   useEffect(() => {
     return () => {
-      const { envoiName, notes, draft } = notesRef.current;
-      if (envoiName && draft !== notes) {
-        updateFriendNotes(envoiName, draft).catch((error) => {
+      const { friendId, notes, draft } = notesRef.current;
+      if (friendId && draft !== notes) {
+        updateFriendNotes(friendId, draft).catch((error) => {
           console.error('Failed to save notes on unmount:', error);
         });
       }
     };
   }, [updateFriendNotes]);
 
+  // Leaving the screen with the field focused unmounts it without a blur, so
+  // a typed nickname is saved here too. An invalid draft has nowhere to show
+  // its error once the screen is gone, so it is not saved.
+  const nicknameRef = useRef<{ draft?: string; saved?: string }>({});
+  useEffect(() => {
+    nicknameRef.current = { draft: nicknameDraft, saved: friend?.nickname };
+  }, [nicknameDraft, friend?.nickname]);
+  useEffect(() => {
+    return () => {
+      const { draft, saved } = nicknameRef.current;
+      if (draft === undefined) return;
+      let value: string | undefined;
+      try {
+        value = parseNickname(draft);
+      } catch {
+        return;
+      }
+      if (value !== saved) {
+        setFriendNickname(friendId, value).catch(() => {
+          console.error('Failed to save nickname on unmount');
+        });
+      }
+    };
+  }, [friendId, setFriendNickname]);
+
   const envoiProfile: EnvoiNameInfo | null = useMemo(() => {
-    if (!friend) {
+    const name = friend && verifiedEnvoiName(friend);
+    if (!friend || !name) {
       return null;
     }
 
     return {
-      name: friend.envoiName,
+      name,
       address: friend.address,
       avatar: friend.avatar,
       bio: friend.bio,
@@ -145,31 +196,31 @@ export default function FriendProfileScreen() {
   const handleRefresh = useCallback(async () => {
     setIsRefreshing(true);
     try {
-      await refreshFriendProfile(envoiName);
+      await refreshFriendProfile(friendId);
     } catch (error) {
       console.error('Failed to refresh friend profile:', error);
     } finally {
       setIsRefreshing(false);
     }
-  }, [envoiName, refreshFriendProfile]);
+  }, [friendId, refreshFriendProfile]);
 
   const handleToggleFavorite = useCallback(async () => {
     try {
-      await toggleFavorite(envoiName);
+      await toggleFavorite(friendId);
     } catch (error) {
       console.error('Failed to toggle favorite:', error);
       Alert.alert('Error', 'Unable to update favorite status right now.');
     }
-  }, [envoiName, toggleFavorite]);
+  }, [friendId, toggleFavorite]);
 
   const handleAddressChoice = useCallback(
     async (
-      action: (name: string, nameAddress: string) => Promise<void>,
+      action: (id: string, nameAddress: string) => Promise<void>,
       nameAddress: string
     ) => {
       if (!friend) return;
       try {
-        await action(friend.envoiName, nameAddress);
+        await action(friend.id, nameAddress);
       } catch (error) {
         console.error('Failed to update friend address:', error);
         Alert.alert('Error', 'Unable to update this friend right now.');
@@ -183,7 +234,7 @@ export default function FriendProfileScreen() {
     if (!friend || !shownAddress) return;
     Alert.alert(
       'Switch address?',
-      `Chats, payments and groups will use ${shownAddress} for ${friend.envoiName} from now on.`,
+      `Chats, payments and groups will use ${shownAddress} for ${friend.nickname ? alertNames(labelText(friendLabel(friend, friend.address))) : (safeNetworkName(friend.envoiName) ?? formatAddress(friend.address))} from now on.`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -202,7 +253,7 @@ export default function FriendProfileScreen() {
 
     Alert.alert(
       'Remove Friend',
-      `Remove ${friend.envoiName} from your friends list?`,
+      `Remove ${alertNames(labelText(friendLabel(friend, friend.address)))} from your friends list?`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -210,7 +261,7 @@ export default function FriendProfileScreen() {
           style: 'destructive',
           onPress: async () => {
             try {
-              await removeFriend(friend.envoiName);
+              await removeFriend(friend.id);
               navigation.goBack();
             } catch (error) {
               console.error('Failed to remove friend:', error);
@@ -263,7 +314,7 @@ export default function FriendProfileScreen() {
 
     (navigation as any).navigate('Chat', {
       friendAddress: friend.address,
-      friendEnvoiName: friend.envoiName,
+      friendEnvoiName: verifiedEnvoiName(friend),
     });
   }, [navigation, friend]);
 
@@ -277,12 +328,12 @@ export default function FriendProfileScreen() {
       screen: 'Send',
       params: {
         recipient: friend.address,
-        label: friend.envoiName,
+        label: verifiedEnvoiName(friend),
       },
     });
   }, [friend, navigation]);
 
-  if (!friend) {
+  if (!friend || !label) {
     return (
       <NFTBackground>
         <SafeAreaView
@@ -322,7 +373,12 @@ export default function FriendProfileScreen() {
       <SafeAreaView style={styles.container} edges={['top']}>
         <UniversalHeader
           scrollY={scrollY}
-          title={friend.envoiName}
+          title={labelText(label)}
+          titleAccessibilityLabel={
+            label.kind === 'nickname'
+              ? addressAccessibilityLabel(label)
+              : undefined
+          }
           showBackButton
           onBackPress={() => navigation.goBack()}
           showAccountSelector={false}
@@ -362,7 +418,7 @@ export default function FriendProfileScreen() {
         >
           <EnvoiProfileCard
             address={friend.address}
-            envoiProfile={envoiProfile as any}
+            envoiProfile={envoiProfile}
             isLoading={false}
             title="Friend Profile"
             showVerifiedBadge={false}
@@ -382,7 +438,7 @@ export default function FriendProfileScreen() {
                   </Text>
                 </View>
                 <Text style={styles.noticeBody}>
-                  {`${friend.envoiName} now points to ${formatAddress(pendingNameAddress)}. Chats, payments and groups still use the saved address, ${formatAddress(friend.address)}. Switch only if you know the new address is your friend's.`}
+                  {`${safeNetworkName(friend.envoiName) ?? 'This name'} now points to ${formatAddress(pendingNameAddress)}. Chats, payments and groups still use the saved address, ${formatAddress(friend.address)}. Switch only if you know the new address is your friend's.`}
                 </Text>
               </View>
               <View style={[styles.actionRow, buttonRow.row]}>
@@ -453,8 +509,47 @@ export default function FriendProfileScreen() {
           <GlassSurface style={styles.card} level={2}>
             <Text style={styles.cardTitle}>Account Details</Text>
             <View style={detailRow}>
-              <Text style={styles.detailLabel}>Envoi Name</Text>
-              <Text style={detailValue}>{friend.envoiName}</Text>
+              <Text style={styles.detailLabel}>Nickname</Text>
+              <TextInput
+                accessibilityLabel="Your nickname"
+                placeholder="Add nickname"
+                placeholderTextColor={theme.colors.textMuted}
+                style={[styles.notesInput, styles.nicknameInput]}
+                autoCorrect={false}
+                value={
+                  nicknameDraft ??
+                  (editing
+                    ? (friend.nickname ?? '')
+                    : friend.nickname
+                      ? labelText(label)
+                      : '')
+                }
+                onFocus={() => setEditing(true)}
+                onChangeText={(text) => {
+                  setNicknameDraft(text);
+                  setNicknameError('');
+                }}
+                submitBehavior="submit"
+                onSubmitEditing={saveNickname}
+                onBlur={() => {
+                  setEditing(false);
+                  void saveNickname();
+                }}
+              />
+            </View>
+            {!!nicknameError && (
+              <Text
+                accessibilityRole="alert"
+                style={{ color: theme.colors.error }}
+              >
+                {nicknameError}
+              </Text>
+            )}
+            <View style={detailRow}>
+              <Text style={styles.detailLabel}>Envoi name</Text>
+              <Text style={detailValue}>
+                {verifiedEnvoiName(friend) ?? 'None'}
+              </Text>
             </View>
             <TouchableOpacity
               style={styles.addressContainer}
@@ -604,6 +699,13 @@ const createStyles = (theme: Theme) =>
       ...theme.typography.bodySmall,
       color: theme.colors.textSecondary,
       marginBottom: theme.spacing.sm,
+    },
+    nicknameInput: {
+      minHeight: 44,
+      flexGrow: 1,
+      flexShrink: 1,
+      marginLeft: theme.spacing.sm,
+      textAlignVertical: 'center',
     },
     notesInput: {
       borderWidth: 1,

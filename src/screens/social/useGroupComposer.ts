@@ -1,3 +1,4 @@
+import { alertNames } from '@/utils/friendLabel';
 import { useCallback, useRef, useState } from 'react';
 import { Alert } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
@@ -153,7 +154,7 @@ export function useGroupComposer(
           `${error.message} Each message now costs ${formatMessageFee(error.fee)}. Tap it to retry at this fee.`
         );
       } else {
-        Alert.alert('Message Failed', failure(error, name));
+        Alert.alert('Message Failed', alertNames(failure(error, name)));
         refresh();
       }
       if (!id && before === current.groups[group]?.outgoing) return false;

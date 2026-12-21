@@ -1,3 +1,4 @@
+import { MemberText } from '@/components/social/MemberText';
 import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import WholeWordText from '@/components/common/WholeWordText';
@@ -15,7 +16,7 @@ import { getNetworkConfig } from '@/services/network/config';
 import { messagingNetworkId } from '@/services/messaging/messagingNetwork';
 import { sameBytes } from '@/services/transactions/groupAssembly';
 import { groupRestriction } from '@/store/groupsDisplay';
-import { stripDappText } from '@/utils/dappText';
+import { plainQuotes, stripDappText } from '@/utils/dappText';
 import React, {
   useCallback,
   useRef,
@@ -394,10 +395,10 @@ function Review({ group, address, ready }: GroupProps) {
                 <WholeWordText style={styles.amount}>
                   {paymentAmount(amount, balance, details.optIn)}
                 </WholeWordText>
-                <Text style={[styles.center, styles.name]}>
+                <MemberText style={[styles.center, styles.name]}>
                   To{' '}
                   {amount.kind === 'optIn' ? row?.name : name(amount.receiver)}
-                </Text>
+                </MemberText>
                 <Text selectable style={styles.muted}>
                   {amount.receiver}
                 </Text>
@@ -433,9 +434,11 @@ function Review({ group, address, ready }: GroupProps) {
             )}
             {!!source.description && (
               <>
-                <Text style={styles.muted}>{name(proposer)} wrote:</Text>
+                <MemberText style={styles.muted}>
+                  {name(proposer)} wrote:
+                </MemberText>
                 <Text style={styles.name}>
-                  “{stripDappText(source.description)}”
+                  {'"' + plainQuotes(stripDappText(source.description)) + '"'}
                 </Text>
               </>
             )}
@@ -448,10 +451,10 @@ function Review({ group, address, ready }: GroupProps) {
               </Text>
             )}
             {details.changedKey && (
-              <Text style={styles.warning}>
+              <MemberText style={styles.warning}>
                 {name(details.changedKey)}&apos;s key changed since this was
                 proposed. Propose again.
-              </Text>
+              </MemberText>
             )}
             {funding && <Text style={styles.warning}>{funding}</Text>}
             {reason && <Text style={styles.muted}>{approvalCopy[reason]}</Text>}

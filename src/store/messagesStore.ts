@@ -33,7 +33,7 @@ import {
 } from '@/services/messaging/syncState';
 import { AppLockSignal } from '@/services/secure/appLockState';
 import { shouldSkipForOffline } from '@/services/network/offline';
-import { useFriendsStore } from './friendsStore';
+import { friendNetworkName } from './friendNetworkName';
 import { useWalletStore } from './walletStore';
 import { registerWipeReset } from '@/services/wipe/gate';
 import { redactError } from '@/utils/logRedaction';
@@ -367,9 +367,7 @@ export const useMessagesStore = create<MessagesState>()(
       }
 
       // Get friend's Envoi name if available
-      const friend = useFriendsStore
-        .getState()
-        .friends.find((f) => f.address === message.threadId);
+      const envoiName = friendNetworkName(message.threadId);
 
       const updatedMessages = [...thread.messages, message].sort(
         (a, b) => a.timestamp - b.timestamp
@@ -377,7 +375,7 @@ export const useMessagesStore = create<MessagesState>()(
 
       const updatedThread: MessageThread = {
         ...thread,
-        friendEnvoiName: friend?.envoiName || thread.friendEnvoiName,
+        friendEnvoiName: envoiName || thread.friendEnvoiName,
         messages: updatedMessages,
         lastMessage: message,
         lastMessageTimestamp: message.timestamp,
@@ -410,9 +408,7 @@ export const useMessagesStore = create<MessagesState>()(
         threads[message.threadId] || createEmptyThread(message.threadId);
 
       // Get friend's Envoi name if available
-      const friend = useFriendsStore
-        .getState()
-        .friends.find((f) => f.address === message.threadId);
+      const envoiName = friendNetworkName(message.threadId);
 
       const updatedMessages = [...thread.messages, message].sort(
         (a, b) => a.timestamp - b.timestamp
@@ -420,7 +416,7 @@ export const useMessagesStore = create<MessagesState>()(
 
       const updatedThread: MessageThread = {
         ...thread,
-        friendEnvoiName: friend?.envoiName || thread.friendEnvoiName,
+        friendEnvoiName: envoiName || thread.friendEnvoiName,
         messages: updatedMessages,
         lastMessage: message,
         lastMessageTimestamp: message.timestamp,
@@ -720,9 +716,7 @@ export const useMessagesStore = create<MessagesState>()(
         );
 
         // Get friend's Envoi name if available
-        const friend = useFriendsStore
-          .getState()
-          .friends.find((f) => f.address === friendAddress);
+        const envoiName = friendNetworkName(friendAddress);
 
         // Merge with existing messages (dedupe by ID; reconcile pending->confirmed)
         const allMessages = mergeMessagesById(
@@ -741,7 +735,7 @@ export const useMessagesStore = create<MessagesState>()(
               ...threads,
               [friendAddress]: {
                 friendAddress,
-                friendEnvoiName: friend?.envoiName,
+                friendEnvoiName: envoiName,
                 messages: allMessages,
                 lastMessage: lastMsg,
                 lastMessageTimestamp: lastMsg?.timestamp || 0,
@@ -849,9 +843,7 @@ export const useMessagesStore = create<MessagesState>()(
           }
 
           // Get friend's Envoi name if available
-          const friend = useFriendsStore
-            .getState()
-            .friends.find((f) => f.address === friendAddress);
+          const envoiName = friendNetworkName(friendAddress);
 
           // Merge with existing messages (dedupe by ID; reconcile pending->confirmed)
           const allMessages = mergeMessagesById(
@@ -868,8 +860,7 @@ export const useMessagesStore = create<MessagesState>()(
               [friendAddress]: {
                 ...existingThread,
                 friendAddress,
-                friendEnvoiName:
-                  friend?.envoiName || existingThread?.friendEnvoiName,
+                friendEnvoiName: envoiName || existingThread?.friendEnvoiName,
                 messages: allMessages,
                 lastMessage: lastMsg,
                 lastMessageTimestamp: lastMsg?.timestamp || 0,
@@ -1051,9 +1042,7 @@ export const useMessagesStore = create<MessagesState>()(
 
           for (const [friendAddress, messages] of conversations) {
             const existing = existingThreads[friendAddress];
-            const friend = useFriendsStore
-              .getState()
-              .friends.find((f) => f.address === friendAddress);
+            const envoiName = friendNetworkName(friendAddress);
 
             // Merge messages (dedupe by ID; reconcile pending->confirmed)
             const allMessages = mergeMessagesById(
@@ -1075,7 +1064,7 @@ export const useMessagesStore = create<MessagesState>()(
 
             newThreads[friendAddress] = {
               friendAddress,
-              friendEnvoiName: friend?.envoiName,
+              friendEnvoiName: envoiName,
               messages: allMessages,
               lastMessage: lastMsg,
               lastMessageTimestamp: lastMsg?.timestamp || 0,

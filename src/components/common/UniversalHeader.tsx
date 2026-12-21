@@ -23,6 +23,7 @@ import { springConfigs } from '@/utils/animations';
 
 interface UniversalHeaderProps {
   title: string;
+  titleAccessibilityLabel?: string;
   scrollY?: SharedValue<number>;
   subtitle?: string;
   onAccountSelectorPress?: () => void;
@@ -72,6 +73,7 @@ function HeaderFrost({ scrollY }: { scrollY: SharedValue<number> }) {
 
 export default function UniversalHeader({
   title,
+  titleAccessibilityLabel,
   scrollY,
   subtitle,
   onAccountSelectorPress,
@@ -168,6 +170,7 @@ export default function UniversalHeader({
             adjustsFontSizeToFit
             minimumFontScale={0.8}
             accessibilityRole="header"
+            accessibilityLabel={titleAccessibilityLabel}
           >
             {title}
           </WholeWordText>

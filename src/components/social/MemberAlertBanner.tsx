@@ -1,7 +1,9 @@
+import { spokenNames } from '@/utils/friendLabel';
+import { MemberText } from '@/components/social/MemberText';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { Ionicons } from '@/components/common/Ionicons';
 import React from 'react';
-import { Text, View } from 'react-native';
+import { View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { GlassButton } from '@/components/common/GlassButton';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
@@ -53,12 +55,17 @@ export function MemberAlertBanner({ alert, group, name, showCard }: Props) {
           size={20}
           color={styles.bannerText.color}
         />
-        <Text accessibilityLiveRegion="polite" style={styles.bannerText}>
+        <MemberText accessibilityLiveRegion="polite" style={styles.bannerText}>
           {copy}
-        </Text>
+        </MemberText>
       </View>
       {(proposalId || kind !== 'self') && (
         <GlassButton
+          accessibilityLabel={
+            !proposalId && kind !== 'changed'
+              ? 'Remove ' + spokenNames(name)
+              : undefined
+          }
           label={
             proposalId
               ? 'View change'

@@ -635,8 +635,8 @@ export type SettingsStackParamList = {
 
 export type FriendsStackParamList = {
   FriendsList: undefined;
-  FriendProfile: { envoiName: string };
-  AddFriend: { initialQuery?: string } | undefined;
+  FriendProfile: { friendId: string };
+  AddFriend: { initialQuery?: string; qrResult?: string } | undefined;
   MyProfile: undefined;
   MessagesInbox: undefined;
   GroupInvite: { groupAddress: string };
