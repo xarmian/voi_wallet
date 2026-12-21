@@ -1,3 +1,4 @@
+import { useContentWidth } from '@/hooks/useContentWidth';
 import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import React from 'react';
 import { GlassSurface } from '@/components/common/GlassSurface';
@@ -8,7 +9,6 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   StyleSheet,
-  Dimensions,
   RefreshControl,
 } from 'react-native';
 import { Image } from 'expo-image';
@@ -16,9 +16,6 @@ import { Ionicons } from '@/components/common/Ionicons';
 import { NFTToken } from '@/types/nft';
 import { NFTService } from '@/services/nft';
 import { Theme } from '@/constants/themes';
-
-const { width } = Dimensions.get('window');
-const itemSize = (width - 60) / 2;
 
 interface NFTGridViewProps {
   nfts: NFTToken[];
@@ -58,6 +55,7 @@ export default function NFTGridView({
   ownershipMap = new Set(),
 }: NFTGridViewProps) {
   const tabBar = useTabBarLayout();
+  const itemSize = (useContentWidth() - 60) / 2;
   const hasImageError = (contractId: number, tokenId: string) => {
     return imageErrors.has(`${contractId}:${tokenId}`);
   };
@@ -78,7 +76,7 @@ export default function NFTGridView({
 
     return (
       <TouchableOpacity
-        style={styles.nftItem}
+        style={[styles.nftItem, { width: itemSize }]}
         onPress={() => onNFTPress(item)}
         onLongPress={onNFTLongPress ? () => onNFTLongPress(item) : undefined}
         activeOpacity={0.8}
@@ -213,7 +211,7 @@ const styles = StyleSheet.create({
   row: {
     justifyContent: 'space-between',
   },
-  nftItem: { marginBottom: 16, width: itemSize },
+  nftItem: { marginBottom: 16 },
   nftImageContainer: {
     width: '100%',
     aspectRatio: 1,

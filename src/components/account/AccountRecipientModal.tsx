@@ -1,3 +1,5 @@
+import { bottomSheetColumnStyle } from '@/constants/layout';
+import { useContentWidth } from '@/hooks/useContentWidth';
 import React, { useCallback, useMemo, useRef } from 'react';
 import {
   View,
@@ -6,7 +8,6 @@ import {
   TouchableOpacity,
   TextInput,
   ListRenderItem,
-  useWindowDimensions,
 } from 'react-native';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { Image } from 'expo-image';
@@ -106,7 +107,7 @@ export default function AccountRecipientModal({
   const insets = useSafeAreaInsets();
   const { lg: spacingLg, xs: spacingXs } = useThemeSpacing();
   const enlarged = useEnlargedText();
-  const { width } = useWindowDimensions();
+  const width = useContentWidth();
   // The width a tab label has: with three tabs the icon sits above it; with
   // two it sits beside it (TAB_ICON_SIZE plus the icon's right margin).
   const tabLabelWidth = showGroups
@@ -429,6 +430,7 @@ export default function AccountRecipientModal({
 
   return (
     <BottomSheetModal
+      containerStyle={bottomSheetColumnStyle}
       ref={bottomSheetRef}
       snapPoints={snapPoints}
       onChange={handleSheetChanges}

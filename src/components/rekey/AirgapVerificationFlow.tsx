@@ -21,7 +21,7 @@ import {
   ActivityIndicator,
   Modal,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { ColumnSafeArea } from '@/components/common/ContentColumn';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useTheme } from '@/contexts/ThemeContext';
 import { RemoteSignerAccountMetadata } from '@/types/wallet';
@@ -482,7 +482,7 @@ export function AirgapVerificationFlow({
       presentationStyle="pageSheet"
       onRequestClose={onCancel}
     >
-      <SafeAreaView
+      <ColumnSafeArea
         style={[
           styles.container,
           { backgroundColor: theme.colors.modalBackground },
@@ -536,7 +536,7 @@ export function AirgapVerificationFlow({
 
         {/* Content */}
         <View style={styles.content}>{renderContent()}</View>
-      </SafeAreaView>
+      </ColumnSafeArea>
     </Modal>
   );
 }

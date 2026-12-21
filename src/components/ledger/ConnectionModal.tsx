@@ -1,3 +1,4 @@
+import { columnStyle } from '@/constants/layout';
 import { NoticeSurface } from '@/components/common/NoticeSurface';
 import React, {
   useCallback,
@@ -403,6 +404,7 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'center',
     },
     modalContainer: {
+      ...columnStyle,
       padding: theme.spacing.md,
       borderWidth: 1,
       borderColor: theme.glassLevels[3].border,

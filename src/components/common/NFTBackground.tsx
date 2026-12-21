@@ -2,7 +2,9 @@ import React, { useMemo, useRef } from 'react';
 import { BlurTargetView } from 'expo-blur';
 import { BackdropTarget, isBlurViewAvailable } from './SafeBlurView';
 import { CoastBackdrop } from './CoastBackdrop';
-import { Platform, View, StyleSheet } from 'react-native';
+import { ContentColumn } from './ContentColumn';
+import { MAX_CONTENT_WIDTH } from '@/constants/layout';
+import { Platform, View, StyleSheet, useWindowDimensions } from 'react-native';
 import { wallpaper } from '@/constants/themes';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -13,7 +15,11 @@ import {
 } from 'react-native-safe-area-context';
 import { useTheme } from '@/contexts/ThemeContext';
 
+// A nested screen must not paint a second, cropped copy of a wide stack's wallpaper.
+const WideStackBackdrop = React.createContext(false);
+
 interface NFTBackgroundProps {
+  behindNavigator?: boolean;
   children: React.ReactNode;
   /** Show vignette overlay around edges */
   showVignette?: boolean;
@@ -62,6 +68,7 @@ function LightWallpaperHeader() {
 
 export const NFTBackground: React.FC<NFTBackgroundProps> = ({
   children,
+  behindNavigator = false,
   showVignette = true,
   vignetteIntensity = 0.65,
   showOverlay = true,
@@ -69,6 +76,10 @@ export const NFTBackground: React.FC<NFTBackgroundProps> = ({
   showBottomFade = true,
 }) => {
   const { theme, nftBackgroundEnabled, nftOverlayIntensity } = useTheme();
+  const wide = useWindowDimensions().width > MAX_CONTENT_WIDTH;
+  const hasStackBackdrop = React.useContext(WideStackBackdrop);
+  const parentTarget = React.useContext(BackdropTarget);
+  const Content = behindNavigator ? View : ContentColumn;
   const isDark = theme.mode === 'dark';
   const target = useRef<React.ComponentRef<typeof View>>(null);
   const needsTarget = Platform.OS === 'android' && isBlurViewAvailable();
@@ -105,9 +116,16 @@ export const NFTBackground: React.FC<NFTBackgroundProps> = ({
 
   return (
     <View
-      style={[styles.container, { backgroundColor: theme.colors.background }]}
+      style={[
+        styles.container,
+        !hasStackBackdrop && { backgroundColor: theme.colors.background },
+      ]}
     >
-      <BackdropTarget.Provider value={needsTarget ? target : undefined}>
+      <BackdropTarget.Provider
+        value={
+          hasStackBackdrop ? parentTarget : needsTarget ? target : undefined
+        }
+      >
         <Background
           ref={target}
           style={StyleSheet.absoluteFill}
@@ -115,7 +133,7 @@ export const NFTBackground: React.FC<NFTBackgroundProps> = ({
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
         >
-          {hasNFTBackground ? (
+          {hasStackBackdrop ? null : hasNFTBackground ? (
             <>
               <Image
                 source={{ uri: theme.backgroundImageUrl }}
@@ -221,7 +239,9 @@ export const NFTBackground: React.FC<NFTBackgroundProps> = ({
             <CoastBackdrop variant="world" />
           )}
         </Background>
-        <View style={styles.content}>{children}</View>
+        <WideStackBackdrop.Provider value={behindNavigator && wide}>
+          <Content style={styles.content}>{children}</Content>
+        </WideStackBackdrop.Provider>
       </BackdropTarget.Provider>
     </View>
   );

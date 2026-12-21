@@ -1,6 +1,6 @@
 import React from 'react';
-import { StyleSheet, View } from 'react-native';
-import { render } from '@testing-library/react-native';
+import { Dimensions, StyleSheet, View } from 'react-native';
+import { act, render } from '@testing-library/react-native';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { darkTheme, lightTheme } from '@/constants/themes';
 import { NFTBackground } from '../NFTBackground';
@@ -156,4 +156,40 @@ describe('NFTBackground', () => {
       ).toHaveLength(1);
     }
   );
+});
+
+it('keeps the stack wallpaper full width as the screen narrows to a column', async () => {
+  mockUseTheme.mockReturnValue({ theme: lightTheme });
+  const original = Dimensions.get('window');
+  const resize = (width: number) =>
+    act(async () => {
+      Dimensions.set({ window: { ...original, width } });
+    });
+  try {
+    await resize(1032);
+    const { container, getByTestId } = await render(
+      <NFTBackground behindNavigator>
+        <View testID="stack">
+          <NFTBackground>
+            <View testID="screen" />
+          </NFTBackground>
+        </View>
+      </NFTBackground>
+    );
+    const backdrops = () =>
+      container.queryAll((node) => node.type === 'CoastBackdrop');
+    expect(backdrops()).toHaveLength(1);
+    expect(
+      StyleSheet.flatten(getByTestId('stack').parent!.props.style).maxWidth
+    ).toBeUndefined();
+    expect(getByTestId('screen').parent).toHaveStyle({
+      width: '100%',
+      maxWidth: 640,
+      alignSelf: 'center',
+    });
+    await resize(390);
+    expect(backdrops()).toHaveLength(2);
+  } finally {
+    await resize(original.width);
+  }
 });

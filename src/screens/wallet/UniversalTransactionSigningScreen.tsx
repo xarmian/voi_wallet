@@ -1,3 +1,4 @@
+import { useContentWidth } from '@/hooks/useContentWidth';
 import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import { NoticeSurface } from '@/components/common/NoticeSurface';
 import { GlassSurface } from '@/components/common/GlassSurface';
@@ -35,9 +36,8 @@ import {
   Alert,
   AppState,
   Platform,
-  useWindowDimensions,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { ColumnSafeArea } from '@/components/common/ContentColumn';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RouteProp } from '@react-navigation/native';
 import { Ionicons } from '@/components/common/Ionicons';
@@ -613,7 +613,7 @@ export function TransactionReview({
   const styles = useThemedStyles(createStyles);
   const buttonRow = useButtonRowStyles();
   const enlarged = useEnlargedText();
-  const { width: windowWidth } = useWindowDimensions();
+  const columnWidth = useContentWidth();
   const authController = useTransactionAuthController();
 
   // `shown` is how the request ended, in words: the caller shows it as the
@@ -2048,7 +2048,7 @@ export function TransactionReview({
         16,
         // Less the bar's padding (16) and the button's margin (8) and
         // padding (8), on each side.
-        windowWidth - 64
+        columnWidth - 64
       )
     : undefined;
 
@@ -2062,7 +2062,7 @@ export function TransactionReview({
   );
 
   return (
-    <SafeAreaView
+    <ColumnSafeArea
       onTouchStart={() => reviewGrant.touch(requestKey)}
       style={[styles.container, tabBar.aboveBar]}
       edges={tabBar.safeEdges}
@@ -2279,7 +2279,7 @@ export function TransactionReview({
           !requiresReviewUnlock && !usesLedger && authState.biometricEnabled
         }
       />
-    </SafeAreaView>
+    </ColumnSafeArea>
   );
 }
 

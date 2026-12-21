@@ -27,7 +27,7 @@ import {
   ScrollView,
   AppState,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { ColumnSafeArea } from '@/components/common/ContentColumn';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useTheme } from '@/contexts/ThemeContext';
 import { RemoteSignerAccountMetadata } from '@/types/wallet';
@@ -836,7 +836,7 @@ export function TransferToAirgapFlow({
       presentationStyle="pageSheet"
       onRequestClose={canClose ? onCancel : undefined}
     >
-      <SafeAreaView
+      <ColumnSafeArea
         style={[
           styles.container,
           { backgroundColor: theme.colors.modalBackground },
@@ -884,7 +884,7 @@ export function TransferToAirgapFlow({
 
         {/* Content */}
         <View style={styles.content}>{renderContent()}</View>
-      </SafeAreaView>
+      </ColumnSafeArea>
     </Modal>
   );
 }

@@ -1,3 +1,4 @@
+import { useContentWidth } from '@/hooks/useContentWidth';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { CoastSafeArea } from '@/components/common/CoastSafeArea';
 import React, { useState, useRef, useEffect } from 'react';
@@ -8,7 +9,6 @@ import {
   TouchableOpacity,
   ScrollView,
   Alert,
-  useWindowDimensions,
 } from 'react-native';
 
 import { Ionicons } from '@/components/common/Ionicons';
@@ -64,7 +64,7 @@ export default function MnemonicBackupFlow({
   const [isVerificationStep, setIsVerificationStep] = useState(false);
   const { theme } = useTheme();
   const enlarged = useEnlargedText();
-  const { width } = useWindowDimensions();
+  const width = useContentWidth();
   const clipboardClearRef = useRef<ClipboardClearHandle | null>(null);
   const mountedRef = useRef(true);
   // Monotonic per-copy token: only the latest tap's continuation is allowed to

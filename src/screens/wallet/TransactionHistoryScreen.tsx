@@ -1,3 +1,4 @@
+import { useContentWidth } from '@/hooks/useContentWidth';
 import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import React, {
   useState,
@@ -15,7 +16,6 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   ListRenderItem,
-  useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@/components/common/Ionicons';
@@ -65,12 +65,12 @@ export default function TransactionHistoryScreen() {
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
   const enlarged = useEnlargedText();
-  const { width: windowWidth } = useWindowDimensions();
-  // The title's width: the window less the header's padding (spacing.lg on
+  const columnWidth = useContentWidth();
+  // The title's width: the column less the header's padding (spacing.lg on
   // both sides), the back button (24 and spacing.xs on both sides), the
   // title's margin (32) and the spacer (32).
   const titleWidth =
-    windowWidth - 2 * theme.spacing.lg - 2 * theme.spacing.xs - 88;
+    columnWidth - 2 * theme.spacing.lg - 2 * theme.spacing.xs - 88;
   const currentNetwork = useCurrentNetwork();
 
   const { updateActivity } = useAuth();

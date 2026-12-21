@@ -84,6 +84,7 @@ import type { WalletConnectSessionBinding } from '@/services/transactions/unifie
 import { ScannedAccount } from '@/utils/accountQRParser';
 import { NFTToken, ARC72Collection } from '@/types/nft';
 import { SerializableClaimableItem } from '@/types/claimable';
+import { contentColumnStyle } from '@/constants/layout';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { GlassTabBar } from '@/components/navigation/GlassTabBar';
 import { useStackAnimation } from './useStackAnimation';
@@ -684,17 +685,21 @@ const FriendsStack = createNativeStackNavigator<FriendsStackParamList>();
 const AirgapStack = createNativeStackNavigator<AirgapStackParamList>();
 const Tab = createBottomTabNavigator<MainTabParamList>();
 
+// These root screens draw their own backdrop and center the content inside it.
+// Main keeps its tab stacks, wallpaper, and floating controls at window width.
+const fullWidthScreen = { contentStyle: { width: '100%' } } as const;
+
 function WalletStackNavigator() {
   const { push } = useStackAnimation();
   return (
-    <NFTBackground>
+    <NFTBackground behindNavigator>
       <WalletStack.Navigator
         screenOptions={{
           headerShown: false,
           animation: push,
           gestureEnabled: true,
           gestureDirection: 'horizontal',
-          contentStyle: { backgroundColor: 'transparent' },
+          contentStyle: contentColumnStyle,
         }}
       >
         <WalletStack.Screen name="HomeMain" component={HomeScreen} />
@@ -760,14 +765,14 @@ function WalletStackNavigator() {
 function NFTStackNavigator() {
   const { push } = useStackAnimation();
   return (
-    <NFTBackground>
+    <NFTBackground behindNavigator>
       <NFTStack.Navigator
         screenOptions={{
           headerShown: false,
           animation: push,
           gestureEnabled: true,
           gestureDirection: 'horizontal',
-          contentStyle: { backgroundColor: 'transparent' },
+          contentStyle: contentColumnStyle,
         }}
       >
         <NFTStack.Screen name="NFTMain" component={NFTScreen} />
@@ -793,7 +798,7 @@ function NFTStackNavigator() {
 function SettingsStackNavigator() {
   const { push } = useStackAnimation();
   return (
-    <NFTBackground>
+    <NFTBackground behindNavigator>
       <SettingsStack.Navigator
         initialRouteName="SettingsMain"
         screenOptions={{
@@ -801,7 +806,7 @@ function SettingsStackNavigator() {
           animation: push,
           gestureEnabled: true,
           gestureDirection: 'horizontal',
-          contentStyle: { backgroundColor: 'transparent' },
+          contentStyle: contentColumnStyle,
         }}
       >
         <SettingsStack.Screen name="SettingsMain" component={SettingsScreen} />
@@ -898,7 +903,7 @@ function SettingsStackNavigator() {
 function FriendsStackNavigator() {
   const { push } = useStackAnimation();
   return (
-    <NFTBackground>
+    <NFTBackground behindNavigator>
       <FriendsStack.Navigator
         initialRouteName="FriendsList"
         screenOptions={{
@@ -906,7 +911,7 @@ function FriendsStackNavigator() {
           animation: push,
           gestureEnabled: true,
           gestureDirection: 'horizontal',
-          contentStyle: { backgroundColor: 'transparent' },
+          contentStyle: contentColumnStyle,
         }}
       >
         <FriendsStack.Screen name="FriendsList" component={FriendsScreen} />
@@ -944,14 +949,14 @@ function FriendsStackNavigator() {
 function AirgapStackNavigator() {
   const { push } = useStackAnimation();
   return (
-    <NFTBackground>
+    <NFTBackground behindNavigator>
       <AirgapStack.Navigator
         screenOptions={{
           headerShown: false,
           animation: push,
           gestureEnabled: true,
           gestureDirection: 'horizontal',
-          contentStyle: { backgroundColor: 'transparent' },
+          contentStyle: contentColumnStyle,
         }}
       >
         <AirgapStack.Screen name="AirgapHome" component={AirgapHomeScreen} />
@@ -1311,9 +1316,14 @@ function AppStack() {
         animation: push,
         gestureEnabled: true,
         gestureDirection: 'horizontal',
+        contentStyle: contentColumnStyle,
       }}
     >
-      <Stack.Screen name="Onboarding" component={OnboardingScreen} />
+      <Stack.Screen
+        name="Onboarding"
+        component={OnboardingScreen}
+        options={fullWidthScreen}
+      />
       <Stack.Screen
         name="CreateWallet"
         component={CreateWalletScreen}
@@ -1323,7 +1333,7 @@ function AppStack() {
         // beforeRemove listener once it has begun — so the gesture is disabled
         // outright and the screen's beforeRemove listener guards the remaining
         // pop paths (header back, Android hardware back).
-        options={{ gestureEnabled: false }}
+        options={{ ...fullWidthScreen, gestureEnabled: false }}
       />
       <Stack.Screen
         name="SecuritySetup"
@@ -1335,28 +1345,48 @@ function AppStack() {
         initialParams={
           authState.pinSetupResume ? { source: 'restore' } : undefined
         }
+        options={fullWidthScreen}
       />
-      <Stack.Screen name="MnemonicImport" component={MnemonicImportScreen} />
-      <Stack.Screen name="AddWatchAccount" component={AddWatchAccountScreen} />
-      <Stack.Screen name="Main" component={MainTabNavigator} />
-      <Stack.Screen name="WalletConnectSessions" component={SessionsScreen} />
+      <Stack.Screen
+        name="MnemonicImport"
+        component={MnemonicImportScreen}
+        options={fullWidthScreen}
+      />
+      <Stack.Screen
+        name="AddWatchAccount"
+        component={AddWatchAccountScreen}
+        options={fullWidthScreen}
+      />
+      <Stack.Screen
+        name="Main"
+        component={MainTabNavigator}
+        options={fullWidthScreen}
+      />
+      <Stack.Screen
+        name="WalletConnectSessions"
+        component={SessionsScreen}
+        options={fullWidthScreen}
+      />
       <Stack.Screen
         name="WalletConnectPairing"
         component={WalletConnectPairingScreen}
+        options={fullWidthScreen}
       />
       <Stack.Screen
         name="WalletConnectError"
         component={WalletConnectErrorScreen}
+        options={fullWidthScreen}
       />
       <Stack.Screen
         name="UniversalTransactionSigning"
         component={UniversalTransactionSigningScreen}
-        options={{ headerShown: false }}
+        options={{ ...fullWidthScreen, headerShown: false }}
       />
       <Stack.Screen
         name="QRScanner"
         component={QRScannerScreen}
         options={{
+          ...fullWidthScreen,
           presentation: 'modal',
           headerShown: false,
           animation: modal,
@@ -1368,6 +1398,7 @@ function AppStack() {
         name="QRAccountImport"
         component={QRAccountImportScreen}
         options={{
+          ...fullWidthScreen,
           presentation: 'modal',
           headerShown: false,
           animation: modal,
@@ -1378,14 +1409,13 @@ function AppStack() {
       <Stack.Screen
         name="AccountImportPreview"
         component={AccountImportPreviewScreen}
-        options={{
-          headerShown: false,
-        }}
+        options={{ ...fullWidthScreen, headerShown: false }}
       />
       <Stack.Screen
         name="LedgerAccountImport"
         component={LedgerAccountImportScreen}
         options={{
+          ...fullWidthScreen,
           headerShown: false,
           presentation: 'modal',
           animation: modal,
@@ -1398,6 +1428,7 @@ function AppStack() {
         name="RestoreWallet"
         component={RestoreWalletScreen}
         options={{
+          ...fullWidthScreen,
           headerShown: false,
           presentation: 'modal',
           animation: modal,
@@ -1409,6 +1440,7 @@ function AppStack() {
         name="SignRequestScanner"
         component={SignRequestScannerScreen}
         options={{
+          ...fullWidthScreen,
           headerShown: false,
           presentation: 'modal',
           animation: modal,
@@ -1419,22 +1451,19 @@ function AppStack() {
       <Stack.Screen
         name="RemoteSignerTransactionReview"
         component={TransactionReviewScreen}
-        options={{
-          headerShown: false,
-        }}
+        options={{ ...fullWidthScreen, headerShown: false }}
       />
       <Stack.Screen
         name="SignatureDisplay"
         component={SignatureDisplayScreen}
-        options={{
-          headerShown: false,
-        }}
+        options={{ ...fullWidthScreen, headerShown: false }}
       />
       {/* ARC-0090 deep link screens */}
       <Stack.Screen
         name="KeyregConfirm"
         component={KeyregConfirmScreen}
         options={{
+          ...fullWidthScreen,
           headerShown: false,
           presentation: 'modal',
           animation: modal,
@@ -1446,6 +1475,7 @@ function AppStack() {
         name="AppCallConfirm"
         component={AppCallConfirmScreen}
         options={{
+          ...fullWidthScreen,
           headerShown: false,
           presentation: 'modal',
           animation: modal,
@@ -1457,6 +1487,7 @@ function AppStack() {
         name="AppInfoModal"
         component={AppInfoModal}
         options={{
+          ...fullWidthScreen,
           headerShown: false,
           presentation: 'modal',
           animation: modal,

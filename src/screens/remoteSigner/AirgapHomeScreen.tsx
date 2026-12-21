@@ -1,3 +1,4 @@
+import { useContentWidth } from '@/hooks/useContentWidth';
 import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 /**
  * AirgapHomeScreen - Dedicated home screen for airgap/signer mode
@@ -14,7 +15,6 @@ import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@/components/common/Ionicons';
@@ -106,7 +106,7 @@ export default function AirgapHomeScreen() {
   const buttonRow = useButtonRowStyles();
   const colors = useThemeColors();
   const { theme } = useTheme();
-  const { width: windowWidth } = useWindowDimensions();
+  const columnWidth = useContentWidth();
   const enlarged = useEnlargedText();
 
   // State
@@ -324,7 +324,7 @@ export default function AirgapHomeScreen() {
                           15,
                           // Less the screen's padding and the card's, each
                           // spacing.lg on both sides.
-                          windowWidth - 4 * theme.spacing.lg
+                          columnWidth - 4 * theme.spacing.lg
                         )
                       : undefined
                   }

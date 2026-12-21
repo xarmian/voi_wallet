@@ -1,15 +1,9 @@
+import { useContentWidth } from '@/hooks/useContentWidth';
 import { useMotion } from '@/hooks/useMotion';
 import { CoastBackdrop } from '@/components/common/CoastBackdrop';
 import WholeWordText from '@/components/common/WholeWordText';
 import React, { useCallback } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  Pressable,
-  ScrollView,
-  useWindowDimensions,
-} from 'react-native';
+import { View, Text, StyleSheet, Pressable, ScrollView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@/components/common/Ionicons';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -151,7 +145,7 @@ export default function OnboardingScreen({ navigation }: Props) {
   const { theme } = useTheme();
   const styles = useThemedStyles(createStyles);
   const enlarged = useEnlargedText();
-  const { width } = useWindowDimensions();
+  const width = useContentWidth();
   const { reduced } = useMotion();
 
   // Header entrance animation

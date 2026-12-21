@@ -16,6 +16,7 @@ import Animated, {
   useSharedValue,
   withSpring,
 } from 'react-native-reanimated';
+import { columnStyle } from '@/constants/layout';
 import { ChromeGlass } from '@/components/common/ChromeGlass';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useMotion } from '@/hooks/useMotion';
@@ -175,6 +176,7 @@ export function GlassTabBar({
         left: 0,
         right: 0,
         backgroundColor: 'transparent',
+        paddingHorizontal: 14,
         paddingBottom: tabBarBottomSpacing(insets.bottom),
       }}
     >
@@ -228,7 +230,7 @@ export function GlassTabBar({
 }
 
 const styles = StyleSheet.create({
-  float: { marginHorizontal: 14, borderRadius: radius },
+  float: { ...columnStyle, borderRadius: radius },
   pill: {
     borderRadius: radius,
     paddingVertical: PILL_PADDING,

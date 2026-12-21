@@ -1,3 +1,4 @@
+import { bottomSheetColumnStyle } from '@/constants/layout';
 import React, { useCallback, useMemo, useRef } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { GlassSurface } from '@/components/common/GlassSurface';
@@ -141,6 +142,7 @@ export default function AddAccountModal({
 
   return (
     <BottomSheetModal
+      containerStyle={bottomSheetColumnStyle}
       ref={bottomSheetRef}
       enableDynamicSizing
       onChange={handleSheetChanges}

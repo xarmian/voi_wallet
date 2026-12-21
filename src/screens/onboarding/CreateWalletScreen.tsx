@@ -1,15 +1,9 @@
+import { useContentWidth } from '@/hooks/useContentWidth';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import WholeWordText from '@/components/common/WholeWordText';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import React, { useState } from 'react';
-import {
-  Alert,
-  View,
-  Text,
-  StyleSheet,
-  Platform,
-  useWindowDimensions,
-} from 'react-native';
+import { Alert, View, Text, StyleSheet, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@/components/common/Ionicons';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -46,7 +40,7 @@ export default function CreateWalletScreen({ navigation }: Props) {
   const styles = useThemedStyles(createStyles);
   const { scrollY } = useHeaderFrost();
   const enlarged = useEnlargedText();
-  const { width } = useWindowDimensions();
+  const width = useContentWidth();
 
   // Block OS screenshots / screen recordings while the new wallet's recovery
   // phrase is displayed (no-op on the web/extension target).

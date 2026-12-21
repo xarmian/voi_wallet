@@ -13,7 +13,7 @@ import {
   Alert,
   ActivityIndicator,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { ColumnSafeArea } from '@/components/common/ContentColumn';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RouteProp, useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@/components/common/Ionicons';
@@ -278,7 +278,7 @@ export default function QRAccountImportScreen({ navigation, route }: Props) {
   }
 
   return (
-    <SafeAreaView
+    <ColumnSafeArea
       // Camera viewfinder chrome is fixed black/white regardless of theme
       style={[
         styles.container,
@@ -418,7 +418,7 @@ export default function QRAccountImportScreen({ navigation, route }: Props) {
           </Text>
         </View>
       </View>
-    </SafeAreaView>
+    </ColumnSafeArea>
   );
 }
 

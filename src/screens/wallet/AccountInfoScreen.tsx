@@ -1,3 +1,4 @@
+import { useContentWidth } from '@/hooks/useContentWidth';
 import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import { getNetworkConfig } from '@/services/network/config';
 import React, { useState, useEffect, useCallback } from 'react';
@@ -9,7 +10,6 @@ import {
   ScrollView,
   RefreshControl,
   ActivityIndicator,
-  Dimensions,
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -78,8 +78,6 @@ interface NetworkStats {
   nativeSymbol: string;
 }
 
-const screenWidth = Dimensions.get('window').width;
-
 /**
  * Categorical chart palette: these encode series identity, not a semantic theme
  * role, so they stay independent of the active palette. Every entry must be a
@@ -106,11 +104,9 @@ export const ASSET_DISTRIBUTION_COLORS = [
 // left-of-centre, because chart-kit reserved the right half for its own legend.
 // Ours stays hand-rolled below the chart, so the offset is kept purely for
 // visual parity.
-const PIE_CHART_WIDTH = screenWidth - 60;
 const PIE_CHART_HEIGHT = 220;
 const PIE_CHART_PADDING_LEFT = 15;
 const PIE_RADIUS = PIE_CHART_HEIGHT / 2.5;
-const PIE_CENTER_X = PIE_CHART_WIDTH / 4 + PIE_CHART_PADDING_LEFT;
 const PIE_CENTER_Y = PIE_CHART_HEIGHT / 2;
 
 /**
@@ -122,20 +118,22 @@ const PIE_CENTER_Y = PIE_CHART_HEIGHT / 2;
  * Exported for the render smoke test.
  */
 export function AssetDistributionPie({ data }: { data: AssetDistribution[] }) {
+  const chartWidth = useContentWidth() - 60;
+  const centerX = chartWidth / 4 + PIE_CHART_PADDING_LEFT;
   const slices = computePieSlices({
     values: data.map((item) => item.population),
     radius: PIE_RADIUS,
-    cx: PIE_CENTER_X,
+    cx: centerX,
     cy: PIE_CENTER_Y,
   });
 
   return (
-    <Svg width={PIE_CHART_WIDTH} height={PIE_CHART_HEIGHT}>
+    <Svg width={chartWidth} height={PIE_CHART_HEIGHT}>
       {slices.map((slice) =>
         slice.isFullCircle ? (
           <Circle
             key={slice.index}
-            cx={PIE_CENTER_X}
+            cx={centerX}
             cy={PIE_CENTER_Y}
             r={PIE_RADIUS}
             fill={data[slice.index].color}

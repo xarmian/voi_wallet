@@ -1,3 +1,4 @@
+import { columnStyle } from '@/constants/layout';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { useCoverPaused } from '@/hooks/useCoverPaused';
 import React, { useState, useCallback, useEffect } from 'react';
@@ -315,6 +316,7 @@ const createStyles = (theme: Theme) =>
       paddingHorizontal: theme.spacing.lg,
     },
     modal: {
+      ...columnStyle,
       borderRadius: theme.borderRadius.xxl,
       paddingHorizontal: theme.spacing.lg,
       paddingVertical: 28,

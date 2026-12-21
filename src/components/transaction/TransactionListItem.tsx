@@ -1,12 +1,7 @@
+import { useContentWidth } from '@/hooks/useContentWidth';
 import NativeTokenIcon from '@/components/common/NativeTokenIcon';
 import React, { useState } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-  useWindowDimensions,
-} from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@/components/common/Ionicons';
 import { TransactionInfo, AssetBalance, AssetParams } from '@/types/wallet';
@@ -51,12 +46,12 @@ const TransactionListItem = React.memo(
     const themeColors = useThemeColors();
     const { theme } = useTheme();
     const enlarged = useEnlargedText();
-    const { width: windowWidth } = useWindowDimensions();
-    // The type's line: the window less the list's padding (spacing.md) and the
+    const columnWidth = useContentWidth();
+    // The type's line: the column less the list's padding (spacing.md) and the
     // row's (spacing.lg) on each side, the status stripe (3), the asset icon and
     // its margin (48 + spacing.md), the type's icon (20) and the chevron (20).
     const typeWidth =
-      windowWidth - 3 * theme.spacing.md - 2 * theme.spacing.lg - 91;
+      columnWidth - 3 * theme.spacing.md - 2 * theme.spacing.lg - 91;
 
     const isOutgoing = transaction.from === activeAccountAddress;
 

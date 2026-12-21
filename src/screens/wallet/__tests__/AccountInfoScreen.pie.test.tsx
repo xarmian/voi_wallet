@@ -11,6 +11,7 @@
 
 import React from 'react';
 import { Dimensions } from 'react-native';
+import { MAX_CONTENT_WIDTH } from '@/constants/layout';
 import { render } from '@testing-library/react-native';
 
 // AccountInfoScreen is a large screen module; the pie is one exported piece of
@@ -77,9 +78,10 @@ import {
 
 type Distribution = React.ComponentProps<typeof AssetDistributionPie>['data'];
 
-// The layout constants the component derives from the screen width, mirrored
+// The layout constants the component derives from the column width, mirrored
 // here so the assertions do not hardcode jest's window size.
-const chartWidth = Dimensions.get('window').width - 60;
+const chartWidth =
+  Math.min(Dimensions.get('window').width, MAX_CONTENT_WIDTH) - 60;
 const radius = 220 / 2.5;
 const cx = chartWidth / 4 + 15;
 const cy = 220 / 2;

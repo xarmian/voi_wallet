@@ -1,3 +1,4 @@
+import { useContentWidth } from '@/hooks/useContentWidth';
 import React from 'react';
 import {
   View,
@@ -6,7 +7,6 @@ import {
   TouchableOpacity,
   Linking,
   Alert,
-  useWindowDimensions,
 } from 'react-native';
 import { Image } from 'expo-image';
 import * as Clipboard from 'expo-clipboard';
@@ -251,16 +251,16 @@ export default function EnvoiProfileCard({
   const styles = useThemedStyles(createStyles);
   const themeColors = useThemeColors();
   const { theme } = useTheme();
-  const { width: windowWidth } = useWindowDimensions();
+  const columnWidth = useContentWidth();
   const enlarged = useEnlargedText();
   const walletAccounts = useWalletStore((state) => state.wallet?.accounts);
   const displayName = group?.name ?? (envoiProfile?.name || name);
   const bio = envoiProfile?.bio;
-  // The width of the card's content: the window less, on each side, the
+  // The width of the card's content: the column less, on each side, the
   // padding of the screen (spacing.md at most), of the card (spacing.lg) and
   // of the glass card's content (spacing.md).
   const contentWidth =
-    windowWidth - 2 * (2 * theme.spacing.md + theme.spacing.lg);
+    columnWidth - 2 * (2 * theme.spacing.md + theme.spacing.lg);
   const socialLinks = envoiProfile?.socialLinks;
 
   const renderBio = () => {
