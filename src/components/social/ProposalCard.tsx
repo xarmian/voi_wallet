@@ -316,7 +316,7 @@ export function ProposalCard({
           )}
           {!!proposal.description && (
             <Text style={styles.body}>
-              “{stripDappText(proposal.description)}”
+              {'"' + plainQuotes(stripDappText(proposal.description)) + '"'}
             </Text>
           )}
           <View style={[styles.row, styles.members]}>

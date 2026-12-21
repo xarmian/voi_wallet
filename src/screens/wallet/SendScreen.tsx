@@ -1,3 +1,4 @@
+import { useFriendsStore } from '@/store/friendsStore';
 import { useAddressLabel } from '@/hooks/useAddressLabel';
 import { AddressName } from '@/components/social/AddressName';
 import { safeNetworkName } from '@/utils/friendLabel';
@@ -995,7 +996,11 @@ function SendForm() {
 
     const looksLikeName =
       /^[a-z0-9-_.]+$/.test(normalized) && normalized.length >= 2;
-    if (!looksLikeName) {
+    // A private nickname typed here must not reach the name service.
+    const matchesNickname = useFriendsStore
+      .getState()
+      .friends.some((f) => f.nickname?.toLowerCase().includes(normalized));
+    if (!looksLikeName || matchesNickname) {
       setSearchResults([]);
       setIsSearchingNames(false);
       return;

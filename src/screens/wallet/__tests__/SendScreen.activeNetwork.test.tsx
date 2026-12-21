@@ -1,3 +1,4 @@
+import { useFriendsStore } from '@/store/friendsStore';
 /**
  * Send builds on the active network. A route network that isn't active shows
  * the switch prompt in place of the form (Switch goes through
@@ -540,6 +541,36 @@ describe('the form on the active network', () => {
     expect(searched).toEqual(searched.map(() => VOI));
     expect(searched.length).toBeGreaterThan(0);
     expect(mockResolveAddressOrName).toHaveBeenCalledWith('alice', VOI);
+  });
+
+  it('does not send a typed nickname to the name search', async () => {
+    useFriendsStore.setState({
+      friends: [
+        {
+          id: 'friend_mom',
+          address: PAYEE,
+          nickname: 'Mom',
+          addedAt: 1,
+          isFavorite: false,
+          profileLastUpdated: 1,
+        },
+      ],
+      isInitialized: true,
+    });
+    try {
+      const screen = await render(<SendScreen />);
+      await settle();
+      mockSearchNames.mockClear();
+      await fireEvent.changeText(
+        screen.getByPlaceholderText('Enter address'),
+        'mom'
+      );
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      expect(mockSearchNames).not.toHaveBeenCalled();
+      await screen.unmount();
+    } finally {
+      useFriendsStore.setState({ friends: [], isInitialized: false });
+    }
   });
 
   it('a failed name search looks the same as one with no match', async () => {

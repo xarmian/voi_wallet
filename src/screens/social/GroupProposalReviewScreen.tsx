@@ -16,7 +16,7 @@ import { getNetworkConfig } from '@/services/network/config';
 import { messagingNetworkId } from '@/services/messaging/messagingNetwork';
 import { sameBytes } from '@/services/transactions/groupAssembly';
 import { groupRestriction } from '@/store/groupsDisplay';
-import { stripDappText } from '@/utils/dappText';
+import { plainQuotes, stripDappText } from '@/utils/dappText';
 import React, {
   useCallback,
   useRef,
@@ -438,7 +438,7 @@ function Review({ group, address, ready }: GroupProps) {
                   {name(proposer)} wrote:
                 </MemberText>
                 <Text style={styles.name}>
-                  “{stripDappText(source.description)}”
+                  {'"' + plainQuotes(stripDappText(source.description)) + '"'}
                 </Text>
               </>
             )}

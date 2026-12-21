@@ -47,6 +47,8 @@ it('limits friends store imports to reviewed modules', () => {
     'screens/social/MessagesInboxScreen.tsx',
     'screens/social/useMemberNames.ts',
     'screens/social/useRecipientSearch.ts',
+    // Reads nicknames only to keep a typed one out of the name search.
+    'screens/wallet/SendScreen.tsx',
     'store/groupsStore.ts',
     'store/friendNetworkName.ts',
   ];
