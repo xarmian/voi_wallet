@@ -27,7 +27,11 @@ jest.mock('@/contexts/ThemeContext', () => ({
 }));
 jest.mock('expo-image', () => ({ Image: () => null }));
 jest.mock('@/components/common/Ionicons', () => ({ Ionicons: () => null }));
-jest.mock('@/components/account/AccountAvatar', () => () => null);
+const mockAvatar = jest.fn();
+jest.mock('@/components/account/AccountAvatar', () => (props: unknown) => {
+  mockAvatar(props);
+  return null;
+});
 jest.mock('@/components/common/GlassCard', () => {
   const { GlassCard } = jest.requireActual('@/components/common/GlassCard');
   return {
@@ -123,4 +127,11 @@ it('keeps the short address by default for a named profile', async () => {
     view.getByText(address.slice(0, 6) + '...' + address.slice(-4))
   ).toBeTruthy();
   expect(view.queryByText(address)).toBeNull();
+});
+
+it('can display a saved friend without requesting an avatar', async () => {
+  await render(<EnvoiProfileCard address={ADDRESS} lookupAvatar={false} />);
+  expect(mockAvatar).toHaveBeenCalledWith(
+    expect.objectContaining({ useEnvoiAvatar: false })
+  );
 });

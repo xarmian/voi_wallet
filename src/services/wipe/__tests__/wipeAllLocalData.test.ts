@@ -660,7 +660,7 @@ describe('in-memory state', () => {
   /** Start adding carol; resolves once the name lookup is under way. */
   async function startAdding() {
     mockEnvoiLookup.resolve = undefined;
-    const adding = useFriendsStore.getState().addFriend('carol');
+    const adding = useFriendsStore.getState().addFriend('carol', 'voi-mainnet');
     adding.catch(() => undefined);
     // The store reads its saved list before it looks the name up.
     for (let i = 0; i < 1000 && !mockEnvoiLookup.resolve; i++)

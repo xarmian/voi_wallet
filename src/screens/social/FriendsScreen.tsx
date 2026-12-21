@@ -17,6 +17,9 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useWallpaperLabelStyle } from '@/hooks/useWallpaperLabelStyle';
 import { Theme } from '@/constants/themes';
+import { useCurrentNetwork } from '@/store/networkStore';
+import { addFriendHint } from '@/utils/friendLabel';
+import { nameServiceOf } from '@/utils/friendOnNetwork';
 import { useFriendsStore, useSortedFriends } from '@/store/friendsStore';
 import { Friend } from '@/types/social';
 import FriendListItem from '@/components/social/FriendListItem';
@@ -41,7 +44,9 @@ export default function FriendsScreen() {
   const [searchQuery, setSearchQuery] = useState('');
   const [isRefreshing, setIsRefreshing] = useState(false);
 
-  const sortedFriends = useSortedFriends();
+  const networkId = useCurrentNetwork();
+  const service = nameServiceOf(networkId);
+  const sortedFriends = useSortedFriends(networkId);
   const initialize = useFriendsStore((s) => s.initialize);
   const isInitialized = useFriendsStore((s) => s.isInitialized);
   const isLoading = useFriendsStore((s) => s.isLoading);
@@ -56,7 +61,7 @@ export default function FriendsScreen() {
 
   // Filter friends based on search
   const filteredFriends = searchQuery.trim()
-    ? searchFriends(searchQuery)
+    ? searchFriends(searchQuery, networkId)
     : sortedFriends;
 
   // Group friends into SectionList sections (empty groups are omitted so no
@@ -94,9 +99,9 @@ export default function FriendsScreen() {
   // Handle refresh
   const handleRefresh = useCallback(async () => {
     setIsRefreshing(true);
-    await refreshAllProfiles();
+    await refreshAllProfiles(networkId);
     setIsRefreshing(false);
-  }, [refreshAllProfiles]);
+  }, [refreshAllProfiles, networkId]);
 
   // Handle my profile
   const handleMyProfile = useCallback(() => {
@@ -124,7 +129,7 @@ export default function FriendsScreen() {
       <ListEmptyState
         icon="people-outline"
         title="No friends yet"
-        subtitle="Add friends by Envoi name or address."
+        subtitle={addFriendHint(service)}
         style={styles.emptyState}
         action={
           <GlassButton
@@ -140,6 +145,7 @@ export default function FriendsScreen() {
     );
   }, [
     isLoading,
+    service,
     searchQuery,
     styles.emptyState,
     handleAddFriend,
@@ -179,18 +185,20 @@ export default function FriendsScreen() {
           showAccountSelector={false}
           onAccountSelectorPress={() => {}}
           rightAction={
-            <TouchableOpacity
-              style={styles.profileButton}
-              onPress={handleMyProfile}
-              accessibilityRole="button"
-              accessibilityLabel="My profile"
-            >
-              <Ionicons
-                name="person-circle-outline"
-                size={28}
-                color={theme.colors.primary}
-              />
-            </TouchableOpacity>
+            service === 'Envoi' && (
+              <TouchableOpacity
+                style={styles.profileButton}
+                onPress={handleMyProfile}
+                accessibilityRole="button"
+                accessibilityLabel="My profile"
+              >
+                <Ionicons
+                  name="person-circle-outline"
+                  size={28}
+                  color={theme.colors.primary}
+                />
+              </TouchableOpacity>
+            )
           }
         />
 
@@ -222,7 +230,7 @@ export default function FriendsScreen() {
               </TouchableOpacity>
             )}
           </View>
-          {searchQuery.trim().length > 0 && (
+          {service && searchQuery.trim().length > 0 && (
             <TouchableOpacity
               style={styles.searchExpandButton}
               onPress={() =>
@@ -231,7 +239,7 @@ export default function FriendsScreen() {
                 })
               }
               accessibilityRole="button"
-              accessibilityLabel={`Search Envoi for ${searchQuery.trim()}`}
+              accessibilityLabel={`Search ${service} for ${searchQuery.trim()}`}
             >
               <Ionicons
                 name="person-add-outline"
@@ -239,7 +247,7 @@ export default function FriendsScreen() {
                 color={theme.colors.primary}
               />
               <Text style={styles.searchExpandText}>
-                Search Envoi for &quot;{searchQuery.trim()}&quot;
+                Search {service} for &quot;{searchQuery.trim()}&quot;
               </Text>
             </TouchableOpacity>
           )}

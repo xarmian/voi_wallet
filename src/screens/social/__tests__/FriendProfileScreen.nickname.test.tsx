@@ -10,8 +10,10 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
 }));
 jest.mock('@/services/envoi', () => ({}));
 jest.mock('@/services/network', () => ({}));
+let mockNetwork = 'voi-mainnet';
 jest.mock('@/store/networkStore', () => ({
-  useCurrentNetworkConfig: () => null,
+  useCurrentNetworkConfig: () =>
+    require('@/services/network/config').getNetworkConfig(mockNetwork),
 }));
 jest.mock('@/store/experimentalStore', () => ({
   useIsMessagingEnabled: () => true,
@@ -32,7 +34,11 @@ jest.mock('react-native-safe-area-context', () => ({
   SafeAreaView: ({ children }: { children: React.ReactNode }) => children,
 }));
 jest.mock('@/components/common/UniversalHeader', () => () => null);
-jest.mock('@/components/envoi/EnvoiProfileCard', () => () => null);
+const mockProfile = jest.fn();
+jest.mock('@/components/envoi/EnvoiProfileCard', () => (props: unknown) => {
+  mockProfile(props);
+  return null;
+});
 jest.mock('@/components/common/NFTBackground', () => ({
   NFTBackground: ({ children }: { children: React.ReactNode }) => children,
 }));
@@ -72,6 +78,7 @@ const saved = {
 };
 
 beforeEach(() => {
+  mockNetwork = 'voi-mainnet';
   useFriendsStore.setState({ friends: [saved], isInitialized: true });
 });
 it.each(['blur', 'submitEditing'])('saves a nickname on %s', async (event) => {
@@ -116,8 +123,44 @@ it.each([undefined, 'moved'])(
       screen: 'Send',
       params: {
         recipient: saved.address,
+        networkId: 'voi-mainnet',
         label: dismissedNameAddress ? undefined : saved.envoiName,
       },
     });
   }
 );
+
+it('hides messaging and moved Envoi names and sends the NFD name on Algorand', async () => {
+  useFriendsStore.setState({
+    friends: [
+      {
+        ...saved,
+        nameAddress: 'other',
+        networkNames: {
+          'algorand-mainnet': { name: 'alice.algo', checkedAt: 1 },
+        },
+      },
+    ],
+  });
+  const view = await render(<FriendProfileScreen />);
+  expect(view.getByText('Message')).toBeTruthy();
+  mockNetwork = 'algorand-mainnet';
+  await view.rerender(<FriendProfileScreen />);
+  expect(view.queryByText('Message')).toBeNull();
+  expect(view.queryByText(/now points/)).toBeNull();
+  expect(view.queryByText(/Envoi|Alice.voi/)).toBeNull();
+  expect(mockProfile).toHaveBeenLastCalledWith(
+    expect.objectContaining({ lookupAvatar: false })
+  );
+  expect(view.getByText('NFD name')).toBeTruthy();
+  expect(view.getByText('alice.algo')).toBeTruthy();
+  await fireEvent.press(view.getByText('Send'));
+  expect(mockNavigate).toHaveBeenCalledWith('Home', {
+    screen: 'Send',
+    params: {
+      recipient: saved.address,
+      label: 'alice.algo',
+      networkId: 'algorand-mainnet',
+    },
+  });
+});

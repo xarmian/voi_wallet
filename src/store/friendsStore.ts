@@ -1,4 +1,14 @@
-import { networkWithCapability } from '@/services/network/config';
+import { useMemo } from 'react';
+import type { NetworkId } from '@/types/network';
+import {
+  friendOnNetwork,
+  friendsOnNetwork,
+  nameServiceOf,
+} from '@/utils/friendOnNetwork';
+import {
+  findNetworkConfig,
+  networkWithCapability,
+} from '@/services/network/config';
 import { create } from 'zustand';
 import { subscribeWithSelector } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -17,8 +27,7 @@ import {
   safeNetworkName,
   parseNickname,
 } from '@/utils/friendLabel';
-import { EnvoiService } from '@/services/envoi';
-import type { EnvoiNameInfo } from '@/services/envoi/types';
+import { getNameProvider, type NameInfo } from '@/services/names';
 import { registerWipeReset, wipeEpoch, wipedSince } from '@/services/wipe/gate';
 
 const STORAGE_KEYS = {
@@ -70,7 +79,7 @@ function changeFriends(
 }
 
 /** Profile data belongs to the address returned by the lookup. */
-function profileFields(profile: EnvoiNameInfo) {
+function profileFields(profile: NameInfo) {
   return {
     avatar: profile.avatar,
     bio: profile.bio,
@@ -79,7 +88,7 @@ function profileFields(profile: EnvoiNameInfo) {
   };
 }
 
-function refreshProfile(friend: Friend, profile: EnvoiNameInfo): Friend {
+function refreshProfile(friend: Friend, profile: NameInfo): Friend {
   if (profile.address === friend.address) {
     const { nameAddress, dismissedNameAddress, ...saved } = friend;
     return { ...saved, ...profileFields(profile) };
@@ -97,13 +106,38 @@ function toStored(friend: Friend) {
 
 function fromStored(raw: unknown): Friend[] {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return [];
-  const { nickname, envoiName, ...rest } = raw as Friend;
+  const { nickname, envoiName, networkNames, ...rest } = raw as Friend;
   if (typeof rest.address !== 'string') return [];
   const friend: Friend = {
     ...rest,
     id: rest.id || `friend_legacy_${rest.address}`,
     envoiName: (typeof envoiName === 'string' && envoiName) || undefined,
   };
+  if (
+    networkNames &&
+    typeof networkNames === 'object' &&
+    !Array.isArray(networkNames)
+  ) {
+    for (const [id, entry] of Object.entries(networkNames)) {
+      const network = findNetworkConfig(id);
+      if (
+        !network ||
+        network.capabilities.envoi ||
+        !entry ||
+        typeof entry.name !== 'string' ||
+        !Number.isFinite(entry.checkedAt)
+      )
+        continue;
+      const name = safeNetworkName(entry.name);
+      if (!name) continue;
+      friend.networkNames ??= {};
+      friend.networkNames[id] = {
+        name,
+        checkedAt: entry.checkedAt,
+        ...(typeof entry.avatar === 'string' && { avatar: entry.avatar }),
+      };
+    }
+  }
   try {
     const value = parseNickname(nickname);
     if (value) friend.nickname = value;
@@ -124,38 +158,65 @@ export function findFriendByAddress(friends: Friend[], address: string) {
   );
 }
 
-function byName(friends: Friend[], name: string) {
-  return friends.find((f) => f.envoiName?.toLowerCase() === name.toLowerCase());
+function byName(friends: Friend[], name: string, networkId: NetworkId) {
+  const key = name.toLowerCase();
+  return friends.find(
+    (f) => friendOnNetwork(f, networkId).envoiName?.toLowerCase() === key
+  );
+}
+
+function withNetworkName(
+  friend: Friend,
+  networkId: NetworkId,
+  profile: NameInfo
+): Friend {
+  const name = safeNetworkName(profile.name);
+  const networkNames = { ...friend.networkNames };
+  if (name && addressKey(profile.address) === addressKey(friend.address)) {
+    networkNames[networkId] = {
+      name,
+      avatar: profile.avatar,
+      checkedAt: Date.now(),
+    };
+  } else {
+    if (!networkNames[networkId]) return friend;
+    delete networkNames[networkId];
+  }
+  return { ...friend, networkNames };
 }
 
 function adoptName(
   friend: Friend,
-  profile: EnvoiNameInfo | null,
-  friends: Friend[]
+  profile: NameInfo | null,
+  friends: Friend[],
+  networkId: NetworkId
 ): Friend {
   const name = safeNetworkName(profile?.name);
   if (
     !profile ||
     !name ||
-    byName(friends, name) ||
+    byName(friends, name, networkId) ||
     addressKey(profile.address) !== addressKey(friend.address)
   )
     return friend;
-  return { ...friend, envoiName: name, ...profileFields(profile) };
+  return nameServiceOf(networkId) === 'Envoi'
+    ? { ...friend, envoiName: name, ...profileFields(profile) }
+    : withNetworkName(friend, networkId, profile);
 }
 
 function assertCanAdd(
   friends: Friend[],
+  networkId: NetworkId,
   { address, names = [] }: { address?: string; names?: string[] }
 ) {
   const existing =
     (address && findFriendByAddress(friends, address)) ||
-    friends.find((f) =>
-      names.some((name) => name.toLowerCase() === f.envoiName?.toLowerCase())
-    );
+    names.map((name) => byName(friends, name, networkId)).find(Boolean);
   if (existing)
     throw new FriendAlreadyExistsError(
-      labelText(friendLabel(existing, existing.address))
+      labelText(
+        friendLabel(friendOnNetwork(existing, networkId), existing.address)
+      )
     );
   if (friends.length >= MAX_FRIENDS) {
     throw new FriendStorageError(
@@ -195,9 +256,13 @@ interface FriendsState {
 
   // Actions
   initialize: () => Promise<void>;
-  addFriend: (envoiName: string) => Promise<Friend>;
-  getFriendByEnvoiName: (name: string) => Friend | null;
-  addFriendByAddress: (input: string, nickname?: string) => Promise<Friend>;
+  addFriend: (name: string, networkId: NetworkId) => Promise<Friend>;
+  getFriendByName: (name: string, networkId: NetworkId) => Friend | null;
+  addFriendByAddress: (
+    input: string,
+    nickname: string | undefined,
+    networkId: NetworkId
+  ) => Promise<Friend>;
   setFriendNickname: (id: string, nickname?: string) => Promise<void>;
   removeFriend: (id: string) => Promise<void>;
   getFriend: (id: string) => Friend | null;
@@ -207,9 +272,9 @@ interface FriendsState {
   /** `nameAddress` is the address the user confirmed; a newer one is left alone. */
   switchToNameAddress: (id: string, nameAddress: string) => Promise<void>;
   updateFriendNotes: (id: string, notes: string) => Promise<void>;
-  refreshFriendProfile: (id: string) => Promise<void>;
-  refreshAllProfiles: () => Promise<void>;
-  searchFriends: (query: string) => Friend[];
+  refreshFriendProfile: (id: string, networkId: NetworkId) => Promise<void>;
+  refreshAllProfiles: (networkId: NetworkId) => Promise<void>;
+  searchFriends: (query: string, networkId: NetworkId) => Friend[];
   updateLastInteraction: (id: string, timestamp: number) => Promise<void>;
   clearError: () => void;
 }
@@ -238,8 +303,14 @@ async function saveAddressChoice(
       if (choice === 'keep') {
         updated[index] = { ...saved, dismissedNameAddress: nameAddress };
       } else {
-        const { dismissedNameAddress, avatar, bio, socialLinks, ...rest } =
-          saved;
+        const {
+          dismissedNameAddress,
+          avatar,
+          bio,
+          socialLinks,
+          networkNames,
+          ...rest
+        } = saved;
         updated[index] = { ...rest, address: nameAddress };
       }
       return updated;
@@ -317,44 +388,38 @@ export const useFriendsStore = create<FriendsState>()(
       }
     },
 
-    // Add a new friend by Envoi name
-    addFriend: async (envoiName: string) => {
+    addFriend: async (name, networkId) => {
       const epoch = wipeEpoch();
       if (!(await ensureFriendsLoaded(epoch))) {
         throw new FriendStorageError('Friends were deleted');
       }
-      assertCanAdd(get().friends, { names: [envoiName] });
+      assertCanAdd(get().friends, networkId, { names: [name] });
 
       set({ isLoading: true, lastError: null });
 
       try {
-        // Resolve Envoi name to get profile
-        const envoiService = EnvoiService.forNetwork(
-          networkWithCapability('messaging')
-        );
+        const profile = await getNameProvider(networkId)?.getAddress(name);
+        if (!profile) throw new InvalidEnvoiNameError(name);
 
-        const profile = (await envoiService?.getAddress(envoiName)) ?? null;
-
-        if (!profile) {
-          throw new InvalidEnvoiNameError(envoiName);
-        }
-
-        // Create friend object
-        const newFriend: Friend = {
-          id: `friend_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-          envoiName: profile.name || envoiName,
+        const base: Friend = {
+          id: `friend_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`,
           address: addressKey(profile.address),
-          ...profileFields(profile),
           addedAt: Date.now(),
           isFavorite: false,
+          profileLastUpdated: 0,
         };
+        const resolved = profile.name || name;
+        const newFriend =
+          nameServiceOf(networkId) === 'Envoi'
+            ? { ...base, envoiName: resolved, ...profileFields(profile) }
+            : withNetworkName(base, networkId, { ...profile, name: resolved });
 
         const saved = await changeFriends(epoch, (friends) => {
           // Checked again: the list may have changed during the lookup, which
           // may also have corrected the name.
-          assertCanAdd(friends, {
+          assertCanAdd(friends, networkId, {
             address: newFriend.address,
-            names: [envoiName, profile.name || envoiName],
+            names: [name, resolved],
           });
           return [...friends, newFriend];
         });
@@ -373,19 +438,17 @@ export const useFriendsStore = create<FriendsState>()(
       }
     },
 
-    addFriendByAddress: async (input, nickname) => {
+    addFriendByAddress: async (input, nickname, networkId) => {
       const epoch = wipeEpoch();
       const address = canonicalAddress(input.trim());
       if (!address) throw new InvalidAddressError();
       const value = parseNickname(nickname);
       if (!(await ensureFriendsLoaded(epoch)))
         throw new FriendStorageError('Friends were deleted');
-      assertCanAdd(get().friends, { address });
-      let profile: EnvoiNameInfo | null = null;
+      assertCanAdd(get().friends, networkId, { address });
+      let profile: NameInfo | null = null;
       try {
-        const service = EnvoiService.forNetwork(
-          networkWithCapability('messaging')
-        );
+        const service = getNameProvider(networkId);
         profile = (await service?.getName(address)) ?? null;
       } catch {
         // A reverse lookup is optional when saving an address.
@@ -399,8 +462,8 @@ export const useFriendsStore = create<FriendsState>()(
         ...(value && { nickname: value }),
       };
       const saved = await changeFriends(epoch, (friends) => {
-        assertCanAdd(friends, { address });
-        added = adoptName(added, profile, friends);
+        assertCanAdd(friends, networkId, { address });
+        added = adoptName(added, profile, friends, networkId);
         return [...friends, added];
       });
       if (!saved) throw new FriendStorageError('Friends were deleted');
@@ -459,7 +522,8 @@ export const useFriendsStore = create<FriendsState>()(
     },
 
     getFriend: (id) => get().friends.find((f) => f.id === id) ?? null,
-    getFriendByEnvoiName: (name) => byName(get().friends, name) ?? null,
+    getFriendByName: (name, networkId) =>
+      byName(get().friends, name, networkId) ?? null,
 
     // Toggle favorite status
     toggleFavorite: async (id: string) => {
@@ -491,7 +555,8 @@ export const useFriendsStore = create<FriendsState>()(
 
     switchToNameAddress: async (id, nameAddress) => {
       if (await saveAddressChoice(id, 'switch', nameAddress)) {
-        await get().refreshFriendProfile(id);
+        const networkId = networkWithCapability('envoi');
+        if (networkId) await get().refreshFriendProfile(id, networkId);
       }
     },
 
@@ -520,7 +585,9 @@ export const useFriendsStore = create<FriendsState>()(
     },
 
     // Refresh a specific friend's profile
-    refreshFriendProfile: async (id: string) => {
+    refreshFriendProfile: async (id, networkId) => {
+      const service = getNameProvider(networkId);
+      if (!service) return;
       const epoch = wipeEpoch();
       try {
         if (!(await ensureFriendsLoaded(epoch))) return;
@@ -535,23 +602,24 @@ export const useFriendsStore = create<FriendsState>()(
       }
 
       try {
-        const envoiService = EnvoiService.forNetwork(
-          networkWithCapability('messaging')
-        );
-
-        const profile = friend.envoiName
-          ? await envoiService?.getAddress(friend.envoiName)
-          : await envoiService?.getName(friend.address);
+        const envoi = nameServiceOf(networkId) === 'Envoi';
+        const profile =
+          envoi && friend.envoiName
+            ? await service.getAddress(friend.envoiName)
+            : await service.getName(friend.address);
 
         if (profile) {
           await changeFriends(epoch, (friends) =>
-            friends.map((f) =>
-              f.id !== friend.id
-                ? f
-                : f.envoiName
-                  ? refreshProfile(f, profile)
-                  : adoptName(f, profile, friends)
-            )
+            friends.map((f) => {
+              if (f.id !== friend.id) return f;
+              if (!envoi)
+                return f.address === friend.address
+                  ? withNetworkName(f, networkId, profile)
+                  : f;
+              return f.envoiName
+                ? refreshProfile(f, profile)
+                : adoptName(f, profile, friends, networkId);
+            })
           );
         }
       } catch {
@@ -561,7 +629,9 @@ export const useFriendsStore = create<FriendsState>()(
     },
 
     // Refresh all friend profiles
-    refreshAllProfiles: async () => {
+    refreshAllProfiles: async (networkId) => {
+      const service = getNameProvider(networkId);
+      if (!service) return;
       const epoch = wipeEpoch();
       try {
         if (!(await ensureFriendsLoaded(epoch))) return;
@@ -573,17 +643,28 @@ export const useFriendsStore = create<FriendsState>()(
       set({ isLoading: true });
 
       try {
-        const envoiService = EnvoiService.forNetwork(
-          networkWithCapability('messaging')
-        );
+        if (nameServiceOf(networkId) === 'NFD') {
+          const addresses = get().friends.map((friend) => friend.address);
+          const results = await service.getNames(addresses);
+          await changeFriends(epoch, (friends) => {
+            const updated = friends.map((friend) => {
+              const profile = results.get(friend.address);
+              return profile
+                ? withNetworkName(friend, networkId, profile)
+                : friend;
+            });
+            return updated.some((f, i) => f !== friends[i]) ? updated : friends;
+          });
+          return;
+        }
 
-        const refreshed = new Map<string, EnvoiNameInfo>();
+        const refreshed = new Map<string, NameInfo>();
         await Promise.all(
           get().friends.map(async (friend) => {
             try {
               const profile = friend.envoiName
-                ? await envoiService?.getAddress(friend.envoiName)
-                : await envoiService?.getName(friend.address);
+                ? await service.getAddress(friend.envoiName)
+                : await service.getName(friend.address);
               if (profile) refreshed.set(friend.id, profile);
             } catch {
               console.error(`Failed to refresh ${friend.id}`);
@@ -598,21 +679,19 @@ export const useFriendsStore = create<FriendsState>()(
               if (!profile) return f;
               return f.envoiName
                 ? refreshProfile(f, profile)
-                : adoptName(f, profile, friends);
+                : adoptName(f, profile, friends, networkId);
             })
           );
         }
-
-        if (!wipedSince(epoch)) set({ isLoading: false });
       } catch {
         console.error('Failed to refresh all profiles');
-        set({ isLoading: false });
+      } finally {
+        if (!wipedSince(epoch)) set({ isLoading: false });
       }
     },
 
-    // Search friends by name or bio
-    searchFriends: (query: string) => {
-      const friends = get().friends;
+    searchFriends: (query, networkId) => {
+      const friends = friendsOnNetwork(get().friends, networkId);
 
       if (!query.trim()) {
         return friends;
@@ -677,26 +756,37 @@ registerWipeReset('friends', () => {
   });
 });
 
-// Hook to get sorted friends (favorites first, then by name)
-export const useSortedFriends = () => {
-  const friends = useFriendsStore((state) => state.friends);
+export function useNetworkFriends(networkId: NetworkId) {
+  const friends = useFriendsStore((s) => s.friends);
+  return useMemo(
+    () => friendsOnNetwork(friends, networkId),
+    [friends, networkId]
+  );
+}
 
-  return [...friends].sort((a, b) => {
-    // Favorites first
-    if (a.isFavorite !== b.isFavorite) {
-      return a.isFavorite ? -1 : 1;
-    }
+export function useSortedFriends(networkId: NetworkId) {
+  const friends = useNetworkFriends(networkId);
+  return useMemo(() => {
     const key = (f: Friend) =>
       (f.nickname ?? f.envoiName ?? f.address).toLowerCase();
-    return key(a).localeCompare(key(b));
-  });
-};
+    return [...friends].sort((a, b) => {
+      if (a.isFavorite !== b.isFavorite) return a.isFavorite ? -1 : 1;
+      return key(a).localeCompare(key(b));
+    });
+  }, [friends]);
+}
 
-export const useFriendByAddressOrName = (input: string): Friend | null =>
-  useFriendsStore(
-    (s) =>
-      findFriendByAddress(s.friends, input) ?? byName(s.friends, input) ?? null
+export function useFriendByAddressOrName(
+  input: string,
+  networkId: NetworkId
+): Friend | null {
+  const friends = useNetworkFriends(networkId);
+  return (
+    findFriendByAddress(friends, input) ??
+    friends.find((f) => f.envoiName?.toLowerCase() === input.toLowerCase()) ??
+    null
   );
+}
 
-export const useIsFriend = (input: string): boolean =>
-  !!useFriendByAddressOrName(input);
+export const useIsFriend = (input: string, networkId: NetworkId): boolean =>
+  !!useFriendByAddressOrName(input, networkId);

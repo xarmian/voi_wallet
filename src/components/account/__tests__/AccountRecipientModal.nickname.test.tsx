@@ -6,6 +6,12 @@ import { makeAddress } from '@/__tests__/fixtures/algorand';
 import type { GroupRow } from '@/store/groupsStore';
 import AccountRecipientModal from '../AccountRecipientModal';
 
+import { useFriendsStore } from '@/store/friendsStore';
+let mockNetwork = 'voi-mainnet';
+jest.mock('@/store/networkStore', () => ({
+  useCurrentNetwork: () => mockNetwork,
+}));
+jest.mock('@react-native-async-storage/async-storage', () => ({}));
 const mockSession: number | null = 1;
 jest.mock('@/screens/social/useMessagingSession', () => ({
   useMessagingSession: () => mockSession,
@@ -45,6 +51,8 @@ const mockAccount = {
 };
 const mockFriend = {
   id: 'friend',
+  addedAt: 1,
+  profileLastUpdated: 1,
   address: makeAddress(5),
   envoiName: 'neighborhood.voi',
   isFavorite: true,
@@ -54,11 +62,10 @@ jest.mock('@/store/walletStore', () => ({
   useAccounts: () => [mockAccount],
   useActiveAccount: () => null,
 }));
-jest.mock('@/store/friendsStore', () => ({
-  useSortedFriends: () => [mockFriend],
-  useFriendsStore: (select: (state: unknown) => unknown) =>
-    select({ isInitialized: true }),
-}));
+beforeEach(() => {
+  mockNetwork = 'voi-mainnet';
+  useFriendsStore.setState({ isInitialized: true, friends: [mockFriend] });
+});
 jest.mock('@gorhom/bottom-sheet', () => {
   const { useImperativeHandle } = require('react');
   return {
@@ -109,4 +116,42 @@ it('marks a nickname, searches it and selects only the verified Envoi name', asy
     mockFriend.address,
     mockFriend.envoiName
   );
+});
+
+it('neither shows nor finds an Envoi name on Algorand', async () => {
+  mockNetwork = 'algorand-mainnet';
+  const onAccountSelect = jest.fn();
+  const view = await render(
+    <AccountRecipientModal
+      isVisible
+      onClose={jest.fn()}
+      onAccountSelect={onAccountSelect}
+    />
+  );
+  await fireEvent.press(view.getByText('Friends'));
+  expect(view.getByText('“Mom”')).toBeTruthy();
+  expect(view.queryByText(/neighborhood.voi/)).toBeNull();
+  expect(view.queryByLabelText(/neighborhood.voi/)).toBeNull();
+  await fireEvent.changeText(
+    view.getByPlaceholderText('Search...'),
+    'neighborhood.voi'
+  );
+  expect(view.queryByText('“Mom”')).toBeNull();
+  await fireEvent.changeText(view.getByPlaceholderText('Search...'), 'mom');
+  await fireEvent.press(view.getByText('“Mom”'));
+  expect(onAccountSelect).toHaveBeenCalledWith(mockFriend.address, undefined);
+});
+
+it('explains how to add NFD friends when the address book is empty', async () => {
+  mockNetwork = 'algorand-mainnet';
+  useFriendsStore.setState({ friends: [] });
+  const view = await render(
+    <AccountRecipientModal
+      isVisible
+      onClose={jest.fn()}
+      onAccountSelect={jest.fn()}
+    />
+  );
+  await fireEvent.press(view.getByText('Friends'));
+  expect(view.getByText('Add friends by NFD name or address.')).toBeTruthy();
 });

@@ -42,6 +42,7 @@ interface EnvoiProfileCardProps {
   isLoading?: boolean;
   title?: string;
   showVerifiedBadge?: boolean;
+  lookupAvatar?: boolean;
   embedded?: boolean;
   showFullAddress?: boolean;
 }
@@ -245,6 +246,7 @@ export default function EnvoiProfileCard({
   isLoading = false,
   title = 'Sending to',
   showVerifiedBadge = true,
+  lookupAvatar = true,
   embedded = false,
   showFullAddress = false,
 }: EnvoiProfileCardProps) {
@@ -366,7 +368,7 @@ export default function EnvoiProfileCard({
             <AccountAvatar
               address={address}
               size={64}
-              useEnvoiAvatar={true}
+              useEnvoiAvatar={lookupAvatar}
               fallbackToGenerated={true}
               showActiveIndicator={false}
               showRekeyIndicator={false}

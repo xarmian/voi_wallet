@@ -3,6 +3,7 @@ import { Alert } from 'react-native';
 import { act, fireEvent, render } from '@testing-library/react-native';
 import { makeAddress } from '@/__tests__/fixtures/algorand';
 import { useFriendsStore } from '@/store/friendsStore';
+import { EnvoiService } from '@/services/envoi';
 import AddFriendScreen from '../AddFriendScreen';
 
 const address = makeAddress(1);
@@ -14,13 +15,33 @@ const saved = {
   addedAt: 1,
   profileLastUpdated: 0,
 };
+let mockNetwork = 'voi-mainnet';
+const mockNfd = {
+  searchNames: jest.fn(),
+  getAddress: jest.fn(),
+  getName: jest.fn(),
+};
+const mockSearchNames = jest.fn();
+jest.mock('@/services/names/nfd', () => ({
+  NfdNameService: { forNetwork: () => mockNfd },
+}));
+jest.mock('@/store/networkStore', () => ({
+  useCurrentNetwork: () => mockNetwork,
+}));
 const mockGetName = jest.fn();
 const mockSetParams = jest.fn();
 const mockNavigate = jest.fn();
 let mockQrResult: string | undefined;
-jest.mock('@react-native-async-storage/async-storage', () => ({}));
+jest.mock('@react-native-async-storage/async-storage', () => ({
+  setItem: jest.fn(),
+}));
 jest.mock('@/services/envoi', () => ({
-  EnvoiService: { forNetwork: () => ({ getName: mockGetName }) },
+  EnvoiService: {
+    forNetwork: jest.fn(() => ({
+      getName: mockGetName,
+      searchNames: mockSearchNames,
+    })),
+  },
 }));
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({
@@ -44,6 +65,7 @@ beforeEach(() => {
   jest.useFakeTimers();
   jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   mockQrResult = undefined;
+  mockNetwork = 'voi-mainnet';
   useFriendsStore.setState({
     friends: [],
     isInitialized: true,
@@ -67,7 +89,7 @@ it('looks up an address, adds it with a nickname and opens the saved id', async 
   expect(view.getByText('Envoi name: alice.voi')).toBeTruthy();
   await fireEvent.changeText(view.getByLabelText('Your nickname'), 'Mom');
   await fireEvent.press(view.getByText('Add'));
-  expect(add).toHaveBeenCalledWith(address, 'Mom');
+  expect(add).toHaveBeenCalledWith(address, 'Mom', 'voi-mainnet');
   jest
     .mocked(Alert.alert)
     .mock.calls[0][2]?.find((b) => b.text === 'View Profile')
@@ -115,4 +137,59 @@ it('ignores an older reverse lookup after the address changes', async () => {
   await act(async () => finish({ address, name: 'alice.voi' }));
   expect(view.queryByText(/alice.voi/)).toBeNull();
   expect(view.getByText(makeAddress(2))).toBeTruthy();
+});
+
+const debounce = () =>
+  act(async () => {
+    await jest.advanceTimersByTimeAsync(410);
+  });
+it('uses NFD to search and add on Algorand without calling Envoi', async () => {
+  mockNetwork = 'algorand-mainnet';
+  const result = { name: 'alice.algo', address };
+  mockNfd.searchNames.mockResolvedValue([result]);
+  mockNfd.getAddress.mockResolvedValue(result);
+  const view = await render(<AddFriendScreen />);
+  await fireEvent.changeText(view.getByPlaceholderText(/NFD/), 'alice');
+  await debounce();
+  expect(mockNfd.searchNames).toHaveBeenCalledWith('alice');
+  expect(view.getByText('alice.algo')).toBeTruthy();
+  await fireEvent.press(view.getByText('Add'));
+  expect(mockNfd.getAddress).toHaveBeenCalledWith('alice.algo');
+  expect(Alert.alert).toHaveBeenCalledWith(
+    'Friend Added',
+    expect.stringContaining('alice.algo'),
+    expect.any(Array)
+  );
+  expect(EnvoiService.forNetwork).not.toHaveBeenCalled();
+});
+it('clears results on switch and reruns the query, recognizing a saved address', async () => {
+  useFriendsStore.setState({ friends: [saved] });
+  mockSearchNames.mockResolvedValue([
+    { name: 'alice.voi', address: makeAddress(2) },
+  ]);
+  mockNfd.searchNames.mockResolvedValue([{ name: 'alice.algo', address }]);
+  const view = await render(<AddFriendScreen />);
+  await fireEvent.changeText(view.getByPlaceholderText(field), 'alice');
+  await debounce();
+  expect(view.getByText('alice.voi')).toBeTruthy();
+  mockNetwork = 'algorand-mainnet';
+  await view.rerender(<AddFriendScreen />);
+  expect(view.queryByText('alice.voi')).toBeNull();
+  await debounce();
+  expect(mockNfd.searchNames).toHaveBeenCalledWith('alice');
+  expect(view.getByText('alice.algo')).toBeTruthy();
+  expect(view.getByText('Friend')).toBeTruthy();
+  expect(view.queryByText('Add')).toBeNull();
+});
+it('rechecks a scanned address when the network changes', async () => {
+  mockQrResult = address;
+  mockNfd.getName.mockResolvedValue({ address, name: 'alice.algo' });
+  const view = await render(<AddFriendScreen />);
+  await debounce();
+  expect(view.getByText('Envoi name: alice.voi')).toBeTruthy();
+  mockNetwork = 'algorand-mainnet';
+  await view.rerender(<AddFriendScreen />);
+  expect(view.queryByText(/alice.voi/)).toBeNull();
+  await debounce();
+  expect(view.getByText('NFD name: alice.algo')).toBeTruthy();
 });

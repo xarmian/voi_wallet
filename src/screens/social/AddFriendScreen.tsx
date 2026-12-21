@@ -1,8 +1,15 @@
 import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import Animated from 'react-native-reanimated';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
-import { networkWithCapability } from '@/services/network/config';
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { useCurrentNetwork } from '@/store/networkStore';
+import { friendOnNetwork, nameServiceOf } from '@/utils/friendOnNetwork';
+import React, {
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useCallback,
+  useRef,
+} from 'react';
 import {
   View,
   Text,
@@ -36,8 +43,12 @@ import { AddressName } from '@/components/social/AddressName';
 import type { Friend } from '@/types/social';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
-import { EnvoiService, EnvoiSearchResult } from '@/services/envoi';
-import { useFriendsStore, findFriendByAddress } from '@/store/friendsStore';
+import { getNameProvider, type NameSearchResult } from '@/services/names';
+import {
+  useFriendsStore,
+  useNetworkFriends,
+  findFriendByAddress,
+} from '@/store/friendsStore';
 import { formatAddress } from '@/utils/address';
 import AccountAvatar from '@/components/account/AccountAvatar';
 import type {
@@ -51,11 +62,10 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { GlassButton } from '@/components/common/GlassButton';
 import { NameSearchFailed } from '@/components/common/NameSearchFailed';
 
-interface SearchResultWithStatus extends EnvoiSearchResult {
-  isAlreadyFriend: boolean;
-}
-
 export default function AddFriendScreen() {
+  const networkId = useCurrentNetwork();
+  const service = nameServiceOf(networkId);
+  const friends = useNetworkFriends(networkId);
   const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
@@ -71,9 +81,7 @@ export default function AddFriendScreen() {
   const [searchQuery, setSearchQuery] = useState(
     () => route.params?.initialQuery ?? ''
   );
-  const [searchResults, setSearchResults] = useState<SearchResultWithStatus[]>(
-    []
-  );
+  const [searchResults, setSearchResults] = useState<NameSearchResult[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
   const [searchFailed, setSearchFailed] = useState(false);
@@ -81,9 +89,7 @@ export default function AddFriendScreen() {
   const searchRun = useRef(0);
 
   const addFriend = useFriendsStore((state) => state.addFriend);
-  const getFriendByEnvoiName = useFriendsStore(
-    (state) => state.getFriendByEnvoiName
-  );
+  const getFriendByName = useFriendsStore((state) => state.getFriendByName);
   const address = canonicalAddress(searchQuery.trim());
   const initialized = useFriendsStore((s) => s.isInitialized);
   const initialize = useFriendsStore((s) => s.initialize);
@@ -103,9 +109,13 @@ export default function AddFriendScreen() {
   }, [navigation, qrResult, initialQuery]);
   const showAdded = useCallback(
     (friend: Friend) => {
+      const label = friendLabel(
+        friendOnNetwork(friend, networkId),
+        friend.address
+      );
       Alert.alert(
         'Friend Added',
-        `${alertNames(labelText(friendLabel(friend, friend.address)))} has been added to your friends!`,
+        `${alertNames(labelText(label))} has been added to your friends!`,
         [
           {
             text: 'View Profile',
@@ -116,7 +126,7 @@ export default function AddFriendScreen() {
         ]
       );
     },
-    [navigation]
+    [navigation, networkId]
   );
 
   const handleSearch = useCallback(
@@ -127,32 +137,14 @@ export default function AddFriendScreen() {
       setHasSearched(true);
 
       try {
-        const envoiService = EnvoiService.forNetwork(
-          networkWithCapability('messaging')
-        );
-
-        const results = (await envoiService?.searchNames(query)) ?? [];
+        const results =
+          (await getNameProvider(networkId)?.searchNames(query)) ?? [];
         if (run !== searchRun.current) return;
-
-        if (results && results.length > 0) {
-          // Deduplicate by name
-          const uniqueResults = results.filter(
-            (result, index, arr) =>
-              arr.findIndex((item) => item.name === result.name) === index
-          );
-
-          // Check which ones are already friends
-          const resultsWithStatus = uniqueResults
-            .slice(0, 10)
-            .map((result) => ({
-              ...result,
-              isAlreadyFriend: getFriendByEnvoiName(result.name) !== null,
-            }));
-
-          setSearchResults(resultsWithStatus);
-        } else {
-          setSearchResults([]);
-        }
+        const unique = results.filter(
+          (result, index, all) =>
+            all.findIndex((item) => item.name === result.name) === index
+        );
+        setSearchResults(unique.slice(0, 10));
       } catch (error) {
         if (run !== searchRun.current) return;
         console.error('Search error:', error);
@@ -164,21 +156,19 @@ export default function AddFriendScreen() {
         }
       }
     },
-    [getFriendByEnvoiName]
+    [networkId]
   );
 
-  // Auto-search as user types (debounced)
-  useEffect(() => {
+  // Clear results before painting a new network, then debounce the new search.
+  useLayoutEffect(() => {
     const trimmedQuery = searchQuery.trim();
 
     setIsLoading(false);
     setSearchFailed(false);
     setHasSearched(false);
 
-    if (trimmedQuery.length < 2 || address) {
-      setSearchResults([]);
-      return;
-    }
+    setSearchResults([]);
+    if (!service || trimmedQuery.length < 2 || address) return;
 
     // Debounce the search
     const timeoutId = setTimeout(() => {
@@ -189,31 +179,23 @@ export default function AddFriendScreen() {
       clearTimeout(timeoutId);
       searchRun.current += 1;
     };
-  }, [searchQuery, address, handleSearch]);
+  }, [searchQuery, address, handleSearch, service]);
 
   const handleAddFriend = useCallback(
-    async (result: SearchResultWithStatus) => {
+    async (result: NameSearchResult) => {
       try {
-        const newFriend = await addFriend(result.name);
-
+        const newFriend = await addFriend(result.name, networkId);
         showAdded(newFriend);
-
-        // Update the search results to reflect the change
-        setSearchResults((prev) =>
-          prev.map((r) =>
-            r.name === result.name ? { ...r, isAlreadyFriend: true } : r
-          )
-        );
       } catch (error) {
         const errorMessage =
           error instanceof Error ? error.message : 'Failed to add friend';
         Alert.alert('Error', alertNames(errorMessage));
       }
     },
-    [addFriend, showAdded]
+    [addFriend, networkId, showAdded]
   );
 
-  const renderSearchResult = (item: SearchResultWithStatus) => (
+  const renderSearchResult = (item: NameSearchResult) => (
     <GlassSurface
       key={item.name || item.address}
       style={styles.resultItem}
@@ -249,7 +231,8 @@ export default function AddFriendScreen() {
         </View>
       </View>
 
-      {item.isAlreadyFriend ? (
+      {findFriendByAddress(friends, item.address) ||
+      getFriendByName(item.name, networkId) ? (
         <View style={styles.alreadyFriendBadge}>
           <Ionicons
             name="checkmark-circle"
@@ -290,7 +273,11 @@ export default function AddFriendScreen() {
           </View>
           <Text style={styles.emptyTitle}>Search for Friends</Text>
           <Text style={styles.emptyText}>
-            Add friends by Envoi name or address.
+            {service === 'NFD'
+              ? 'Search NFD names ending in .algo, paste an address, or scan a QR code.'
+              : service
+                ? 'Add friends by Envoi name or address.'
+                : 'Paste an address or scan a QR code.'}
           </Text>
         </GlassSurface>
       );
@@ -308,7 +295,7 @@ export default function AddFriendScreen() {
           </View>
           <Text style={styles.emptyTitle}>No Results Found</Text>
           <Text style={styles.emptyText}>
-            No Envoi names match your search. Make sure the name is spelled
+            No {service} names match your search. Make sure the name is spelled
             correctly.
           </Text>
         </GlassSurface>
@@ -344,7 +331,9 @@ export default function AddFriendScreen() {
               />
               <TextInput
                 style={styles.searchInput}
-                placeholder="Envoi name or address"
+                placeholder={
+                  service ? `${service} name or address` : 'Address or QR code'
+                }
                 placeholderTextColor={theme.colors.textMuted}
                 value={searchQuery}
                 onChangeText={setSearchQuery}
@@ -411,7 +400,7 @@ export default function AddFriendScreen() {
             >
               {address ? (
                 <AddressCard
-                  key={address}
+                  key={networkId + ':' + address}
                   address={address}
                   onAdded={showAdded}
                 />
@@ -437,9 +426,10 @@ function AddressCard({
 }) {
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
-  const existing = useFriendsStore((s) =>
-    findFriendByAddress(s.friends, address)
-  );
+  const networkId = useCurrentNetwork();
+  const service = nameServiceOf(networkId);
+  const saved = useFriendsStore((s) => findFriendByAddress(s.friends, address));
+  const existing = saved && friendOnNetwork(saved, networkId);
   const add = useFriendsStore((s) => s.addFriendByAddress);
   const [nickname, setNickname] = useState('');
   const [name, setName] = useState<string>();
@@ -450,11 +440,14 @@ function AddressCard({
     const run = ++lookupRun.current;
     const timer = setTimeout(async () => {
       try {
-        const service = EnvoiService.forNetwork(
-          networkWithCapability('messaging')
-        );
-        const profile = await service?.getName(address);
-        if (run === lookupRun.current) setName(safeNetworkName(profile?.name));
+        const profile = await getNameProvider(networkId)?.getName(address);
+        if (
+          run === lookupRun.current &&
+          profile &&
+          (canonicalAddress(profile.address) ?? profile.address) === address
+        ) {
+          setName(safeNetworkName(profile.name));
+        }
       } catch {
         // The address alone is enough to add this friend.
       }
@@ -463,11 +456,11 @@ function AddressCard({
       clearTimeout(timer);
       lookupRun.current += 1;
     };
-  }, [address]);
+  }, [address, networkId]);
   const save = async () => {
     setSaving(true);
     try {
-      onAdded(await add(address, nickname));
+      onAdded(await add(address, nickname, networkId));
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Unable to add friend.');
     } finally {
@@ -489,7 +482,11 @@ function AddressCard({
           {address}
         </Text>
       </View>
-      {name && <Text style={styles.resultName}>Envoi name: {name}</Text>}
+      {name && (
+        <Text style={styles.resultName}>
+          {service} name: {name}
+        </Text>
+      )}
       {existing ? (
         <View style={styles.alreadyFriendBadge}>
           <Text style={styles.alreadyFriendText}>Already a friend</Text>

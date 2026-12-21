@@ -18,6 +18,9 @@ jest.mock('@/services/envoi', () => {
     EnvoiService: { forNetwork: () => service },
   };
 });
+jest.mock('@/store/networkStore', () => ({
+  useCurrentNetwork: () => 'voi-mainnet',
+}));
 jest.mock('@/store/friendsStore', () => {
   const state = {
     friends: [
@@ -26,10 +29,13 @@ jest.mock('@/store/friendsStore', () => {
     ],
     isInitialized: true,
     initialize: () => {},
-    getFriendByEnvoiName: () => null,
+    getFriendByName: () => null,
     addFriend: async () => ({}),
   };
   return {
+    useNetworkFriends: () => state.friends,
+    findFriendByAddress: (friends: typeof state.friends, address: string) =>
+      friends.find((f) => f.address === address),
     useFriendsStore: (select: (s: typeof state) => unknown) => select(state),
   };
 });
