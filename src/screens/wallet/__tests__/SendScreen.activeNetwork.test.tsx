@@ -669,6 +669,9 @@ describe('the form on the active network', () => {
       );
       await waitFor(() => expect(mockSearchNames).toHaveBeenCalledWith('alic'));
       await settle();
+      expect(
+        screen.getByRole('button', { name: /^alice\.voi, .*, Friend$/ })
+      ).toBeTruthy();
       expect(screen.getAllByText('alice.voi')).toHaveLength(1);
       await screen.unmount();
     } finally {
