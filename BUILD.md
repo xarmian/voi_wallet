@@ -14,19 +14,17 @@ npx expo-doctor
 # eas.json profile env (which applies only inside the build). The npm
 # build:android:* scripts set it themselves.
 
-## Required environment for release builds
-
-EAS builds with the `preview` or `production` profile stop during config evaluation if any of these variables is missing or blank.
-
-- `EXPO_PUBLIC_WALLETCONNECT_PROJECT_ID` (or `WALLETCONNECT_PROJECT_ID`)
-- `EXPO_PUBLIC_SUPABASE_URL`
-- `EXPO_PUBLIC_SUPABASE_ANON_KEY`
-- `EXPO_PUBLIC_DEFLEX_API_KEY`
-
-Set them in the EAS project environment variables for the matching environment or export them in the shell for `--local` builds.
-The build archive excludes the gitignored `.env` file.
-
-EAS sets no build profile for `eas update`, so this check skips updates. Publish updates only from a checkout with a complete `.env`.
+# Release builds (EAS profiles preview and production) stop during config
+# evaluation if any of these is missing or blank:
+#   EXPO_PUBLIC_WALLETCONNECT_PROJECT_ID (or WALLETCONNECT_PROJECT_ID)
+#   EXPO_PUBLIC_SUPABASE_URL
+#   EXPO_PUBLIC_SUPABASE_ANON_KEY
+#   EXPO_PUBLIC_DEFLEX_API_KEY
+# Set them in the EAS project's environment variables for that environment, or
+# export them in the shell for --local builds: the gitignored .env is not part
+# of the build archive. EAS sets no build profile for `eas update`, so the
+# check does not run there; publish updates only from a checkout whose .env is
+# complete.
 
 # Build preview release for Android on Expo Cloud
 EXPO_PUBLIC_USE_RN_FETCH=1 eas build --platform android --profile preview
