@@ -267,15 +267,17 @@ export default function HomeScreen() {
     (state) => state.initialize
   );
   // OTA Updates
-  const {
-    isUpdateAvailable,
-    isDownloading,
-    isInstalling,
-    downloadAndInstall,
-    dismissUpdate,
-    setUpdateAvailable,
-    checkForUpdate,
-  } = useUpdateStore();
+  const isUpdateAvailable = useUpdateStore((state) => state.isUpdateAvailable);
+  const isDownloading = useUpdateStore((state) => state.isDownloading);
+  const isInstalling = useUpdateStore((state) => state.isInstalling);
+  const downloadAndInstall = useUpdateStore(
+    (state) => state.downloadAndInstall
+  );
+  const dismissUpdate = useUpdateStore((state) => state.dismissUpdate);
+  const setUpdateAvailable = useUpdateStore(
+    (state) => state.setUpdateAvailable
+  );
+  const checkForUpdate = useUpdateStore((state) => state.checkForUpdate);
 
   // Use expo-updates hook to detect when update is pending (already downloaded by Expo)
   const { isUpdatePending, downloadedUpdate } = useUpdates();

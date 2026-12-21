@@ -36,6 +36,15 @@ let mockLoading = false;
 let mockActiveAddress: string | null = ACCOUNT_A;
 let mockRouteParams: Record<string, unknown> = {};
 let mockHiddenApprovals = new Set<string>();
+const mockClaimableState = {
+  fetchApprovals: mockFetchApprovals,
+  hideApproval: jest.fn(),
+  unhideApproval: jest.fn(),
+  toggleShowHidden: jest.fn(),
+  get hiddenApprovals() {
+    return mockHiddenApprovals;
+  },
+};
 
 const makeItem = (id: string): ClaimableItem => ({
   id,
@@ -65,13 +74,7 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 
 jest.mock('@/store/claimableStore', () => ({
   useClaimableStore: Object.assign(
-    () => ({
-      fetchApprovals: mockFetchApprovals,
-      hideApproval: jest.fn(),
-      unhideApproval: jest.fn(),
-      toggleShowHidden: jest.fn(),
-      hiddenApprovals: mockHiddenApprovals,
-    }),
+    (selector: (state: unknown) => unknown) => selector(mockClaimableState),
     { getState: () => ({ claimableItems: [] }) }
   ),
   // Mirrors the real hook's account binding: items belong to exactly one

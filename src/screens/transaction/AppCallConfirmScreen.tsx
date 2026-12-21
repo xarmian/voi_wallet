@@ -67,7 +67,7 @@ function AppCallConfirmContent() {
   const { scrollY, onScroll } = useHeaderFrost();
   const colors = useThemeColors();
 
-  const { wallet } = useWalletStore();
+  const wallet = useWalletStore((state) => state.wallet);
   const activeAccount = useActiveAccount();
   const authController = useTransactionAuthController();
   const { authState } = useAuth();

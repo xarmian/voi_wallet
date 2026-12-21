@@ -64,7 +64,7 @@ function KeyregConfirmContent() {
   const { scrollY, onScroll } = useHeaderFrost();
   const colors = useThemeColors();
 
-  const { wallet } = useWalletStore();
+  const wallet = useWalletStore((state) => state.wallet);
   const authController = useTransactionAuthController();
   const { authState } = useAuth();
 

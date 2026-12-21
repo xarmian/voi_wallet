@@ -29,10 +29,12 @@ jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({ goBack: jest.fn() }),
   useRoute: () => ({ params: mockParams }),
 }));
+const mockWalletState = {
+  wallet: { accounts: [{ id: 'acct', address: 'OFFLINEACCOUNT' }] },
+};
 jest.mock('@/store/walletStore', () => ({
-  useWalletStore: () => ({
-    wallet: { accounts: [{ id: 'acct', address: 'OFFLINEACCOUNT' }] },
-  }),
+  useWalletStore: (selector: (state: unknown) => unknown) =>
+    selector(mockWalletState),
 }));
 jest.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({ authState: { biometricEnabled: false } }),

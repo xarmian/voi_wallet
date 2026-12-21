@@ -50,6 +50,18 @@ module.exports = [
         },
       ],
 
+      // A store hook called without a selector re-renders the component on every
+      // write to that store.
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            "CallExpression[arguments.length=0][callee.type='Identifier'][callee.name=/^use[A-Z][A-Za-z0-9]*Store$/]",
+          message:
+            'Select one value per call, e.g. `useWalletStore((s) => s.wallet)`, or use getState() outside render. Without a selector the component re-renders on every store write.',
+        },
+      ],
+
       // React Compiler is enabled (app.config.js experiments.reactCompiler).
       // eslint-plugin-react-hooks v7 ships the compiler's *advisory* Rules-of-React
       // diagnostics at "error"; several fire on patterns that are correct in this

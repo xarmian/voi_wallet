@@ -22,12 +22,14 @@ jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({ goBack: jest.fn(), canGoBack: () => true }),
   useRoute: () => ({ params: mockParams }),
 }));
+const mockWalletState = {
+  wallet: {
+    accounts: [{ id: 'acct', address: mockAddress, type: 'standard' }],
+  },
+};
 jest.mock('@/store/walletStore', () => ({
-  useWalletStore: () => ({
-    wallet: {
-      accounts: [{ id: 'acct', address: mockAddress, type: 'standard' }],
-    },
-  }),
+  useWalletStore: (selector: (state: unknown) => unknown) =>
+    selector(mockWalletState),
   useActiveAccount: () => ({
     id: 'acct',
     address: mockAddress,
