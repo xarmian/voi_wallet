@@ -1542,6 +1542,9 @@ async function persistThreads(
     )
       return true;
     const switches = accountSwitches;
+    // Storage holds neither copy for sure until this write lands, so a write
+    // issued meanwhile must not be skipped against the older record.
+    lastWrite = null;
     await AsyncStorage.setItem(storageKey, JSON.stringify(threadsToSave));
     if (switches === accountSwitches && storeHolds(userAddress)) {
       lastWrite = { address: userAddress, threads: threadsToSave };

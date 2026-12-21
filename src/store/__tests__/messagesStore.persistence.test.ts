@@ -221,3 +221,42 @@ it('excludes older history from unread counts when a recheck drains from zero', 
   await poll([received(251)]);
   expect(store().threads.A.unreadCount).toBe(1);
 });
+
+it('does not skip a write issued while an earlier one is still landing', async () => {
+  await poll([received(1)]);
+  const before = store().threads;
+  const setItem = jest.mocked(AsyncStorage.setItem);
+  const write = setItem.getMockImplementation()!;
+  // History writes land in issue order, as AsyncStorage runs them; the first
+  // one is held until released.
+  let release!: () => void;
+  let tail: Promise<unknown> = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  setItem.mockImplementation((key, value) => {
+    if (key !== historyKey) return write(key, value);
+    const landed = tail.then(() => write(key, value));
+    tail = landed.catch(() => undefined);
+    return landed;
+  });
+  try {
+    store().addMessage(received(2));
+    useMessagesStore.setState({ threads: before });
+    mockFetch.mockResolvedValueOnce({
+      conversations: new Map(),
+      confirmedIds: [],
+      failed: [],
+      stop: 'complete',
+      maxId: null,
+    });
+    const second = store().fetchAllThreads('ME');
+    for (let i = 0; i < 50; i++) await Promise.resolve();
+    release();
+    await second;
+    await tail;
+    expect(store().threads).toBe(before);
+    expect((await saved()).A.messages.map((m) => m.id)).toEqual(['A1']);
+  } finally {
+    setItem.mockImplementation(write);
+  }
+});
