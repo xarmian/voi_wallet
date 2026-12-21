@@ -450,12 +450,14 @@ export default function TransactionConfirmationScreen() {
           {/* Recipient Profile */}
           <GlassSurface level={2} style={styles.recipient}>
             {label.kind === 'nickname' && (
-              <AddressName
-                variant="title"
-                address={params.recipient}
-                label={label}
-                showAddress={false}
-              />
+              <View style={styles.nicknameTitle}>
+                <AddressName
+                  variant="title"
+                  address={params.recipient}
+                  label={label}
+                  showAddress={false}
+                />
+              </View>
             )}
             <EnvoiProfileCard
               embedded
@@ -557,6 +559,10 @@ const createStyles = (theme: Theme) =>
     recipient: {
       borderRadius: theme.borderRadius.xl,
       paddingBottom: theme.spacing.md,
+    },
+    nicknameTitle: {
+      paddingTop: theme.spacing.md,
+      paddingHorizontal: theme.spacing.md,
     },
     buttonContainer: {
       paddingHorizontal: theme.spacing.lg,

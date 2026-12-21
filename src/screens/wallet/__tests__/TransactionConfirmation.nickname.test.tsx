@@ -3,6 +3,7 @@ import React from 'react';
 import { Text as MockText } from 'react-native';
 import { render } from '@testing-library/react-native';
 import { makeAddress } from '@/__tests__/fixtures/algorand';
+import { lightTheme } from '@/constants/themes';
 import { useFriendsStore } from '@/store/friendsStore';
 
 import { formatAddress } from '@/utils/address';
@@ -145,7 +146,12 @@ it('marks a local nickname beside the full address and leaves it out of authenti
   });
   const view = await render(<TransactionConfirmationScreen />);
   expect(view.getByText('“Mom”')).toBeTruthy();
-  expect(view.getByLabelText(/Mom, your nickname/)).toBeTruthy();
+  const insets = {
+    paddingTop: lightTheme.spacing.md,
+    paddingHorizontal: lightTheme.spacing.md,
+  };
+  expect(view.getByLabelText(/Mom, your nickname/).parent).toHaveStyle(insets);
+  expect(view.getByText('Sending to').parent).toHaveStyle(insets);
   expect(view.getByText(recipient)).toBeTruthy();
   await activateApproval(view.getByText('Confirm & Send'));
   expect(
