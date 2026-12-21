@@ -92,7 +92,11 @@ export default function TransactionConfirmationScreen() {
   // (extra display fields, and `fromAccount` typed as the real `AccountMetadata`
   // rather than the legacy `WalletAccount`), so assert through `unknown`.
   const params = route.params as unknown as TransactionConfirmationParams;
-  const label = useAddressLabel(params.recipient);
+  // The friend's names for the network this transaction is on.
+  const label = useAddressLabel(
+    params.recipient,
+    params.networkId as NetworkId | undefined
+  );
   const recipientName = safeNetworkName(params.recipientName);
   const isNftTransfer = params.assetType === 'arc72' || !!params.nftToken;
   const homeRoute = isNftTransfer ? 'NFTMain' : 'HomeMain';

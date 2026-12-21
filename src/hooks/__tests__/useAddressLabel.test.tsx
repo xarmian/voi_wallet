@@ -55,3 +55,11 @@ it('keeps the nickname and removes the Envoi name on a switch to Algorand', asyn
   expect(result.current.text).toBe('Mom');
   expect(result.current.envoiName).toBeUndefined();
 });
+
+it('labels for the network it is given, not the active one', async () => {
+  mockNetwork = 'algorand-mainnet';
+  const { result } = await renderHook(() =>
+    useAddressLabel(address, 'voi-mainnet')
+  );
+  expect(result.current.envoiName).toBe('alice.voi');
+});

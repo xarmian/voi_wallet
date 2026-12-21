@@ -5,13 +5,15 @@ import { friendOnNetwork } from '@/utils/friendOnNetwork';
 import { useWalletStore } from '@/store/walletStore';
 import { canonicalAddress } from '@/utils/canonicalAddress';
 import { friendLabel, safeNetworkName } from '@/utils/friendLabel';
+import type { NetworkId } from '@/types/network';
 
-export function useAddressLabel(address: string) {
-  const networkId = useCurrentNetwork();
+/** Labels `address` for `networkId`, or for the active network when omitted. */
+export function useAddressLabel(address: string, networkId?: NetworkId) {
+  const currentNetwork = useCurrentNetwork();
   const saved = useFriendsStore((s) =>
     address ? findFriendByAddress(s.friends, address) : undefined
   );
-  const friend = saved && friendOnNetwork(saved, networkId);
+  const friend = saved && friendOnNetwork(saved, networkId ?? currentNetwork);
   // The wallet's own account label outranks a nickname on the same address.
   const ownLabeled = useWalletStore((s) => {
     if (!address) return false;
