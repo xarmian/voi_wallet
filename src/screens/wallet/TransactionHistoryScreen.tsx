@@ -1,3 +1,4 @@
+import { useAddressNames } from '@/hooks/useAddressNames';
 import { useContentWidth } from '@/hooks/useContentWidth';
 import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import React, {
@@ -102,6 +103,15 @@ export default function TransactionHistoryScreen() {
         : EMPTY_TRANSACTIONS,
     [accountState.recentTransactionsScope, accountState.recentTransactions]
   );
+  const counterpartyAddresses = useMemo(
+    () =>
+      allTransactions
+        .filter((tx) => tx.type !== 'application-call')
+        .map((tx) => (tx.from === activeAccount?.address ? tx.to : tx.from)),
+    [allTransactions, activeAccount?.address]
+  );
+  const names = useAddressNames(counterpartyAddresses);
+
   // Not the shared `lastError` (every other loader clears it) and not any
   // transaction error either — only an ACCOUNT-WIDE one. AssetDetailScreen
   // writes asset-scoped failures into the same field, and rendering those here
@@ -283,6 +293,7 @@ export default function TransactionHistoryScreen() {
         <TransactionListItem
           transaction={item}
           activeAccountAddress={activeAccount?.address || ''}
+          names={names}
           assets={accountState.balance?.assets}
           tokenMetadata={tokenMetadata}
           assetMetadata={assetMetadata}
@@ -293,6 +304,7 @@ export default function TransactionHistoryScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- assetMetadataCache is a DELIBERATE recompute trigger: getAssetMetadata reads it internally, so ESLint calls it "unnecessary" for not appearing in the body. Removing it would stop rows re-rendering when resolved ASA params land and freeze transaction amounts at the 0-decimals fallback.
     [
       activeAccount?.address,
+      names,
       accountState.balance?.assets,
       handleTransactionPress,
       getTokenMetadata,

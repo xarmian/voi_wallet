@@ -7,6 +7,7 @@ import { formatAddressSync, formatAddress } from '@/utils/address';
 
 interface TransactionAddressDisplayProps {
   address: string;
+  names?: ReadonlyMap<string, NameInfo | null>;
   isOutgoing: boolean;
   style?: any;
   addressStyle?: any;
@@ -15,13 +16,19 @@ interface TransactionAddressDisplayProps {
 }
 
 export default function TransactionAddressDisplay({
-  address,
-  isOutgoing,
-  style,
-  addressStyle,
-  nameStyle,
-  showDirection = true,
+  names,
+  ...props
 }: TransactionAddressDisplayProps) {
+  if (names) {
+    return (
+      <AddressText {...props} nameInfo={names.get(props.address) ?? null} />
+    );
+  }
+  return <AddressLookup {...props} />;
+}
+
+function AddressLookup(props: TransactionAddressDisplayProps) {
+  const { address } = props;
   const currentNetwork = useCurrentNetwork();
   // The last finished lookup, tagged with the network and address it was made
   // for; shown only while both still match, so a network switch never shows
@@ -51,6 +58,18 @@ export default function TransactionAddressDisplay({
     };
   }, [address, currentNetwork, lookupKey]);
 
+  return <AddressText {...props} nameInfo={nameInfo} />;
+}
+
+function AddressText({
+  address,
+  isOutgoing,
+  style,
+  addressStyle,
+  nameStyle,
+  showDirection = true,
+  nameInfo,
+}: TransactionAddressDisplayProps & { nameInfo: NameInfo | null }) {
   const getFormattedAddress = () => {
     return formatAddressSync(address, nameInfo, {
       prefixLength: 6,
