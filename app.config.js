@@ -1,3 +1,6 @@
+const { assertReleaseBuildEnv } = require('./buildEnvGuard');
+assertReleaseBuildEnv();
+
 const IS_DEV = process.env.APP_VARIANT === 'development';
 const WALLETCONNECT_PROJECT_ID =
   process.env.EXPO_PUBLIC_WALLETCONNECT_PROJECT_ID ||
