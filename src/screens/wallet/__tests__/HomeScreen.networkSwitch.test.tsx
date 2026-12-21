@@ -32,8 +32,11 @@ let mockHealth: {
 const mockGetAccountBalance = jest.fn();
 jest.mock('@/services/network', () => ({
   NetworkService: {
-    getInstance: () => ({
-      getAccountBalance: (address: string) => mockGetAccountBalance(address),
+    getInstance: (id?: string) => ({
+      getAccountBalance: (address: string) =>
+        id
+          ? mockGetAccountBalance(address, id)
+          : mockGetAccountBalance(address),
       checkNetworkHealth: async () => mockHealth,
       getCurrentNetworkId: () => 'voi-mainnet',
     }),
@@ -153,6 +156,8 @@ jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
 const mockNavigate = jest.fn();
 jest.mock('@react-navigation/native', () => ({
   useIsFocused: () => true,
+  useFocusEffect: (effect: () => unknown) =>
+    require('react').useEffect(effect, [effect]),
   useNavigation: () => ({ navigate: mockNavigate, dispatch: jest.fn() }),
   CommonActions: { navigate: jest.fn() },
   NavigationContext: require('react').createContext(undefined),
@@ -357,14 +362,19 @@ jest.mock('@/components/wallet/ControlledByNotice', () => ({
   default: () => null,
 }));
 
-let mockCrossTotal: { total: number | null; unavailable: string[] } = {
-  total: null,
-  unavailable: [],
-};
-const mockUseCrossNetworkTotal = jest.fn((_address?: string) => mockCrossTotal);
+import type {
+  CrossNetworkTotal,
+  useCrossNetworkTotal,
+} from '@/hooks/useCrossNetworkTotal';
+
+let mockCrossTotal: CrossNetworkTotal;
+const mockUseCrossNetworkTotal = jest.fn(
+  (..._args: Parameters<typeof useCrossNetworkTotal>) => mockCrossTotal
+);
 const mockRefreshCrossNetworkTotal = jest.fn(async (_address: string) => {});
 jest.mock('@/hooks/useCrossNetworkTotal', () => ({
-  useCrossNetworkTotal: (address?: string) => mockUseCrossNetworkTotal(address),
+  useCrossNetworkTotal: (...args: Parameters<typeof useCrossNetworkTotal>) =>
+    mockUseCrossNetworkTotal(...args),
   refreshCrossNetworkTotal: (address: string) =>
     mockRefreshCrossNetworkTotal(address),
 }));
@@ -413,7 +423,8 @@ beforeEach(() => {
   mockApprovals = [];
   mockGetApprovals.mockClear();
   resetClaimableSession();
-  mockCrossTotal = { total: null, unavailable: [] };
+  mockUseCrossNetworkTotal.mockImplementation(() => mockCrossTotal);
+  mockCrossTotal = { total: null, pending: false, unavailable: [] };
   useCrossNetworkTotalStore.setState({ enabled: false });
   clearWalletUICache();
   useNetworkStore.setState({ currentNetwork: VOI as NetworkId });
@@ -442,6 +453,7 @@ beforeEach(() => {
         balance: {
           address: account.address,
           amount: 5_000_000n,
+          nativePrice: 0.5,
           minBalance: 100_000n,
           assets: [
             {
@@ -640,8 +652,54 @@ it('brings the claims banner back after a switch away and back', async () => {
 });
 
 describe('the total across networks', () => {
+  it('tracks the first Algorand price from the wallet while waiting for empty Voi', async () => {
+    const realHook = jest.requireActual<
+      typeof import('@/hooks/useCrossNetworkTotal')
+    >('@/hooks/useCrossNetworkTotal');
+    mockUseCrossNetworkTotal.mockImplementation(realHook.useCrossNetworkTotal);
+    useCrossNetworkTotalStore.setState({ enabled: true });
+    useNetworkStore.setState({ currentNetwork: ALGO as NetworkId });
+    const state = useWalletStore.getState().accountStates[account.id];
+    const balance = { ...state.balance!, assets: [], nativePrice: undefined };
+    const current = { ...state, balanceNetworkId: ALGO as NetworkId, balance };
+    useWalletStore.setState({ accountStates: { [account.id]: current } });
+    let finishVoi!: () => void;
+    const voi = new Promise((resolve) => {
+      finishVoi = () => resolve({ ...balance, amount: 0n });
+    });
+    mockGetAccountBalance.mockImplementation((_address, id) =>
+      id === VOI ? voi : Promise.resolve(balance)
+    );
+
+    const view = await render(<HomeScreen />);
+    await flush();
+    expect(view.getByText('Loading balance...')).toBeTruthy();
+    expect(view.queryByText(formatCurrency(0))).toBeNull();
+    expect(view.queryByText(/All networks/)).toBeNull();
+
+    await act(async () => {
+      useWalletStore.setState({
+        accountStates: {
+          [account.id]: { ...current, balance: { ...balance, nativePrice: 2 } },
+        },
+      });
+    });
+    expect(view.getByText(formatCurrency(10))).toBeTruthy();
+    expect(view.queryByText('Loading balance...')).toBeNull();
+    expect(
+      view.getByTestId('home-cross-network-total-loading')
+    ).toHaveTextContent('All networks · Loading…');
+    expect(view.queryByTestId('home-cross-network-total')).toBeNull();
+
+    await act(async () => finishVoi());
+    expect(view.getByTestId('home-cross-network-total')).toHaveTextContent(
+      `All networks ≈ ${formatCurrency(10)}`
+    );
+    expect(view.queryByTestId('home-cross-network-total-loading')).toBeNull();
+  });
+
   it('is not shown while its setting is off', async () => {
-    mockCrossTotal = { total: 12.5, unavailable: [] };
+    mockCrossTotal = { total: 12.5, pending: false, unavailable: [] };
     const view = await render(<HomeScreen />);
     await flush();
     expect(view.queryByTestId('home-cross-network-total')).toBeNull();
@@ -650,18 +708,21 @@ describe('the total across networks', () => {
 
   it('shows "All networks ≈" for the active account when on', async () => {
     useCrossNetworkTotalStore.setState({ enabled: true });
-    mockCrossTotal = { total: 12.5, unavailable: [] };
+    mockCrossTotal = { total: 12.5, pending: false, unavailable: [] };
     const view = await render(<HomeScreen />);
     await flush();
     expect(view.getByTestId('home-cross-network-total')).toHaveTextContent(
       `All networks ≈ ${formatCurrency(12.5)}`
     );
-    expect(mockUseCrossNetworkTotal).toHaveBeenLastCalledWith(account.address);
+    expect(mockUseCrossNetworkTotal).toHaveBeenLastCalledWith(account.address, {
+      networkId: VOI,
+      balance: useWalletStore.getState().accountStates[account.id].balance,
+    });
   });
 
   it('pull-to-refresh reads it again for the active account', async () => {
     useCrossNetworkTotalStore.setState({ enabled: true });
-    mockCrossTotal = { total: 2.5, unavailable: ['Algorand'] };
+    mockCrossTotal = { total: 2.5, pending: false, unavailable: ['Algorand'] };
     const view = await render(<HomeScreen />);
     await flush();
     // RNTL 14 exposes host elements only: take onRefresh from the scroll
@@ -679,7 +740,7 @@ describe('the total across networks', () => {
 
   it('names a network that could not be read', async () => {
     useCrossNetworkTotalStore.setState({ enabled: true });
-    mockCrossTotal = { total: 2.5, unavailable: ['Algorand'] };
+    mockCrossTotal = { total: 2.5, pending: false, unavailable: ['Algorand'] };
     const view = await render(<HomeScreen />);
     await flush();
     expect(view.getByTestId('home-cross-network-total')).toHaveTextContent(
@@ -938,7 +999,7 @@ it.each([1, 2])(
 it('keeps the formatted balance intact and the sail scene decorative', async () => {
   const view = await render(<HomeScreen />);
   await flush();
-  expect(view.getByText(formatCurrency(0))).toBeTruthy();
+  expect(view.getByText(formatCurrency(2.5))).toBeTruthy();
   const scene = view.getByTestId('sail-scene', { includeHiddenElements: true });
   expect(scene.props).toMatchObject({
     accessible: false,

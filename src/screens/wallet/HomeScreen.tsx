@@ -42,6 +42,7 @@ import {
 } from '@/store/walletStore';
 import { NetworkService, NetworkStatus } from '@/services/network';
 import { shouldSkipForOffline } from '@/services/network/offline';
+import { fiatValueOfBalance } from '@/utils/fiatValue';
 import { formatCurrency } from '@/utils/formatting';
 import {
   useCurrentNetwork,
@@ -241,7 +242,6 @@ export default function HomeScreen() {
   const crossNetworkTotalEnabled = useCrossNetworkTotalStore(
     (state) => state.enabled
   );
-  const crossNetworkTotal = useCrossNetworkTotal(activeAccount?.address);
 
   // Claimable tokens. The count is bound to the active account so the banner
   // never shows one account's claimable total under another's name during a
@@ -406,6 +406,10 @@ export default function HomeScreen() {
     // balance failures rendered as "no balance" (TASK-40 / U-03).
     error: balanceError,
   } = useActiveAccountBalance();
+  const crossNetworkTotal = useCrossNetworkTotal(activeAccount?.address, {
+    networkId: currentNetwork,
+    balance: accountBalance,
+  });
   const {
     nameInfo: envoiNameInfo,
     isLoading: isEnvoiLoading,
@@ -823,8 +827,8 @@ export default function HomeScreen() {
     // Build asset list: native token + all other assets
     const nativeAsset: AssetBalance = {
       assetId: 0,
-      amount: accountBalance.amount || 0,
-      decimals: 6,
+      amount: accountBalance.amount,
+      decimals: currentNetworkConfig.nativeDecimals,
       name: currentNetworkConfig.nativeToken,
       symbol: currentNetworkConfig.nativeToken,
       assetType: 'asa',
@@ -1076,41 +1080,15 @@ export default function HomeScreen() {
     return `${address.slice(0, 6)}...${address.slice(-6)}`;
   };
 
-  const calculateTotalUsdValue = React.useMemo(() => {
-    if (!accountBalance) return null;
-
-    let totalUsdValue = 0;
-
-    // Add native token value
-    const nativePrice = accountBalance.nativePrice;
-    if (nativePrice && accountBalance.amount) {
-      const amount =
-        typeof accountBalance.amount === 'bigint'
-          ? Number(accountBalance.amount)
-          : accountBalance.amount;
-      const nativeValue = amount / 1_000_000; // Convert micro-units to whole units
-      totalUsdValue += nativeValue * nativePrice;
-    }
-
-    // Add asset values
-    if (accountBalance.assets) {
-      accountBalance.assets.forEach((asset) => {
-        if (asset.usdValue && asset.amount) {
-          const unitPrice = parseFloat(asset.usdValue);
-          const amount =
-            typeof asset.amount === 'bigint'
-              ? Number(asset.amount)
-              : asset.amount;
-          const normalizedBalance = amount / 10 ** asset.decimals;
-          totalUsdValue += normalizedBalance * unitPrice;
-        }
-      });
-    }
-
-    return formatCurrency(totalUsdValue);
-  }, [accountBalance]);
-
-  const formattedBalance = calculateTotalUsdValue ?? '';
+  const totalUsdValue = React.useMemo(
+    () =>
+      accountBalance
+        ? fiatValueOfBalance(accountBalance, currentNetworkConfig)
+        : null,
+    [accountBalance, currentNetworkConfig]
+  );
+  const formattedBalance =
+    totalUsdValue === null ? '' : formatCurrency(totalUsdValue);
   const { whole, fraction } = splitBalanceForDisplay(
     formattedBalance,
     balanceDecimalSeparator(formattedBalance)
@@ -1249,7 +1227,8 @@ export default function HomeScreen() {
                       />
                     )}
                   </StatusRegion>
-                  {loadFailedMessage ? null : isBalanceLoading ? (
+                  {loadFailedMessage ? null : isBalanceLoading ||
+                    (hasBalanceData && totalUsdValue === null) ? (
                     appMode === 'signer' ? (
                       // In signer mode, show offline fallback instead of spinner
                       <View style={styles.loadingBalance}>
@@ -1271,14 +1250,14 @@ export default function HomeScreen() {
                         </Text>
                       </View>
                     )
-                  ) : calculateTotalUsdValue === null ? null : (
+                  ) : totalUsdValue === null ? null : (
                     <>
                       <Text style={styles.balance} {...FIT_ONE_LINE}>
                         {whole}
                         <Text style={styles.fraction}>{fraction}</Text>
                       </Text>
                       {crossNetworkTotalEnabled &&
-                        crossNetworkTotal.total !== null && (
+                        (crossNetworkTotal.total !== null ? (
                           <Text
                             style={styles.crossNetworkTotal}
                             testID="home-cross-network-total"
@@ -1287,7 +1266,14 @@ export default function HomeScreen() {
                             {crossNetworkTotal.unavailable.length > 0 &&
                               ` · ${crossNetworkTotal.unavailable.join(', ')} unavailable`}
                           </Text>
-                        )}
+                        ) : crossNetworkTotal.pending ? (
+                          <Text
+                            style={styles.crossNetworkTotal}
+                            testID="home-cross-network-total-loading"
+                          >
+                            All networks · Loading…
+                          </Text>
+                        ) : null)}
                     </>
                   )}
                   {/* Under the value, whatever the balance's state: it stays

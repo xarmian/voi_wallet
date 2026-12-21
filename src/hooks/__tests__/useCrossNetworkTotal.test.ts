@@ -2,7 +2,7 @@
  * The optional "All networks" total on Home: the account's fiat value summed
  * over the mainnets that have pricing. Off by default, and nothing is fetched
  * while it is off. One network failing gives a partial total that names it.
- * Results are kept for 60 s; each focus of Home reads again what is older,
+ * Unpriced balances retry while focused. Other results last 60 seconds,
  * and pull-to-refresh reads every network again. A wipe forgets them.
  */
 // Home is focused while mounted; focus() runs the focus effects again, as
@@ -39,8 +39,10 @@ jest.mock('@/services/network', () => ({
   },
 }));
 
+import { useLayoutEffect } from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import {
+  CROSS_NETWORK_UNPRICED_RETRY_MS,
   refreshCrossNetworkTotal,
   useCrossNetworkTotal,
 } from '../useCrossNetworkTotal';
@@ -83,7 +85,10 @@ beforeEach(() => {
   jest.spyOn(Date, 'now').mockImplementation(() => now);
   jest.spyOn(console, 'warn').mockImplementation(() => {});
 });
-afterEach(() => jest.restoreAllMocks());
+afterEach(() => {
+  jest.useRealTimers();
+  jest.restoreAllMocks();
+});
 
 const calls = (id: string) => mockGetAccountBalance[id].mock.calls.length;
 const focus = () =>
@@ -103,6 +108,7 @@ it('fetches nothing while it is off', async () => {
   expect(calls(VOI)).toBe(0);
   expect(calls(ALGO)).toBe(0);
   expect(result.current.total).toBeNull();
+  expect(result.current.pending).toBe(false);
 });
 
 it('sums every mainnet with pricing', async () => {
@@ -118,6 +124,110 @@ it('one network failing gives a partial total that names it', async () => {
   const { result } = await renderHook(() => useCrossNetworkTotal('ADDR'));
   await waitFor(() => expect(result.current.unavailable).toEqual(['Algorand']));
   expect(result.current.total).toBe(5);
+  expect(result.current.pending).toBe(false);
+});
+
+it('withholds the sum and retries only the unpriced network while focused', async () => {
+  jest.useFakeTimers({ now });
+  mockGetAccountBalance[ALGO].mockResolvedValueOnce({
+    ...algoBalance,
+    nativePrice: undefined,
+  });
+  const { result } = await renderHook(() => useCrossNetworkTotal('ADDR'));
+  expect(result.current).toEqual({
+    total: null,
+    pending: true,
+    unavailable: [],
+  });
+  expect(CROSS_NETWORK_UNPRICED_RETRY_MS).toBe(10_000);
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(CROSS_NETWORK_UNPRICED_RETRY_MS - 1);
+  });
+  expect(calls(ALGO)).toBe(1);
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(1);
+  });
+  expect(result.current).toEqual({ total: 6, pending: false, unavailable: [] });
+  expect(calls(ALGO)).toBe(2);
+  expect(calls(VOI)).toBe(1);
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(70_000);
+  });
+  expect(calls(ALGO)).toBe(2);
+});
+
+it('uses the active balance immediately and tracks updates without reading its network', async () => {
+  let balance = algoBalance;
+  const { result, rerender } = await renderHook(() =>
+    useCrossNetworkTotal('ADDR', { networkId: ALGO, balance })
+  );
+  expect(result.current.total).toBe(6);
+  balance = { ...algoBalance, nativePrice: 2 };
+  await rerender(undefined);
+  expect(result.current.total).toBe(13);
+  expect(calls(ALGO)).toBe(0);
+  expect(calls(VOI)).toBe(1);
+});
+
+it.each([
+  ['unpriced', { ...algoBalance, nativePrice: undefined }],
+  ['other address', { ...algoBalance, address: 'OTHER', nativePrice: 2 }],
+] as const)('ignores an active balance (%s)', async (_, balance) => {
+  const { result } = await renderHook(() =>
+    useCrossNetworkTotal('ADDR', { networkId: ALGO, balance })
+  );
+  expect(result.current.total).toBe(6);
+  expect(calls(ALGO)).toBe(1);
+});
+
+it('clears a fed balance on wipe without replaying it', async () => {
+  const first = await renderHook(() =>
+    useCrossNetworkTotal('ADDR', { networkId: ALGO, balance: algoBalance })
+  );
+  expect(first.result.current.total).toBe(6);
+  expect(calls(ALGO)).toBe(0);
+  await act(async () => {
+    runWipeResets();
+  });
+  expect(first.result.current.pending).toBe(true);
+  await first.unmount();
+  const second = await renderHook(() => useCrossNetworkTotal('ADDR'));
+  expect(second.result.current.total).toBe(6);
+  expect(calls(ALGO)).toBe(1);
+});
+
+it('ignores a feed rendered before a wipe but committed afterward', async () => {
+  const balance = { ...algoBalance, nativePrice: 2 };
+  const { result } = await renderHook(() => {
+    useLayoutEffect(() => {
+      runWipeResets();
+    }, []);
+    return useCrossNetworkTotal('ADDR', { networkId: ALGO, balance });
+  });
+  expect(result.current.total).toBe(6);
+  expect(calls(ALGO)).toBe(1);
+});
+
+it('keeps a new active price when an earlier unpriced read finishes', async () => {
+  let release!: () => void;
+  mockGetAccountBalance[ALGO].mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        release = () => resolve({ ...algoBalance, nativePrice: undefined });
+      })
+  );
+  let balance: typeof algoBalance | undefined;
+  const { result, rerender } = await renderHook(() =>
+    useCrossNetworkTotal('ADDR', { networkId: ALGO, balance })
+  );
+  expect(result.current.pending).toBe(true);
+  expect(result.current.total).toBeNull();
+  balance = algoBalance;
+  await rerender(undefined);
+  expect(result.current.total).toBe(6);
+  await act(async () => release());
+  expect(result.current.total).toBe(6);
+  expect(calls(ALGO)).toBe(1);
 });
 
 it('never fetches a test network, even when test networks are shown', async () => {
