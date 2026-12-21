@@ -49,7 +49,7 @@ export class FriendError extends Error {
 
 export class FriendAlreadyExistsError extends FriendError {
   constructor(label: string) {
-    super(`"${label}" is already in your friends`, 'FRIEND_ALREADY_EXISTS');
+    super(`${label} is already in your friends`, 'FRIEND_ALREADY_EXISTS');
   }
 }
 

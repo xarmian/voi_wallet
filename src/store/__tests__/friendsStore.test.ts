@@ -199,7 +199,7 @@ describe('changes after a failed load', () => {
   test('an add of a friend who is already saved is refused', async () => {
     mockStored.set(KEY, SAVED);
     await expect(store().addFriend('alice')).rejects.toThrow(
-      '"alice" is already in your friends'
+      'alice is already in your friends'
     );
     expect(mockStored.get(KEY)).toBe(SAVED);
   });
@@ -794,9 +794,15 @@ describe('friends by address', () => {
   it('refuses the address of an Envoi friend before lookup', async () => {
     seed(alice);
     await expect(store().addFriendByAddress(alias)).rejects.toThrow(
-      '"alice" is already in your friends'
+      'alice is already in your friends'
     );
     expect(mockGetName).not.toHaveBeenCalled();
+  });
+  it('names a nicknamed friend once, in its own quotes, when refusing a duplicate', async () => {
+    seed({ ...alice, nickname: 'Mom' });
+    await expect(store().addFriendByAddress(alias)).rejects.toThrow(
+      /^\u201CMom\u201D is already in your friends$/
+    );
   });
   it.each([alice, { ...alice, envoiName: '', nickname: 'Mom' }])(
     'refuses another Envoi name for an existing address %j',
