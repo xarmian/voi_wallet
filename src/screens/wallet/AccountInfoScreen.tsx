@@ -37,6 +37,7 @@ import {
   useRekeyDisplayStatuses,
   type RekeyDisplayEntry,
 } from '@/store/rekeyDisplayStatus';
+import { fiatValueOfBalance, fiatValueOfNative } from '@/utils/fiatValue';
 import { formatCurrency } from '@/utils/formatting';
 import { isAccountNotFoundError } from '@/utils/errorMapping';
 import EnvoiProfileCard from '@/components/envoi/EnvoiProfileCard';
@@ -74,7 +75,6 @@ interface NetworkStats {
   networkName: string;
   nativeBalance: bigint;
   assetCount: number;
-  usdValue: number;
   nativeSymbol: string;
 }
 
@@ -299,17 +299,12 @@ export default function AccountInfoScreen() {
     return (amount / 10 ** asset.decimals) * unitPrice;
   }, []);
 
-  // USD value of the native token on the active network.
-  const nativeDecimals = currentNetworkConfig.nativeDecimals;
-  const calculateNativeValue = useCallback((): number => {
-    const nativePrice = accountBalance?.nativePrice;
-    if (!accountBalance || !nativePrice || !accountBalance.amount) return 0;
-    const amount =
-      typeof accountBalance.amount === 'bigint'
-        ? Number(accountBalance.amount)
-        : accountBalance.amount;
-    return (amount / 10 ** nativeDecimals) * nativePrice;
-  }, [accountBalance, nativeDecimals]);
+  const nativeValue = accountBalance
+    ? fiatValueOfNative(accountBalance, currentNetworkConfig)
+    : null;
+  const portfolioValue = accountBalance
+    ? fiatValueOfBalance(accountBalance, currentNetworkConfig)
+    : null;
 
   const nativeToken = currentNetworkConfig.nativeToken;
   const generateAssetDistribution = useCallback((): AssetDistribution[] => {
@@ -320,7 +315,9 @@ export default function AccountInfoScreen() {
     let colorIndex = 0;
 
     const entries = [
-      { symbol: nativeToken, value: calculateNativeValue() },
+      ...(nativeValue === null
+        ? []
+        : [{ symbol: nativeToken, value: nativeValue }]),
       ...(accountBalance.assets ?? []).map((asset) => ({
         symbol:
           asset.symbol ||
@@ -350,20 +347,7 @@ export default function AccountInfoScreen() {
 
     // Sort by value descending
     return data.sort((a, b) => b.population - a.population);
-  }, [accountBalance, nativeToken, calculateNativeValue, calculateAssetValue]);
-
-  const getAssetsUsdValue = useCallback((): number => {
-    if (!accountBalance) return 0;
-    return (accountBalance.assets ?? []).reduce(
-      (sum, asset) => sum + calculateAssetValue(asset),
-      0
-    );
-  }, [accountBalance, calculateAssetValue]);
-
-  const getTotalUsdValue = useCallback(
-    (): string => formatCurrency(calculateNativeValue() + getAssetsUsdValue()),
-    [calculateNativeValue, getAssetsUsdValue]
-  );
+  }, [accountBalance, nativeToken, nativeValue, calculateAssetValue]);
 
   // One card: the active network.
   const getNetworkBreakdown = useCallback((): NetworkStats[] => {
@@ -374,16 +358,10 @@ export default function AccountInfoScreen() {
         networkName: currentNetworkConfig.name,
         nativeBalance: BigInt(accountBalance.amount),
         assetCount: 1 + (accountBalance.assets?.length ?? 0),
-        usdValue: calculateNativeValue() + getAssetsUsdValue(),
         nativeSymbol: currentNetworkConfig.nativeToken,
       },
     ];
-  }, [
-    accountBalance,
-    currentNetworkConfig,
-    calculateNativeValue,
-    getAssetsUsdValue,
-  ]);
+  }, [accountBalance, currentNetworkConfig]);
 
   const getConsensusStatus = (accountInfo: any) => {
     if (!accountInfo) return 'Unknown';
@@ -501,7 +479,8 @@ export default function AccountInfoScreen() {
   const accountInfo = chainAccount?.key === readKey ? chainAccount.info : null;
 
   const assetDistribution = generateAssetDistribution();
-  const totalValue = getTotalUsdValue();
+  const totalValue =
+    portfolioValue === null ? '—' : formatCurrency(portfolioValue);
   const networkStats = getNetworkBreakdown();
   // A figure read from the balance. Without one it is never drawn as 0.
   const renderBalanceStat = (
@@ -660,7 +639,7 @@ export default function AccountInfoScreen() {
                     >
                       <Text style={styles.networkStatLabel}>Value</Text>
                       <Text style={styles.networkStatValue} {...FIT_ONE_LINE}>
-                        {formatCurrency(network.usdValue)}
+                        {totalValue}
                       </Text>
                     </View>
                   </View>

@@ -191,6 +191,18 @@ const holdings = {
     },
   ],
 };
+it('withholds the portfolio and network values but charts priced assets when native pricing is missing', async () => {
+  const { screen, total } = await show({
+    balance: { ...holdings, nativePrice: undefined },
+  });
+  expect(within(total).getByText('—')).toBeTruthy();
+  expect(
+    within(screen.getByText('Network Breakdown').parent!).getByText('—')
+  ).toBeTruthy();
+  expect(screen.queryByText(/^ALGO \(/)).toBeNull();
+  expect(screen.getByText('GOLD (100.0%)')).toBeTruthy();
+});
+
 it("shows the active account's balance cards and figures", async () => {
   const { screen } = await show({ balance: holdings });
   for (const text of [
