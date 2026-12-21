@@ -82,6 +82,7 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
     getItem: jest.fn(async () => null),
     setItem: jest.fn(async () => {}),
     removeItem: jest.fn(async () => {}),
+    multiRemove: jest.fn(async () => {}),
     multiGet: jest.fn(async () => []),
     multiSet: jest.fn(async () => {}),
   },
@@ -115,6 +116,12 @@ import {
   takeAccountSubscribeToken,
 } from '@/services/notifications/subscribePass';
 
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { secureStorage } from '@/platform';
+import { WRITE_TIMEOUT_MS } from '@/services/secure/boundedWrites';
+import { mockThreadStorage } from '@/services/messaging/__tests__/mockThreadStorage';
+
+const items = mockThreadStorage();
 const ADDRESS = 'A'.repeat(58);
 const EXPECTED = {
   address: ADDRESS,
@@ -136,6 +143,79 @@ describe('walletStore.deleteAccount — cancels the deferred subscribe pass (TAS
       } as never,
       accountStates: {},
     });
+  });
+
+  it('removes the last account’s threads, sync state, hidden list and data key', async () => {
+    items.set('voi_messages_key_' + ADDRESS, 'key');
+    await useWalletStore.getState().deleteAccount('acct-1', EXPECTED);
+    expect(AsyncStorage.multiRemove).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        '@messages/' + ADDRESS,
+        '@messages/sync/' + ADDRESS,
+        '@messages/committedid/' + ADDRESS,
+        '@messages/hidden/' + ADDRESS,
+      ])
+    );
+    expect(items.has('voi_messages_key_' + ADDRESS)).toBe(false);
+  });
+
+  it('preserves the thread cache for another account with the same address', async () => {
+    mockGetCurrentWallet.mockResolvedValueOnce({
+      id: 'wallet-1',
+      accounts: [{ id: 'acct-2', address: ADDRESS }],
+    });
+    await useWalletStore.getState().deleteAccount('acct-1', EXPECTED);
+    expect(AsyncStorage.multiRemove).not.toHaveBeenCalled();
+    expect(secureStorage.deleteItem).not.toHaveBeenCalledWith(
+      'voi_messages_key_' + ADDRESS
+    );
+  });
+
+  it('finishes account removal and deletes the key even when thread cleanup fails', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    jest
+      .mocked(AsyncStorage.multiRemove)
+      .mockRejectedValueOnce(Error('private message'));
+    await expect(
+      useWalletStore.getState().deleteAccount('acct-1', EXPECTED)
+    ).resolves.toBeUndefined();
+    expect(secureStorage.deleteItem).toHaveBeenCalledWith(
+      'voi_messages_key_' + ADDRESS
+    );
+    expect(warn).toHaveBeenCalled();
+    expect(warn.mock.calls.flat().join(' ')).not.toContain('private message');
+    expect(useWalletStore.getState().lastError).toBeNull();
+  });
+
+  it('finishes account removal when thread key deletion never settles', async () => {
+    const address = 'D'.repeat(58);
+    useWalletStore.setState({
+      wallet: { accounts: [{ id: 'acct-1', address }] } as never,
+    });
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    jest.useFakeTimers();
+    try {
+      jest
+        .mocked(secureStorage.deleteItem)
+        .mockReturnValueOnce(new Promise(() => {}));
+      const removed = jest.fn();
+      void useWalletStore
+        .getState()
+        .deleteAccount('acct-1', { ...EXPECTED, address })
+        .then(removed);
+      await jest.advanceTimersByTimeAsync(WRITE_TIMEOUT_MS);
+      expect(secureStorage.deleteItem).toHaveBeenCalledWith(
+        'voi_messages_key_' + address
+      );
+      expect(removed).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(
+        'Failed to clear chat history for deleted account'
+      );
+      expect(mockForgetLedger).toHaveBeenCalledWith(address);
+      expect(useWalletStore.getState().lastError).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('forgets Ledger keys after the last record at an address is deleted', async () => {

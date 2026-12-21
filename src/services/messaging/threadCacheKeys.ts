@@ -1,0 +1,21 @@
+// The wipe can derive secure names from storage keys without opening a cache.
+export const THREADS_PREFIX = '@messages/';
+export const THREAD_KEY_MARKER_PREFIX = '@messages/key/';
+export const THREAD_KEY_PREFIX = 'voi_messages_key_';
+
+export const threadKeyName = (address: string) => THREAD_KEY_PREFIX + address;
+export const getStorageKey = (address: string) => THREADS_PREFIX + address;
+export const getHiddenStorageKey = (address: string) =>
+  `@messages/hidden/${address}`;
+export const getSyncStorageKey = (address: string) =>
+  `@messages/sync/${address}`;
+export const getCommittedIdStorageKey = (address: string) =>
+  `@messages/committedid/${address}`;
+
+export function threadStorageKeys(address: string) {
+  return [
+    getStorageKey(address),
+    getSyncStorageKey(address),
+    getCommittedIdStorageKey(address),
+  ];
+}

@@ -80,8 +80,11 @@ jest.mock('@/services/secure/AccountSecureStorage', () => ({
 jest.mock('@/services/wallet', () => ({ MultiAccountWalletService: {} }));
 jest.mock('@/services/wallet/rekeyManager', () => ({}));
 
+import { mockThreadStorage } from '@/services/messaging/__tests__/mockThreadStorage';
 import MessagingService from '@/services/messaging';
 import { useMessagesStore } from '@/store/messagesStore';
+
+mockThreadStorage();
 
 const ADDRESS = 'A'.repeat(58);
 const LIMIT = 100; // CONVERSATION_FETCH_LIMIT in the store

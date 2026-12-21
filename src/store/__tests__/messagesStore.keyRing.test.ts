@@ -135,11 +135,11 @@ jest.mock('@/services/network', () => {
   return { NetworkService: { getInstance: () => network } };
 });
 
-import { randomBytes } from 'crypto';
+import { readThreadCache } from '@/services/messaging/threadCache';
+import { mockThreadStorage } from '@/services/messaging/__tests__/mockThreadStorage';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { encodeBase64 } from 'tweetnacl-util';
 import { makeAccount } from '@/__tests__/fixtures/algorand';
-import { crypto as platformCrypto } from '@/platform';
 import MessagingService from '@/services/messaging';
 import {
   deriveChatKey,
@@ -196,6 +196,8 @@ const recordOf = (round: number, note: string) => ({
   intraRoundOffset: 0,
 });
 
+mockThreadStorage();
+
 const store = () => useMessagesStore.getState();
 const sync = () => store().fetchAllThreads(ME.addr);
 const shown = () => store().threads[FRIEND.addr]?.messages ?? [];
@@ -209,6 +211,10 @@ const savedCursor = async () => {
     ? String(saved.cursor)
     : AsyncStorage.getItem(`@messages/committedid/${ME.addr}`);
 };
+const savedThread = async () =>
+  (await readThreadCache(ME.addr))!.threads[FRIEND.addr];
+const savedTexts = async () =>
+  (await savedThread()).messages.map((message) => message.content);
 const savedThreads = () => AsyncStorage.getItem(`@messages/${ME.addr}`);
 /** What AuthContext does on a lock. */
 const lock = () => {
@@ -268,9 +274,6 @@ async function damaged(id: number) {
 
 let now: number;
 beforeEach(async () => {
-  jest
-    .spyOn(platformCrypto, 'getRandomBytes')
-    .mockImplementation(async (n) => new Uint8Array(randomBytes(n)));
   jest.spyOn(Date, 'now').mockImplementation(() => now);
   jest.spyOn(console, 'warn').mockImplementation(() => {});
   jest.spyOn(MessagingService, 'isKeyRegistered').mockResolvedValue(true);
@@ -881,7 +884,7 @@ describe('the saved place', () => {
     mockRows = [await received(2, oldKey)];
     await sync();
     await store().clearCache();
-    expect(disk()).toEqual({});
+    expect(disk()).toEqual({ [`@messages/key/${ME.addr}`]: '1' });
     expect(store().syncState).toEqual({ cursor: null });
   });
 });
@@ -1053,17 +1056,19 @@ describe('saved message IDs', () => {
 
   it('loads both copies of a received message as one and saves it once', async () => {
     const message = { ...pending, direction: 'received', status: 'confirmed' };
+    const historyWrites = () =>
+      jest
+        .mocked(AsyncStorage.setItem)
+        .mock.calls.filter(([key]) => key === `@messages/${ME.addr}`);
     await save([{ ...message, id: twice }, message]);
     jest.mocked(AsyncStorage.setItem).mockClear();
     await restart();
     expect(shown()).toEqual([message]);
-    expect(JSON.parse((await savedThreads())!)[FRIEND.addr].messages).toEqual([
-      message,
-    ]);
-    expect(AsyncStorage.setItem).toHaveBeenCalledTimes(1);
+    expect((await savedThread()).messages).toEqual([message]);
+    expect(historyWrites()).toHaveLength(1);
     await restart();
     expect(shown()).toEqual([message]);
-    expect(AsyncStorage.setItem).toHaveBeenCalledTimes(1);
+    expect(historyWrites()).toHaveLength(1);
   });
 
   it.each(['first', 'last'])(
@@ -1169,9 +1174,9 @@ describe('a sent message that was not confirmed in time', () => {
       expect(thread.lastMessage).toBe(thread.messages[4]);
       // It keeps the fee it was sent with.
       expect(thread.messages[0].fee).toBe(3_000);
-      const saved = JSON.parse((await savedThreads())!)[FRIEND.addr];
+      const saved = await savedThread();
       expect(statuses(saved)).toEqual(expected);
-      expect(saved.lastMessage.status).toBe('confirmed');
+      expect(saved.lastMessage?.status).toBe('confirmed');
     }
   );
 
@@ -1209,11 +1214,10 @@ describe('a sync of a long history', () => {
     let then: unknown[] = [];
     atSecondPart = async () => {
       then = [texts(), store().isLoading];
-      then.push(await savedCursor(), await savedThreads());
+      then.push(await savedCursor(), await savedTexts());
     };
     await sync();
-    const saved = expect.stringContaining('message 10"');
-    expect(then).toEqual([['message 10'], true, '500', saved]);
+    expect(then).toEqual([['message 10'], true, '500', ['message 10']]);
     expect(mockFetches).toEqual(
       Array.from({ length: 12 }, (_, page) => page * 100)
     );
@@ -1232,8 +1236,7 @@ describe('a sync of a long history', () => {
         event === 'a failed request' ? 'down' : null
       );
       expect(await savedCursor()).toBe('500');
-      expect(await savedThreads()).toContain('message 10"');
-      expect(await savedThreads()).not.toContain('message 510"');
+      expect(await savedTexts()).toEqual(['message 10']);
       expect(await AsyncStorage.getItem(`@messages/${FRIEND.addr}`)).toBeNull();
 
       await recover();

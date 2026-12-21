@@ -17,6 +17,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import ChatScreen from '../ChatScreen';
 import MessagesInboxScreen from '../MessagesInboxScreen';
 import NewMessageScreen from '../NewMessageScreen';
+import { mockThreadStorage } from '@/services/messaging/__tests__/mockThreadStorage';
 import { useMessagesStore } from '@/store/messagesStore';
 import { lightTheme } from '@/constants/themes';
 import { FILL_INK_THEME } from '@/__tests__/fixtures/fillInkTheme';
@@ -254,6 +255,8 @@ async function focus(value: boolean) {
     mockFocusListeners.forEach((listener) => listener());
   });
 }
+
+mockThreadStorage();
 
 beforeEach(async () => {
   mockTheme = lightTheme;

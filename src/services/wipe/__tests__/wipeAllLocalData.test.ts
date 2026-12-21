@@ -292,6 +292,8 @@ jest.mock('react-native-safe-area-context', () => ({
 import React from 'react';
 import { act, render } from '@testing-library/react-native';
 import { Platform } from 'react-native';
+import { encodeBase64 } from 'tweetnacl-util';
+import { writeThreadCache } from '@/services/messaging/threadCache';
 import ThemedWebView from '@/components/common/ThemedWebView';
 import { wipeAllLocalData } from '../index';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
@@ -417,6 +419,82 @@ describe('wipe by default', () => {
 });
 
 describe('secure leftovers', () => {
+  test('finds a reused iOS thread key after its history is cleared', async () => {
+    const name = 'voi_messages_key_' + ADDRESS;
+    const marker = '@messages/key/' + ADDRESS;
+    const blob = '@messages/' + ADDRESS;
+    const key = encodeBase64(new Uint8Array(32));
+    mockSecure.set(name, key);
+    await expect(writeThreadCache(ADDRESS, {})).resolves.toBe(true);
+    expect([...mockPlain.keys()]).toEqual([marker, blob]);
+    expect(mockSecure.get(name)).toBe(key);
+    mockPlain.delete(blob);
+    await wipeAllLocalData();
+    expect(mockSecure.has(name)).toBe(false);
+    expect(mockPlain.has(marker)).toBe(false);
+
+    mockSecure.set(name, key);
+    await writeThreadCache(ADDRESS, {});
+    expect(mockPlain.get(marker)).toBe('1');
+  });
+
+  test('deletes thread keys with no Android sentinel, including a key without rows', async () => {
+    const other = 'B'.repeat(58);
+    mockSecure.set('voi_messages_key_' + ADDRESS, 'key');
+    mockSecure.set('voi_messages_key_' + other, 'key');
+    seed({
+      ['@messages/' + ADDRESS]: 'vmc1:rows',
+      ['@messages/key/' + other]: '1',
+    });
+    await wipeAllLocalData();
+    expect(
+      [...mockSecure.keys()].filter((key) =>
+        key.startsWith('voi_messages_key_')
+      )
+    ).toEqual([]);
+    expect(mockPlain.has('@messages/key/' + other)).toBe(false);
+  });
+
+  test.each([
+    ['legacy', '{"A":{"messages":[{"content":"hello"}]}}'],
+    ['encrypted', 'vmc1:rows'],
+  ])(
+    'sweeps %s history and keeps the marker until the key is deleted',
+    async (_, value) => {
+      const name = 'voi_messages_key_' + ADDRESS;
+      const marker = '@messages/key/' + ADDRESS;
+      const blob = '@messages/' + ADDRESS;
+      mockSecure.set(name, 'key');
+      seed({ [blob]: value, [marker]: '1' });
+      mockSecureDeleteFailures.add(name);
+      await expect(wipeAllLocalData()).rejects.toMatchObject({
+        name: 'WipeIncompleteError',
+        keys: ['voi_messages_key_AAAAAA…[redacted]'],
+      });
+      expect(mockPlain.has(blob)).toBe(false);
+      expect(mockPlain.get(marker)).toBe('1');
+      expect(mockSecure.has(name)).toBe(true);
+      expect(mockPlain.get('voi_wipe_secure_leftovers')).toBe(
+        JSON.stringify([name])
+      );
+
+      mockSecureDeleteFailures.clear();
+      await wipeAllLocalData();
+      expect(mockSecure.has(name)).toBe(false);
+      expect(mockPlain.has(marker)).toBe(false);
+      expect(mockPlain.has('voi_wipe_secure_leftovers')).toBe(false);
+    }
+  );
+
+  test('keeps the thread key reference through a failed listing for the next wipe', async () => {
+    mockSecure.set('voi_messages_key_' + ADDRESS, 'key');
+    seed({ ['@messages/key/' + ADDRESS]: '1' });
+    mockListFailuresLeft = 1;
+    await expect(wipeAllLocalData()).rejects.toThrow();
+    await wipeAllLocalData();
+    expect(mockSecure.has('voi_messages_key_' + ADDRESS)).toBe(false);
+  });
+
   test('the custom network token record is deleted by name, and the custom network list is swept', async () => {
     mockSecure.set(
       'voi_custom_network_tokens',

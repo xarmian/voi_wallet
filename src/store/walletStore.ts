@@ -1,5 +1,6 @@
 import { clearOtherGroupSessions } from '@/services/messaging/groups/session';
 import { clearCachedKey } from '@/services/messaging/keyDerivation';
+import { forgetThreadCache } from '@/services/messaging/threadCache';
 import { forgetLedgerChatKeys } from '@/services/messaging/ledgerChatKeyCache';
 import { forgetAccountGroups } from '@/services/messaging/groups/storage';
 import { getActiveNetworkId } from '@/services/network/activeNetwork';
@@ -1328,6 +1329,11 @@ export const useWalletStore = create<WalletState>()(
           (a) => a.address === expected.address
         );
         if (wallet && !stillHeld) {
+          try {
+            await forgetThreadCache(expected.address);
+          } catch {
+            console.warn('Failed to clear chat history for deleted account');
+          }
           try {
             clearCachedKey(expected.address);
             await forgetAccountGroups(expected.address);

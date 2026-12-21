@@ -47,6 +47,8 @@ jest.mock('@/store/walletStore', () => ({
   },
 }));
 
+import { readThreadCache } from '@/services/messaging/threadCache';
+import { mockThreadStorage } from '@/services/messaging/__tests__/mockThreadStorage';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   PENDING_PLACEHOLDER_PREFIX,
@@ -90,12 +92,13 @@ const chainSent = (
   confirmedRound: 42,
 });
 
+mockThreadStorage();
+
 const store = () => useMessagesStore.getState();
 const thread = () => store().threads[FRIEND]?.messages ?? [];
 const row = (id: string) => thread().find((m) => m.id === id);
 const load = () => store().fetchThreadMessages(USER, FRIEND);
-const stored = async () =>
-  JSON.parse((await AsyncStorage.getItem(`@messages/${USER}`)) ?? '{}');
+const stored = async () => (await readThreadCache(USER))!.threads;
 
 describe('messagesStore pending placeholders (TASK-454)', () => {
   let now: jest.SpyInstance;

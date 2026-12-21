@@ -5,6 +5,11 @@ import { cache as imageColorsCache } from 'react-native-image-colors';
 import { clearHttpCache, clearWebData } from '../../../modules/voi-wipe-caches';
 import { storage } from '@/platform';
 import {
+  THREADS_PREFIX,
+  THREAD_KEY_MARKER_PREFIX,
+  threadKeyName,
+} from '@/services/messaging/threadCacheKeys';
+import {
   BACKUP_FILE_EXTENSION,
   backupDirectory,
   pickerCacheDirectory,
@@ -75,12 +80,19 @@ async function settleResets(run: WipeResetRun): Promise<string[]> {
   ].map((name) => `memory:${name}`);
 }
 
-/** Every name in a list of storage keys that a leftover presence marker points at. */
-function markedNames(keys: string[]): string[] {
-  return keys
-    .filter((key) => key.startsWith(PRESENCE_SENTINEL_PREFIX))
-    .map((key) => key.slice(PRESENCE_SENTINEL_PREFIX.length))
-    .filter((name) => !SECURE_KEEP.includes(name));
+// Thread blobs and their key markers identify secure items even on iOS,
+// where the adapter writes no presence sentinel. Ignore nested message data.
+function markedName(key: string): string | undefined {
+  if (key.startsWith(PRESENCE_SENTINEL_PREFIX)) {
+    const name = key.slice(PRESENCE_SENTINEL_PREFIX.length);
+    return SECURE_KEEP.includes(name) ? undefined : name;
+  }
+  if (!key.startsWith(THREADS_PREFIX)) return undefined;
+  const prefix = key.startsWith(THREAD_KEY_MARKER_PREFIX)
+    ? THREAD_KEY_MARKER_PREFIX
+    : THREADS_PREFIX;
+  const address = key.slice(prefix.length);
+  return /^[A-Za-z0-9_-]+$/.test(address) ? threadKeyName(address) : undefined;
 }
 
 /**
@@ -149,7 +161,9 @@ async function deleteSecureLeftovers(
   const record = await readLeftoverRecord();
   const names = new Set([
     ...Object.keys(SECURE_LEFTOVER_KEYS),
-    ...markedNames(keys),
+    ...keys
+      .map(markedName)
+      .filter((name): name is string => name !== undefined),
     ...(record.state === 'read' ? record.names : []),
     ...unconfirmedSecureNames,
   ]);
@@ -462,21 +476,26 @@ async function runWipe(): Promise<void> {
   }
   const leftovers = await deleteSecureLeftovers(keys);
   leftovers.unresolved.forEach((name) => unresolved.add(name));
-  // The sweep removes a presence marker only when the item behind it was
+  // The sweep removes a marker only when the item behind it was
   // deleted above. Any other marker (the first listing failed, or it appeared
   // after that listing) is the only pointer to its item, so it stays for the
   // retry, and the wipe is incomplete while one is there. An item whose delete
-  // failed is in the leftover record; on mobile its marker is already gone
-  // (the adapter removes it even when the native delete fails).
-  const isMarker = (key: string) =>
-    key.startsWith(PRESENCE_SENTINEL_PREFIX) &&
-    !leftovers.deleted.has(key.slice(PRESENCE_SENTINEL_PREFIX.length));
+  // failed is in the leftover record. The mobile adapter may already have
+  // removed its presence sentinel. History identifies a key but is always swept.
+  const isMarker = (key: string) => {
+    if (
+      !key.startsWith(PRESENCE_SENTINEL_PREFIX) &&
+      !key.startsWith(THREAD_KEY_MARKER_PREFIX)
+    )
+      return false;
+    const name = markedName(key);
+    return name !== undefined && !leftovers.deleted.has(name);
+  };
   const swept = await sweepStorage(keys, isMarker);
   swept.unresolved.forEach((key) => unresolved.add(key));
   const failedNames = new Set(leftovers.unresolved);
   for (const key of swept.spared)
-    if (!failedNames.has(key.slice(PRESENCE_SENTINEL_PREFIX.length)))
-      unresolved.add(key);
+    if (!failedNames.has(markedName(key)!)) unresolved.add(key);
   // Last, once every key, secure-store, blob, backup-file, leftover and
   // storage step above has run: the caches hold copies, never keys, so they
   // never hold up or reorder those steps. Their result is kept apart from
