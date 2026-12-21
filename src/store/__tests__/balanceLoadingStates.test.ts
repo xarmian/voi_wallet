@@ -71,6 +71,7 @@ import {
   useActiveAccountBalance,
   useWalletStore,
 } from '../walletStore';
+import { invalidateRekeyStatus } from '@/services/wallet/rekeyStatusInvalidation';
 import {
   closeWipeWindow,
   openWipeWindow,
@@ -349,6 +350,114 @@ describe('a refresh over a known balance', () => {
 describe('refreshAllBalances', () => {
   const DOWN = { loading: false, refreshing: false };
 
+  it('skips every account when all balances are fresh', async () => {
+    know('acc-1', 0n, 1_000);
+    know('acc-2', 2n, 10_000);
+    mockGetAccountBalance.mockResolvedValue(balanceOf(9n));
+
+    await store().refreshAllBalances();
+
+    expect(mockGetAccountBalance).not.toHaveBeenCalled();
+  });
+
+  it('retries a fresh balance whose last load failed, and clears the error', async () => {
+    know('acc-1', 1n, 1_000);
+    know('acc-2', 2n, 1_000);
+    mockGetAccountBalance.mockRejectedValueOnce(new Error('offline'));
+    await store().loadAccountBalance('acc-1', true);
+    expect(stateOf('acc-1').balanceError).toBe('offline');
+    mockGetAccountBalance.mockClear();
+    mockGetAccountBalance.mockResolvedValue(balanceOf(5n));
+
+    await store().refreshAllBalances();
+
+    expect(mockGetAccountBalance).toHaveBeenCalledTimes(1);
+    expect(mockGetAccountBalance).toHaveBeenCalledWith('ADDR-acc-1');
+    expect(stateOf('acc-1').balanceError).toBeNull();
+    expect(stateOf('acc-1').balance?.amount).toBe(5n);
+  });
+
+  it('fetches only stale and missing balances, once each', async () => {
+    useWalletStore.setState({
+      wallet: walletOf({
+        'acc-1': 'ADDR-acc-1',
+        'acc-2': 'ADDR-acc-2',
+        'acc-3': 'ADDR-acc-3',
+      }),
+    });
+    know('acc-1', 1n, 10_000);
+    know('acc-2', 2n, 31_000);
+    mockGetAccountBalance.mockResolvedValue(balanceOf(9n));
+
+    await store().refreshAllBalances();
+
+    expect(mockGetAccountBalance).toHaveBeenCalledTimes(2);
+    expect(mockGetAccountBalance).toHaveBeenCalledWith('ADDR-acc-2');
+    expect(mockGetAccountBalance).toHaveBeenCalledWith('ADDR-acc-3');
+    expect(stateOf('acc-1').balance?.amount).toBe(1n);
+  });
+
+  it('joins an in-flight load and writes its balance once', async () => {
+    const fetches = hold<AccountBalance>(mockGetAccountBalance);
+    const load = store().loadAccountBalance('acc-1');
+    await settle();
+    expect(fetches).toHaveLength(1);
+
+    const writes: AccountBalance['amount'][] = [];
+    const unsubscribe = useWalletStore.subscribe((state, previous) => {
+      const balance = state.accountStates['acc-1']?.balance;
+      if (balance && balance !== previous.accountStates['acc-1']?.balance) {
+        writes.push(balance.amount);
+      }
+    });
+    try {
+      const finished = jest.fn();
+      const refresh = store().refreshAllBalances().then(finished);
+      await settle();
+      const accountLoads = fetches.filter(({ arg }) => arg === 'ADDR-acc-1');
+      fetches.find(({ arg }) => arg === 'ADDR-acc-2')!.resolve(balanceOf(2n));
+      await settle();
+      expect(finished).not.toHaveBeenCalled();
+      accountLoads.forEach(({ resolve }) => resolve(balanceOf(7n)));
+      await Promise.all([load, refresh]);
+
+      expect(accountLoads).toHaveLength(1);
+      expect(writes).toEqual([7n]);
+      expect(stateOf('acc-1').balance?.amount).toBe(7n);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('forces fresh balances once each when refreshes start before the reads', async () => {
+    know('acc-1', 1n, 1_000);
+    know('acc-2', 2n, 1_000);
+    mockGetAccountBalance.mockResolvedValue(balanceOf(9n));
+
+    await Promise.all([
+      store().refreshAllBalances({ force: true }),
+      store().refreshAllBalances({ force: true }),
+    ]);
+
+    expect(mockGetAccountBalance).toHaveBeenCalledTimes(2);
+    expect(mockGetAccountBalance).toHaveBeenCalledWith('ADDR-acc-1');
+    expect(mockGetAccountBalance).toHaveBeenCalledWith('ADDR-acc-2');
+  });
+
+  it('records a failed fetch independently and resolves with the other balance', async () => {
+    const fetches = hold<AccountBalance>(mockGetAccountBalance);
+    const refresh = store().refreshAllBalances();
+    await settle();
+    fetches[0].reject(new Error('offline'));
+    await settle();
+    const errorWhilePending = stateOf('acc-1').balanceError;
+    fetches[1].resolve(balanceOf(8n));
+
+    await expect(refresh).resolves.toBeUndefined();
+    expect(stateOf('acc-2').balance?.amount).toBe(8n);
+    expect(errorWhilePending).toBe('offline');
+  });
+
   /** acc-1 has a six-minute-old balance, acc-2 has none. */
   const startBatch = async () => {
     await act(async () => know('acc-1', 5n, 6 * MINUTE));
@@ -410,6 +519,8 @@ describe('refreshAllBalances', () => {
 
   it('leaves the flags of a newer load to that load', async () => {
     const { fetches, batch } = await startBatch();
+    // A rekey lets the new read start immediately on the same network.
+    invalidateRekeyStatus();
     let load!: Promise<void>;
     await act(async () => {
       load = store().loadAccountBalance('acc-1', true);

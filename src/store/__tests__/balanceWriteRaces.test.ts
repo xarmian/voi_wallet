@@ -102,6 +102,7 @@ import {
   removePersistedBalanceCaches,
   useWalletStore,
 } from '../walletStore';
+import { invalidateRekeyStatus } from '@/services/wallet/rekeyStatusInvalidation';
 import type { AccountBalance, Wallet } from '@/types/wallet';
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -517,8 +518,11 @@ describe('refreshAllBalances (TASK-59)', () => {
     const pending = deferFetches();
     const load = useWalletStore.getState().loadAccountBalance('acc-1', true);
     await flush();
+    // A refresh after a rekey supersedes the pending load instead of joining it.
+    invalidateRekeyStatus();
     const refresh = useWalletStore.getState().refreshAllBalances();
     await flush();
+    expect(pending).toHaveLength(3);
     expect(stateOf('acc-1')?.isBalanceLoading).toBe(true);
 
     await removePersistedBalanceCaches();
@@ -535,7 +539,8 @@ describe('refreshAllBalances (TASK-59)', () => {
     const refresh = useWalletStore.getState().refreshAllBalances();
     await flush();
 
-    // A forced single-account load is issued after the batch and lands first.
+    // After a rekey, the forced read can start before the older read finishes.
+    invalidateRekeyStatus();
     const load = useWalletStore.getState().loadAccountBalance('acc-1', true);
     await flush();
     const newer = pending.find((p, i) => i >= 2 && p.address === 'ADDR-acc-1');

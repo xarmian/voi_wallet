@@ -213,6 +213,7 @@ describe('who resets navigation', () => {
     // Friends is hidden on Algorand: Home.
     expect(focusedTab(state)).toBe('Home');
     expect(mockRefreshAllBalances).toHaveBeenCalledTimes(1);
+    expect(mockRefreshAllBalances).toHaveBeenCalledWith({ force: true });
   });
 
   it('a failed switch does not reset', async () => {

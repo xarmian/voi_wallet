@@ -494,7 +494,10 @@ function AssetDetailContent() {
       );
 
       const { refreshAllBalances } = useWalletStore.getState();
-      await Promise.all([refreshAllBalances(), accountBalance.reload()]);
+      await Promise.all([
+        refreshAllBalances({ force: true }),
+        accountBalance.reload(),
+      ]);
 
       Alert.alert(
         'Success',

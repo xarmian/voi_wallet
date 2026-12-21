@@ -99,6 +99,7 @@ function expectRefreshed(times: number) {
     expect(mockLoadMyStakes).toHaveBeenLastCalledWith('ADDR', { force: true });
     expect(mockLoadValidators).toHaveBeenLastCalledWith({ force: true });
     expect(mockLoadAccountBalance).toHaveBeenLastCalledWith('acct-1', true);
+    expect(mockRefreshAllBalances).toHaveBeenLastCalledWith({ force: true });
   }
 }
 
@@ -120,6 +121,7 @@ describe('useStakingSubmit', () => {
     expect(ok).toBe(true);
     expect(mockLoadMyStakes).toHaveBeenCalledWith('ADDR', { force: true });
     expect(mockLoadValidators).toHaveBeenCalledWith({ force: true });
+    expect(mockRefreshAllBalances).toHaveBeenCalledWith({ force: true });
   });
 
   it.each([

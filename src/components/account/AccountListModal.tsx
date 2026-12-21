@@ -184,7 +184,7 @@ export default function AccountListModal({
     ]
   );
 
-  // Batch load all account balances when modal opens (single state update)
+  // Refresh stale balances and join loads already in flight when the modal opens.
   // Skip in airgap mode when balances are hidden (no network access)
   React.useEffect(() => {
     if (isVisible && !hideBalances) {

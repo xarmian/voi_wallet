@@ -191,6 +191,7 @@ describe('Show test networks', () => {
     expect(useNetworkStore.getState().currentNetwork).toBe(DEFAULT_NETWORK_ID);
     expect(useExperimentalStore.getState().showTestNetworks).toBe(false);
     expect(resetNavigationToTabRoots).toHaveBeenCalledTimes(1);
+    expect(mockRefreshAllBalances).toHaveBeenCalledWith({ force: true });
     expect(useNetworkStore.getState().availableNetworks).toEqual([VOI, ALGO]);
   });
 
