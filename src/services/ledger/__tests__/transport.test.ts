@@ -1195,10 +1195,22 @@ describe('connect claim is released on every exit', () => {
     expect(claim()).toEqual(RELEASED);
   });
 
+  type FakeBleTransport = ReturnType<typeof makeFakeBleTransport>;
+  /** The library's per-device cache of the newest BLE instance. */
+  const bleCache = new Map<string, FakeBleTransport>();
+  beforeEach(() => bleCache.clear());
+  const clearCachedTimer = (id: string) => {
+    const cached = bleCache.get(id);
+    if (cached?.disconnectTimeout) clearTimeout(cached.disconnectTimeout);
+  };
+
   /**
-   * BLE close queues a disconnect of the shared peripheral, as the library's
-   * does: the timer disconnects only while the instance reads isConnected, and
-   * close() settles on the exchange in flight or the timer, whichever is first.
+   * A BLE transport modeled on the library's. Constructing one clears the
+   * queued disconnect of the instance cached for its device and replaces it in
+   * the cache. close() clears the cached instance's queued disconnect, then
+   * queues its own, which disconnects only while the instance reads
+   * isConnected; close() settles on the exchange in flight or that timer,
+   * whichever is first.
    */
   function makeFakeBleTransport(
     id: string,
@@ -1211,9 +1223,7 @@ describe('connect claim is released on every exit', () => {
       disconnectTimeout: null as ReturnType<typeof setTimeout> | null,
     };
     transport.close = jest.fn(() => {
-      if (transport.disconnectTimeout !== null) {
-        clearTimeout(transport.disconnectTimeout);
-      }
+      clearCachedTimer(id);
       const timerDone = new Promise<void>((resolve) => {
         transport.disconnectTimeout = setTimeout(() => {
           if (transport.isConnected) disconnectDevice(id);
@@ -1222,20 +1232,31 @@ describe('connect claim is released on every exit', () => {
       });
       return Promise.race([exchangeBusy ?? Promise.resolve(), timerDone]);
     });
+    clearCachedTimer(id);
+    bleCache.set(id, transport);
     return transport;
+  }
+
+  /** An open by id that hits the library's cache: the cached instance, its queued disconnect cleared. */
+  function reopenCachedBle(id: string): FakeBleTransport {
+    const cached = bleCache.get(id);
+    if (!cached) throw new Error(`no cached BLE transport for ${id}`);
+    clearCachedTimer(id);
+    return cached;
   }
 
   async function connectFakeBle(
     id: string,
     disconnectDevice: jest.Mock,
-    transport = makeFakeBleTransport(id, disconnectDevice)
+    transport: FakeBleTransport | null = null
   ) {
-    mockBleTransport.open.mockResolvedValueOnce(transport);
+    const opened = transport ?? makeFakeBleTransport(id, disconnectDevice);
+    mockBleTransport.open.mockResolvedValueOnce(opened);
     const call = track(service.connect(id, { transportType: 'ble' }));
     await jest.advanceTimersByTimeAsync(1000);
-    expect(call.value).toBe(transport);
-    expect(currentTransport()).toBe(transport);
-    return transport;
+    expect(call.value).toBe(opened);
+    expect(currentTransport()).toBe(opened);
+    return opened;
   }
 
   it('an overlapping BLE commit cancels the disconnect queued by a canceled open', async () => {
@@ -1245,6 +1266,7 @@ describe('connect claim is released on every exit', () => {
       { first: abortA.signal },
       'ble'
     );
+    // Both instances exist before A is closed, so B is the cached one.
     const fakeA = makeFakeBleTransport(BLE_OVERLAP_ID, disconnectDevice);
     const fakeB = makeFakeBleTransport(BLE_OVERLAP_ID, disconnectDevice);
 
@@ -1267,10 +1289,20 @@ describe('connect claim is released on every exit', () => {
     expect(fakeB.isConnected).toBe(true);
   });
 
-  it('reconnecting after a BLE duplicate cancels the disconnect queued by the original transport', async () => {
-    const disconnectDevice = jest.fn();
+  /**
+   * Commit `original`, then land a duplicate for an overlapping call. The
+   * duplicate is left open and becomes the library's cached instance.
+   */
+  async function commitWithCachedDuplicate(
+    disconnectDevice: jest.Mock,
+    exchangeBusy?: Promise<void>
+  ) {
     const { first, second, opens } = await twoOverlappingClaims({}, 'ble');
-    const original = makeFakeBleTransport(BLE_OVERLAP_ID, disconnectDevice);
+    const original = makeFakeBleTransport(
+      BLE_OVERLAP_ID,
+      disconnectDevice,
+      exchangeBusy
+    );
     opens[0].resolve(original);
     await flushMicrotasks();
     expect(first.value).toBe(original);
@@ -1280,6 +1312,13 @@ describe('connect claim is released on every exit', () => {
     await flushMicrotasks();
     expect(second.value).toBe(original);
     expect(duplicate.close).not.toHaveBeenCalled();
+    expect(bleCache.get(BLE_OVERLAP_ID)).toBe(duplicate);
+    return original;
+  }
+
+  it('reconnecting after a BLE duplicate cancels the disconnect queued by the original transport', async () => {
+    const disconnectDevice = jest.fn();
+    const original = await commitWithCachedDuplicate(disconnectDevice);
 
     await service.disconnect();
     expect(original.close).toHaveBeenCalledTimes(1);
@@ -1291,21 +1330,19 @@ describe('connect claim is released on every exit', () => {
     expect(original.isConnected).toBe(false);
   });
 
-  it('a BLE disconnect awaiting a busy exchange still settles after a same-device commit', async () => {
-    stubBleConnect();
+  it('a disconnect awaiting a busy exchange on an uncached BLE transport settles after a same-device commit', async () => {
     const disconnectDevice = jest.fn();
     // An exchange that never settles, e.g. a prompt left open on the device.
-    const busy = makeFakeBleTransport(
-      BLE_OVERLAP_ID,
+    const original = await commitWithCachedDuplicate(
       disconnectDevice,
       new Promise<void>(() => {})
     );
-    await connectFakeBle(BLE_OVERLAP_ID, disconnectDevice, busy);
 
     const disconnecting = track(service.disconnect());
     await flushMicrotasks();
-    expect(busy.close).toHaveBeenCalledTimes(1);
+    expect(original.close).toHaveBeenCalledTimes(1);
     expect(disconnecting.status).toBe('pending');
+    // The new instance's construction clears only the cached duplicate's timer.
     await connectFakeBle(BLE_OVERLAP_ID, disconnectDevice);
 
     await jest.advanceTimersByTimeAsync(5000);
@@ -1314,17 +1351,35 @@ describe('connect claim is released on every exit', () => {
   });
 
   it('a defused BLE transport committed again disconnects on its own close', async () => {
-    stubBleConnect();
     const disconnectDevice = jest.fn();
-    const original = await connectFakeBle(BLE_OVERLAP_ID, disconnectDevice);
-    await service.disconnect();
-    await connectFakeBle(BLE_OVERLAP_ID, disconnectDevice);
-    expect(original.isConnected).toBe(false);
+    const abortA = new AbortController();
+    const { first, second, opens } = await twoOverlappingClaims(
+      { first: abortA.signal },
+      'ble'
+    );
+    // Y exists before X, so X is the cached instance when Y commits.
+    const fakeY = makeFakeBleTransport(BLE_OVERLAP_ID, disconnectDevice);
+    const fakeX = makeFakeBleTransport(BLE_OVERLAP_ID, disconnectDevice);
+    abortA.abort();
+    opens[0].resolve(fakeX);
+    await flushMicrotasks();
+    expect(first.status).toBe('rejected');
+    opens[1].resolve(fakeY);
+    await flushMicrotasks();
+    expect(second.value).toBe(fakeY);
+    expect(fakeX.isConnected).toBe(false);
+    // Past the post-cancel cooldown the canceled open started.
+    await jest.advanceTimersByTimeAsync(1500);
 
-    // The library's cache hands the original instance back on a later open.
+    // A later open by id hits the cache and hands X back.
     await service.disconnect();
-    await connectFakeBle(BLE_OVERLAP_ID, disconnectDevice, original);
-    expect(original.isConnected).toBe(true);
+    await connectFakeBle(
+      BLE_OVERLAP_ID,
+      disconnectDevice,
+      reopenCachedBle(BLE_OVERLAP_ID)
+    );
+    expect(fakeX.isConnected).toBe(true);
+    expect(fakeY.isConnected).toBe(false);
 
     await service.disconnect();
     await jest.advanceTimersByTimeAsync(5000);

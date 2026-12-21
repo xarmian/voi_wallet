@@ -1089,10 +1089,12 @@ export class LedgerTransportService {
   }
 
   // Defuse the queued disconnect of every other transport closed for this
-  // device. The timer is left to run: BLE close() settles on it (or on the
-  // exchange in flight), so clearing it could leave close() and a disconnect()
-  // awaiting it pending until the device answers. The timer disconnects the
-  // peripheral only while the instance reads isConnected, so that is cleared.
+  // device. The timer is left to run: BLE close() settles on it or on the
+  // exchange in flight, so clearing it here could leave close(), and a
+  // disconnect() awaiting it, pending until the device answers. (The library
+  // still clears the timer of the instance it caches whenever the device is
+  // opened again.) The timer disconnects the peripheral only while the
+  // instance reads isConnected, so that is cleared instead.
   private cancelQueuedDisconnects(
     deviceId: string,
     committed: Transport
