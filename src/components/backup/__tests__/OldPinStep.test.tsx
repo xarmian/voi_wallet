@@ -2,6 +2,7 @@
 import { expectPrivacyProps } from '@/__tests__/fixtures/expectPrivacyProps';
 import React from 'react';
 import { act, fireEvent, render } from '@testing-library/react-native';
+import { resetCoverForTests, setCovered } from '@/utils/lockCover';
 import OldPinStep from '../OldPinStep';
 import {
   BIOMETRIC_CANCELLED_TEXT,
@@ -21,6 +22,32 @@ jest.mock('@/hooks/useThemedStyles', () => ({
   useThemeColors: () => ({}),
 }));
 jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
+
+afterEach(async () => {
+  await act(async () => resetCoverForTests());
+});
+
+it('discards the old PIN on lock and prevents submitting it after unlock', async () => {
+  const unlock = jest.fn();
+  const view = await render(
+    <OldPinStep
+      unlock={unlock}
+      readLockedUntil={async () => null}
+      onVerified={jest.fn()}
+      onForgotten={jest.fn()}
+    />
+  );
+  const input = () => view.getByLabelText('Old PIN');
+  await fireEvent.changeText(input(), '1'.repeat(6));
+  expect(input().props.value.length).toBe(6);
+  await act(async () => setCovered(true));
+  await act(async () => setCovered(false));
+
+  expect(input().props.value === '').toBe(true);
+  expect(view.getByRole('button', { name: 'Continue' })).toBeDisabled();
+  await fireEvent(input(), 'submitEditing');
+  expect(unlock.mock.calls.length).toBe(0);
+});
 
 describe('old-PIN copy (product 67483d49, verbatim)', () => {
   it('pins both lines', () => {
