@@ -65,6 +65,33 @@ export function verifiedEnvoiName(f: NameFields): string | undefined {
     : safeNetworkName(f.envoiName);
 }
 
+export function matchingFriends<
+  T extends Pick<
+    Friend,
+    | 'address'
+    | 'nickname'
+    | 'envoiName'
+    | 'nameAddress'
+    | 'dismissedNameAddress'
+  >,
+>(friends: readonly T[], text: string, limit = 5): T[] {
+  const term = text.trim().toLowerCase();
+  if (!term || limit <= 0) return [];
+
+  const matches: T[] = [];
+  for (const friend of friends) {
+    if (
+      friend.nickname?.toLowerCase().includes(term) ||
+      verifiedEnvoiName(friend)?.toLowerCase().includes(term) ||
+      friend.address.toLowerCase().includes(term)
+    ) {
+      matches.push(friend);
+      if (matches.length >= limit) break;
+    }
+  }
+  return matches;
+}
+
 export function friendLabel(
   f: (NameFields & Pick<Friend, 'nickname'>) | undefined,
   address: string

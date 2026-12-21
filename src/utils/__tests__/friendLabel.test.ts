@@ -4,6 +4,7 @@ import { formatAddress } from '../address';
 import {
   friendLabel,
   labelText,
+  matchingFriends,
   parseNickname,
   verifiedEnvoiName,
 } from '../friendLabel';
@@ -46,6 +47,46 @@ it.each([
   expect(
     friendLabel({ ...friend, nickname: 'Mom' }, address).envoiName
   ).toBeUndefined();
+});
+
+describe('matchingFriends', () => {
+  it('matches a nickname substring regardless of case and surrounding spaces', () => {
+    const mom = { ...saved, nickname: 'Grandmom' };
+    expect(matchingFriends([mom], ' MoM ')).toEqual([mom]);
+  });
+
+  it('matches a verified Envoi name substring', () => {
+    expect(matchingFriends([saved], 'LiCe')).toEqual([saved]);
+  });
+
+  it.each(['nameAddress', 'dismissedNameAddress'] as const)(
+    'ignores an Envoi name with %s set',
+    (field) => {
+      const friend = { ...saved, [field]: makeAddress(4) };
+      expect(matchingFriends([friend], 'alice.voi')).toEqual([]);
+    }
+  );
+
+  it('matches an address substring regardless of case', () => {
+    expect(
+      matchingFriends([saved], address.slice(5, 15).toLowerCase())
+    ).toEqual([saved]);
+  });
+
+  it('returns no matches for empty or whitespace input', () => {
+    expect(matchingFriends([saved], '')).toEqual([]);
+    expect(matchingFriends([saved], '   ')).toEqual([]);
+  });
+
+  it('keeps the original order and limits matches to five by default', () => {
+    const friends = [4, 2, 6, 1, 5, 3].map((id) => ({
+      address: makeAddress(id),
+      nickname: `Friend ${id}`,
+    }));
+    expect(matchingFriends(friends, 'friend')).toEqual(friends.slice(0, 5));
+    expect(matchingFriends(friends, 'friend', 2)).toEqual(friends.slice(0, 2));
+    expect(matchingFriends(friends, 'friend', 0)).toEqual([]);
+  });
 });
 
 describe('parseNickname', () => {

@@ -1,7 +1,14 @@
 import { useFriendsStore } from '@/store/friendsStore';
 import { useAddressLabel } from '@/hooks/useAddressLabel';
 import { AddressName } from '@/components/social/AddressName';
-import { matchesNickname, safeNetworkName } from '@/utils/friendLabel';
+import {
+  addressAccessibilityLabel,
+  friendLabel,
+  matchesNickname,
+  matchingFriends,
+  safeNetworkName,
+  verifiedEnvoiName,
+} from '@/utils/friendLabel';
 import { columnStyle } from '@/constants/layout';
 import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
@@ -73,6 +80,7 @@ import { isAlgorandPaymentUri, parseAlgorandUri } from '@/utils/algorandUri';
 import { canonicalAddress } from '@/utils/canonicalAddress';
 import { toErrorAlert } from '@/utils/errorMapping';
 import { getNameProvider, type NameSearchResult } from '@/services/names';
+import AccountAvatar from '@/components/account/AccountAvatar';
 import AccountListModal from '@/components/account/AccountListModal';
 import AddAccountModal from '@/components/account/AddAccountModal';
 import AccountRecipientModal from '@/components/account/AccountRecipientModal';
@@ -216,6 +224,15 @@ function SendForm() {
   );
   const [resolvedName, setResolvedName] = useState<string | null>(null);
   const [searchResults, setSearchResults] = useState<NameSearchResult[]>([]);
+  const friendMatches = useMemo(() => {
+    const trimmed = recipientInput.trim();
+    if (!trimmed || recipientAddress || canonicalAddress(trimmed)) return [];
+    return matchingFriends(friends, recipientInput);
+  }, [friends, recipientInput, recipientAddress]);
+  const remoteMatches = searchResults.filter(
+    (result) =>
+      !friendMatches.some((friend) => friend.address === result.address)
+  );
   const [isSearchingNames, setIsSearchingNames] = useState(false);
   const [selectedAssetId, setSelectedAssetId] = useState<number | null>(null);
   const [showAssetSelector, setShowAssetSelector] = useState(false);
@@ -1758,14 +1775,67 @@ function SendForm() {
                     {recipientAddress.slice(-4)}
                   </Text>
                 )}
-              {searchResults.length > 0 && (
+              {(friendMatches.length > 0 || remoteMatches.length > 0) && (
                 <View style={styles.searchResults}>
-                  {searchResults.map((result, index) => (
+                  {friendMatches.map((friend, index) => {
+                    const label = friendLabel(friend, friend.address);
+                    return (
+                      <TouchableOpacity
+                        key={`friend-${friend.address}`}
+                        style={[
+                          styles.searchResultItem,
+                          index === friendMatches.length - 1 &&
+                            remoteMatches.length === 0 &&
+                            styles.searchResultItemLast,
+                        ]}
+                        onPress={() =>
+                          handleAccountRecipientSelect(
+                            friend.address,
+                            verifiedEnvoiName(friend)
+                          )
+                        }
+                        activeOpacity={0.8}
+                        accessible
+                        accessibilityRole="button"
+                        accessibilityLabel={`${addressAccessibilityLabel(label)}, Friend`}
+                        accessibilityHint="Selects this address as the recipient"
+                      >
+                        {friend.avatar ? (
+                          <Image
+                            source={{ uri: friend.avatar }}
+                            style={styles.searchResultAvatar}
+                            contentFit="cover"
+                            cachePolicy="memory-disk"
+                            recyclingKey={friend.avatar}
+                          />
+                        ) : (
+                          <AccountAvatar
+                            address={friend.address}
+                            style={styles.searchResultAvatar}
+                            size={36}
+                            useEnvoiAvatar={false}
+                            fallbackToGenerated
+                            showActiveIndicator={false}
+                            showRekeyIndicator={false}
+                          />
+                        )}
+                        <View style={styles.searchResultContent}>
+                          <AddressName
+                            address={friend.address}
+                            variant="row"
+                            label={label}
+                            embedded
+                          />
+                        </View>
+                      </TouchableOpacity>
+                    );
+                  })}
+                  {remoteMatches.map((result, index) => (
                     <TouchableOpacity
                       key={`${result.name}-${result.address}`}
                       style={[
                         styles.searchResultItem,
-                        index === searchResults.length - 1 &&
+                        index === remoteMatches.length - 1 &&
                           styles.searchResultItemLast,
                       ]}
                       onPress={() => handleSearchResultSelect(result)}
