@@ -601,7 +601,7 @@ function SwapForm() {
         if (accountId) {
           store.loadAccountBalance(accountId, true);
         }
-        store.refreshAllBalances();
+        store.refreshAllBalances({ force: true });
         // The screen's own balance is fetched per network, so the store refresh
         // above does not reach it.
         refreshSelectedNetworkBalance();

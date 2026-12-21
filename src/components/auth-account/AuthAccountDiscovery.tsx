@@ -248,7 +248,7 @@ const AuthAccountDiscovery: React.FC<AuthAccountDiscoveryProps> = ({
       try {
         await refreshWallet();
 
-        await refreshAllBalances();
+        await refreshAllBalances({ force: true });
       } catch (refreshError) {
         console.warn(
           'Failed to refresh wallet after importing auth accounts:',

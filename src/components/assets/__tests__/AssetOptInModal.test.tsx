@@ -63,6 +63,7 @@ let service: NetworkService;
 let getAssetByID: jest.SpyInstance;
 
 beforeEach(() => {
+  mockRefreshAllBalances.mockClear();
   service = NetworkService.getInstance(networkId);
   // Keep real searchAssets/getAssetInfo so both response shapes cross the
   // service boundary, while all node and indexer requests stay mocked.
@@ -215,6 +216,7 @@ it('has no network picker: it searches and opts in on the active network', async
     undefined
   );
   expect(service.waitForConfirmation).toHaveBeenCalledWith('TXID', 4);
+  expect(mockRefreshAllBalances).toHaveBeenCalledWith({ force: true });
 });
 
 it('shows the asset details and minimum balance lock before authenticating the opt-in', async () => {

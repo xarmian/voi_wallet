@@ -454,7 +454,7 @@ interface WalletState {
   ) => Promise<void>;
   loadAllTransactions: (accountId: string) => Promise<void>;
   loadMoreTransactions: (accountId: string) => Promise<void>;
-  refreshAllBalances: () => Promise<void>;
+  refreshAllBalances: (options?: { force?: boolean }) => Promise<void>;
 
   // Envoi name management
   loadEnvoiName: (accountId: string) => Promise<void>;
@@ -2276,138 +2276,20 @@ export const useWalletStore = create<WalletState>()(
       }
     },
 
-    refreshAllBalances: async () => {
-      // TASK-458: a refresh begun before a wipe/reset never writes display status.
-      const rekeyEpoch = getRekeyStatusEpoch();
+    /**
+     * Honor each account's 30-second cache and join loads already in flight.
+     * With force: true, bypass fresh balances and join a pending load or
+     * queue a follow-up if its network read has already started.
+     */
+    refreshAllBalances: async ({ force = false } = {}) => {
       const { wallet } = get();
       if (!wallet) return;
 
-      const networkService = NetworkService.getInstance();
-      const currentNetworkId = networkService.getCurrentNetworkId();
-      const now = Date.now();
-
-      // TASK-59: every account's fetch takes a commit token up front. The batch
-      // used to snapshot accountStates here and write the whole map back after
-      // seconds of fetching, discarding interleaved updates — including the
-      // network-switch cache clear, so old-network balances reappeared.
-      const tokens = new Map(
-        wallet.accounts.map((account) => [
-          account.id,
-          beginBalanceRequest(account.id, currentNetworkId),
-        ])
+      await Promise.allSettled(
+        wallet.accounts.map((account) =>
+          get().loadAccountBalance(account.id, force)
+        )
       );
-
-      set((state) => {
-        const nextAccountStates = { ...state.accountStates };
-        for (const { id } of wallet.accounts) {
-          const current = nextAccountStates[id] ?? createInitialAccountState();
-          nextAccountStates[id] = {
-            ...current,
-            isBalanceLoading: !current.balance,
-            isBackgroundRefreshing: !!current.balance,
-            balanceRefreshStartedAt: now,
-            balanceError: null,
-          };
-        }
-        return { accountStates: nextAccountStates };
-      });
-
-      // Fetch all balances in parallel without individual state updates
-      const balancePromises = wallet.accounts.map(async (account) => {
-        try {
-          // Resolve account fresh from service
-          const freshAccount = await MultiAccountWalletService.getAccount(
-            account.id
-          );
-          const balance = await networkService.getAccountBalance(
-            freshAccount.address
-          );
-
-          return {
-            accountId: account.id,
-            account: freshAccount,
-            balance,
-            error: null,
-          };
-        } catch (error) {
-          return {
-            accountId: account.id,
-            account,
-            balance: null,
-            error: balanceErrorMessage(error),
-          };
-        }
-      });
-
-      const results = await Promise.allSettled(balancePromises);
-
-      // Keep only results whose request is still current; a stale one (network
-      // switched, or a newer fetch for that account was issued) is dropped, and
-      // lowers the flags it raised unless the newer fetch owns them.
-      const patches = new Map<string, Partial<AccountUIState>>();
-
-      for (const result of results) {
-        if (result.status !== 'fulfilled') continue;
-        const { accountId, account, balance, error } = result.value;
-        const token = tokens.get(accountId);
-        if (!token) continue;
-        if (!isCurrentBalanceRequest(accountId, token)) {
-          settleStaleBalanceRequest(accountId, token);
-          continue;
-        }
-
-        if (error) {
-          patches.set(accountId, {
-            lastError: error,
-            balanceError: error,
-            isBalanceLoading: false,
-            isBackgroundRefreshing: false,
-          });
-        } else if (balance) {
-          // TASK-458: display-only, so an external rekey shows after a refresh.
-          if (getRekeyStatusEpoch() === rekeyEpoch)
-            recordRekeyObservation(
-              account.address,
-              currentNetworkId,
-              balance.rekeyInfo
-            );
-          patches.set(accountId, {
-            balance,
-            balanceNetworkId: currentNetworkId,
-            isBalanceLoading: false,
-            isBackgroundRefreshing: false,
-            balanceLastUpdated: now,
-            lastError: null,
-            balanceError: null,
-          });
-
-          // Persist balance to storage asynchronously
-          setTimeout(() => {
-            void persistBalanceToStorage(
-              accountId,
-              balance,
-              now,
-              currentNetworkId,
-              () => isCurrentBalanceRequest(accountId, token)
-            );
-          }, 0);
-        }
-      }
-
-      // Functional per-account merge into the LATEST state. No await separates
-      // the currency check above from this write.
-      if (patches.size > 0) {
-        set((state) => {
-          const nextAccountStates = { ...state.accountStates };
-          for (const [accountId, patch] of patches) {
-            nextAccountStates[accountId] = {
-              ...(nextAccountStates[accountId] ?? createInitialAccountState()),
-              ...patch,
-            };
-          }
-          return { accountStates: nextAccountStates };
-        });
-      }
     },
 
     // Envoi name management

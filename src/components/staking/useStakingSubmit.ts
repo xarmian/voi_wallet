@@ -80,7 +80,7 @@ export function useStakingSubmit(target: StakingSubmitTarget) {
           void loadValidators({ force: true });
           const store = useWalletStore.getState();
           void store.loadAccountBalance(accountId, true);
-          void store.refreshAllBalances();
+          void store.refreshAllBalances({ force: true });
         };
         refresh();
         // Outlives this screen, which the navigation reset below removes.

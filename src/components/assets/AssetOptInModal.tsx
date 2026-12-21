@@ -252,7 +252,7 @@ export default function AssetOptInModal({
 
       const networkService = NetworkService.getInstance(selectedNetworkId);
       await networkService.waitForConfirmation(txId, 4);
-      await refreshAllBalances();
+      await refreshAllBalances({ force: true });
 
       setShowAuthModal(false);
 

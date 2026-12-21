@@ -22,6 +22,7 @@ import { useNetworkStore } from '@/store/networkStore';
 import SwapScreen from '../SwapScreen';
 
 const mockSubmit = jest.fn();
+const mockRefreshAllBalances = jest.fn();
 const mockNavigate = jest.fn();
 const mockGoBack = jest.fn();
 const mockProviderNetworks: string[] = [];
@@ -78,7 +79,7 @@ jest.mock('@/store/walletStore', () => ({
       getState: () => ({
         wallet: { accounts: [mockAccount] },
         loadAccountBalance: jest.fn(),
-        refreshAllBalances: jest.fn(),
+        refreshAllBalances: mockRefreshAllBalances,
       }),
     }
   ),
@@ -179,6 +180,7 @@ beforeEach(() => {
   jest.spyOn(console, 'error').mockImplementation(() => {});
   jest.spyOn(console, 'warn').mockImplementation(() => {});
   mockSubmit.mockReset().mockResolvedValue({ txId: 'TXID', confirmed: true });
+  mockRefreshAllBalances.mockClear();
   mockNavigate.mockClear();
   mockDispatch.mockClear();
   mockGoBack.mockClear();
@@ -253,6 +255,10 @@ it('pins Review Swap and disables it before a quote and during submission', asyn
   expect(mockNavigate).toHaveBeenCalledTimes(1);
   expect(mockSubmit).toHaveBeenCalledTimes(1);
   await act(async () => finish());
+  await act(async () => {
+    jest.advanceTimersByTime(5000);
+  });
+  expect(mockRefreshAllBalances).toHaveBeenCalledWith({ force: true });
 });
 
 it('swaps on the active network, with no network picker', async () => {

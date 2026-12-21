@@ -20,7 +20,7 @@ export async function switchNetworkByPerson(id: NetworkId): Promise<void> {
   resetNavigationToTabRoots();
   void useWalletStore
     .getState()
-    .refreshAllBalances()
+    .refreshAllBalances({ force: true })
     .catch((error) => {
       console.warn(
         'Balance refresh after a network switch failed:',
