@@ -1379,6 +1379,34 @@ function withoutMemoryOnlyPlaceholders(thread: MessageThread): MessageThread {
   );
 }
 
+function nonEmptyThreads(
+  threads: Record<string, MessageThread>,
+  prepare: (thread: MessageThread) => MessageThread
+): Record<string, MessageThread> {
+  const result: Record<string, MessageThread> = {};
+  for (const [addr, source] of Object.entries(threads)) {
+    const thread = prepare(source);
+    if (thread.messages.length) result[addr] = thread;
+  }
+  return result;
+}
+
+function threadsForDisplay(
+  cached: Record<string, MessageThread>,
+  local?: Record<string, MessageThread>
+) {
+  // Only placeholders from disk are stale. A live send can still settle.
+  const threads = nonEmptyThreads(cached, withoutMemoryOnlyPlaceholders);
+  for (const [addr, thread] of Object.entries(local ?? {})) {
+    const stored = threads[addr];
+    // Prefer the current send status on ties. A confirmed copy still wins.
+    threads[addr] = stored
+      ? { ...stored, messages: [...thread.messages, ...stored.messages] }
+      : thread;
+  }
+  return deduplicateThreads(threads);
+}
+
 type SetState = (partial: Partial<MessagesState>) => void;
 type GetState = () => MessagesState;
 
@@ -1396,15 +1424,15 @@ async function adoptAccount(
   if (activeWalletAddress() !== userAddress) return false;
   const wipe = wipeEpoch();
   const epoch = ++accountEpoch;
-  if (get().currentUserAddress === userAddress && !cacheUnavailable)
-    return true;
+  const sameAccount = get().currentUserAddress === userAddress;
+  if (sameAccount && !cacheUnavailable) return true;
 
   const isCurrent = () =>
     epoch === accountEpoch &&
     activeWalletAddress() === userAddress &&
     !wipedSince(wipe);
   const cache = await readThreadCache(userAddress);
-  if (!isCurrent()) return false;
+  if (!isCurrent() || (sameAccount && cache === null)) return false;
   const rawStoredThreads = cache?.threads ?? {};
 
   // Also load hidden threads for the new account
@@ -1419,24 +1447,31 @@ async function adoptAccount(
   // its own key (falling back to the greatest held ingestion id) — NOT
   // recomputed forward from these rows — so a persisted partial drain can't
   // advance it past rows we never fetched.
-  const { threads: storedThreads } = deduplicateThreads(rawStoredThreads);
+  const local = sameAccount ? get().threads : undefined;
+  let storedThreads = threadsForDisplay(rawStoredThreads, local);
   // A failed read cannot install a cursor over missing rows. Stop fetches
   // before syncStart or an incomplete key ring can save a cursor on its own.
   const syncState = cache
     ? await loadSyncState(userAddress, storedThreads)
     : { cursor: null };
   if (!isCurrent()) return false;
-  const migrated = cache?.legacy
-    ? await writeThreadCache(userAddress, storedThreads, isCurrent)
+  const migration = cache?.legacy
+    ? nonEmptyThreads(storedThreads, withoutMemoryOnlyPlaceholders)
+    : null;
+  const migrated = migration
+    ? await writeThreadCache(userAddress, migration, isCurrent)
     : true;
   if (!isCurrent()) return false;
+
+  // A send may have settled while the cursor or migration was in flight.
+  const changed = sameAccount && get().threads !== local;
+  if (changed)
+    storedThreads = threadsForDisplay(rawStoredThreads, get().threads);
 
   accountSwitches++;
   cacheUnavailable = !cache || !migrated;
   lastWrite =
-    cache?.legacy && migrated
-      ? { address: userAddress, threads: storedThreads }
-      : null;
+    migration && migrated ? { address: userAddress, threads: migration } : null;
   set({
     threads: storedThreads,
     currentUserAddress: userAddress,
@@ -1450,10 +1485,11 @@ async function adoptAccount(
   });
 
   if (cacheUnavailable) return false;
-  // Migration already saved the deduplicated rows.
+  // Migration already saved the rows unless a send changed them.
   if (
-    !cache?.legacy &&
-    JSON.stringify(storedThreads) !== JSON.stringify(rawStoredThreads)
+    changed ||
+    (!migration &&
+      JSON.stringify(storedThreads) !== JSON.stringify(rawStoredThreads))
   ) {
     await persistThreads(userAddress, storedThreads);
   }
@@ -1477,14 +1513,10 @@ function createEmptyThread(friendAddress: string): MessageThread {
  * Note: this intentionally does NOT derive the durable sync cursor — that is
  * persisted separately so a partial persisted drain can't advance it forward.
  */
-function deduplicateThreads(threads: Record<string, MessageThread>): {
-  threads: Record<string, MessageThread>;
-} {
+function deduplicateThreads(threads: Record<string, MessageThread>) {
   const deduped: Record<string, MessageThread> = {};
 
-  // A placeholder stored by an older build can't be resolved (TASK-454).
-  for (const [friendAddress, raw] of Object.entries(threads)) {
-    const thread = withoutMemoryOnlyPlaceholders(raw);
+  for (const [friendAddress, thread] of Object.entries(threads)) {
     if (!thread.messages.length) continue;
     // Deduplicate messages by ID
     const byId = new Map<string, Message>();
@@ -1513,7 +1545,7 @@ function deduplicateThreads(threads: Record<string, MessageThread>): {
     };
   }
 
-  return { threads: deduped };
+  return deduped;
 }
 
 // Filtering or trimming can create a new object. Reuse it while the immutable
@@ -1556,11 +1588,7 @@ async function persistThreads(
   try {
     // Only persist threads that have actual messages, and never a
     // memory-only placeholder (TASK-454)
-    const threadsToSave: Record<string, MessageThread> = {};
-    for (const [addr, source] of Object.entries(threads)) {
-      const thread = threadForStorage(source);
-      if (thread.messages.length) threadsToSave[addr] = thread;
-    }
+    const threadsToSave = nonEmptyThreads(threads, threadForStorage);
     if (
       lastWrite?.address === userAddress &&
       sameThreads(threadsToSave, lastWrite.threads)

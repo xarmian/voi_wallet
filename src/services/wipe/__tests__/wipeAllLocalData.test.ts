@@ -455,6 +455,37 @@ describe('secure leftovers', () => {
     expect(mockPlain.has('@messages/key/' + other)).toBe(false);
   });
 
+  test.each([
+    ['legacy', '{"A":{"messages":[{"content":"hello"}]}}'],
+    ['encrypted', 'vmc1:rows'],
+  ])(
+    'sweeps %s history and keeps the marker until the key is deleted',
+    async (_, value) => {
+      const name = 'voi_messages_key_' + ADDRESS;
+      const marker = '@messages/key/' + ADDRESS;
+      const blob = '@messages/' + ADDRESS;
+      mockSecure.set(name, 'key');
+      seed({ [blob]: value, [marker]: '1' });
+      mockSecureDeleteFailures.add(name);
+      await expect(wipeAllLocalData()).rejects.toMatchObject({
+        name: 'WipeIncompleteError',
+        keys: ['voi_messages_key_AAAAAA…[redacted]'],
+      });
+      expect(mockPlain.has(blob)).toBe(false);
+      expect(mockPlain.get(marker)).toBe('1');
+      expect(mockSecure.has(name)).toBe(true);
+      expect(mockPlain.get('voi_wipe_secure_leftovers')).toBe(
+        JSON.stringify([name])
+      );
+
+      mockSecureDeleteFailures.clear();
+      await wipeAllLocalData();
+      expect(mockSecure.has(name)).toBe(false);
+      expect(mockPlain.has(marker)).toBe(false);
+      expect(mockPlain.has('voi_wipe_secure_leftovers')).toBe(false);
+    }
+  );
+
   test('keeps the thread key reference through a failed listing for the next wipe', async () => {
     mockSecure.set('voi_messages_key_' + ADDRESS, 'key');
     seed({ ['@messages/key/' + ADDRESS]: '1' });

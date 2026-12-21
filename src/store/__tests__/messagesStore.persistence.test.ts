@@ -7,7 +7,10 @@ import { WRITE_TIMEOUT_MS } from '@/services/secure/boundedWrites';
 import { mockThreadStorage } from '@/services/messaging/__tests__/mockThreadStorage';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { Message, MessageThread } from '@/services/messaging/types';
-import { useMessagesStore } from '@/store/messagesStore';
+import {
+  PENDING_PLACEHOLDER_PREFIX,
+  useMessagesStore,
+} from '@/store/messagesStore';
 
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
@@ -273,6 +276,20 @@ it('does not skip a write issued while an earlier one is still landing', async (
 
 const body = 'private message 📨 from a friend';
 const message = { ...received(7), content: body };
+const sent: Message = {
+  id: 'tx8',
+  threadId: 'A',
+  direction: 'sent',
+  content: 'reply',
+  timestamp: 8000,
+  status: 'confirmed',
+};
+const pending: Message = {
+  ...sent,
+  id: PENDING_PLACEHOLDER_PREFIX + '9',
+  timestamp: 9000,
+  status: 'pending',
+};
 const keyName = 'voi_messages_key_ME';
 const oldSyncKey = '@messages/committedid/ME';
 const legacy = JSON.stringify({
@@ -385,8 +402,14 @@ it('blocks writes and sync while the key is unreadable and retries adoption afte
   await reload();
   expect(store().syncState.cursor).toBeNull();
   store().addMessage(received(8));
+  store().addPendingMessage(pending);
   await store().markThreadAsRead('A', 'ME');
+  store().toggleShowHiddenThreads();
+  const threads = store().threads;
   await store().fetchAllThreads('ME');
+  expect(store().threads).toBe(threads);
+  expect(store().threads.A.messages).toEqual([received(8), pending]);
+  expect(store().showHiddenThreads).toBe(true);
   expect(mockFetch).not.toHaveBeenCalled();
   expect(AsyncStorage.multiRemove).not.toHaveBeenCalled();
   expect(AsyncStorage.removeItem).not.toHaveBeenCalled();
@@ -395,8 +418,71 @@ it('blocks writes and sync while the key is unreadable and retries adoption afte
   expect(await AsyncStorage.getItem(historyKey)).toBe(original);
   expect(await AsyncStorage.getItem(syncKey)).toBe(cursor);
   await store().loadCachedThreads('ME');
-  expect(store().threads.A.messages).toEqual([message]);
+  expect(store().threads.A.messages).toEqual([message, received(8), pending]);
   expect(store().syncState.cursor).toBe(7);
+});
+
+it('merges unsaved sends after unlock and keeps a pending placeholder only in memory', async () => {
+  await poll([message]);
+  jest.mocked(secureStorage.getItem).mockRejectedValueOnce(Error('locked'));
+  await reload();
+  store().addMessage(sent);
+  store().addPendingMessage(pending);
+  const other = {
+    ...pending,
+    threadId: 'B',
+    id: PENDING_PLACEHOLDER_PREFIX + '10',
+  };
+  store().addPendingMessage(other);
+  store().failPendingMessage(other.id);
+
+  await store().loadCachedThreads('ME');
+  expect(store().threads.A.messages).toEqual([message, sent, pending]);
+  expect(store().threads.A.lastMessage).toEqual(pending);
+  const failed = { ...other, status: 'failed' };
+  expect(store().threads.B.messages).toEqual([failed]);
+  const disk = await saved();
+  expect(disk.A.messages).toEqual([message, sent]);
+  expect(disk.A.lastMessage).toEqual(sent);
+  expect(disk.B.messages).toEqual([failed]);
+  store().settlePendingMessage(pending.id, 'tx9');
+  expect(store().threads.A.lastMessage?.id).toBe('tx9');
+});
+
+it('keeps unsaved sends through repeated migration failures and filters placeholders on migration', async () => {
+  await AsyncStorage.setItem(historyKey, legacy);
+  jest
+    .mocked(secureStorage.getItem)
+    .mockRejectedValueOnce(Error('locked'))
+    .mockRejectedValueOnce(Error('locked'));
+  await reload();
+  store().addMessage(sent);
+  store().addPendingMessage(pending);
+  await store().loadCachedThreads('ME');
+  expect(store().threads.A.messages).toEqual([message, sent, pending]);
+  expect(await AsyncStorage.getItem(historyKey)).toBe(legacy);
+
+  await store().loadCachedThreads('ME');
+  expect(store().threads.A.messages).toEqual([message, sent, pending]);
+  expect(await AsyncStorage.getItem(historyKey)).toMatch(/^vmc1:/);
+  const disk = await saved();
+  expect(disk.A.messages).toEqual([message, sent]);
+  expect(disk.A.lastMessage).toEqual(sent);
+});
+
+it('keeps a send that fails while the retry is migrating legacy history', async () => {
+  await AsyncStorage.setItem(historyKey, legacy);
+  jest.mocked(secureStorage.getItem).mockRejectedValueOnce(Error('locked'));
+  await reload();
+  store().addPendingMessage(pending);
+  jest.mocked(secureStorage.getItem).mockImplementationOnce(async () => {
+    store().failPendingMessage(pending.id);
+    return null;
+  });
+  await store().loadCachedThreads('ME');
+  const failed = { ...pending, status: 'failed' };
+  expect(store().threads.A.messages).toEqual([message, failed]);
+  expect((await saved()).A.messages).toEqual([message, failed]);
 });
 
 it('keeps the previous cursor and blob if the key read throws during a write', async () => {

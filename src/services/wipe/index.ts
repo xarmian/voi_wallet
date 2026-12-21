@@ -476,13 +476,18 @@ async function runWipe(): Promise<void> {
   }
   const leftovers = await deleteSecureLeftovers(keys);
   leftovers.unresolved.forEach((name) => unresolved.add(name));
-  // The sweep removes a presence marker only when the item behind it was
+  // The sweep removes a marker only when the item behind it was
   // deleted above. Any other marker (the first listing failed, or it appeared
   // after that listing) is the only pointer to its item, so it stays for the
   // retry, and the wipe is incomplete while one is there. An item whose delete
-  // failed is in the leftover record; on mobile its marker is already gone
-  // (the adapter removes it even when the native delete fails).
+  // failed is in the leftover record. The mobile adapter may already have
+  // removed its presence sentinel. History identifies a key but is always swept.
   const isMarker = (key: string) => {
+    if (
+      !key.startsWith(PRESENCE_SENTINEL_PREFIX) &&
+      !key.startsWith(THREAD_KEY_MARKER_PREFIX)
+    )
+      return false;
     const name = markedName(key);
     return name !== undefined && !leftovers.deleted.has(name);
   };
