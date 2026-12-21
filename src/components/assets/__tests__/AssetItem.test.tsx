@@ -44,6 +44,24 @@ it('keeps the spoken name, formatted amounts and press action without blur', asy
   expect(view.getByText(asset.symbol)).toHaveStyle({ fontWeight: '600' });
 });
 
+it('labels the dash for an unpriced native holding', async () => {
+  const native = { assetId: 0, amount: 1_000_000n, decimals: 6 };
+  const view = await render(
+    <AssetItem isNative asset={native} onPress={jest.fn()} />
+  );
+  expect(view.getByLabelText('Price loading')).toHaveTextContent('—');
+  expect(view.queryByText(formatCurrency(0))).toBeNull();
+});
+
+it('shows zero for an empty native holding without a price', async () => {
+  const native = { assetId: 0, amount: 0n, decimals: 6 };
+  const view = await render(
+    <AssetItem isNative asset={native} onPress={jest.fn()} />
+  );
+  expect(view.getByText(formatCurrency(0))).toBeTruthy();
+  expect(view.queryByLabelText('Price loading')).toBeNull();
+});
+
 jest.mock('@/utils/fetchBuffered');
 jest.mock('expo-image', () => {
   const { View } = require('react-native');

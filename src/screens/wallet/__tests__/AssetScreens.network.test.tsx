@@ -246,6 +246,12 @@ describe('the balance lines', () => {
     }
   );
 
+  it('shows a labeled dash for an unpriced native balance in asset details', async () => {
+    const screen = await show(0, { balance: mockBalance });
+    expect(screen.getByLabelText('Price loading')).toHaveTextContent('—');
+    expect(screen.queryByText(/USD/)).toBeNull();
+  });
+
   it('a loaded zero, and an asset missing from a loaded balance, read 0', async () => {
     const zero = await show(0, { balance: { ...mockBalance, amount: 0n } });
     expect(zero.getByText(`${formatNativeBalance(0n)} Asset`)).toBeTruthy();

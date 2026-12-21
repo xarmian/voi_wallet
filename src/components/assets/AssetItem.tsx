@@ -8,6 +8,7 @@ import { Image } from 'expo-image';
 import { Ionicons } from '@/components/common/Ionicons';
 import { AssetBalance } from '@/types/wallet';
 import { formatAssetBalance, formatNativeBalance } from '@/utils/bigint';
+import { fiatValueOfNative } from '@/utils/fiatValue';
 import { formatCurrency } from '@/utils/formatting';
 import { useCurrentNetworkConfig } from '@/store/networkStore';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
@@ -78,15 +79,15 @@ export default function AssetItem({
   };
 
   const calculateNativeUsdValue = () => {
-    if (!nativePrice || !asset.amount) return formatCurrency(0);
-
-    const amount =
-      typeof asset.amount === 'bigint' ? Number(asset.amount) : asset.amount;
-    const nativeValue = amount / 1_000_000; // Convert microVOI/microALGO to VOI/ALGO
-    const usdValue = nativeValue * nativePrice;
-
-    return formatCurrency(usdValue);
+    const value = fiatValueOfNative(
+      { amount: asset.amount, nativePrice },
+      currentNetworkConfig
+    );
+    return value === null ? null : formatCurrency(value);
   };
+  const usdValue = isNative
+    ? calculateNativeUsdValue()
+    : calculateAssetUsdValue();
 
   const renderAssetImage = () => {
     // Use network-specific native token image
@@ -149,8 +150,12 @@ export default function AssetItem({
         <Text style={styles.assetBalance} numberOfLines={1}>
           {formatBalance()}
         </Text>
-        <Text style={styles.assetUsdValue} numberOfLines={1}>
-          {isNative ? calculateNativeUsdValue() : calculateAssetUsdValue()}
+        <Text
+          style={styles.assetUsdValue}
+          numberOfLines={1}
+          accessibilityLabel={usdValue === null ? 'Price loading' : undefined}
+        >
+          {usdValue ?? '—'}
         </Text>
       </View>
     </TouchableOpacity>

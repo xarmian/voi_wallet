@@ -38,6 +38,7 @@ import {
   useAccounts,
 } from '@/store/walletStore';
 import { formatNativeBalance, formatAssetBalance } from '@/utils/bigint';
+import { fiatValueOfNative } from '@/utils/fiatValue';
 import { formatCurrency } from '@/utils/formatting';
 import {
   toErrorAlert,
@@ -399,18 +400,12 @@ function AssetDetailContent() {
   };
 
   const calculateNativeUsdValue = () => {
-    const nativePrice = effectiveBalance?.nativePrice;
-    if (!nativePrice || !effectiveBalance?.amount) return formatCurrency(0);
-
-    const amount =
-      typeof effectiveBalance.amount === 'bigint'
-        ? Number(effectiveBalance.amount)
-        : effectiveBalance.amount;
-    const nativeValue = amount / 1_000_000; // Convert micro-units to whole units
-    const usdValue = nativeValue * nativePrice;
-
-    return formatCurrency(usdValue);
+    if (!effectiveBalance) return null;
+    const value = fiatValueOfNative(effectiveBalance, currentNetworkConfig);
+    return value === null ? null : formatCurrency(value);
   };
+  const usdValue =
+    assetId === 0 ? calculateNativeUsdValue() : calculateAssetUsdValue();
 
   const getFilteredTransactions = (scope: string) => {
     // Transactions from the wallet store. The store keeps ONE array
@@ -821,10 +816,13 @@ function AssetDetailContent() {
             <Text style={styles.balance} {...(enlarged && FIT_ONE_LINE)}>
               {getAssetBalance(effectiveBalance)} {asset?.symbol || assetName}
             </Text>
-            <Text style={styles.balanceUsd}>
-              {assetId === 0
-                ? `${calculateNativeUsdValue()} USD`
-                : `${calculateAssetUsdValue()} USD`}
+            <Text
+              style={styles.balanceUsd}
+              accessibilityLabel={
+                usdValue === null ? 'Price loading' : undefined
+              }
+            >
+              {usdValue === null ? '—' : `${usdValue} USD`}
             </Text>
           </>
         ) : accountBalance.isLoading ? (
