@@ -1195,27 +1195,41 @@ describe('connect claim is released on every exit', () => {
     expect(claim()).toEqual(RELEASED);
   });
 
-  /** BLE close queues a disconnect of the shared peripheral. */
-  function makeFakeBleTransport(id: string, disconnectDevice: jest.Mock) {
+  /**
+   * BLE close queues a disconnect of the shared peripheral, as the library's
+   * does: the timer disconnects only while the instance reads isConnected, and
+   * close() settles on the exchange in flight or the timer, whichever is first.
+   */
+  function makeFakeBleTransport(
+    id: string,
+    disconnectDevice: jest.Mock,
+    exchangeBusy?: Promise<void>
+  ) {
     const transport = {
       ...makeFakeTransport(),
+      isConnected: true,
       disconnectTimeout: null as ReturnType<typeof setTimeout> | null,
     };
     transport.close = jest.fn(() => {
       if (transport.disconnectTimeout !== null) {
         clearTimeout(transport.disconnectTimeout);
       }
-      transport.disconnectTimeout = setTimeout(
-        () => disconnectDevice(id),
-        5000
-      );
-      return Promise.resolve();
+      const timerDone = new Promise<void>((resolve) => {
+        transport.disconnectTimeout = setTimeout(() => {
+          if (transport.isConnected) disconnectDevice(id);
+          resolve();
+        }, 5000);
+      });
+      return Promise.race([exchangeBusy ?? Promise.resolve(), timerDone]);
     });
     return transport;
   }
 
-  async function connectFakeBle(id: string, disconnectDevice: jest.Mock) {
-    const transport = makeFakeBleTransport(id, disconnectDevice);
+  async function connectFakeBle(
+    id: string,
+    disconnectDevice: jest.Mock,
+    transport = makeFakeBleTransport(id, disconnectDevice)
+  ) {
     mockBleTransport.open.mockResolvedValueOnce(transport);
     const call = track(service.connect(id, { transportType: 'ble' }));
     await jest.advanceTimersByTimeAsync(1000);
@@ -1249,7 +1263,8 @@ describe('connect claim is released on every exit', () => {
 
     jest.advanceTimersByTime(5000);
     expect(disconnectDevice).not.toHaveBeenCalled();
-    expect(fakeA.disconnectTimeout).toBeNull();
+    expect(fakeA.isConnected).toBe(false);
+    expect(fakeB.isConnected).toBe(true);
   });
 
   it('reconnecting after a BLE duplicate cancels the disconnect queued by the original transport', async () => {
@@ -1273,7 +1288,48 @@ describe('connect claim is released on every exit', () => {
 
     jest.advanceTimersByTime(5000);
     expect(disconnectDevice).not.toHaveBeenCalled();
-    expect(original.disconnectTimeout).toBeNull();
+    expect(original.isConnected).toBe(false);
+  });
+
+  it('a BLE disconnect awaiting a busy exchange still settles after a same-device commit', async () => {
+    stubBleConnect();
+    const disconnectDevice = jest.fn();
+    // An exchange that never settles, e.g. a prompt left open on the device.
+    const busy = makeFakeBleTransport(
+      BLE_OVERLAP_ID,
+      disconnectDevice,
+      new Promise<void>(() => {})
+    );
+    await connectFakeBle(BLE_OVERLAP_ID, disconnectDevice, busy);
+
+    const disconnecting = track(service.disconnect());
+    await flushMicrotasks();
+    expect(busy.close).toHaveBeenCalledTimes(1);
+    expect(disconnecting.status).toBe('pending');
+    await connectFakeBle(BLE_OVERLAP_ID, disconnectDevice);
+
+    await jest.advanceTimersByTimeAsync(5000);
+    expect(disconnecting.status).toBe('resolved');
+    expect(disconnectDevice).not.toHaveBeenCalled();
+  });
+
+  it('a defused BLE transport committed again disconnects on its own close', async () => {
+    stubBleConnect();
+    const disconnectDevice = jest.fn();
+    const original = await connectFakeBle(BLE_OVERLAP_ID, disconnectDevice);
+    await service.disconnect();
+    await connectFakeBle(BLE_OVERLAP_ID, disconnectDevice);
+    expect(original.isConnected).toBe(false);
+
+    // The library's cache hands the original instance back on a later open.
+    await service.disconnect();
+    await connectFakeBle(BLE_OVERLAP_ID, disconnectDevice, original);
+    expect(original.isConnected).toBe(true);
+
+    await service.disconnect();
+    await jest.advanceTimersByTimeAsync(5000);
+    expect(disconnectDevice).toHaveBeenCalledTimes(1);
+    expect(disconnectDevice).toHaveBeenCalledWith(BLE_OVERLAP_ID);
   });
 
   it('a canceled BLE open disconnects the device if no transport commits', async () => {

@@ -130,8 +130,11 @@ export class LedgerTransportService {
   // Transports this service closed, per device id, with when. BLE close()
   // queues a disconnect of the shared peripheral five seconds later, and the
   // library cancels it only on the instance it caches; a commit on the same
-  // device cancels the rest (cancelQueuedDisconnects).
+  // device defuses the rest (cancelQueuedDisconnects).
   private closedTransports = new Map<string, Map<Transport, number>>();
+  // Closed BLE transports whose queued disconnect a commit defused. One can
+  // come back from the library's cache and be committed again, which re-arms it.
+  private defusedTransports = new WeakSet<Transport>();
   private connectingDeviceId: string | null = null;
   private currentDisconnectHandler: ((...args: any[]) => void) | null = null;
   private listeners: {
@@ -1085,21 +1088,31 @@ export class LedgerTransportService {
     transports.set(transport, now);
   }
 
+  // Defuse the queued disconnect of every other transport closed for this
+  // device. The timer is left to run: BLE close() settles on it (or on the
+  // exchange in flight), so clearing it could leave close() and a disconnect()
+  // awaiting it pending until the device answers. The timer disconnects the
+  // peripheral only while the instance reads isConnected, so that is cleared.
   private cancelQueuedDisconnects(
     deviceId: string,
     committed: Transport
   ): void {
+    const ble = committed as { isConnected?: boolean };
+    if (this.defusedTransports.has(committed)) {
+      // Back from the library's cache: its own later close must disconnect.
+      this.defusedTransports.delete(committed);
+      ble.isConnected = true;
+    }
+
     const transports = this.closedTransports.get(deviceId);
     if (!transports) return;
 
     for (const transport of transports.keys()) {
       if (transport === committed) continue;
-      const closed = transport as {
-        disconnectTimeout?: ReturnType<typeof setTimeout> | null;
-      };
-      if (closed.disconnectTimeout != null) {
-        clearTimeout(closed.disconnectTimeout);
-        closed.disconnectTimeout = null;
+      const closed = transport as { isConnected?: boolean };
+      if (closed.isConnected === true) {
+        closed.isConnected = false;
+        this.defusedTransports.add(transport);
       }
     }
     this.closedTransports.delete(deviceId);
