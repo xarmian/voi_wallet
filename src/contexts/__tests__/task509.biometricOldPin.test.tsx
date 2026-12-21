@@ -150,6 +150,7 @@ import type { AuthContextType } from '../AuthContext';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { SessionKeyVault } from '@/services/secure/SessionKeyVault';
 import { unlockVaultWithBiometrics } from '@/services/secure/biometricUnlock';
+import { enterLockedState } from '@/services/secure/sessionTeardown';
 
 jest.setTimeout(120000);
 
@@ -578,6 +579,78 @@ describe('unlockForRestoreWithBiometrics', () => {
       return mockPlatform.__secure.get(k) ?? null;
     });
     expect(await unlockWithItem(auth, () => current)).toEqual({
+      status: 'cancelled',
+    });
+    expect(getItemWithAuth).toHaveBeenCalledTimes(1);
+    expect(verifySpy).not.toHaveBeenCalled();
+    expect(SessionKeyVault.isUnlocked()).toBe(false);
+    expectNoBiometricWrites();
+    expectSecretNeverLogged();
+  });
+});
+
+// A lock clears the vault synchronously, before any screen hears about it.
+// An old-PIN check that was already running must not fill the vault after it.
+describe('a lock during an old-PIN check', () => {
+  beforeEach(() => {
+    // The real teardown's vault step (clearSessionSecurity clears the vault
+    // first); the rest of it is not under test here.
+    jest.mocked(enterLockedState).mockImplementation(() => {
+      SessionKeyVault.clear();
+    });
+  });
+  afterEach(() => {
+    jest.mocked(enterLockedState).mockReset();
+  });
+
+  function lockDuringVerify(auth: { current: AuthContextType }) {
+    const verify = AccountSecureStorage.verifyPin.bind(AccountSecureStorage);
+    return jest
+      .spyOn(AccountSecureStorage, 'verifyPin')
+      .mockImplementationOnce(async (secret: string) => {
+        const valid = await verify(secret);
+        auth.current.lock();
+        return valid;
+      });
+  }
+
+  it('typed PIN: a verify that ends after the lock fills nothing and says cancelled', async () => {
+    const auth = await bootAuth();
+    const verifySpy = lockDuringVerify(auth);
+    let result: Awaited<
+      ReturnType<AuthContextType['unlockForRestore']>
+    > | null = null;
+    await act(async () => {
+      result = await auth.current.unlockForRestore(OLD_PIN, () => true);
+    });
+    expect(verifySpy).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({ status: 'cancelled' });
+    expect(SessionKeyVault.isUnlocked()).toBe(false);
+    expectSecretNeverLogged();
+  });
+
+  it('biometric: a verify that ends after the lock fills nothing and says cancelled', async () => {
+    seedItem(OLD_PIN);
+    const auth = await bootAuth();
+    const verifySpy = lockDuringVerify(auth);
+    expect(await unlockWithItem(auth, () => true)).toEqual({
+      status: 'cancelled',
+    });
+    expect(verifySpy).toHaveBeenCalledTimes(1);
+    expect(SessionKeyVault.isUnlocked()).toBe(false);
+    expectNoBiometricWrites();
+    expectSecretNeverLogged();
+  });
+
+  it('biometric: a lock while the prompt is up stops before the verify', async () => {
+    seedItem(OLD_PIN);
+    const auth = await bootAuth();
+    getItemWithAuth.mockImplementationOnce(async (k: string) => {
+      auth.current.lock();
+      return mockPlatform.__secure.get(k) ?? null;
+    });
+    const verifySpy = jest.spyOn(AccountSecureStorage, 'verifyPin');
+    expect(await unlockWithItem(auth, () => true)).toEqual({
       status: 'cancelled',
     });
     expect(getItemWithAuth).toHaveBeenCalledTimes(1);

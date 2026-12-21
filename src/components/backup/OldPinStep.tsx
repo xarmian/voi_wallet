@@ -20,6 +20,7 @@ import {
   StyleSheet,
 } from 'react-native';
 import { Ionicons } from '@/components/common/Ionicons';
+import { useCoverPaused } from '@/hooks/useCoverPaused';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import {
@@ -87,6 +88,7 @@ export default function OldPinStep({
   unlockWithBiometric,
   now = Date.now,
 }: Props) {
+  const covered = useCoverPaused();
   const styles = useThemedStyles(createStyles);
   const colors = useThemeColors();
   const [pin, setPin] = useState('');
@@ -100,6 +102,13 @@ export default function OldPinStep({
   const checkInFlight = useRef(false);
   const [lockedUntil, setLockedUntil] = useState<number | null>(null);
   const [tick, setTick] = useState(now());
+
+  useEffect(() => {
+    if (covered) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- A lock must discard the typed restore PIN.
+      setPin('');
+    }
+  }, [covered]);
 
   const refresh = useCallback(async () => {
     try {

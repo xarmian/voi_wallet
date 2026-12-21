@@ -2,8 +2,9 @@ import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import { LockTile } from '@/components/common/LockTile';
 import WholeWordText from '@/components/common/WholeWordText';
 import { CoastSafeArea } from '@/components/common/CoastSafeArea';
+import { useCoverPaused } from '@/hooks/useCoverPaused';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -41,6 +42,8 @@ function isValidFor(source: SecretSource, value: string): boolean {
 const noun = (s: SecretSource) => (s === 'passphrase' ? 'passphrase' : 'PIN');
 
 export default function ChangePinScreen() {
+  const covered = useCoverPaused();
+  const coverGeneration = useRef(0);
   const tabBar = useTabBarLayout();
   const navigation = useNavigation();
   const { theme } = useTheme();
@@ -59,6 +62,17 @@ export default function ChangePinScreen() {
   // the user is switching TO (drives 'new'/'confirm'). Default both to 'pin'.
   const [currentSource, setCurrentSource] = useState<SecretSource>('pin');
   const [newSource, setNewSource] = useState<SecretSource>('pin');
+
+  useEffect(() => {
+    if (covered) {
+      coverGeneration.current += 1;
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- A lock must discard all entries and restart credential verification.
+      setCurrentPin('');
+      setNewPin('');
+      setConfirmPin('');
+      setCurrentStep(isInitialSetup ? 'new' : 'current');
+    }
+  }, [covered, isInitialSetup]);
 
   // On mount: is there a credential yet, and of what kind?
   useEffect(() => {
@@ -163,9 +177,11 @@ export default function ChangePinScreen() {
     }
 
     if (currentStep === 'current') {
+      const generation = coverGeneration.current;
       setIsSubmitting(true);
       try {
         const isValid = await AccountSecureStorage.verifyPin(value);
+        if (coverGeneration.current !== generation) return;
         if (isValid) {
           setCurrentStep('new');
         } else {
@@ -175,6 +191,7 @@ export default function ChangePinScreen() {
           // would reset and grant free guesses — Codex P2). The service is the
           // source of truth for both the remaining-attempts copy and the lockout.
           const throttle = await AccountSecureStorage.getPinThrottleState();
+          if (coverGeneration.current !== generation) return;
           if (
             throttle.lockedUntil !== null &&
             Date.now() < throttle.lockedUntil
@@ -194,6 +211,7 @@ export default function ChangePinScreen() {
           }
         }
       } catch {
+        if (coverGeneration.current !== generation) return;
         Alert.alert('Error', 'Failed to verify. Please try again.');
         setCurrentPin('');
       } finally {

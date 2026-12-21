@@ -1242,6 +1242,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     secret: string,
     isCurrent: () => boolean = () => true
   ): Promise<RestoreUnlockResult> => {
+    // A lock clears the vault and bumps its epoch synchronously, before the
+    // screen hears about it. A verify that started before then must not fill
+    // the vault after the lock.
+    const startEpoch = SessionKeyVault.currentEpoch();
+    const stillCurrent = () =>
+      isCurrent() && SessionKeyVault.currentEpoch() === startEpoch;
     try {
       unlockRefusalRef.current = null;
       if (!secret) return { status: 'invalid' };
@@ -1252,11 +1258,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!isValid) return { status: 'invalid' };
       const source =
         (await AccountSecureStorage.getCredentialSource()) ?? 'pin';
-      // The verify is asynchronous. If the screen was left or the app went to
-      // the background meanwhile, its cleanup found no session to end, so the
-      // vault must not be filled now. No await sits between this check and the
-      // set.
-      if (!isCurrent()) return { status: 'cancelled' };
+      // The verify is asynchronous. If the screen was left, the app went to
+      // the background or the wallet locked meanwhile, the vault must not be
+      // filled now. No await sits between this check and the set.
+      if (!stillCurrent()) return { status: 'cancelled' };
       SessionKeyVault.set(secret, source);
       return { status: 'verified', epoch: SessionKeyVault.currentEpoch() };
     } catch (error) {
@@ -1289,6 +1294,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const unlockForRestoreWithBiometrics = async (
     isCurrent: () => boolean = () => true
   ): Promise<BiometricRestoreUnlockResult> => {
+    // As in unlockForRestore: a lock during the checks or the prompt bumps the
+    // vault epoch, and the attempt stops.
+    const startEpoch = SessionKeyVault.currentEpoch();
+    const stillCurrent = () =>
+      isCurrent() && SessionKeyVault.currentEpoch() === startEpoch;
     // Every check below runs BEFORE the item is read, so none of them prompts.
     if (!(await AccountSecureStorage.isBiometricRestoreAvailable())) {
       return { status: 'unavailable' };
@@ -1308,8 +1318,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return { status: 'locked' };
     }
     // The step may have been left during the checks above (the forgotten link
-    // stays pressable): then no prompt.
-    if (!isCurrent()) return { status: 'cancelled' };
+    // stays pressable) or the wallet locked: then no prompt.
+    if (!stillCurrent()) return { status: 'cancelled' };
     // The secret lives only in this local, for the one unlockForRestore call.
     let saved: Awaited<
       ReturnType<typeof AccountSecureStorage.getBiometricSecret>
@@ -1325,8 +1335,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!saved) return { status: 'no_item' };
     // Left while the prompt was up: no verify (no throttle write, no counted
     // try). unlockForRestore checks again after its verify.
-    if (!isCurrent()) return { status: 'cancelled' };
-    return unlockForRestore(saved.secret, isCurrent);
+    if (!stillCurrent()) return { status: 'cancelled' };
+    return unlockForRestore(saved.secret, stillCurrent);
   };
 
   const unlockWithBiometrics = async (

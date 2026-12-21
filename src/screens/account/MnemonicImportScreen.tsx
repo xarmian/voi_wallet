@@ -41,6 +41,7 @@ import { AccountSecureStorage } from '@/services/secure';
 import { MultiAccountWalletService } from '@/services/wallet';
 import KeyboardAwareScrollView from '@/components/common/KeyboardAwareScrollView';
 import { useTheme } from '@/contexts/ThemeContext';
+import { useCoverPaused } from '@/hooks/useCoverPaused';
 import { useThemeColors } from '@/hooks/useThemedStyles';
 import { useSecureScreen } from '@/hooks/useSecureScreen';
 import { computeRevealOffset } from '@/utils/scrollReveal';
@@ -161,6 +162,7 @@ function WordGridRow({
 }
 
 export default function MnemonicImportScreen({ navigation, route }: Props) {
+  const covered = useCoverPaused();
   const tabBar = useTabBarLayout();
   const [words, setWords] = useState<string[]>(Array(25).fill(''));
   const [suggestions, setSuggestions] = useState<WordSuggestion[]>([]);
@@ -246,7 +248,7 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
   // password-manager autofill, which arrives the same way. A pasted phrase may
   // only ever have lived in the clipboard, so the entry imports as NOT backed
   // up. Later edits never clear it; it stays set until clearImportState runs
-  // (leaving the screen, or a successful add-account import). A single
+  // (leaving the screen, locking, or a successful add-account import). A single
   // keystroke is typing even when it makes the field hold two words (a typed
   // space, then the next word's first letter), and a suggestion-chip tap
   // inserts one word and counts as typing. Known limit: any paste that arrives
@@ -417,6 +419,16 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
     setShowSuggestions(false);
     setCurrentWordIndex(-1);
   }, []);
+
+  useEffect(() => {
+    if (covered) {
+      // The cover leaves the screen focused. Stop pending imports as on blur.
+      blurCountRef.current += 1;
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- A lock must discard the entered phrase and its suggestions.
+      clearImportState();
+      if (choiceResolverRef.current) finishChoice(null);
+    }
+  }, [covered, clearImportState, finishChoice]);
 
   const handleWordChange = useCallback(
     (text: string, index: number) => {
