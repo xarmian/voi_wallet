@@ -31,9 +31,11 @@ const files = sources(root).map((file) => ({
   text: fs.readFileSync(file, 'utf8'),
 }));
 
-// A file that signs a transaction or a message is part of the reviewed
-// population below. Add one here only with a review of what it signs and of
-// the authentication in front of it.
+// The files that sign, or ask the key manager or a Ledger to, found by the call
+// forms below. This is a text match: a call through a destructured or stored
+// reference is not seen. Group approvals and the Ledger chat key have their own
+// lists (groupApprovalPopulation, ledgerAuthPopulation). Add a file here only
+// with a review of what it signs and of the authentication in front of it.
 it.each<[string, RegExp, string[]]>([
   [
     'SecureKeyManager.signTransaction',
@@ -59,6 +61,12 @@ it.each<[string, RegExp, string[]]>([
       'services/remoteSigner/index.ts',
       'services/secure/keyManager.ts',
     ],
+  ],
+  [
+    // The library that has the device sign a transaction.
+    'the Ledger Algorand app',
+    /@ledgerhq\/hw-app-algorand/,
+    ['services/ledger/algorand.ts'],
   ],
   [
     // Its definition, and the key manager.
