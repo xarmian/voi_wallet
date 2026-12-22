@@ -752,6 +752,15 @@ function SendForm() {
     );
   };
 
+  // The balance omits held assets whose details have not loaded, and counts
+  // them. Until it is complete, an asset missing from it may still be held:
+  // its decimals and balance are unknown, not zero.
+  const assetStillLoading =
+    !!effectiveAssetId &&
+    !getCurrentAssetOption() &&
+    !getCurrentAsset() &&
+    (!storeBalance || !!storeBalance.unresolvedAssets);
+
   const getAssetBalance = () => {
     // Use selectedAsset if available (for multi-network assets)
     const option = getCurrentAssetOption();
@@ -855,7 +864,7 @@ function SendForm() {
   // Inline (as-you-type) amount validation — mirrors the recipient inline-error
   // pattern. Exact BigInt comparison against the spendable base-unit amount.
   const amountError = React.useMemo<string | null>(() => {
-    if (!amount) return null;
+    if (!amount || assetStillLoading) return null;
     const option = getCurrentAssetOption();
     const isNative = option
       ? option.assetId === 0
@@ -872,7 +881,7 @@ function SendForm() {
     } catch {
       return 'Enter a valid amount';
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- deps hand-mirror the inputs of the helpers this memo calls (getCurrentAssetOption / getAssetDecimals / getSpendableBase): amount, accountBalance, estimatedFee, effectiveAssetId, selectedAsset, assetOptions. `accountBalance` here is the identity-validated DERIVED value (it already folds in accountBalanceRecord, activeAccount.address and effectiveNetworkId), so listing it also covers the effective-network keying. Those helpers are read at the current commit; mirror any new read they gain here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- deps hand-mirror the inputs of the helpers this memo calls (getCurrentAssetOption / getAssetDecimals / getSpendableBase): amount, accountBalance, estimatedFee, effectiveAssetId, selectedAsset, assetOptions; the memo reads assetStillLoading itself. `accountBalance` here is the identity-validated DERIVED value (it already folds in accountBalanceRecord, activeAccount.address and effectiveNetworkId), so listing it also covers the effective-network keying. Those helpers are read at the current commit; mirror any new read they gain here.
   }, [
     amount,
     accountBalance,
@@ -880,6 +889,7 @@ function SendForm() {
     effectiveAssetId,
     selectedAsset,
     assetOptions,
+    assetStillLoading,
   ]);
 
   // Removed problematic useEffect that was causing infinite balance reloading
@@ -1441,6 +1451,16 @@ function SendForm() {
       }
 
       if (!selectedAsset) {
+        if (storeBalance?.unresolvedAssets) {
+          // Load again, so another try can find it. The store runs one load at
+          // a time: this one shares a load in progress or follows it.
+          void loadAccountBalance(activeAccount.id, true);
+          Alert.alert(
+            'Still loading',
+            "Some of this account's assets are still loading. Try again in a moment."
+          );
+          return;
+        }
         // A request used on the active network is looked up there.
         const routeNetwork = (routeParams?.networkId ??
           (routeParams?.requestNetworkId ? currentNetwork : undefined)) as

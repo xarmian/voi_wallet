@@ -1079,6 +1079,133 @@ describe('options from the active account balance', () => {
     );
   });
 
+  // The balance leaves out held assets whose details have not loaded and
+  // counts them, so a missing one may still be held.
+  describe('while details of held assets are still loading', () => {
+    const typeAmount = async (screen: Screen, amount: string) => {
+      await fireEvent.changeText(screen.getByPlaceholderText(/^0\./), amount);
+      await settle();
+    };
+    const expectNoAmountError = (screen: Screen) => {
+      expect(screen.queryByText('Amount exceeds your balance')).toBeNull();
+      expect(screen.queryByText('Enter a valid amount')).toBeNull();
+      expect(screen.queryByText(/^Enter an amount/)).toBeNull();
+    };
+
+    beforeEach(() => {
+      mockStoreBalance = { ...storeBalance([holding(5)]), unresolvedAssets: 2 };
+      mockRouteParams = { assetId: 7, networkId: VOI, recipient: PAYEE };
+    });
+
+    it('says the asset is still loading, and loads the balance again', async () => {
+      const screen = await render(<SendScreen />);
+      await settle();
+      await prepareSend(screen);
+      expectNoAmountError(screen);
+      await typeAmount(screen, '1.5');
+      expectNoAmountError(screen);
+      expect(
+        screen.getByRole('button', { name: 'Send Transaction' })
+      ).toBeEnabled();
+
+      mockLoadAccountBalance.mockClear();
+      await pressSend();
+      expect(jest.mocked(Alert.alert).mock.calls).toEqual([
+        [
+          'Still loading',
+          "Some of this account's assets are still loading. Try again in a moment.",
+        ],
+      ]);
+      expect(mockLoadAccountBalance.mock.calls).toEqual([['a1', true]]);
+      expect(TransactionService.validateTransaction).not.toHaveBeenCalled();
+      expect(mockNavigate).not.toHaveBeenCalled();
+    });
+
+    it('says so for a request that names no network too', async () => {
+      mockRouteParams = { assetId: 7, recipient: PAYEE };
+      const screen = await render(<SendScreen />);
+      await settle();
+      await prepareSend(screen);
+      await pressSend();
+      expect(Alert.alert).toHaveBeenCalledWith(
+        'Still loading',
+        expect.any(String)
+      );
+    });
+
+    it('selects the asset when it arrives and checks the amount again', async () => {
+      const screen = await render(<SendScreen />);
+      await settle();
+      await typeAmount(screen, '101');
+      expectNoAmountError(screen);
+      expect(selectedOf(screen)).toBe('undefined:undefined');
+
+      mockStoreBalance = {
+        ...storeBalance([holding(5), holding(7)]),
+        unresolvedAssets: 1,
+      };
+      await screen.rerender(<SendScreen />);
+      await settle();
+      expect(selectedOf(screen)).toBe(`${VOI}:7`);
+      expect(screen.getByText('Amount exceeds your balance')).toBeTruthy();
+      await typeAmount(screen, '100');
+      expectNoAmountError(screen);
+    });
+
+    it('checks the amount again when the list completes without the asset', async () => {
+      const screen = await render(<SendScreen />);
+      await settle();
+      await typeAmount(screen, '1');
+      expectNoAmountError(screen);
+      mockStoreBalance = storeBalance([holding(5)]);
+      await screen.rerender(<SendScreen />);
+      await settle();
+      expect(screen.getByText('Amount exceeds your balance')).toBeTruthy();
+    });
+
+    it('sends an asset that is already in the list', async () => {
+      mockStoreBalance = { ...storeBalance([holding(7)]), unresolvedAssets: 2 };
+      const screen = await render(<SendScreen />);
+      await settle();
+      await prepareSend(screen);
+      await pressSend();
+      expect(Alert.alert).not.toHaveBeenCalled();
+      expect(TransactionService.validateTransaction).toHaveBeenCalledWith(
+        expect.objectContaining({ assetType: 'asa', assetId: 7, amount: 1n }),
+        expect.anything()
+      );
+      expect(mockNavigate).toHaveBeenCalledWith(
+        'TransactionConfirmation',
+        expect.objectContaining({ assetId: 7 })
+      );
+    });
+
+    it('sends the native token as before', async () => {
+      mockRouteParams = { networkId: VOI, recipient: PAYEE };
+      const screen = await render(<SendScreen />);
+      await settle();
+      await prepareSend(screen);
+      await typeAmount(screen, '6');
+      expect(screen.getByText(/^Amount exceeds spendable/)).toBeTruthy();
+      await typeAmount(screen, '1');
+      await pressSend();
+      expect(mockNavigate).toHaveBeenCalledWith(
+        'TransactionConfirmation',
+        expect.objectContaining({ assetType: 'voi' })
+      );
+    });
+  });
+
+  it('does not judge the amount before the balance has loaded', async () => {
+    mockStoreBalance = undefined;
+    mockStoreLoading = true;
+    mockRouteParams = { assetId: 7, networkId: VOI, recipient: PAYEE };
+    const screen = await render(<SendScreen />);
+    await settle();
+    await prepareSend(screen);
+    expect(screen.queryByText('Amount exceeds your balance')).toBeNull();
+  });
+
   it.each([ALGO, VOI, undefined])(
     'passes only a different request network to confirmation (%s)',
     async (requestNetworkId) => {
