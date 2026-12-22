@@ -37,6 +37,7 @@ import {
 } from '../types/wallet';
 import { MultiAccountWalletService } from '../services/wallet';
 import { NetworkService } from '../services/network';
+import { forgetCrossNetworkTotals } from '../services/crossNetworkTotal';
 import { NetworkId } from '../types/network';
 import { getActiveNameProvider, type NameInfo } from '../services/names';
 import { MimirApiService, Arc200TokenMetadata } from '../services/mimir';
@@ -1378,6 +1379,14 @@ export const useWalletStore = create<WalletState>()(
               redactError(error)
             );
           }
+          try {
+            await forgetCrossNetworkTotals(expected.address);
+          } catch (error) {
+            console.warn(
+              'Failed to clear totals for deleted account',
+              redactError(error)
+            );
+          }
           if (wallet.accounts.length) void refreshGroupSubscriptions();
           else {
             // The refresh takes an empty wallet for an unreadable one, so the
@@ -1678,9 +1687,28 @@ export const useWalletStore = create<WalletState>()(
             balanceError: null,
           });
 
+          // What is known shows while the rest loads, but only on an account
+          // with nothing to show: over a known balance, tokens would vanish
+          // from the list during a refresh. It is not saved and
+          // balanceLastUpdated stays, so it still reads as old.
+          let shownPartial: AccountBalance | undefined;
+          const showPartial = (partial: AccountBalance) => {
+            if (!isCurrentBalanceRequest(accountId, requestToken)) return;
+            const shown = get().accountStates[accountId]?.balance;
+            if (shown && shown !== shownPartial) return;
+            shownPartial = partial;
+            patchAccountState({
+              balance: partial,
+              balanceNetworkId: currentNetworkId,
+              isBalanceLoading: false,
+              isBackgroundRefreshing: true,
+            });
+          };
+
           balanceReadsIssued.add(inFlightKey);
           const balance = await networkService.getAccountBalance(
-            account.address
+            account.address,
+            { onPartial: showPartial }
           );
 
           // A fetch that straddled a network switch (or was superseded by a

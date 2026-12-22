@@ -38,6 +38,7 @@ import {
   type RekeyDisplayEntry,
 } from '@/store/rekeyDisplayStatus';
 import { fiatValueOfBalance, fiatValueOfNative } from '@/utils/fiatValue';
+import { unresolvedAssetsText } from '@/utils/unresolvedAssets';
 import { formatCurrency } from '@/utils/formatting';
 import { isAccountNotFoundError } from '@/utils/errorMapping';
 import EnvoiProfileCard from '@/components/envoi/EnvoiProfileCard';
@@ -306,6 +307,13 @@ export default function AccountInfoScreen() {
     ? fiatValueOfBalance(accountBalance, currentNetworkConfig)
     : null;
 
+  // The native token plus every held asset, those still loading included.
+  const assetCount =
+    1 +
+    (accountBalance?.assets?.length ?? 0) +
+    (accountBalance?.unresolvedAssets ?? 0);
+  const unresolvedText = unresolvedAssetsText(accountBalance);
+
   const nativeToken = currentNetworkConfig.nativeToken;
   const generateAssetDistribution = useCallback((): AssetDistribution[] => {
     if (!accountBalance) return [];
@@ -357,11 +365,11 @@ export default function AccountInfoScreen() {
         networkId: currentNetworkConfig.id,
         networkName: currentNetworkConfig.name,
         nativeBalance: BigInt(accountBalance.amount),
-        assetCount: 1 + (accountBalance.assets?.length ?? 0),
+        assetCount,
         nativeSymbol: currentNetworkConfig.nativeToken,
       },
     ];
-  }, [accountBalance, currentNetworkConfig]);
+  }, [accountBalance, assetCount, currentNetworkConfig]);
 
   const getConsensusStatus = (accountInfo: any) => {
     if (!accountInfo) return 'Unknown';
@@ -571,12 +579,14 @@ export default function AccountInfoScreen() {
                   styles.portfolioValue,
                   FIT_ONE_LINE
                 )}
+                {unresolvedText && (
+                  <Text style={styles.statLabel}>{unresolvedText}</Text>
+                )}
               </View>
 
               <View style={[styles.statCard, styles.dividedStat]}>
                 <Text style={styles.statLabel}>Total Assets</Text>
-                {/* The native token plus every held asset. */}
-                {renderBalanceStat(1 + (accountBalance?.assets?.length ?? 0))}
+                {renderBalanceStat(assetCount)}
               </View>
 
               <View style={styles.statCard}>

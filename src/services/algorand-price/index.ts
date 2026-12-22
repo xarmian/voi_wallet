@@ -69,6 +69,9 @@ interface PriceFetchOutcome {
  */
 const MAX_CACHED_ASSETS = 1000;
 
+/** The most ids the price API takes: one more and it refuses them all (406). */
+const MAX_IDS_PER_REQUEST = 100;
+
 export class AlgorandPriceService {
   private static instance: AlgorandPriceService;
   private config: AlgorandPriceConfig;
@@ -79,7 +82,7 @@ export class AlgorandPriceService {
    * `getAssetPrices` takes an id list, so a single shared promise would hand a
    * caller asking for [1,2] whichever map a concurrent [3,4] caller resolved
    * first — silently missing prices. Each call resolves as the union of (fresh
-   * cache entries) ∪ (awaited in-flight ids) ∪ (one request for the genuine
+   * cache entries) ∪ (awaited in-flight ids) ∪ (requests for the genuine
    * remainder). Mirrors `balanceLoadsInFlight` in walletStore, including the
    * `finally` cleanup so a failed fetch never wedges the slots.
    */
@@ -122,7 +125,8 @@ export class AlgorandPriceService {
     const now = Date.now();
 
     // Partition the request: fresh cache hits are answered immediately, ids
-    // already being fetched are joined, and only the genuine remainder goes out.
+    // already being fetched are joined, and only the genuine remainder goes
+    // out, in batches the API accepts.
     const joined = new Map<number, Promise<PriceFetchOutcome>>();
     const toFetch = new Set<number>();
 
@@ -146,8 +150,6 @@ export class AlgorandPriceService {
       return results;
     }
 
-    let ownRequest: Promise<PriceFetchOutcome> | null = null;
-
     if (toFetch.size > 0) {
       // ALGO (asset ID 0) rides along with any outbound request, as before —
       // but only when a request is going out anyway, and only if it is not
@@ -157,33 +159,32 @@ export class AlgorandPriceService {
       }
 
       const fetchIds = Array.from(toFetch);
-      const request = this.fetchAndCachePrices(fetchIds);
+      for (let i = 0; i < fetchIds.length; i += MAX_IDS_PER_REQUEST) {
+        const batch = fetchIds.slice(i, i + MAX_IDS_PER_REQUEST);
+        const request = this.fetchAndCachePrices(batch);
 
-      for (const id of fetchIds) {
-        this.inFlightByAsset.set(id, request);
-      }
-
-      // Release every slot this request claimed once it settles — a failed
-      // fetch must not wedge them. Identity-checked so a later request for the
-      // same id is never cleared by an earlier one. `fetchAndCachePrices`
-      // absorbs its own errors, so this chain can never reject.
-      void request.finally(() => {
-        for (const id of fetchIds) {
-          if (this.inFlightByAsset.get(id) === request) {
-            this.inFlightByAsset.delete(id);
-          }
+        for (const id of batch) {
+          this.inFlightByAsset.set(id, request);
+          joined.set(id, request);
         }
-      });
 
-      ownRequest = request;
+        // Release every slot this request claimed once it settles — a failed
+        // fetch must not wedge them. Identity-checked so a later request for
+        // the same id is never cleared by an earlier one. `fetchAndCachePrices`
+        // absorbs its own errors, so this chain can never reject.
+        void request.finally(() => {
+          for (const id of batch) {
+            if (this.inFlightByAsset.get(id) === request) {
+              this.inFlightByAsset.delete(id);
+            }
+          }
+        });
+      }
     }
 
     // Await each distinct request exactly once, then resolve every outstanding
     // id against the outcome of the request that owned it.
     const pending = new Set<Promise<PriceFetchOutcome>>(joined.values());
-    if (ownRequest) {
-      pending.add(ownRequest);
-    }
     const settled = new Map<Promise<PriceFetchOutcome>, PriceFetchOutcome>(
       await Promise.all(
         Array.from(pending).map(
@@ -195,7 +196,7 @@ export class AlgorandPriceService {
     for (const id of requested) {
       if (results.has(id)) continue;
 
-      const source = joined.get(id) ?? ownRequest;
+      const source = joined.get(id);
       const outcome = source ? settled.get(source) : undefined;
 
       const price = outcome?.prices.get(id);

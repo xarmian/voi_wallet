@@ -767,6 +767,95 @@ describe('the total across networks', () => {
   });
 });
 
+describe('assets still loading', () => {
+  const setBalance = (balance: object, state: object = {}) =>
+    useWalletStore.setState(({ accountStates }) => {
+      const current = accountStates[account.id];
+      return {
+        accountStates: {
+          [account.id]: {
+            ...current,
+            ...state,
+            balance: { ...current.balance!, ...balance },
+          },
+        },
+      };
+    });
+  const LINE = 'home-unresolved-assets';
+
+  it('says nothing when every asset is known', async () => {
+    const view = await render(<HomeScreen />);
+    await flush();
+    expect(view.queryByTestId(LINE)).toBeNull();
+    await act(async () => setBalance({ unresolvedAssets: 0 }));
+    expect(view.queryByText(/still loading/)).toBeNull();
+  });
+
+  it.each([
+    [1, '1 asset is still loading'],
+    [12, '12 assets are still loading'],
+  ])('with %i left out, says so under the value', async (count, text) => {
+    setBalance({ unresolvedAssets: count });
+    const view = await render(<HomeScreen />);
+    await flush();
+    expect(view.getByText(formatCurrency(2.5))).toBeTruthy();
+    expect(view.getByTestId(LINE)).toHaveTextContent(text);
+    expect(view.getByTestId(LINE).props.numberOfLines).toBeUndefined();
+  });
+
+  it('says so when the value is withheld for a missing price', async () => {
+    setBalance({ unresolvedAssets: 2, nativePrice: undefined });
+    const view = await render(<HomeScreen />);
+    await flush();
+    expect(view.getByText('Loading balance...')).toBeTruthy();
+    expect(view.getByTestId(LINE)).toHaveTextContent(
+      '2 assets are still loading'
+    );
+  });
+
+  it('does not announce each update of the count', async () => {
+    const announce = jest
+      .spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions')
+      .mockImplementation(() => {});
+    setBalance({ unresolvedAssets: 9 });
+    const view = await render(<HomeScreen />);
+    await flush();
+    await act(async () => setBalance({ unresolvedAssets: 5 }));
+    expect(view.getByTestId(LINE)).toHaveTextContent(
+      '5 assets are still loading'
+    );
+    expect(announce).not.toHaveBeenCalled();
+    for (let node = view.getByTestId(LINE).parent; node; node = node.parent)
+      expect(node.props.accessibilityLiveRegion).toBeUndefined();
+  });
+
+  it('marks the total across networks when one is incomplete', async () => {
+    useCrossNetworkTotalStore.setState({ enabled: true });
+    mockCrossTotal = {
+      total: 2.5,
+      pending: false,
+      unavailable: ['Algorand'],
+      incomplete: true,
+    };
+    const view = await render(<HomeScreen />);
+    await flush();
+    expect(view.getByTestId('home-cross-network-total')).toHaveTextContent(
+      `All networks ≈ ${formatCurrency(2.5)} · Algorand unavailable · still loading`
+    );
+  });
+
+  it('tells the total which balance is not finished', async () => {
+    const view = await render(<HomeScreen />);
+    await flush();
+    expect(mockUseCrossNetworkTotal.mock.lastCall?.[1]?.partial).toBeFalsy();
+    await act(async () =>
+      setBalance({ unresolvedAssets: 2 }, { balanceLastUpdated: 0 })
+    );
+    expect(mockUseCrossNetworkTotal.mock.lastCall?.[1]?.partial).toBe(true);
+    await view.unmount();
+  });
+});
+
 describe("the value card's address", () => {
   const accountState = () =>
     useWalletStore.getState().accountStates[account.id] as unknown as Record<

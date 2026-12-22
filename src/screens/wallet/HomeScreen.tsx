@@ -43,6 +43,7 @@ import {
 import { NetworkService, NetworkStatus } from '@/services/network';
 import { shouldSkipForOffline } from '@/services/network/offline';
 import { fiatValueOfBalance } from '@/utils/fiatValue';
+import { unresolvedAssetsText } from '@/utils/unresolvedAssets';
 import { formatCurrency } from '@/utils/formatting';
 import {
   useCurrentNetwork,
@@ -414,9 +415,17 @@ export default function HomeScreen() {
     (state) =>
       state.accountStates[state.wallet?.activeAccountId ?? '']?.balanceNetworkId
   );
+  // Only a balance whose first load has not finished has no time of its own.
+  const activeBalanceIsPartial = useWalletStore((state) => {
+    const active = state.accountStates[state.wallet?.activeAccountId ?? ''];
+    return active?.balance && active.balanceLastUpdated === 0
+      ? true
+      : undefined;
+  });
   const crossNetworkTotal = useCrossNetworkTotal(activeAccount?.address, {
     networkId: activeBalanceNetworkId,
     balance: accountBalance,
+    partial: activeBalanceIsPartial,
   });
   const {
     nameInfo: envoiNameInfo,
@@ -1095,6 +1104,14 @@ export default function HomeScreen() {
         : null,
     [accountBalance, currentNetworkConfig]
   );
+  // Not a live region: the count changes as assets load, and each change
+  // would be read aloud.
+  const unresolvedText = unresolvedAssetsText(accountBalance);
+  const unresolvedLine = unresolvedText && (
+    <Text style={styles.valueNote} testID="home-unresolved-assets">
+      {unresolvedText}
+    </Text>
+  );
   const formattedBalance =
     totalUsdValue === null ? '' : formatCurrency(totalUsdValue);
   const { whole, fraction } = splitBalanceForDisplay(
@@ -1248,15 +1265,18 @@ export default function HomeScreen() {
                         <Text style={styles.loadingText}>Offline</Text>
                       </View>
                     ) : (
-                      <View style={styles.loadingBalance}>
-                        <ActivityIndicator
-                          size="small"
-                          color={theme.colors.primary}
-                        />
-                        <Text style={styles.loadingText}>
-                          Loading balance...
-                        </Text>
-                      </View>
+                      <>
+                        <View style={styles.loadingBalance}>
+                          <ActivityIndicator
+                            size="small"
+                            color={theme.colors.primary}
+                          />
+                          <Text style={styles.loadingText}>
+                            Loading balance...
+                          </Text>
+                        </View>
+                        {unresolvedLine}
+                      </>
                     )
                   ) : totalUsdValue === null ? null : (
                     <>
@@ -1264,19 +1284,21 @@ export default function HomeScreen() {
                         {whole}
                         <Text style={styles.fraction}>{fraction}</Text>
                       </Text>
+                      {unresolvedLine}
                       {crossNetworkTotalEnabled &&
                         (crossNetworkTotal.total !== null ? (
                           <Text
-                            style={styles.crossNetworkTotal}
+                            style={styles.valueNote}
                             testID="home-cross-network-total"
                           >
                             {`All networks ≈ ${formatCurrency(crossNetworkTotal.total)}`}
                             {crossNetworkTotal.unavailable.length > 0 &&
                               ` · ${crossNetworkTotal.unavailable.join(', ')} unavailable`}
+                            {crossNetworkTotal.incomplete && ' · still loading'}
                           </Text>
                         ) : crossNetworkTotal.pending ? (
                           <Text
-                            style={styles.crossNetworkTotal}
+                            style={styles.valueNote}
                             testID="home-cross-network-total-loading"
                           >
                             All networks · Loading…
@@ -1650,7 +1672,7 @@ const createStyles = (theme: Theme) =>
     balanceStaleNotice: {
       marginTop: theme.spacing.md,
     },
-    crossNetworkTotal: {
+    valueNote: {
       fontSize: theme.typography.caption.fontSize,
       color: theme.colors.textMuted,
       marginTop: theme.spacing.xs,

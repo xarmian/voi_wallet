@@ -218,6 +218,17 @@ it("shows the active account's balance cards and figures", async () => {
     expect(screen.queryAllByText(text)).not.toHaveLength(0);
 });
 
+it('counts the assets still loading, and says the total lacks them', async () => {
+  const { screen, total, count } = await show({
+    balance: { ...holdings, unresolvedAssets: 3 },
+  });
+  expect(within(count).getByText('5')).toBeTruthy();
+  expect(
+    within(screen.getByText('Network Breakdown').parent!).getByText('5')
+  ).toBeTruthy();
+  expect(within(total).getByText('3 assets are still loading')).toBeTruthy();
+});
+
 it('shows the new address when the active account changes', async () => {
   const { screen } = await show({});
   const profileAddress = () =>

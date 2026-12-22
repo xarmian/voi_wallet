@@ -259,6 +259,14 @@ describe('the balance lines', () => {
     expect(missing.getByText('0 Asset')).toBeTruthy();
   });
 
+  it('an asset missing while some are still loading shows a dash, not a zero', async () => {
+    const screen = await show(7, {
+      balance: { ...mockBalance, unresolvedAssets: 2 },
+    });
+    expect(screen.getAllByText(/—/)).toHaveLength(2);
+    expectNoZero(screen);
+  });
+
   it.each([true, false])(
     'keeps the known balance while it is refreshed (marked as old: %s)',
     async (isRefreshingStale) => {

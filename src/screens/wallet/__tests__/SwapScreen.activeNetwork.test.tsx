@@ -33,6 +33,7 @@ let mockAssetId = 5;
 let mockBalance: {
   amount: bigint;
   assets: { assetId: number; amount: bigint }[];
+  unresolvedAssets?: number;
 } | null = null;
 let mockBalanceError: string | null = null;
 
@@ -315,6 +316,12 @@ it.each([
   ['has not loaded', null, null, 'Bal: ...'],
   ['failed to load', null, 'offline', 'Bal: —'],
   ['is zero', { amount: 0n, assets: [] }, null, 'Bal: 0'],
+  [
+    'may be among the assets still loading',
+    { amount: 0n, assets: [], unresolvedAssets: 1 },
+    null,
+    'Bal: —',
+  ],
   [
     'is known though a refresh failed',
     { amount: 0n, assets: [{ assetId: 5, amount: 2_000_000n }] },

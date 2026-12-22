@@ -372,6 +372,11 @@ function AssetDetailContent() {
     );
   };
 
+  // The asset may be one of those still loading: its amount is then unknown,
+  // not 0.
+  const mayBeUnresolved =
+    assetId !== 0 && !!effectiveBalance?.unresolvedAssets && !getAsset();
+
   // Drawn only with a loaded balance, like the USD values below.
   const getAssetBalance = (loaded: AccountBalance) => {
     if (assetId === 0) return formatBalance(loaded.amount);
@@ -380,10 +385,11 @@ function AssetDetailContent() {
     if (asset) {
       return formatAssetBalance(asset.amount, asset.decimals);
     }
-    return '0';
+    return mayBeUnresolved ? '—' : '0';
   };
 
   const calculateAssetUsdValue = () => {
+    if (mayBeUnresolved) return null;
     const asset = getAsset();
     if (!asset?.amount) return formatCurrency(0);
 

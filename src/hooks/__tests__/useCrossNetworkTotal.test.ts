@@ -40,12 +40,18 @@ jest.mock('@/services/network', () => ({
 }));
 
 import { useLayoutEffect } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import {
   CROSS_NETWORK_UNPRICED_RETRY_MS,
   refreshCrossNetworkTotal,
   useCrossNetworkTotal,
 } from '../useCrossNetworkTotal';
+import {
+  __relaunchCrossNetworkTotalForTests,
+  forgetCrossNetworkTotals,
+  loadKeptTotals,
+} from '@/services/crossNetworkTotal';
 import { fiatValueOfBalance } from '@/utils/fiatValue';
 import { useCrossNetworkTotalStore } from '@/store/crossNetworkTotalStore';
 import { useExperimentalStore } from '@/store/experimentalStore';
@@ -74,7 +80,8 @@ const algoBalance = {
 
 let now = 1_000_000;
 
-beforeEach(() => {
+beforeEach(async () => {
+  await AsyncStorage.clear();
   runWipeResets();
   mockGetAccountBalance[VOI] = jest.fn(async () => voiBalance);
   mockGetAccountBalance[ALGO] = jest.fn(async () => algoBalance);
@@ -358,6 +365,253 @@ it('a load begun before a wipe keeps nothing', async () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
   expect(result.current.total).toBeNull();
+});
+
+describe('kept between launches', () => {
+  const KEY = '@voi_wallet_cross_network_totals';
+  const settle = () =>
+    act(async () => {
+      for (let i = 0; i < 30; i += 1) await Promise.resolve();
+    });
+  const stored = async () =>
+    Object.fromEntries(
+      (
+        JSON.parse((await AsyncStorage.getItem(KEY)) ?? '[]') as [
+          string,
+          number,
+          boolean?,
+        ][]
+      ).map(([key, ...rest]) => [key, rest])
+    );
+  /** What the last session kept: 100 on Voi, 40 on Algorand. */
+  const lastSession = async (
+    entries: unknown = [
+      [`${VOI}|ADDR`, 100],
+      [`${ALGO}|ADDR`, 40],
+    ]
+  ) => {
+    await AsyncStorage.setItem(KEY, JSON.stringify(entries));
+    __relaunchCrossNetworkTotalForTests();
+  };
+  const hold = (id: string) => {
+    let release!: (balance: unknown) => void;
+    mockGetAccountBalance[id].mockImplementationOnce(
+      () => new Promise((resolve) => (release = resolve))
+    );
+    return (balance: unknown) => act(async () => release(balance));
+  };
+
+  it('shows the last total on open while the reads run, then each result', async () => {
+    await lastSession();
+    const finishVoi = hold(VOI);
+    const finishAlgo = hold(ALGO);
+    const { result } = await renderHook(() => useCrossNetworkTotal('ADDR'));
+    await settle();
+    expect(result.current).toEqual({
+      total: 140,
+      pending: false,
+      unavailable: [],
+    });
+    // Due for a refresh although the clock says nothing about its age.
+    expect(calls(VOI)).toBe(1);
+    expect(calls(ALGO)).toBe(1);
+
+    await finishVoi(voiBalance);
+    expect(result.current.total).toBe(45);
+    await finishAlgo(algoBalance);
+    expect(result.current.total).toBe(6);
+    await settle();
+    expect(await stored()).toEqual({
+      [`${VOI}|ADDR`]: [5],
+      [`${ALGO}|ADDR`]: [1],
+    });
+  });
+
+  it('reads again on focus what was only read from storage', async () => {
+    await lastSession();
+    mockGetAccountBalance[ALGO].mockReturnValue(new Promise(() => {}));
+    useCrossNetworkTotalStore.setState({ enabled: false });
+    await renderHook(() => useCrossNetworkTotal('ADDR'));
+    await act(async () => {
+      await loadKeptTotals();
+    });
+    now = 10; // even a clock that has gone back leaves it due
+    await act(async () =>
+      useCrossNetworkTotalStore.setState({ enabled: true })
+    );
+    expect(calls(VOI)).toBe(1);
+    expect(calls(ALGO)).toBe(1);
+  });
+
+  it('ignores malformed entries', async () => {
+    await lastSession([
+      [`${VOI}|ADDR`, 100],
+      [`${ALGO}|ADDR`, 'x'],
+      [`${ALGO}|ADDR`, null],
+      [7, 7],
+      null,
+    ]);
+    mockGetAccountBalance[VOI].mockReturnValue(new Promise(() => {}));
+    const finishAlgo = hold(ALGO);
+    const { result } = await renderHook(() => useCrossNetworkTotal('ADDR'));
+    await settle();
+    expect(result.current.pending).toBe(true);
+    await finishAlgo(algoBalance);
+    expect(result.current.total).toBe(101);
+  });
+
+  it('a background read without a price keeps the number and is retried soon', async () => {
+    jest.useFakeTimers({ now });
+    await lastSession();
+    mockGetAccountBalance[ALGO].mockResolvedValueOnce({
+      ...algoBalance,
+      nativePrice: undefined,
+    });
+    const { result } = await renderHook(() => useCrossNetworkTotal('ADDR'));
+    await settle();
+    expect(result.current).toEqual({
+      total: 45,
+      pending: false,
+      unavailable: [],
+    });
+    expect((await stored())[`${ALGO}|ADDR`]).toEqual([40]);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(CROSS_NETWORK_UNPRICED_RETRY_MS);
+    });
+    expect(calls(ALGO)).toBe(2);
+    expect(result.current.total).toBe(6);
+  });
+
+  it('a failed read still names the network, and the next launch has the number', async () => {
+    await lastSession();
+    mockGetAccountBalance[ALGO].mockRejectedValue(new Error('node down'));
+    const { result } = await renderHook(() => useCrossNetworkTotal('ADDR'));
+    await settle();
+    expect(result.current).toEqual({
+      total: 5,
+      pending: false,
+      unavailable: ['Algorand'],
+    });
+    expect((await stored())[`${ALGO}|ADDR`]).toEqual([40]);
+  });
+
+  it('a balance still loading does not replace the last number; its result does', async () => {
+    await lastSession();
+    mockGetAccountBalance[VOI].mockReturnValue(new Promise(() => {}));
+    mockGetAccountBalance[ALGO].mockReturnValue(new Promise(() => {}));
+    let active: Parameters<typeof useCrossNetworkTotal>[1];
+    const { result, rerender } = await renderHook(() =>
+      useCrossNetworkTotal('ADDR', active)
+    );
+    await settle();
+    active = {
+      networkId: ALGO,
+      balance: { ...algoBalance, unresolvedAssets: 4 },
+      partial: true,
+    };
+    await rerender(undefined);
+    await settle();
+    expect(result.current.total).toBe(140);
+    expect((await stored())[`${ALGO}|ADDR`]).toEqual([40]);
+
+    active = {
+      networkId: ALGO,
+      balance: { ...algoBalance, unresolvedAssets: 1 },
+    };
+    await rerender(undefined);
+    await settle();
+    expect(result.current).toEqual({
+      total: 101,
+      pending: false,
+      unavailable: [],
+      incomplete: true,
+    });
+    expect((await stored())[`${ALGO}|ADDR`]).toEqual([1, true]);
+  });
+
+  it('with nothing kept, a balance still loading counts as incomplete and is not kept', async () => {
+    const balance = { ...algoBalance, unresolvedAssets: 4 };
+    const { result } = await renderHook(() =>
+      useCrossNetworkTotal('ADDR', { networkId: ALGO, balance, partial: true })
+    );
+    await settle();
+    expect(result.current).toMatchObject({ total: 6, incomplete: true });
+    expect(await stored()).toEqual({ [`${VOI}|ADDR`]: [5] });
+  });
+
+  it('marks a network read with assets left out, until a read has them all', async () => {
+    mockGetAccountBalance[ALGO].mockResolvedValueOnce({
+      ...algoBalance,
+      unresolvedAssets: 2,
+    });
+    const { result } = await renderHook(() => useCrossNetworkTotal('ADDR'));
+    await settle();
+    expect(result.current).toMatchObject({ total: 6, incomplete: true });
+    await act(async () => {
+      await refreshCrossNetworkTotal('ADDR');
+    });
+    expect(result.current).toEqual({
+      total: 6,
+      pending: false,
+      unavailable: [],
+    });
+  });
+
+  it('stays pending while Home has no price for the active balance', async () => {
+    await lastSession();
+    const balance = { ...algoBalance, nativePrice: undefined };
+    mockGetAccountBalance[VOI].mockReturnValue(new Promise(() => {}));
+    const { result } = await renderHook(() =>
+      useCrossNetworkTotal('ADDR', { networkId: ALGO, balance })
+    );
+    await settle();
+    expect(result.current.pending).toBe(true);
+    expect(result.current.total).toBeNull();
+    expect((await stored())[`${ALGO}|ADDR`]).toEqual([40]);
+  });
+
+  it('a wipe drops the numbers, and a read from before it writes nothing', async () => {
+    await lastSession();
+    const finishAlgo = hold(ALGO);
+    const { result } = await renderHook(() => useCrossNetworkTotal('ADDR'));
+    await settle();
+    expect(result.current.total).toBe(45);
+    await AsyncStorage.clear();
+    jest.mocked(AsyncStorage.setItem).mockClear();
+    await act(async () => {
+      runWipeResets();
+    });
+    expect(result.current.total).toBeNull();
+    await finishAlgo(algoBalance);
+    await settle();
+    expect(result.current.total).toBeNull();
+    expect(AsyncStorage.setItem).not.toHaveBeenCalled();
+  });
+
+  it('forgets a removed address in memory and storage, a read in flight included', async () => {
+    await lastSession([
+      [`${VOI}|ADDR`, 100],
+      [`${ALGO}|ADDR`, 40],
+      [`${VOI}|OTHER`, 7],
+    ]);
+    const finishAlgo = hold(ALGO);
+    const { result } = await renderHook(() => useCrossNetworkTotal('ADDR'));
+    await settle();
+    await act(async () => {
+      await forgetCrossNetworkTotals('ADDR');
+    });
+    expect(result.current.total).toBeNull();
+    await finishAlgo(algoBalance);
+    await settle();
+    expect(result.current.total).toBeNull();
+    expect(await stored()).toEqual({ [`${VOI}|OTHER`]: [7] });
+
+    // The same address added again is read again.
+    await act(async () => {
+      await refreshCrossNetworkTotal('ADDR');
+    });
+    expect(result.current.total).toBe(6);
+  });
 });
 
 describe('fiatValueOfBalance', () => {
