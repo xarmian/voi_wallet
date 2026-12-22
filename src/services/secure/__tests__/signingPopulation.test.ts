@@ -61,6 +61,18 @@ it.each<[string, RegExp, string[]]>([
       'services/secure/keyManager.ts',
     ],
   ],
+  [
+    // Its definition, and the key manager.
+    'signWithEntropy',
+    /\bsignWithEntropy\s*\(/,
+    ['services/secure/falcon/falconKeys.ts', 'services/secure/keyManager.ts'],
+  ],
+  [
+    // A renamed import would hide a call from the rows above.
+    'a renamed SecureKeyManager or ledgerAlgorandService',
+    /\b(SecureKeyManager|ledgerAlgorandService)\s+as\s+\w/,
+    [],
+  ],
 ])('keeps %s within its reviewed population', (call, pattern, expected) => {
   const found = files
     // The raw match first: only a file that names the call is parsed.
