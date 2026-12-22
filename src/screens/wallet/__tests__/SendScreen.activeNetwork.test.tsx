@@ -1311,7 +1311,11 @@ describe('options from the active account balance', () => {
 
       await fireEvent.changeText(input, '1');
       expect(drawn()).toEqual(display);
+      const width = () => StyleSheet.flatten(input.props.style).width;
+      const shortWidth = width();
       await fireEvent.changeText(input, '52796.28672007');
+      expect(width()).toBeCloseTo(337 - 8 - 118, 5);
+      expect(shortWidth).toBeLessThan(width());
       expect(drawn().size).toBeLessThan(placeholder.size);
       expect(drawn().size * fontScale * 14 * 0.6).toBeLessThan(337 - 8 - 118);
     }

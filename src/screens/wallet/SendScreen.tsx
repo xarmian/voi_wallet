@@ -42,7 +42,7 @@ import { Theme } from '@/constants/themes';
 import { useTheme } from '@/contexts/ThemeContext';
 import { TransactionService } from '@/services/transactions';
 import { NetworkService } from '@/services/network';
-import { amountFontSize } from '@/utils/amountFontSize';
+import { fitAmount } from '@/utils/fitAmount';
 import { chooseSendOption, SendOption } from '@/utils/sendOptionSelection';
 import {
   useActiveAccount,
@@ -1589,7 +1589,7 @@ function SendForm() {
   const [unitWidth, setUnitWidth] = useState<number>();
   const amountPlaceholder = `0.${'0'.repeat(getAssetDecimals())}`;
   const displaySize = theme.typography.display.fontSize;
-  const amountSize = amountFontSize(
+  const amountFit = fitAmount(
     amount || amountPlaceholder,
     displaySize,
     amountRowWidth === undefined || unitWidth === undefined
@@ -1942,8 +1942,9 @@ function SendForm() {
                     style={[
                       styles.amountInput,
                       {
-                        fontSize: amountSize,
-                        letterSpacing: (-1.5 * amountSize) / displaySize,
+                        ...amountFit,
+                        letterSpacing:
+                          (-1.5 * amountFit.fontSize) / displaySize,
                       },
                       amountError && styles.textInputError,
                     ]}
