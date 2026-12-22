@@ -54,6 +54,7 @@ let mockStoreBalance: StoreBalanceView['balance'];
 let mockStoreLoading: boolean;
 let mockStoreError: string | null;
 const mockReloadBalance = jest.fn(async () => {});
+const mockGetAccountFunds = jest.fn();
 const mockLoadAccountBalance = jest.fn(
   async (_accountId: string, _force?: boolean) => {}
 );
@@ -146,6 +147,8 @@ jest.mock('@/services/network', () => ({
     getInstance: (networkId: string) => ({
       getAccountBalance: (address: string) =>
         mockGetAccountBalance(networkId, address),
+      getAccountFunds: (address: string, assetId?: number) =>
+        mockGetAccountFunds(networkId, address, assetId),
       getAssetInfo: (assetId: number) => mockGetAssetInfo(networkId, assetId),
       getSingleAssetBalance: jest.fn(async () => null),
       getAlgodClient: () => ({
@@ -398,6 +401,12 @@ beforeEach(() => {
     minBalance: 0n,
     assets: [],
   }));
+  mockGetAccountFunds.mockReset();
+  mockGetAccountFunds.mockResolvedValue({
+    amount: 5_000_000n,
+    minBalance: 0n,
+    assetAmount: 100n,
+  });
   mockEstimateTransactionCost.mockReset();
   mockEstimateTransactionCost.mockResolvedValue({ fee: 1000 });
   mockGetAssetInfo.mockReset();
@@ -1117,8 +1126,38 @@ describe('options from the active account balance', () => {
         ],
       ]);
       expect(mockLoadAccountBalance.mock.calls).toEqual([['a1', true]]);
+      expect(mockGetAccountFunds.mock.calls).toEqual([[VOI, 'ADDR_VOI', 7]]);
       expect(TransactionService.validateTransaction).not.toHaveBeenCalled();
       expect(mockNavigate).not.toHaveBeenCalled();
+    });
+
+    it('says the asset is not held when only other assets are loading', async () => {
+      mockGetAccountFunds.mockResolvedValue({
+        amount: 5_000_000n,
+        minBalance: 0n,
+        assetAmount: null,
+      });
+      const screen = await render(<SendScreen />);
+      await settle();
+      await prepareSend(screen);
+      await pressSend();
+      expect(jest.mocked(Alert.alert).mock.calls).toEqual([
+        ['Not available', expect.stringMatching(/^You don't hold this asset/)],
+      ]);
+      expect(mockNavigate).not.toHaveBeenCalled();
+    });
+
+    it('says the asset is still loading when the node gives no answer', async () => {
+      mockGetAccountFunds.mockRejectedValue(new Error('timed out'));
+      const screen = await render(<SendScreen />);
+      await settle();
+      await prepareSend(screen);
+      await pressSend();
+      expect(Alert.alert).toHaveBeenCalledTimes(1);
+      expect(Alert.alert).toHaveBeenCalledWith(
+        'Still loading',
+        expect.any(String)
+      );
     });
 
     it('says so for a request that names no network too', async () => {

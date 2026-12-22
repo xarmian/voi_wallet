@@ -1453,15 +1453,25 @@ function SendForm() {
       }
 
       if (!selectedAsset) {
-        if (storeBalance?.unresolvedAssets) {
+        if (storeBalance?.unresolvedAssets && effectiveAssetId) {
           // Load again, so another try can find it. The store runs one load at
           // a time: this one shares a load in progress or follows it.
           void loadAccountBalance(activeAccount.id, true);
-          Alert.alert(
-            'Still loading',
-            "Some of this account's assets are still loading. Try again in a moment."
-          );
-          return;
+          // The count covers every asset still loading, so ask the node
+          // whether this one is held. No answer means it may be.
+          const mayBeHeld = await NetworkService.getInstance(effectiveNetworkId)
+            .getAccountFunds(activeAccount.address, effectiveAssetId)
+            .then(
+              (funds) => funds.assetAmount !== null,
+              () => true
+            );
+          if (mayBeHeld) {
+            Alert.alert(
+              'Still loading',
+              "Some of this account's assets are still loading. Try again in a moment."
+            );
+            return;
+          }
         }
         // A request used on the active network is looked up there.
         const routeNetwork = (routeParams?.networkId ??
