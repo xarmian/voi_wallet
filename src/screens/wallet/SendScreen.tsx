@@ -24,6 +24,7 @@ import {
   ActivityIndicator,
   ScrollView,
   BackHandler,
+  useWindowDimensions,
 } from 'react-native';
 import { AppModal } from '@/components/common/AppModal';
 import { Image } from 'expo-image';
@@ -41,6 +42,7 @@ import { Theme } from '@/constants/themes';
 import { useTheme } from '@/contexts/ThemeContext';
 import { TransactionService } from '@/services/transactions';
 import { NetworkService } from '@/services/network';
+import { fitAmount } from '@/utils/fitAmount';
 import { chooseSendOption, SendOption } from '@/utils/sendOptionSelection';
 import {
   useActiveAccount,
@@ -481,10 +483,12 @@ function SendForm() {
     };
     const held = (storeBalance.assets ?? []).map((asset) => {
       const isArc200 = asset.assetType === 'arc200';
-      const label = asset.symbol || asset.unitName || asset.name || '';
+      const id = (isArc200 ? asset.contractId : asset.assetId) ?? 0;
+      const label =
+        asset.symbol || asset.unitName || asset.name || `Asset ${id}`;
       return {
         networkId: currentNetwork,
-        assetId: (isArc200 ? asset.contractId : asset.assetId) ?? 0,
+        assetId: id,
         balance: BigInt(asset.amount),
         decimals: asset.decimals,
         symbol: label,
@@ -785,7 +789,13 @@ function SendForm() {
     }
 
     const asset = getCurrentAsset();
-    return asset?.symbol || asset?.unitName || contextAssetName || 'Token';
+    return (
+      asset?.symbol ||
+      asset?.unitName ||
+      asset?.name ||
+      contextAssetName ||
+      `Asset ${effectiveAssetId}`
+    );
   };
 
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the rule reports THIS definition (it attributes an unstable useCallback dep at :1370 to getAssetDecimals itself), so the directive must sit here, not on the hook call. getAssetDecimals is deliberately left un-memoized so the file can hand-mirror its inputs at each call site (see the amountError memo at :1018 and the useFocusEffect at :1370 that lists it) rather than wrapping it in useCallback. It feeds the money path (parseAmountToBaseUnits at :981/:1025, the amount placeholder, and the review payload at :1598); restructuring it is owned by the SendScreen PRs (TASK-239/245), so this pass documents the omission without a logic change (TASK-246).
@@ -1574,6 +1584,19 @@ function SendForm() {
   };
 
   const { theme } = useTheme();
+  const { fontScale } = useWindowDimensions();
+  const [amountRowWidth, setAmountRowWidth] = useState<number>();
+  const [unitWidth, setUnitWidth] = useState<number>();
+  const amountPlaceholder = `0.${'0'.repeat(getAssetDecimals())}`;
+  const displaySize = theme.typography.display.fontSize;
+  const amountFit = fitAmount(
+    amount || amountPlaceholder,
+    displaySize,
+    amountRowWidth === undefined || unitWidth === undefined
+      ? undefined
+      : amountRowWidth - theme.spacing.sm - unitWidth,
+    fontScale
+  );
   const nftDescription = stripDappText(contextNftToken?.metadata.description);
 
   return (
@@ -1586,9 +1609,7 @@ function SendForm() {
               ? 'Send NFT'
               : hasNoContext
                 ? 'Send'
-                : contextAssetName
-                  ? `Send ${contextAssetName}`
-                  : `Send ${currentNetworkConfig.nativeToken}`
+                : `Send ${(!userPick && contextAssetName) || getAssetSymbol()}`
           }
           onAccountSelectorPress={handleAccountSelectorPress}
           showBackButton={true}
@@ -1911,13 +1932,23 @@ function SendForm() {
                 <Text style={styles.inputLabelInContainer}>
                   Amount ({getAssetSymbol()})
                 </Text>
-                <View style={styles.amountRow}>
+                <View
+                  style={styles.amountRow}
+                  onLayout={(e) =>
+                    setAmountRowWidth(e.nativeEvent.layout.width)
+                  }
+                >
                   <TextInput
                     style={[
                       styles.amountInput,
+                      {
+                        ...amountFit,
+                        letterSpacing:
+                          (-1.5 * amountFit.fontSize) / displaySize,
+                      },
                       amountError && styles.textInputError,
                     ]}
-                    placeholder={`0.${'0'.repeat(getAssetDecimals())}`}
+                    placeholder={amountPlaceholder}
                     placeholderTextColor={themeColors.placeholder}
                     value={amount}
                     onChangeText={(t) =>
@@ -1928,6 +1959,7 @@ function SendForm() {
                   />
                   <Text
                     style={styles.unit}
+                    onLayout={(e) => setUnitWidth(e.nativeEvent.layout.width)}
                     accessible={false}
                     importantForAccessibility="no"
                   >
@@ -2316,9 +2348,7 @@ const createStyles = (theme: Theme) =>
       minHeight: 56,
       minWidth: 44,
       flexShrink: 1,
-      fontSize: theme.typography.display.fontSize,
       fontWeight: '700',
-      letterSpacing: -1.5,
       borderRadius: theme.borderRadius.md,
       paddingVertical: theme.spacing.xs,
       color: theme.colors.text,
