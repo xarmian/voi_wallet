@@ -461,12 +461,15 @@ export type RestoreRecordOutcome =
   /**
    * The address is on this device as one record whose key slot read empty. The
    * file's key was written into that slot, under the record's own id, and read
-   * back as this account's key. The record itself is unchanged.
+   * back as this account's key. The wallet record is unchanged; a rekeyed
+   * record's missing secure metadata or account-list entry was put back too.
    */
   | 'key-repaired'
   /**
-   * As for `key-repaired`, but a check before the write could not complete, or
-   * found a write for the slot still unresolved, so nothing was written.
+   * As for `key-repaired`, but the key was not put back: a check before its
+   * write could not complete or found a write still unresolved, or a write was
+   * refused or failed. A rekeyed record's missing secure metadata or
+   * account-list entry may have been put back.
    */
   | 'device-key-repair-skipped'
   /**

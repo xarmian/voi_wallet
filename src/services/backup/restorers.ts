@@ -48,6 +48,7 @@ import {
 } from './types';
 import { redactAddress, redactError } from '@/utils/logRedaction';
 import { keyKindOf } from '@/utils/keyIdentity';
+import { withTimeout } from '@/utils/withTimeout';
 import { restoreNFTThemePick } from '@/services/theme/themeStorage';
 import { wipeEpoch, wipedSince } from '@/services/wipe/gate';
 import { useExperimentalStore } from '@/store/experimentalStore';
@@ -464,11 +465,22 @@ async function reportOutcomeForDeviceRecord(
   return { outcome: allEmpty ? 'device-key-unreadable' : 'device-key-problem' };
 }
 
+/** The limit of the PIN presence read before a key repair. */
+const REPAIR_PIN_READ_TIMEOUT_MS = 5000;
+
 /**
  * TASK-505: put the file's key back into the empty slot of the one device
  * record at this address, under that record's own id. The caller has already
  * reached `device-key-unreadable` for the record; this returns what the record
  * reports instead. The derived key is zeroed whatever happens.
+ *
+ * With a PIN set, a rekeyed record that owns its key also gets its secure
+ * metadata and account-list entry written again when they are absent. No other
+ * record does: it stays `device-key-unreadable`. The PIN decides because the
+ * storage repair answers `skipped` to that option when no PIN is set, even for
+ * a record that lacks only its key, which a restore without a PIN does repair.
+ * A PIN read that fails or times out is never taken as "no PIN": the record is
+ * `device-key-repair-skipped` and nothing is written.
  */
 async function repairDeviceRecordKey(
   backupAccount: BackupAccountData,
@@ -481,6 +493,20 @@ async function repairDeviceRecordKey(
   // of the other kind has no key for it.
   const kind = keyKindOf(entry.type);
   if (kind !== keyKindOf(backupAccount.type)) return 'device-key-unreadable';
+  let hasPin: boolean;
+  try {
+    hasPin = await withTimeout(
+      AccountSecureStorage.hasPinStrict(),
+      REPAIR_PIN_READ_TIMEOUT_MS,
+      () => new Error('PIN presence read timed out')
+    );
+  } catch (error) {
+    console.warn(
+      `Key repair skipped at PIN read for ${redactAddress(entry.address)}:`,
+      redactError(error)
+    );
+    return 'device-key-repair-skipped';
+  }
   const key =
     kind === 'falcon'
       ? algosdk.seedFromMnemonic(backupAccount.mnemonic!)
@@ -492,13 +518,23 @@ async function repairDeviceRecordKey(
       key,
       creationGen,
       async () => {
-        // The device record must still be the one entry at this address.
+        // The device record must still be the one entry at this address, of the
+        // same type, and a rekeyed one must still own its key. A transfer to an
+        // airgap device deletes the key, the metadata and the list entry, and
+        // keeps the id: that key must not come back.
         const wallet = await MultiAccountWalletService.readWalletStrict();
         const atAddress = (wallet?.accounts ?? []).filter(
           (a) => a.address === entry.address
         );
-        return atAddress.length === 1 && atAddress[0].id === entry.id;
-      }
+        const now = atAddress[0];
+        return (
+          atAddress.length === 1 &&
+          now.id === entry.id &&
+          now.type === entry.type &&
+          (now.type !== AccountType.REKEYED || now.originalOwner === true)
+        );
+      },
+      { recreateMissingRecord: hasPin }
     );
   } finally {
     key.fill(0);
