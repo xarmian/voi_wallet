@@ -51,8 +51,13 @@ export interface RestoreNotice {
   alreadyPresent: RestoreNoticeAccount[];
   /** Already in the wallet with an empty key slot; a phrase put the key back. */
   keyRestored?: RestoreNoticeAccount[];
-  /** Set when the standard account was added but the post-quantum one not. */
+  /**
+   * Set when the standard account was added, or its key put back, but the
+   * post-quantum account was not added.
+   */
   postQuantumFailed?: string;
+  /** Set when the standard account is here but its key wasn't put back. */
+  standardKeyFailed?: string;
   /** This device couldn't check the phrase for a post-quantum account. */
   postQuantumUnavailable: boolean;
   rekeyedOffers: RekeyedOffer[];

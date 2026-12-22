@@ -54,6 +54,7 @@ import {
   peekPhraseResolution,
   type PhraseImporters,
 } from '../postQuantumRestore';
+import { RekeyedKeyRepairError } from '../rekeyedKeyRepairError';
 
 const VOI = NetworkId.VOI_MAINNET;
 const ALGO = NetworkId.ALGORAND_MAINNET;
@@ -106,6 +107,8 @@ function importers(
         publicKey: PK,
       };
     }),
+    // No rekeyed record at the address, unless a test says so.
+    repairRekeyed: jest.fn(async () => null),
     ...over,
   } as never;
 }
@@ -432,6 +435,149 @@ describe('F is already in the wallet, but not as a post-quantum account', () => 
         importers: importers({ importPostQuantum: exists() }),
       })
     ).rejects.toThrow(READ_FAILED_COPY);
+  });
+});
+
+describe('the standard account is already here as a rekeyed one', () => {
+  const exists = () =>
+    jest.fn(async () => {
+      throw new AccountExistsError('Account already exists in wallet');
+    });
+  const refused = () =>
+    jest.fn(async () => {
+      throw new RekeyedKeyRepairError('slot in use', 'refused');
+    });
+  const run = (plan: 'standard' | 'both', imp: PhraseImporters) =>
+    importResolvedPhrase({
+      plan,
+      mnemonic: MNEMONIC,
+      backupVerified: true,
+      resolution: resolution(),
+      importers: imp,
+    });
+  const A = { kind: 'standard', address: 'A_ADDRESS' };
+  const F = { kind: 'post-quantum', address: 'F_ADDRESS' };
+  const notice = () => useRestoreNoticeStore.getState().notice;
+
+  it('standard: a key put back is a key restored, not an account already present', async () => {
+    const repairRekeyed = jest.fn(async () => ({ address: 'A_ADDRESS' }));
+    const result = await run(
+      'standard',
+      importers({ importStandard: exists(), repairRekeyed })
+    );
+    expect(repairRekeyed).toHaveBeenCalledWith({
+      mnemonic: MNEMONIC,
+      backupVerified: true,
+    });
+    expect(result).toMatchObject({
+      added: [],
+      alreadyPresent: [],
+      keyRestored: [A],
+    });
+    expect(result.standardKeyFailed).toBeUndefined();
+    expect(notice()?.keyRestored).toEqual([A]);
+  });
+
+  it('the repair is asked for only when the standard import finds a duplicate', async () => {
+    const imp = importers();
+    await run('both', imp);
+    expect(imp.repairRekeyed).not.toHaveBeenCalled();
+  });
+
+  it('standard, refused: the refusal is thrown', async () => {
+    await expect(
+      run(
+        'standard',
+        importers({ importStandard: exists(), repairRekeyed: refused() })
+      )
+    ).rejects.toMatchObject({ message: 'slot in use', outcome: 'refused' });
+    expect(notice()).toBeNull();
+  });
+
+  it('both, refused: the post-quantum account is added, and the reason is on the result and the notice', async () => {
+    const result = await run(
+      'both',
+      importers({ importStandard: exists(), repairRekeyed: refused() })
+    );
+    expect(result.added).toEqual([F]);
+    expect(result.alreadyPresent).toEqual([]);
+    expect(result.keyRestored).toEqual([]);
+    expect(result.standardKeyFailed).toBe('slot in use');
+    expect(notice()?.standardKeyFailed).toBe('slot in use');
+    expect(notice()?.alreadyPresent).toEqual([]);
+  });
+
+  it('both, refused, and nothing else added: the refusal is thrown', async () => {
+    await expect(
+      run(
+        'both',
+        importers({
+          importStandard: exists(),
+          repairRekeyed: refused(),
+          importPostQuantum: exists(),
+        })
+      )
+    ).rejects.toMatchObject({ message: 'slot in use', outcome: 'refused' });
+    expect(notice()).toBeNull();
+  });
+
+  it.each([
+    [
+      'an unconfirmed write',
+      new RekeyedKeyRepairError('not confirmed', 'unconfirmed'),
+    ],
+    ['any other error', new Error('a reset ran')],
+  ])(
+    'both, %s: thrown, and the post-quantum import does not run',
+    async (_name, error) => {
+      const imp = importers({
+        importStandard: exists(),
+        repairRekeyed: jest.fn(async () => {
+          throw error;
+        }),
+      });
+      await expect(run('both', imp)).rejects.toBe(error);
+      expect(imp.importPostQuantum).not.toHaveBeenCalled();
+      expect(notice()).toBeNull();
+    }
+  );
+
+  it('both, the key put back and the post-quantum import failed: a partial success', async () => {
+    const result = await run(
+      'both',
+      importers({
+        importStandard: exists(),
+        repairRekeyed: jest.fn(async () => ({ address: 'A_ADDRESS' })),
+        importPostQuantum: jest.fn(async () => {
+          throw new Error('no support');
+        }),
+      })
+    );
+    expect(result).toMatchObject({
+      added: [],
+      keyRestored: [A],
+      postQuantumFailed: 'no support',
+    });
+    expect(notice()?.postQuantumFailed).toBe('no support');
+  });
+
+  it('a wipe during the import still returns the reason', async () => {
+    const result = await run(
+      'both',
+      importers({
+        importStandard: exists(),
+        repairRekeyed: refused(),
+        importPostQuantum: jest.fn(async () => {
+          runWipeResets();
+          return {
+            account: { id: 'f-id', address: 'F_ADDRESS', salt: 5 } as never,
+            publicKey: PK,
+          };
+        }),
+      })
+    );
+    expect(notice()).toBeNull();
+    expect(result.standardKeyFailed).toBe('slot in use');
   });
 });
 

@@ -217,6 +217,7 @@ function importPhrase(
     importers: {
       importStandard: (r) => Service.importStandardAccount(r),
       importPostQuantum: (r) => Service.importFalconAccountFromMnemonic(r),
+      repairRekeyed: (r) => Service.repairRekeyedKeyFromPhrase(r),
     },
   });
 }

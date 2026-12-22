@@ -8,22 +8,27 @@ import { render, fireEvent } from '@testing-library/react-native';
 export const mockRefresh = jest.fn();
 export const mockStoreImportAccount = jest.fn();
 export const mockSetActiveAccount = jest.fn();
+export const mockStoreRepairRekeyed = jest.fn();
 jest.mock('@/store/walletStore', () => ({
   useWalletStore: {
     getState: () => ({
       refresh: mockRefresh,
       importAccount: mockStoreImportAccount,
       setActiveAccount: mockSetActiveAccount,
+      repairRekeyedKey: mockStoreRepairRekeyed,
       wallet: { accounts: [{ label: 'Main Account' }, { label: 'Savings' }] },
     }),
   },
 }));
 export const mockImportStandardAccount = jest.fn();
 export const mockDeleteAccount = jest.fn();
+export const mockServiceRepairRekeyed = jest.fn();
 jest.mock('@/services/wallet', () => ({
   MultiAccountWalletService: {
     importStandardAccount: (...args: unknown[]) =>
       mockImportStandardAccount(...args),
+    repairRekeyedKeyFromPhrase: (...args: unknown[]) =>
+      mockServiceRepairRekeyed(...args),
     addWatchAccount: jest.fn(),
     deleteAccount: (...args: unknown[]) => mockDeleteAccount(...args),
     readWalletStrict: jest.fn(),

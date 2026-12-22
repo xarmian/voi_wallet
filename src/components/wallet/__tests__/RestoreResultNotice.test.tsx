@@ -148,3 +148,36 @@ describe('a key restored', () => {
     expect(view.queryByText(/Restored the key/)).toBeNull();
   });
 });
+
+describe('a partial result', () => {
+  const A = { kind: 'standard', address: 'A_ADDRESS' } as const;
+  it.each([
+    [
+      'the standard account added, the post-quantum one not',
+      { added: [A], postQuantumFailed: 'no support' },
+      'Your standard account was added, but the post-quantum account was not: no support',
+    ],
+    [
+      "the standard account's key put back, the post-quantum account not added",
+      { added: [], keyRestored: [A], postQuantumFailed: 'no support' },
+      'The key for your standard account was added, but the post-quantum account was not: no support',
+    ],
+    [
+      "the post-quantum account here, the standard account's key not put back",
+      { standardKeyFailed: 'slot in use' },
+      'Your post-quantum account is in this wallet, but the key for your standard account was not added: slot in use',
+    ],
+  ])('%s: one line with the reason', async (_name, change, line) => {
+    const notice = useRestoreNoticeStore.getState().notice!;
+    useRestoreNoticeStore.getState().publish({ ...notice, ...change });
+    const view = await render(<RestoreResultNotice />);
+    expect(view.getAllByText(/ but the /).map((n) => n.props.children)).toEqual(
+      [line]
+    );
+  });
+
+  it('a full result shows no such line', async () => {
+    const view = await render(<RestoreResultNotice />);
+    expect(view.queryByText(/ but the /)).toBeNull();
+  });
+});

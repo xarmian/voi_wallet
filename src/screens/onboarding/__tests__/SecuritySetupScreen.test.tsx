@@ -28,8 +28,10 @@ import {
   mockImportStandardAccount,
   mockPeekResolution,
   mockRefresh,
+  mockServiceRepairRekeyed,
   mockSetActiveAccount,
   mockStoreImportAccount,
+  mockStoreRepairRekeyed,
   MAIN_RESET,
   renderScreen,
   submitPin,
@@ -1798,6 +1800,78 @@ describe('SecuritySetupScreen: a phrase whose accounts were resolved', () => {
       'Account partly added',
       'Your standard account was added, but the post-quantum account was not: no support'
     );
+    await screen.unmount();
+  });
+
+  it.each([
+    ['onboarding: the service', false],
+    ['adding an account: the wallet store', true],
+  ])('a key is put back through %s', async (_name, addingAccount) => {
+    const id = storeMnemonicSecret(FAKE_MNEMONIC);
+    const { screen } = await renderScreen({
+      mnemonicSecretId: id,
+      source: 'mnemonic',
+      addingAccount,
+      postQuantumPlan: 'both',
+    });
+
+    await submitPin(screen);
+
+    const { importers } = mockImportResolved.mock.calls[0][0];
+    const [used, unused] = addingAccount
+      ? [mockStoreRepairRekeyed, mockServiceRepairRekeyed]
+      : [mockServiceRepairRekeyed, mockStoreRepairRekeyed];
+    const record = { address: 'A' };
+    used.mockResolvedValueOnce(record);
+    await expect(importers.repairRekeyed({ mnemonic: 'x' })).resolves.toBe(
+      record
+    );
+    expect(used).toHaveBeenCalledWith({ mnemonic: 'x' });
+    expect(unused).not.toHaveBeenCalled();
+    await screen.unmount();
+  });
+
+  it.each([
+    [
+      "only the standard account's key put back",
+      { added: [], keyRestored: [{ kind: 'standard', address: 'A' }] },
+      'Success',
+      'The key for this account was added.',
+    ],
+    [
+      'the key put back and the post-quantum account not added',
+      {
+        added: [],
+        keyRestored: [{ kind: 'standard', address: 'A' }],
+        postQuantumFailed: 'no support',
+      },
+      'Account partly added',
+      'The key for your standard account was added, but the post-quantum account was not: no support',
+    ],
+    [
+      'the post-quantum account added and the key not put back',
+      {
+        added: [{ kind: 'post-quantum', address: 'F' }],
+        keyRestored: [],
+        standardKeyFailed: 'slot in use',
+      },
+      'Account partly added',
+      'Your post-quantum account is in this wallet, but the key for your standard account was not added: slot in use',
+    ],
+  ])('adding an account, %s', async (_name, result, title, message) => {
+    mockImportResolved.mockResolvedValue({ alreadyPresent: [], ...result });
+    const id = storeMnemonicSecret(FAKE_MNEMONIC);
+    const { screen } = await renderScreen({
+      mnemonicSecretId: id,
+      source: 'mnemonic',
+      addingAccount: true,
+      postQuantumPlan: 'both',
+    });
+
+    await submitPin(screen);
+
+    // One alert: a partial result never shows the success one as well.
+    expect(jest.mocked(Alert.alert).mock.calls).toEqual([[title, message]]);
     await screen.unmount();
   });
 

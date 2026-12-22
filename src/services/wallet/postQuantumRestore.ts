@@ -29,6 +29,7 @@ import {
 import { redactError } from '@/utils/logRedaction';
 import { addNonCanonicalWatchAccount } from './nonCanonicalWatch';
 import type { PhraseImportPlan, PhraseResolution } from './phraseResolve';
+import { RekeyedKeyRepairError } from './rekeyedKeyRepairError';
 import {
   cancelBackgroundSaltScans,
   startBackgroundSaltScan,
@@ -44,6 +45,15 @@ export interface PhraseImporters {
     publicKey: Uint8Array;
     repaired?: true;
   }>;
+  /**
+   * Puts the phrase's key back into the rekeyed account that is already at
+   * its standard address and owns the key. Null when there is none, or it has
+   * its key.
+   */
+  repairRekeyed: (request: {
+    mnemonic: string;
+    backupVerified: boolean;
+  }) => Promise<{ address: string } | null>;
 }
 
 export interface ImportResolvedPhraseInput {
@@ -61,8 +71,16 @@ export interface ImportResolvedPhraseResult {
   alreadyPresent: RestoreNoticeAccount[];
   /** Already in the wallet with an empty key slot; the key was put back. */
   keyRestored: RestoreNoticeAccount[];
-  /** Why the post-quantum account wasn't added after the standard one was. */
+  /**
+   * Why the post-quantum account wasn't added after the standard one was, or
+   * after its key was put back.
+   */
   postQuantumFailed?: string;
+  /**
+   * Why the key of the standard account, already here, wasn't put back when
+   * the post-quantum account was added or restored.
+   */
+  standardKeyFailed?: string;
 }
 
 /**
@@ -132,10 +150,13 @@ async function postQuantumTakenError(
 /**
  * Imports the accounts `plan` names. An account already in the wallet is
  * reported, not refused, unless every planned account is already here (then
- * AccountExistsError, the existing duplicate copy). A post-quantum account
- * already here whose key the import put back is reported as a key restored,
- * a success with no salt scan. A post-quantum failure after the standard
- * account was added is a partial success. Any other failure is thrown.
+ * AccountExistsError, the existing duplicate copy). An account already here
+ * whose key the import put back is reported as a key restored, a success with
+ * no salt scan. A post-quantum failure after the standard account was added,
+ * or its key put back, is a partial success. So is a standard key that was
+ * refused, with none added, when the post-quantum account is then added or
+ * restored; if that one is a duplicate, the refusal is thrown. Any other
+ * failure is thrown.
  */
 export async function importResolvedPhrase(
   input: ImportResolvedPhraseInput
@@ -147,6 +168,7 @@ export async function importResolvedPhrase(
   const alreadyPresent: RestoreNoticeAccount[] = [];
   const keyRestored: RestoreNoticeAccount[] = [];
   let postQuantumFailed: string | undefined;
+  let standardKeyRefusal: RekeyedKeyRepairError | undefined;
   let falcon:
     { account: FalconAccountMetadata; publicKey: Uint8Array } | undefined;
   let postQuantumInWallet = false;
@@ -162,10 +184,27 @@ export async function importResolvedPhrase(
       added.push({ kind: 'standard', address: account.address });
     } catch (error) {
       if (!(error instanceof AccountExistsError)) throw error;
-      alreadyPresent.push({
-        kind: 'standard',
-        address: resolution?.standard.address ?? '',
-      });
+      try {
+        const repaired = await importers.repairRekeyed({
+          mnemonic,
+          backupVerified,
+        });
+        (repaired ? keyRestored : alreadyPresent).push({
+          kind: 'standard',
+          address: repaired?.address ?? resolution?.standard.address ?? '',
+        });
+      } catch (repairError) {
+        // Only a refusal leaves the post-quantum account to import: after an
+        // unconfirmed key write, nothing else is started.
+        if (
+          plan !== 'both' ||
+          !(repairError instanceof RekeyedKeyRepairError) ||
+          repairError.outcome !== 'refused'
+        ) {
+          throw repairError;
+        }
+        standardKeyRefusal = repairError;
+      }
     }
   }
 
@@ -203,25 +242,32 @@ export async function importResolvedPhrase(
           kind: 'post-quantum',
           address: resolution?.postQuantum?.address ?? '',
         });
-      } else if (added.length > 0) {
+      } else if (added.length + keyRestored.length > 0) {
         postQuantumFailed = reason(failure);
       } else if (!(failure instanceof AccountExistsError)) {
         throw failure;
       }
-      // Else nothing was added: refused below with the duplicate copy.
+      // Else nothing was added: refused below.
     }
   }
 
   if (added.length + keyRestored.length === 0) {
-    throw new AccountExistsError('Account already exists in wallet');
+    throw (
+      standardKeyRefusal ??
+      new AccountExistsError('Account already exists in wallet')
+    );
   }
 
-  const notice: RestoreNotice = {
-    source: 'phrase',
+  const result: ImportResolvedPhraseResult = {
     added,
     alreadyPresent,
     keyRestored,
     postQuantumFailed,
+    standardKeyFailed: standardKeyRefusal?.message,
+  };
+  const notice: RestoreNotice = {
+    source: 'phrase',
+    ...result,
     postQuantumUnavailable: resolution?.postQuantumUnavailable ?? false,
     // Offered once the account they're rekeyed to is in the wallet, so the
     // import can sign for them.
@@ -235,9 +281,7 @@ export async function importResolvedPhrase(
     scans: [],
   };
   // A wipe removed what was added: nothing to show or scan.
-  if (wipedSince(epoch)) {
-    return { added, alreadyPresent, keyRestored, postQuantumFailed };
-  }
+  if (wipedSince(epoch)) return result;
   const store = useRestoreNoticeStore.getState();
   // The notice this replaces leaves its scans nowhere to report, so they
   // stop. A restore that starts a scan also stops a background re-run (which
@@ -256,7 +300,7 @@ export async function importResolvedPhrase(
     }).catch(() => {});
   }
 
-  return { added, alreadyPresent, keyRestored, postQuantumFailed };
+  return result;
 }
 
 function setOfferState(address: string, state: OfferState): void {

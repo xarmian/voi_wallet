@@ -31,7 +31,7 @@ import {
   PERA_LEGACY_COULD_NOT_CHECK_COPY,
   PERA_LEGACY_FOUND_COPY,
   PHRASE_POST_QUANTUM_UNAVAILABLE_COPY,
-  phrasePartialImportCopy,
+  phrasePartialResultCopy,
   SALT_SCAN_RUNNING_COPY,
 } from '@/services/secure/falcon/postQuantum';
 import { formatAddress } from '@/utils/address';
@@ -124,6 +124,7 @@ export default function RestoreResultNotice() {
   );
 
   const added = addedLine(notice);
+  const partial = phrasePartialResultCopy(notice);
   return (
     <GlassBanner style={styles.card} testID="home-restore-result-notice">
       <View style={styles.header}>
@@ -155,11 +156,7 @@ export default function RestoreResultNotice() {
           {`Restored the key for the ${KIND_NAME[a.kind]}.`}
         </Text>
       ))}
-      {notice.postQuantumFailed && (
-        <Text style={styles.line}>
-          {phrasePartialImportCopy(notice.postQuantumFailed)}
-        </Text>
-      )}
+      {partial && <Text style={styles.line}>{partial}</Text>}
       {notice.postQuantumUnavailable && (
         <Text style={styles.line}>{PHRASE_POST_QUANTUM_UNAVAILABLE_COPY}</Text>
       )}

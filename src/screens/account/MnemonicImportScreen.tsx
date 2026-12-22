@@ -33,7 +33,11 @@ import {
 } from '@react-navigation/native';
 import { Ionicons } from '@/components/common/Ionicons';
 import { RootStackParamList } from '@/navigation/AppNavigator';
-import { AccountType, backupVerifiedAtImport } from '@/types/wallet';
+import {
+  AccountExistsError,
+  AccountType,
+  backupVerifiedAtImport,
+} from '@/types/wallet';
 import { useWalletStore } from '@/store/walletStore';
 import { BIP39Utils, WordSuggestion } from '@/utils/bip39';
 import { storeMnemonicSecret } from '@/utils/accountQRParser';
@@ -48,8 +52,10 @@ import { computeRevealOffset } from '@/utils/scrollReveal';
 import { useIsSignerMode } from '@/store/remoteSignerStore';
 import { startFalconSelfTest } from '@/services/secure/falcon/falconReady';
 import {
+  onlyStandardKeyRestored,
   PHRASE_RESOLVING_COPY,
-  phrasePartialImportCopy,
+  phrasePartialResultCopy,
+  STANDARD_KEY_RESTORED_COPY,
 } from '@/services/secure/falcon/postQuantum';
 import {
   PhraseCheckNotReadyError,
@@ -695,8 +701,8 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
           phrasePastedRef.current ? 'pasted' : 'entered-phrase'
         );
         const defaultLabel = `Imported Account ${new Date().toLocaleDateString()}`;
-        let partialFailure: string | undefined;
-        let addedCount = 1;
+        let partialResult: string | null = null;
+        let successMessage = 'Account imported successfully!';
         writing = true;
         if (resolution && plan) {
           const result = await importResolvedPhrase({
@@ -713,18 +719,34 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
                 useWalletStore.getState().importAccount(request),
               importPostQuantum: (request) =>
                 useWalletStore.getState().importFalconAccount(request),
+              repairRekeyed: (request) =>
+                useWalletStore.getState().repairRekeyedKey(request),
             },
           });
-          partialFailure = result.postQuantumFailed;
+          partialResult = phrasePartialResultCopy(result);
           // A key put back counts as imported, never as "0 added".
-          addedCount = result.added.length + result.keyRestored.length;
+          if (result.added.length + result.keyRestored.length > 1) {
+            successMessage = 'Accounts imported successfully!';
+          } else if (onlyStandardKeyRestored(result)) {
+            successMessage = STANDARD_KEY_RESTORED_COPY;
+          }
         } else {
-          await importAccount({
-            type: AccountType.STANDARD,
-            mnemonic,
-            backupVerified,
-            label: normalizedLabel || defaultLabel,
-          });
+          try {
+            await importAccount({
+              type: AccountType.STANDARD,
+              mnemonic,
+              backupVerified,
+              label: normalizedLabel || defaultLabel,
+            });
+          } catch (error) {
+            // Already here: a rekeyed account may be missing this key.
+            if (!(error instanceof AccountExistsError)) throw error;
+            const repaired = await useWalletStore
+              .getState()
+              .repairRekeyedKey({ mnemonic, backupVerified });
+            if (!repaired) throw error;
+            successMessage = STANDARD_KEY_RESTORED_COPY;
+          }
         }
 
         Keyboard.dismiss();
@@ -745,18 +767,10 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
           })
         );
 
-        if (partialFailure) {
-          Alert.alert(
-            'Account partly added',
-            phrasePartialImportCopy(partialFailure)
-          );
+        if (partialResult) {
+          Alert.alert('Account partly added', partialResult);
         } else {
-          Alert.alert(
-            'Success',
-            addedCount > 1
-              ? 'Accounts imported successfully!'
-              : 'Account imported successfully!'
-          );
+          Alert.alert('Success', successMessage);
         }
       }
     } catch (error) {
