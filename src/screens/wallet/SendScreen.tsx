@@ -913,13 +913,15 @@ function SendForm() {
   // prefill bumps `feeRequestNonce` rather than this effect keying on the
   // request itself, so the estimate runs one render later and prices the new
   // request's amount and note, not the previous one's.
+  // While the asset is still loading its decimals and type are unknown, so the
+  // estimate waits and runs once the asset is there.
   useEffect(() => {
-    if (amount && parseFloat(amount) > 0) {
+    if (amount && parseFloat(amount) > 0 && !assetStillLoading) {
       // eslint-disable-next-line react-hooks/immutability -- updateFeeEstimate is declared later (see note above); the effect runs post-commit when the binding exists.
       updateFeeEstimate();
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: keyed on `amount` and the request (see the notes above); updateFeeEstimate omitted on purpose.
-  }, [amount, feeRequestNonce]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: keyed on `amount`, the request and the asset's arrival (see the notes above); updateFeeEstimate omitted on purpose.
+  }, [amount, feeRequestNonce, assetStillLoading]);
 
   // Fee estimation for NFT transfers. Same item-3 decision: keyed on the token +
   // recipient (an NFT transfer has no user-entered amount), not on the asset/

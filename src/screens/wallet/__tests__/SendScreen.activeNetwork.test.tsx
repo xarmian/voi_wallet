@@ -1152,6 +1152,28 @@ describe('options from the active account balance', () => {
       expectNoAmountError(screen);
     });
 
+    it('estimates the fee once the asset has arrived, not before', async () => {
+      mockEstimateTransactionCost.mockClear();
+      const screen = await render(<SendScreen />);
+      await settle();
+      await prepareSend(screen);
+      await typeAmount(screen, '3');
+      expect(mockEstimateTransactionCost).not.toHaveBeenCalled();
+
+      mockStoreBalance = storeBalance([holding(5), holding(7)]);
+      await screen.rerender(<SendScreen />);
+      await settle();
+      expect(mockEstimateTransactionCost).toHaveBeenCalledTimes(1);
+      expect(mockEstimateTransactionCost).toHaveBeenCalledWith(
+        expect.objectContaining({ assetType: 'asa', assetId: 7, amount: 3n })
+      );
+      await pressSend();
+      expect(mockNavigate).toHaveBeenCalledWith(
+        'TransactionConfirmation',
+        expect.objectContaining({ assetId: 7, estimatedFee: 1000 })
+      );
+    });
+
     it('checks the amount again when the list completes without the asset', async () => {
       const screen = await render(<SendScreen />);
       await settle();

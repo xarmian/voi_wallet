@@ -1129,6 +1129,7 @@ export class TransactionService {
         const accountBalance = await networkService.getAccountBalance(
           params.from
         );
+        // Only for its failure: a fee that can't be read refuses the send.
         await networkService.estimateTransactionFee(params.from);
 
         if (assetType === 'arc200') {
