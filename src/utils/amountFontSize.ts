@@ -4,13 +4,16 @@
  */
 export const DIGIT_WIDTH = 0.68;
 
-/** The smallest an amount is drawn, in points on screen. */
-export const MIN_AMOUNT_SIZE = 16;
+/**
+ * The smallest an amount is drawn, in points on screen. An amount too long for
+ * the room even at this size is still cut off.
+ */
+export const MIN_AMOUNT_SIZE = 12;
 
 /**
  * The font size at which every digit of an amount fits in `room`, at most
- * `displaySize`. A text input clips what it has no room for, and a clipped
- * amount reads as a different one.
+ * `displaySize` and drawn no smaller than MIN_AMOUNT_SIZE. A text input clips
+ * what it has no room for, and a clipped amount reads as a different one.
  * `room` is undefined until it has been measured.
  */
 export function amountFontSize(

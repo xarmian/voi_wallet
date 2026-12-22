@@ -16,7 +16,13 @@ describe('amountFontSize', () => {
     }
   );
 
-  describe.each(['0.000005', '0.00000000', '52796.28672007'])('%s', (text) => {
+  describe.each([
+    '0.000005',
+    '0.00000000',
+    '52796.28672007',
+    // The whole balance of a token with 18 decimals.
+    '1234.123456789012345678',
+  ])('%s', (text) => {
     it.each([1, 1.5, 2])('fills the room at font scale %s', (fontScale) => {
       const size = amountFontSize(text, DISPLAY, ROOM, fontScale);
       const width = text.length * DIGIT_WIDTH * size * fontScale;
