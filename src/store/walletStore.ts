@@ -408,6 +408,14 @@ interface WalletState {
     /** The record was already here; its key was put back. */
     repaired?: true;
   }>;
+  /**
+   * Put the phrase's key back into the rekeyed account already here that owns
+   * it. Null when there is no such account or it already has its key.
+   */
+  repairRekeyedKey: (request: {
+    mnemonic: string;
+    backupVerified: boolean;
+  }) => Promise<RekeyedAccountMetadata | null>;
   addWatchAccount: (
     request: AddWatchAccountRequest
   ) => Promise<WatchAccountMetadata>;
@@ -1092,6 +1100,28 @@ export const useWalletStore = create<WalletState>()(
         }
 
         return imported;
+      } catch (error) {
+        const errorMessage =
+          error instanceof Error ? error.message : 'Failed to import account';
+        set({ lastError: errorMessage });
+        throw error;
+      } finally {
+        set({ isLoading: false });
+      }
+    },
+
+    repairRekeyedKey: async (request) => {
+      try {
+        set({ isLoading: true, lastError: null });
+
+        const record =
+          await MultiAccountWalletService.repairRekeyedKeyFromPhrase(request);
+        // The record, its state and its subscription were already here: only
+        // the stored wallet is read again.
+        if (record) {
+          set({ wallet: await MultiAccountWalletService.getCurrentWallet() });
+        }
+        return record;
       } catch (error) {
         const errorMessage =
           error instanceof Error ? error.message : 'Failed to import account';

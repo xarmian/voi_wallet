@@ -21,6 +21,8 @@ import ts from 'typescript';
 // account-list copy (one bounded secure set, one bounded storage set): 74.
 // The release of wallet-owned quarantine ids writes the registry raw, like
 // every other registry writer (one set, one remove): 76.
+// The key repair writes the account list when a rekeyed record's own entry is
+// absent (one bounded storage set): 77.
 // 35 now call bounded wrappers, one
 // delegates to saveSecret, and 32 remain raw. The unknown journal adds one
 // three raw journal sites (write, late-write repair, reset). Counts prevent a
@@ -47,6 +49,7 @@ const IN_SCOPE = new Set([
   'writeQuarantineScanLocked',
   'writeFoundNoticeSeenLocked',
   'unlistIdsLocked',
+  'repairMissingKeyForRestore',
 ]);
 const OUT_OF_SCOPE_CLASSIFIED: Record<string, number> = {
   // The unknown-write journal itself uses its own bounded storage operation.
@@ -116,8 +119,8 @@ test('all original and removal-record write sites stay classified', () => {
   const pending = sites('pinSetupPending.ts');
   const raw = [...secure.raw, ...pending.raw];
   const bounded = [...secure.bounded, ...pending.bounded];
-  expect(raw.length - 3 + bounded.length + secure.delegated.length).toBe(76);
-  expect(bounded.length).toBe(42);
+  expect(raw.length - 3 + bounded.length + secure.delegated.length).toBe(77);
+  expect(bounded.length).toBe(43);
   expect(secure.delegated).toEqual(['migrateLegacyAccountDataLocked']);
   expect(bounded.every((method) => IN_SCOPE.has(method))).toBe(true);
   const actual = raw.reduce<Record<string, number>>((counts, method) => {

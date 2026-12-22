@@ -140,6 +140,21 @@ export interface SecretSlotInspection {
   vault: 'locked' | 'unlocked';
 }
 
+/**
+ * The address in metadata from older versions, which stored algosdk's Address
+ * object: `{"publicKey":{"0":n,...}}`. Null for anything else.
+ */
+function addressOfStoredObject(stored: unknown): string | null {
+  const publicKey = (stored as { publicKey?: unknown } | null)?.publicKey;
+  if (!publicKey || typeof publicKey !== 'object') return null;
+  const bytes: unknown[] = Object.values(publicKey);
+  const isByte = (n: unknown) =>
+    Number.isInteger(n) && (n as number) >= 0 && (n as number) <= 255;
+  return bytes.length === 32 && bytes.every(isByte)
+    ? algosdk.encodeAddress(Uint8Array.from(bytes as number[]))
+    : null;
+}
+
 /** TASK-505: what AccountSecureStorage.repairMissingKeyForRestore did. */
 export type RepairResult =
   | { kind: 'repaired' }
@@ -2069,10 +2084,11 @@ export class AccountSecureStorage {
   /**
    * Put a restored key back into the empty secret slot of an account already
    * on this device (TASK-505). The key goes into the record's own slot under
-   * its own id, as a device-key envelope, and nothing else is written: no
-   * metadata, no account-list entry, no pending-creation entry. The id is
-   * already listed, so a wipe covers the slot and the boot reconcile sees a
-   * secret and a record that agree.
+   * its own id, as a device-key envelope, and by default nothing else is
+   * written: no metadata, no account-list entry, no pending-creation entry.
+   * The id is listed before the key is written, so a wipe and a PIN change
+   * cover the slot and the boot reconcile sees a secret and a record that
+   * agree.
    *
    * One key-mutation task, in this order:
    *  - a reset since `creationGen` throws ResetRacedError;
@@ -2092,17 +2108,38 @@ export class AccountSecureStorage {
    *    changed while it was read throws VaultChangedDuringReadError.
    * Every read before the write is bounded and none of them writes.
    *
-   * After the write the slot is read again: only a key that derives to the
-   * record's own address is `repaired`. A write refused before it reached
-   * storage, or one that failed and left the slot empty, is `skipped`; anything
-   * else is `unconfirmed`. What was written is never deleted. A write whose
-   * outcome is unknown throws WriteOutcomeUnknownError.
+   * `opts.recreateMissingRecord` changes this for a rekeyed record that holds
+   * its original key, and is ignored for any other record:
+   *  - a slot that already holds the key is `not-empty` with `key-matches`
+   *    before anything else is checked;
+   *  - with no PIN set the answer is `skipped`;
+   *  - metadata that stores this address as a serialized Address object, as
+   *    older versions wrote it, is this record's, and is left as it is;
+   *  - metadata or a list entry that is absent is no longer `not-eligible`.
+   *    Metadata that is there and doesn't parse or names another account still
+   *    is, and a list that doesn't parse is still a failed read;
+   *  - an unresolved write for the metadata or the list is `skipped` too;
+   *  - once the slot has read empty, what is absent is written: the metadata,
+   *    then the list as read above plus this id. Both are then read back and
+   *    must match. A write or read-back that fails, times out or doesn't match
+   *    is `skipped`. What was written is never undone, and a later call starts
+   *    from it;
+   *  - just before the key is written, a reset since `creationGen` throws
+   *    ResetRacedError and a vault that locked or changed throws
+   *    VaultChangedDuringReadError.
+   *
+   * After the key is written the slot is read again: only a key that derives
+   * to the record's own address is `repaired`. A key write refused before it
+   * reached storage, or one that failed and left the slot empty, is `skipped`;
+   * anything else is `unconfirmed`. What was written is never deleted. A key
+   * write whose outcome is unknown throws WriteOutcomeUnknownError.
    */
   static async repairMissingKeyForRestore(
     entry: AccountMetadata,
     privateKey: Uint8Array,
     creationGen: number,
-    stillListed: () => Promise<boolean>
+    stillListed: () => Promise<boolean>,
+    opts?: { recreateMissingRecord?: boolean }
   ): Promise<RepairResult> {
     const context: WriteContext = 'restore';
     const bound = <T>(promise: Promise<T>, label: string): Promise<T> =>
@@ -2124,10 +2161,27 @@ export class AccountSecureStorage {
         entry.type === AccountType.FALCON ||
         (entry.type === AccountType.REKEYED && entry.originalOwner === true);
       if (!ownsKey) return { kind: 'not-eligible' };
+      const recreate =
+        opts?.recreateMissingRecord === true &&
+        entry.type === AccountType.REKEYED;
       // The record's type decides the key's kind, never its length.
       const keyKind = keyKindOf(entry.type);
       if (storedKeyVerdict(keyKind, privateKey, entry.address) !== 'match') {
         return skipped('key check');
+      }
+
+      if (recreate) {
+        // A key that is already here is reported as such, before a check of
+        // anything else can answer that it wasn't added.
+        try {
+          const { state } = await bound(
+            this.inspectSecretSlot(id, entry.address, keyKind),
+            'repair first slot read'
+          );
+          if (state === 'key-matches') return { kind: 'not-empty', state };
+        } catch {
+          // The slot is read again below, where a failure counts.
+        }
       }
 
       let hasPin: boolean;
@@ -2136,6 +2190,7 @@ export class AccountSecureStorage {
       } catch (error) {
         return skipped('PIN read', error);
       }
+      if (recreate && !hasPin) return skipped('no PIN');
       if (hasPin && !SessionKeyVault.isUnlocked()) {
         throw new VaultChangedDuringReadError();
       }
@@ -2143,31 +2198,40 @@ export class AccountSecureStorage {
 
       const primaryKey = this.secretKey(id);
       const legacyKey = `${this.LEGACY_STORAGE_KEY_PREFIX}${id}`;
+      const metadataKey = this.metadataKey(id);
+      const isOwnMetadata = (raw: string | null): boolean => {
+        try {
+          const metadata = raw ? JSON.parse(raw) : null;
+          return (
+            metadata?.accountId === id &&
+            (metadata.address === entry.address ||
+              (recreate &&
+                addressOfStoredObject(metadata.address) === entry.address))
+          );
+        } catch {
+          return false;
+        }
+      };
+      let rawMetadata: string | null;
+      let listed: string[];
       let slot: SecretSlotInspection;
       try {
         if (!(await bound(stillListed(), 'repair wallet read'))) {
           return { kind: 'not-eligible' };
         }
-        const rawMetadata = await bound(
-          storage.getItem(this.metadataKey(id)),
+        rawMetadata = await bound(
+          storage.getItem(metadataKey),
           'repair metadata read'
         );
-        const listed = await bound(
+        listed = await bound(
           this.readAccountListStrict(),
           'repair account list read'
         );
-        let metadata: { accountId?: unknown; address?: unknown } | null = null;
-        try {
-          metadata = rawMetadata ? JSON.parse(rawMetadata) : null;
-        } catch {
-          metadata = null;
-        }
+        // Only null is absent: an empty string is there, and doesn't parse.
+        const metadataAbsent = recreate && rawMetadata === null;
         if (
-          !metadata ||
-          typeof metadata !== 'object' ||
-          metadata.accountId !== id ||
-          metadata.address !== entry.address ||
-          !listed.includes(id)
+          (!metadataAbsent && !isOwnMetadata(rawMetadata)) ||
+          (!recreate && !listed.includes(id))
         ) {
           return { kind: 'not-eligible' };
         }
@@ -2182,7 +2246,13 @@ export class AccountSecureStorage {
           unknownWrites[primaryKey] !== undefined ||
           unknownWrites[legacyKey] !== undefined ||
           hasPendingRecord(secureStorage, primaryKey) ||
-          hasPendingRecord(secureStorage, legacyKey)
+          hasPendingRecord(secureStorage, legacyKey) ||
+          (recreate &&
+            [metadataKey, this.METADATA_LIST_KEY].some(
+              (key) =>
+                unknownWrites[key] !== undefined ||
+                hasPendingRecord(storage, key)
+            ))
         ) {
           return skipped('unresolved write');
         }
@@ -2200,9 +2270,56 @@ export class AccountSecureStorage {
         return { kind: 'not-empty', state: slot.state };
       }
 
+      if (recreate) {
+        // From the list read above, never a second read: a rewrite must keep
+        // every other id.
+        const newList = listed.includes(id) ? listed : [...listed, id];
+        try {
+          if (rawMetadata === null) {
+            await this.saveMetadata(id, this.buildMetadata(entry, hasPin));
+          }
+          if (newList !== listed) {
+            await this.boundedStorageSet(
+              this.METADATA_LIST_KEY,
+              JSON.stringify(newList)
+            );
+          }
+          const metadataAfter = await bound(
+            storage.getItem(metadataKey),
+            'repair metadata read-back'
+          );
+          const listAfter = await bound(
+            this.readAccountListStrict(),
+            'repair account list read-back'
+          );
+          if (
+            !isOwnMetadata(metadataAfter) ||
+            listAfter.length !== newList.length ||
+            listAfter.some((other, i) => other !== newList[i])
+          ) {
+            return skipped('record read-back');
+          }
+        } catch (error) {
+          // An unknown outcome here is of the record, not of the key.
+          return skipped('record write', error);
+        }
+      }
+
       let writeThrew = false;
       try {
         const encryptedPrivateKey = await this.encryptPrivateKey(privateKey);
+        if (recreate) {
+          // A reset or a lock may have come while the record was written.
+          if (this.secureResetGeneration !== creationGen) {
+            throw new ResetRacedError();
+          }
+          if (
+            SessionKeyVault.currentEpoch() !== epochBefore ||
+            !SessionKeyVault.isUnlocked()
+          ) {
+            throw new VaultChangedDuringReadError();
+          }
+        }
         await this.saveSecret(
           id,
           {
@@ -2213,6 +2330,12 @@ export class AccountSecureStorage {
           context
         );
       } catch (error) {
+        if (
+          error instanceof ResetRacedError ||
+          error instanceof VaultChangedDuringReadError
+        ) {
+          throw error;
+        }
         if (error instanceof WriteOutcomeUnknownError) {
           throw new WriteOutcomeUnknownError(error.journaled, context);
         }
@@ -4052,6 +4175,29 @@ export class AccountSecureStorage {
     });
   }
 
+  /** The secure metadata stored for a record, last accessed now. */
+  private static buildMetadata(
+    account: AccountMetadata,
+    hasPin: boolean
+  ): PersistedAccountMetadata {
+    return {
+      accountId: account.id,
+      address: account.address,
+      type: account.type,
+      publicData: {
+        publicKey: account.publicKey,
+        label: account.label || '',
+        color: account.color || '#000000',
+        createdAt: account.createdAt,
+        importedAt: account.importedAt,
+        avatarUrl: account.avatarUrl,
+        avatarUpdatedAt: account.avatarUpdatedAt,
+      },
+      authMethod: hasPin ? 'pin' : 'biometric',
+      lastAccessed: new Date().toISOString(),
+    };
+  }
+
   /** The body of storeAccount, assuming the key-mutation mutex is HELD. Shared by
    *  storeAccount (public wrapper) and storeAccountForCreation. `progress`, when
    *  given, records whether this call wrote the secret, so a creation that fails
@@ -4074,24 +4220,7 @@ export class AccountSecureStorage {
       const hasPin = Boolean(
         await this.readStoredPinData(this.KEYCHAIN_READ_TIMEOUT_MS)
       );
-      const lastAccessed = new Date().toISOString();
-
-      const metadata: PersistedAccountMetadata = {
-        accountId: account.id,
-        address: account.address,
-        type: account.type,
-        publicData: {
-          publicKey: account.publicKey,
-          label: account.label || '',
-          color: account.color || '#000000',
-          createdAt: account.createdAt,
-          importedAt: account.importedAt,
-          avatarUrl: account.avatarUrl,
-          avatarUpdatedAt: account.avatarUpdatedAt,
-        },
-        authMethod: hasPin ? 'pin' : 'biometric',
-        lastAccessed,
-      };
+      const metadata = this.buildMetadata(account, hasPin);
 
       // TASK-421 (b) U2: a REKEYED account's key must be ITS OWN original key.
       // Reject a key whose seed and public half don't both derive this address,

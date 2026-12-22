@@ -827,6 +827,7 @@ describe('a phrase restore stops a running re-run', () => {
           account: { id: 'f-id', address: 'F_ADDRESS', salt: 5 } as never,
           publicKey: new Uint8Array([9]),
         })),
+        repairRekeyed: jest.fn(async () => null),
       },
     });
     await flush();

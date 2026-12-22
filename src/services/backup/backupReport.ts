@@ -24,6 +24,12 @@ export const LEFT_OUT_REASON_TEXT: Record<BackupLeftOutReason, string> = {
 export const KEY_UNREADABLE_ADVICE =
   'Keep this wallet installed until these accounts are safe. Open each one and try to view its recovery phrase. If it opens, write it down.';
 
+/** Under the same rows, for "No key on this device": the block's one account. */
+const NO_KEY_ADVICE_ONE =
+  "If you have this account's recovery phrase, you can import it to add the key to this wallet. In your account list, tap Add, then Import Account. Then make a new backup.";
+/** The same, when the block has several accounts. */
+const NO_KEY_ADVICE_SEVERAL = `If you have the recovery phrase for an account marked "${LEFT_OUT_REASON_TEXT['no-key-on-device']}", you can import it to add the key to this wallet. In your account list, tap Add, then Import Account. Then make a new backup.`;
+
 /** The only way out of the modal. */
 export const ACKNOWLEDGE_BUTTON_TEXT = 'I understand';
 
@@ -95,6 +101,11 @@ export function buildBackupReport(
   // The title follows the block that leads: the without-key block when there is
   // one, otherwise the other-key block standing alone (db99d45f item 2).
   const leadCount = k > 0 ? k : j;
+  const advice = [
+    without.some((a) => a.reason === 'key-unreadable') && KEY_UNREADABLE_ADVICE,
+    without.some((a) => a.reason === 'no-key-on-device') &&
+      (k === 1 ? NO_KEY_ADVICE_ONE : NO_KEY_ADVICE_SEVERAL),
+  ].filter(Boolean);
   const withoutKey: BackupReportBlock | undefined =
     k > 0
       ? {
@@ -103,9 +114,7 @@ export function buildBackupReport(
               ? "This backup doesn't have the key for this account. You'll still see it after a restore, but this backup can't give you that key."
               : `This backup doesn't have the keys for these ${k} accounts. You'll still see them after a restore, but this backup can't give you those keys.`,
           rows: without.map(rowOf),
-          advice: without.some((a) => a.reason === 'key-unreadable')
-            ? KEY_UNREADABLE_ADVICE
-            : undefined,
+          advice: advice.join('\n\n'),
         }
       : undefined;
   const otherKey: BackupReportBlock | undefined =

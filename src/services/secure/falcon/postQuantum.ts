@@ -51,9 +51,51 @@ export const PHRASE_ASK_COULD_NOT_CHECK_COPY =
   "We couldn't check the network, so we can't tell which account this phrase was used for. Choose which to add.";
 export const PHRASE_ASK_NO_ACTIVITY_COPY =
   "Neither account this phrase controls has any activity yet, so we can't tell which one you use. Choose which to add.";
-export const PHRASE_POST_QUANTUM_UNAVAILABLE_COPY = `${POST_QUANTUM_UNAVAILABLE_COPY} It couldn't check whether this phrase also controls a post-quantum account, so only the standard account was added.`;
-export const phrasePartialImportCopy = (why: string): string =>
-  `Your standard account was added, but the post-quantum account was not: ${why}`;
+export const PHRASE_POST_QUANTUM_UNAVAILABLE_COPY = `${POST_QUANTUM_UNAVAILABLE_COPY} It couldn't check whether this phrase also controls a post-quantum account, so only the standard account was checked.`;
+/** `keyRestored`: the standard account was here, and its key was put back. */
+export const phrasePartialImportCopy = (
+  why: string,
+  keyRestored = false
+): string =>
+  `${keyRestored ? 'The key for your standard account' : 'Your standard account'} was added, but the post-quantum account was not: ${why}`;
+export const phraseStandardKeyFailedCopy = (why: string): string =>
+  `Your post-quantum account is in this wallet, but the key for your standard account was not added: ${why}`;
+
+/** What a phrase import reports, as the import result and the notice hold it. */
+interface PhraseImportOutcome {
+  added: readonly { kind: 'standard' | 'post-quantum' }[];
+  keyRestored?: readonly { kind: 'standard' | 'post-quantum' }[];
+  postQuantumFailed?: string;
+  standardKeyFailed?: string;
+}
+
+/** The text for a phrase import that did only part of its plan; else null. */
+export function phrasePartialResultCopy(
+  result: PhraseImportOutcome
+): string | null {
+  if (result.standardKeyFailed) {
+    return phraseStandardKeyFailedCopy(result.standardKeyFailed);
+  }
+  if (!result.postQuantumFailed) return null;
+  return phrasePartialImportCopy(
+    result.postQuantumFailed,
+    result.keyRestored?.some((a) => a.kind === 'standard')
+  );
+}
+
+/** The success text when onlyStandardKeyRestored. */
+export const PHRASE_STANDARD_RESTORED_COPY =
+  'The key for this account was added.';
+
+/** All the import did was put the standard account's key back. */
+export function onlyStandardKeyRestored(result: PhraseImportOutcome): boolean {
+  const restored = result.keyRestored ?? [];
+  return (
+    result.added.length === 0 &&
+    restored.length === 1 &&
+    restored[0].kind === 'standard'
+  );
+}
 
 const ACCOUNT_TYPE_NAME: Record<AccountType, string> = {
   [AccountType.STANDARD]: 'a standard account',

@@ -10,6 +10,7 @@
 const mockMarkBackupVerified = jest.fn();
 const mockImportFalconAccount = jest.fn();
 const mockDetectRekeyedAccount = jest.fn();
+const mockRepairRekeyedKey = jest.fn();
 const mockAddAccount = jest.fn();
 const mockGetCurrentWallet = jest.fn(async (): Promise<unknown> => null);
 const mockSubscribeAccount = jest.fn(async () => true);
@@ -29,6 +30,8 @@ jest.mock('@/services/wallet', () => ({
       mockImportFalconAccount(...args),
     detectRekeyedAccount: (...args: unknown[]) =>
       mockDetectRekeyedAccount(...args),
+    repairRekeyedKeyFromPhrase: (...args: unknown[]) =>
+      mockRepairRekeyedKey(...args),
     createStandardAccount: () => mockAddAccount(),
     importStandardAccount: () => mockAddAccount(),
     addWatchAccount: () => mockAddAccount(),
@@ -80,6 +83,7 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
 
 import { useWalletStore } from '../walletStore';
 import { AccountType } from '@/types/wallet';
+import { realtimeService } from '@/services/realtime';
 
 const ADDRESS = 'A'.repeat(58);
 
@@ -199,6 +203,73 @@ it('detectRekeyedAccount subscribes the account without message notifications', 
   expect(mockSubscribeAccount).toHaveBeenCalledWith(ADDRESS, {
     messages: false,
     voiPayments: true,
+  });
+});
+
+describe("repairRekeyedKey: a rekeyed account's key put back from its phrase", () => {
+  const record = { id: 'rk-2', address: ADDRESS, type: AccountType.REKEYED };
+  const request = { mnemonic: 'phrase', backupVerified: true };
+  const before = { accounts: [{ ...record, label: 'before' }] };
+  const states = { 'rk-2': { marker: 'existing state' } };
+
+  beforeEach(() => {
+    mockRepairRekeyedKey.mockReset();
+    mockGetCurrentWallet.mockClear();
+    mockSubscribeAccount.mockClear();
+    jest.mocked(realtimeService.addAddress).mockClear();
+    useWalletStore.setState({
+      wallet: before as never,
+      accountStates: states as never,
+      lastError: 'an earlier error',
+      isLoading: false,
+    });
+  });
+  afterEach(() => {
+    const state = useWalletStore.getState();
+    expect(state.isLoading).toBe(false);
+    expect(state.accountStates).toBe(states);
+    expect(mockSubscribeAccount).not.toHaveBeenCalled();
+    expect(realtimeService.addAddress).not.toHaveBeenCalled();
+  });
+
+  it('a record: the wallet is read again; its state and subscriptions stay', async () => {
+    const after = { accounts: [{ ...record, backupVerified: true }] };
+    mockRepairRekeyedKey.mockImplementation(async () => {
+      expect(useWalletStore.getState().isLoading).toBe(true);
+      return record;
+    });
+    mockGetCurrentWallet.mockResolvedValue(after);
+
+    await expect(
+      useWalletStore.getState().repairRekeyedKey(request)
+    ).resolves.toBe(record);
+
+    expect(mockRepairRekeyedKey).toHaveBeenCalledWith(request);
+    expect(useWalletStore.getState().wallet).toBe(after);
+    expect(useWalletStore.getState().lastError).toBeNull();
+  });
+
+  it('null: the wallet is left alone', async () => {
+    mockRepairRekeyedKey.mockResolvedValue(null);
+
+    await expect(
+      useWalletStore.getState().repairRekeyedKey(request)
+    ).resolves.toBeNull();
+
+    expect(mockGetCurrentWallet).not.toHaveBeenCalled();
+    expect(useWalletStore.getState().wallet).toBe(before);
+  });
+
+  it('an error is kept as the last error and thrown', async () => {
+    const error = new Error('slot in use');
+    mockRepairRekeyedKey.mockRejectedValue(error);
+
+    await expect(
+      useWalletStore.getState().repairRekeyedKey(request)
+    ).rejects.toBe(error);
+
+    expect(useWalletStore.getState().lastError).toBe('slot in use');
+    expect(useWalletStore.getState().wallet).toBe(before);
   });
 });
 

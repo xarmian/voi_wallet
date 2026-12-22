@@ -36,10 +36,12 @@ jest.mock('@/services/secure', () => ({
 
 const mockImportAccount = jest.fn(async (_r: unknown) => ({ id: 'a' }));
 const mockImportFalcon = jest.fn();
+const mockRepairRekeyed = jest.fn();
 jest.mock('@/store/walletStore', () => {
   const state = () => ({
     importAccount: mockImportAccount,
     importFalconAccount: mockImportFalcon,
+    repairRekeyedKey: mockRepairRekeyed,
   });
   const useWalletStore = (selector: (s: unknown) => unknown) =>
     selector(state());
@@ -123,6 +125,7 @@ import {
   PHRASE_RESOLVING_COPY,
 } from '@/services/secure/falcon/postQuantum';
 import { PhraseCheckNotReadyError } from '@/services/wallet/phraseResolve';
+import { AccountExistsError } from '@/types/wallet';
 
 const none = { status: 'no-state' };
 function resolution(decision: unknown) {
@@ -192,6 +195,59 @@ describe('on the airgap signer: the standard flow', () => {
     expect(mockImportAccount).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'standard', mnemonic: MOCK_MNEMONIC })
     );
+    expect(mockRepairRekeyed).not.toHaveBeenCalled();
+  });
+
+  describe('PIN set, and the account is already in the wallet', () => {
+    const press = async () => {
+      mockSignerMode = true;
+      mockImportAccount.mockRejectedValueOnce(
+        new AccountExistsError('Account already exists in wallet')
+      );
+      const opened = await open({});
+      await fireEvent.press(opened.screen.getByText('Import'));
+      return opened;
+    };
+
+    it('its key is put back: a success that says so', async () => {
+      mockRepairRekeyed.mockResolvedValueOnce({ id: 'a', address: 'A_ADDR' });
+      const { navigation } = await press();
+      expect(mockRepairRekeyed).toHaveBeenCalledWith({
+        mnemonic: MOCK_MNEMONIC,
+        backupVerified: true,
+      });
+      expect(jest.mocked(Alert.alert).mock.calls).toEqual([
+        ['Success', 'The key for this account was added.'],
+      ]);
+      expect(navigation.goBack).toHaveBeenCalled();
+    });
+
+    it('there is no key to put back: the duplicate error', async () => {
+      mockRepairRekeyed.mockResolvedValueOnce(null);
+      const { navigation } = await press();
+      expect(jest.mocked(Alert.alert).mock.calls).toEqual([
+        ['Import Failed', 'Account already exists in wallet'],
+      ]);
+      expect(navigation.goBack).not.toHaveBeenCalled();
+    });
+
+    it('the repair is refused: its reason is shown', async () => {
+      mockRepairRekeyed.mockRejectedValueOnce(new Error('slot in use'));
+      const { navigation } = await press();
+      expect(jest.mocked(Alert.alert).mock.calls).toEqual([
+        ['Import Failed', 'slot in use'],
+      ]);
+      expect(navigation.goBack).not.toHaveBeenCalled();
+    });
+  });
+
+  it('PIN set, any other import error: no repair is tried', async () => {
+    mockSignerMode = true;
+    mockImportAccount.mockRejectedValueOnce(new Error('storage failed'));
+    const { screen } = await open({});
+    await fireEvent.press(screen.getByText('Import'));
+    expect(mockRepairRekeyed).not.toHaveBeenCalled();
+    expect(Alert.alert).toHaveBeenCalledWith('Import Failed', 'storage failed');
   });
 });
 
@@ -416,6 +472,79 @@ describe('any other device', () => {
         'Your standard account was added, but the post-quantum account was not: no support'
       )
     );
+  });
+
+  it('with a PIN: the importers go through the wallet store', async () => {
+    mockResolve.mockResolvedValue(
+      resolution({ kind: 'import', plan: 'both', why: 'both-have-state' })
+    );
+    mockImportResolved.mockResolvedValue({
+      added: [{ kind: 'standard', address: 'A_ADDR' }],
+      alreadyPresent: [],
+      keyRestored: [],
+    });
+    const { screen } = await open({});
+    await fireEvent.press(screen.getByText('Import'));
+    await waitFor(() => expect(mockImportResolved).toHaveBeenCalled());
+    const { importers } = mockImportResolved.mock.calls[0][0];
+    const record = { address: 'A_ADDR' };
+    mockRepairRekeyed.mockResolvedValueOnce(record);
+    await expect(importers.repairRekeyed({ mnemonic: 'x' })).resolves.toBe(
+      record
+    );
+    expect(mockRepairRekeyed).toHaveBeenCalledWith({ mnemonic: 'x' });
+    await importers.importStandard({ mnemonic: 'y' });
+    expect(mockImportAccount).toHaveBeenCalledWith({ mnemonic: 'y' });
+    await importers.importPostQuantum({ mnemonic: 'z' });
+    expect(mockImportFalcon).toHaveBeenCalledWith({ mnemonic: 'z' });
+  });
+
+  it.each([
+    [
+      "only the standard account's key put back",
+      { added: [], keyRestored: [{ kind: 'standard', address: 'A_ADDR' }] },
+      'Success',
+      'The key for this account was added.',
+    ],
+    [
+      'the key put back and the post-quantum account added',
+      {
+        added: [{ kind: 'post-quantum', address: 'F_ADDR' }],
+        keyRestored: [{ kind: 'standard', address: 'A_ADDR' }],
+      },
+      'Success',
+      'Accounts imported successfully!',
+    ],
+    [
+      'the key put back and the post-quantum account not added',
+      {
+        added: [],
+        keyRestored: [{ kind: 'standard', address: 'A_ADDR' }],
+        postQuantumFailed: 'no support',
+      },
+      'Account partly added',
+      'The key for your standard account was added, but the post-quantum account was not: no support',
+    ],
+    [
+      'the post-quantum account added and the key not put back',
+      {
+        added: [{ kind: 'post-quantum', address: 'F_ADDR' }],
+        keyRestored: [],
+        standardKeyFailed: 'slot in use',
+      },
+      'Account partly added',
+      'Your post-quantum account is in this wallet, but the key for your standard account was not added: slot in use',
+    ],
+  ])('with a PIN: %s', async (_name, result, title, message) => {
+    mockResolve.mockResolvedValue(
+      resolution({ kind: 'import', plan: 'both', why: 'both-have-state' })
+    );
+    mockImportResolved.mockResolvedValue({ alreadyPresent: [], ...result });
+    const { screen } = await open({});
+    await fireEvent.press(screen.getByText('Import'));
+    await waitFor(() => expect(Alert.alert).toHaveBeenCalled());
+    // One alert: a partial result never shows the success one as well.
+    expect(jest.mocked(Alert.alert).mock.calls).toEqual([[title, message]]);
   });
 
   it('without a PIN: checks only the planned addresses, then sets a PIN with the plan', async () => {
