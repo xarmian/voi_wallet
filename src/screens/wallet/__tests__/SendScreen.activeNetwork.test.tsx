@@ -10,14 +10,31 @@ import { useFriendsStore } from '@/store/friendsStore';
  */
 
 import React from 'react';
-import { Alert } from 'react-native';
-import { render, fireEvent, act, waitFor } from '@testing-library/react-native';
+import { Alert, StyleSheet } from 'react-native';
+import {
+  render,
+  fireEvent,
+  act,
+  waitFor,
+  within,
+} from '@testing-library/react-native';
 import type { AccountBalance, AssetBalance } from '@/types/wallet';
 import type { useActiveAccountBalance } from '@/store/walletStore';
 import { TransactionService } from '@/services/transactions';
 import { __resetPeraAssetMetadataForTests } from '@/services/assetMetadata/pera';
 import { canonicalAddress } from '@/utils/canonicalAddress';
 import { fetchBuffered } from '@/utils/fetchBuffered';
+
+let mockFontScale = 1;
+jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
+  __esModule: true,
+  default: () => ({
+    width: 402,
+    height: 874,
+    scale: 3,
+    fontScale: mockFontScale,
+  }),
+}));
 
 const VOI = 'voi-mainnet';
 const ALGO = 'algorand-mainnet';
@@ -365,6 +382,7 @@ const AMOUNT_PLACEHOLDER = '0.000000';
 const settle = () => act(async () => {});
 
 beforeEach(() => {
+  mockFontScale = 1;
   mockActiveAccount = { id: 'a1', address: 'ADDR_VOI' };
   mockCurrentNetwork = VOI;
   mockRouteParams = undefined;
@@ -1260,6 +1278,44 @@ describe('options from the active account balance', () => {
     await fireEvent.press(screen.getByTestId(`asset-option-${VOI}-8`));
     expect(screen.getByTestId('header-title')).toHaveTextContent('Send SLVR');
   });
+
+  it.each([1, 2])(
+    'shrinks only an amount too long for the room beside the unit at font scale %s',
+    async (fontScale) => {
+      mockFontScale = fontScale;
+      mockStoreBalance = storeBalance([{ ...holding(7), decimals: 8 }]);
+      mockRouteParams = { assetId: 7, networkId: VOI };
+      const screen = await render(<SendScreen />);
+      await settle();
+      const input = screen.getByPlaceholderText('0.00000000');
+      const row = input.parent!;
+      const drawn = () => {
+        const { fontSize, letterSpacing } = StyleSheet.flatten(
+          input.props.style
+        );
+        return { size: fontSize, spacing: letterSpacing / fontSize };
+      };
+      const layout = (width: number) => ({
+        nativeEvent: { layout: { x: 0, y: 0, width, height: 80 } },
+      });
+      const display = drawn();
+      expect(display).toEqual({ size: 48, spacing: -1.5 / 48 });
+
+      await fireEvent(row, 'layout', layout(337));
+      expect(drawn()).toEqual(display);
+      await fireEvent(within(row).getByText('TOKEN'), 'layout', layout(118));
+      // Empty, the field shows its placeholder.
+      const placeholder = drawn();
+      expect(placeholder.size).toBeLessThan(48);
+      expect(placeholder.spacing).toBeCloseTo(display.spacing, 5);
+
+      await fireEvent.changeText(input, '1');
+      expect(drawn()).toEqual(display);
+      await fireEvent.changeText(input, '52796.28672007');
+      expect(drawn().size).toBeLessThan(placeholder.size);
+      expect(drawn().size * fontScale * 14 * 0.6).toBeLessThan(337 - 8 - 118);
+    }
+  );
 
   it("passes Pera's logo to confirmation for an Algorand asset without an image", async () => {
     const logo = 'https://example.com/seven.png';

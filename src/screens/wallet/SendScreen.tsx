@@ -24,6 +24,7 @@ import {
   ActivityIndicator,
   ScrollView,
   BackHandler,
+  useWindowDimensions,
 } from 'react-native';
 import { AppModal } from '@/components/common/AppModal';
 import { Image } from 'expo-image';
@@ -41,6 +42,7 @@ import { Theme } from '@/constants/themes';
 import { useTheme } from '@/contexts/ThemeContext';
 import { TransactionService } from '@/services/transactions';
 import { NetworkService } from '@/services/network';
+import { amountFontSize } from '@/utils/amountFontSize';
 import { chooseSendOption, SendOption } from '@/utils/sendOptionSelection';
 import {
   useActiveAccount,
@@ -1582,6 +1584,19 @@ function SendForm() {
   };
 
   const { theme } = useTheme();
+  const { fontScale } = useWindowDimensions();
+  const [amountRowWidth, setAmountRowWidth] = useState<number>();
+  const [unitWidth, setUnitWidth] = useState<number>();
+  const amountPlaceholder = `0.${'0'.repeat(getAssetDecimals())}`;
+  const displaySize = theme.typography.display.fontSize;
+  const amountSize = amountFontSize(
+    amount || amountPlaceholder,
+    displaySize,
+    amountRowWidth === undefined || unitWidth === undefined
+      ? undefined
+      : amountRowWidth - theme.spacing.sm - unitWidth,
+    fontScale
+  );
   const nftDescription = stripDappText(contextNftToken?.metadata.description);
 
   return (
@@ -1917,13 +1932,22 @@ function SendForm() {
                 <Text style={styles.inputLabelInContainer}>
                   Amount ({getAssetSymbol()})
                 </Text>
-                <View style={styles.amountRow}>
+                <View
+                  style={styles.amountRow}
+                  onLayout={(e) =>
+                    setAmountRowWidth(e.nativeEvent.layout.width)
+                  }
+                >
                   <TextInput
                     style={[
                       styles.amountInput,
+                      {
+                        fontSize: amountSize,
+                        letterSpacing: (-1.5 * amountSize) / displaySize,
+                      },
                       amountError && styles.textInputError,
                     ]}
-                    placeholder={`0.${'0'.repeat(getAssetDecimals())}`}
+                    placeholder={amountPlaceholder}
                     placeholderTextColor={themeColors.placeholder}
                     value={amount}
                     onChangeText={(t) =>
@@ -1934,6 +1958,7 @@ function SendForm() {
                   />
                   <Text
                     style={styles.unit}
+                    onLayout={(e) => setUnitWidth(e.nativeEvent.layout.width)}
                     accessible={false}
                     importantForAccessibility="no"
                   >
@@ -2322,9 +2347,7 @@ const createStyles = (theme: Theme) =>
       minHeight: 56,
       minWidth: 44,
       flexShrink: 1,
-      fontSize: theme.typography.display.fontSize,
       fontWeight: '700',
-      letterSpacing: -1.5,
       borderRadius: theme.borderRadius.md,
       paddingVertical: theme.spacing.xs,
       color: theme.colors.text,
