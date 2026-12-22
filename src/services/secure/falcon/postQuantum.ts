@@ -11,8 +11,6 @@ import type { PostQuantumFeeBlockReason } from '@/services/transactions/pqGroupF
 /** The default refusal: a path that doesn't opt in to post-quantum signing. */
 export const POST_QUANTUM_UNSUPPORTED_COPY =
   "This action isn't available for post-quantum accounts";
-export const POST_QUANTUM_WALLETCONNECT_COPY =
-  "WalletConnect signing isn't available for post-quantum accounts yet.";
 export const POST_QUANTUM_SWAP_COPY =
   "Swaps aren't available for post-quantum accounts yet.";
 export const POST_QUANTUM_CLAIM_COPY =

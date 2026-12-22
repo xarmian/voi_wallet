@@ -1,10 +1,10 @@
 // Unit tests for F-22 (TASK-179): MultiAccountWalletService.getCurrentWallet()
 // memoization. This is HIGH-RISK crypto code — getCurrentWallet() feeds signing
-// and key retrieval (keyManager/simplifiedKeyManager) and WalletConnect account
-// enumeration, so the memo must never (a) hand out a shared reference that a
-// caller can mutate into the cache, (b) serve a stale wallet after the stored
-// blob changes or is wiped out-of-band (a reset removes the key
-// directly), or (c) retain mnemonic material read from a legacy/unsanitized blob.
+// and key retrieval (keyManager) and WalletConnect account enumeration, so the
+// memo must never (a) hand out a shared reference that a caller can mutate into
+// the cache, (b) serve a stale wallet after the stored blob changes or is wiped
+// out-of-band (a reset removes the key directly), or (c) retain mnemonic
+// material read from a legacy/unsanitized blob.
 //
 // SECURITY NOTE: no static/committed secret material is used. Every key/mnemonic
 // here is generated fresh in-process by algosdk (ephemeral, throwaway).

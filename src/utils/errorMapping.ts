@@ -12,9 +12,8 @@
  *
  *     { type, message, retryable, userAction }
  *
- * mirroring `simpleLedgerManager.getState()` (`simpleLedgerManager.ts:96-101`),
- * which was already the closest shape to what the UI needs, plus optional
- * `code` / `status` / `details` for diagnostics and a details expander.
+ * which is what the UI needs to render an error and offer the next step, plus
+ * optional `code` / `status` / `details` for diagnostics and a details expander.
  *
  * Design constraints:
  *

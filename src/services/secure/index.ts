@@ -4,4 +4,3 @@ export type { PinThrottleState } from './AccountSecureStorage';
 
 // Re-export existing secure services
 export * from './keyManager';
-export * from './transactionManager';

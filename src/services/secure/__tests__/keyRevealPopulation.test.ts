@@ -4,7 +4,6 @@ import path from 'path';
 const root = path.resolve(__dirname, '../../..');
 const allowedPrivateReads = new Set([
   'screens/remoteSigner/SignatureDisplayScreen.tsx',
-  'services/secure/simplifiedKeyManager.ts',
   'services/secure/keyManager.ts',
   'services/remoteSigner/index.ts',
   'services/messaging/index.ts',
