@@ -1256,17 +1256,14 @@ export default function HomeScreen() {
                     (hasBalanceData && totalUsdValue === null) ? (
                     appMode === 'signer' ? (
                       // In signer mode, show offline fallback instead of spinner
-                      <>
-                        <View style={styles.loadingBalance}>
-                          <Ionicons
-                            name="cloud-offline-outline"
-                            size={16}
-                            color={theme.colors.textMuted}
-                          />
-                          <Text style={styles.loadingText}>Offline</Text>
-                        </View>
-                        {unresolvedLine}
-                      </>
+                      <View style={styles.loadingBalance}>
+                        <Ionicons
+                          name="cloud-offline-outline"
+                          size={16}
+                          color={theme.colors.textMuted}
+                        />
+                        <Text style={styles.loadingText}>Offline</Text>
+                      </View>
                     ) : (
                       <>
                         <View style={styles.loadingBalance}>
