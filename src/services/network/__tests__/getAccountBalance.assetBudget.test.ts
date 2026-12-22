@@ -383,7 +383,7 @@ describe('NetworkService.getAccountBalance: bounded ASA metadata pass (TASK-489)
       expect((await run).assets[0].verificationTier).toBe('trusted');
     });
 
-    it('comes again as lookups resolve, at most once a second, in holdings order', async () => {
+    it('comes again as lookups resolve, each wait twice the last, in holdings order', async () => {
       useAlgod(makeAssets(24), (id) => after((id - 999) * 150, found)(id));
       const { run, partials } = start();
       await jest.advanceTimersByTimeAsync(BUDGET_MS);
@@ -391,7 +391,7 @@ describe('NetworkService.getAccountBalance: bounded ASA metadata pass (TASK-489)
 
       expect(partials.length).toBeGreaterThan(2);
       partials.slice(1).forEach(({ at }, i) => {
-        expect(at - partials[i].at).toBeGreaterThanOrEqual(1_000);
+        expect(at - partials[i].at).toBeGreaterThanOrEqual(1_000 * 2 ** i);
       });
       for (const { balance } of partials) {
         expect(ids(balance)).toEqual([...ids(balance)].sort((a, b) => a - b));

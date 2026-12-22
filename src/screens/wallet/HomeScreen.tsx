@@ -1104,8 +1104,8 @@ export default function HomeScreen() {
         : null,
     [accountBalance, currentNetworkConfig]
   );
-  // Not a live region: the count changes every second while assets load, and
-  // each change would be read aloud.
+  // Not a live region: the count changes as assets load, and each change
+  // would be read aloud.
   const unresolvedText = unresolvedAssetsText(accountBalance);
   const unresolvedLine = unresolvedText && (
     <Text style={styles.valueNote} testID="home-unresolved-assets">

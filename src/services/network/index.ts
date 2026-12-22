@@ -125,8 +125,10 @@ const ASSET_METADATA_CONCURRENCY = 8;
 // timeout (REQUEST_TIMEOUT_MS) so a single slow lookup is not cut short by it.
 const ASSET_METADATA_BUDGET_MS = 20_000;
 
-// The least time between two partial balances of one load.
-const PARTIAL_BALANCE_INTERVAL_MS = 1_000;
+// The wait before a load's second partial balance. Each later wait is twice the
+// last: taking one in redraws the whole token list, which for hundreds of
+// tokens every second would keep the screen from answering.
+const FIRST_PARTIAL_WAIT_MS = 1_000;
 
 // What a holding resolves to: its balance, null while its details are not
 // known, or 'gone' when algod says the asset does not exist. A destroyed asset
@@ -528,6 +530,7 @@ export class NetworkService {
       };
 
       let partialTimer: ReturnType<typeof setTimeout> | undefined;
+      let partialWait = FIRST_PARTIAL_WAIT_MS;
       const sendPartial = () => {
         partialTimer = undefined;
         try {
@@ -643,11 +646,10 @@ export class NetworkService {
           const index = missing[nextMissing++];
           const holding = await resolveAssetBalance(accountAssets[index]);
           resolvedHoldings[index] = holding;
-          if (onPartial && holding !== null)
-            partialTimer ??= setTimeout(
-              sendPartial,
-              PARTIAL_BALANCE_INTERVAL_MS
-            );
+          if (onPartial && holding !== null && !partialTimer) {
+            partialTimer = setTimeout(sendPartial, partialWait);
+            partialWait *= 2;
+          }
         }
       };
       if (missing.length > 0) sendPartial();
