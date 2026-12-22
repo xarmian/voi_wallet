@@ -518,12 +518,21 @@ async function repairDeviceRecordKey(
       key,
       creationGen,
       async () => {
-        // The device record must still be the one entry at this address.
+        // The device record must still be the one entry at this address, of the
+        // same type, and a rekeyed one must still own its key. A transfer to an
+        // airgap device deletes the key, the metadata and the list entry, and
+        // keeps the id: that key must not come back.
         const wallet = await MultiAccountWalletService.readWalletStrict();
         const atAddress = (wallet?.accounts ?? []).filter(
           (a) => a.address === entry.address
         );
-        return atAddress.length === 1 && atAddress[0].id === entry.id;
+        const now = atAddress[0];
+        return (
+          atAddress.length === 1 &&
+          now.id === entry.id &&
+          now.type === entry.type &&
+          (now.type !== AccountType.REKEYED || now.originalOwner === true)
+        );
       },
       { recreateMissingRecord: hasPin }
     );

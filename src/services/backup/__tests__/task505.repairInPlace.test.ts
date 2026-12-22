@@ -564,6 +564,47 @@ describe('a REKEYED device record that owns its key, with its metadata or list e
       }
     );
 
+    it.each([
+      ['an airgap account', { type: AccountType.REMOTE_SIGNER }],
+      ['a rekeyed account without its own key', { originalOwner: false }],
+    ])(
+      'the wallet record became %s after the restore read it: no key, nothing written',
+      async (_n, change) => {
+        const dev = newRekeyed();
+        await seed(dev, { pin: true });
+        dropRecord('dev-r');
+        const inspect =
+          AccountSecureStorage.inspectSlotForRestoreReport.bind(
+            AccountSecureStorage
+          );
+        const changed = jest.fn();
+        jest
+          .spyOn(AccountSecureStorage, 'inspectSlotForRestoreReport')
+          .mockImplementation(async (...args) => {
+            const slot = await inspect(...args);
+            const blob = JSON.parse(mockPlatform.__kv.get(WALLET_BLOB)!);
+            const index = blob.accounts.findIndex(
+              (a: { id: string }) => a.id === 'dev-r'
+            );
+            blob.accounts[index] = { ...blob.accounts[index], ...change };
+            mockPlatform.__kv.set(WALLET_BLOB, JSON.stringify(blob));
+            changed();
+            return slot;
+          });
+        forgetWrites();
+
+        const result = await restoreAccounts([{ ...dev }]);
+
+        expect(changed).toHaveBeenCalledTimes(1);
+        expect(result.records[0].outcome).toBe('device-key-unreadable');
+        expect(mockPlatform.__writes).toEqual([]);
+        expect(mockPlatform.__kvWrites).toEqual([]);
+        expect(mockPlatform.__secure.has(SECRET('dev-r'))).toBe(false);
+        expect(mockPlatform.__kv.has(META('dev-r'))).toBe(false);
+        expect(list()).toEqual(OTHERS);
+      }
+    );
+
     it('the metadata write rejects: the skipped row and no key, and a later restore repairs', async () => {
       const dev = newRekeyed();
       await seed(dev, { pin: true });
