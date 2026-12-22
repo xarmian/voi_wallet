@@ -214,6 +214,59 @@ describe('AlgorandPriceService.getAssetPrices dedup + per-entry TTL (TASK-189)',
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  describe('an account with more assets than one request may carry', () => {
+    // ALGO and 249 assets, ALGO last: the order the ids arrive in is free.
+    const ids = [...Array.from({ length: 249 }, (_, i) => i + 1), 0];
+
+    it('asks in batches of at most 100 and prices every asset', async () => {
+      respondWithTenTimesId();
+      const prices = await AlgorandPriceService.getAssetPrices(ids);
+
+      expect(fetchedBatches.map((batch) => batch.length)).toEqual([
+        100, 100, 50,
+      ]);
+      expect(fetchedBatches.flat().sort((a, b) => a - b)).toEqual(
+        [...ids].sort((a, b) => a - b)
+      );
+      expect(prices.size).toBe(250);
+      expect(prices.get(249)).toBe(2490);
+    });
+
+    it('loses only the failed batch, and asks for just that one again', async () => {
+      let refuse = true;
+      fetchMock.mockImplementation(async (url: string) => {
+        const batch = requestedIds(url);
+        fetchedBatches.push(batch);
+        if (refuse && batch.includes(150))
+          return { ok: false, status: 503, statusText: 'busy' };
+        return okResponse(batch, (id) => id * 10 + 1);
+      });
+
+      const first = await AlgorandPriceService.getAssetPrices(ids);
+      expect(first.size).toBe(150);
+      expect(first.has(150)).toBe(false);
+      expect(first.get(0)).toBe(1);
+      expect(first.get(249)).toBe(2491);
+
+      refuse = false;
+      const failed = fetchedBatches.find((batch) => batch.includes(150))!;
+      fetchedBatches = [];
+      const second = await AlgorandPriceService.getAssetPrices(ids);
+      expect(second.size).toBe(250);
+      expect(fetchedBatches).toEqual([failed]);
+    });
+
+    it('lets a second caller join every batch in flight', async () => {
+      respondWithTenTimesId();
+      const [a, b] = await Promise.all([
+        AlgorandPriceService.getAssetPrices(ids),
+        AlgorandPriceService.getAssetPrices(ids),
+      ]);
+      expect(fetchedBatches).toHaveLength(3);
+      expect(b).toEqual(a);
+    });
+  });
+
   it('does not let accounts with disjoint asset sets evict each other', async () => {
     respondWithTenTimesId();
 
