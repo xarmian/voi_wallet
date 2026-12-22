@@ -256,10 +256,15 @@ jest.mock('@/components/common/KeyboardAwareScrollView', () =>
 jest.mock('@/components/common/BlurredContainer', () =>
   passthrough('BlurredContainer')
 );
-jest.mock('@/components/common/UniversalHeader', () => ({
-  __esModule: true,
-  default: () => null,
-}));
+jest.mock('@/components/common/UniversalHeader', () => {
+  const { Text } = require('react-native');
+  return {
+    __esModule: true,
+    default: ({ title }: { title: string }) => (
+      <Text testID="header-title">{title}</Text>
+    ),
+  };
+});
 jest.mock('@/components/common/GlassButton', () => {
   const { Pressable, Text } = require('react-native');
   return {
@@ -1219,6 +1224,42 @@ describe('options from the active account balance', () => {
       expect(screen.getByText(`Amount (${label})`)).toBeTruthy();
     }
   );
+
+  it.each([
+    ['symbol of a held asset', [holding(7, 'GOLD')], 'Send GOLD'],
+    [
+      'asset ID of a held asset nothing names',
+      [{ ...holding(7), symbol: undefined, name: undefined }],
+      'Send Asset 7',
+    ],
+    ['asset ID of an asset not held', [], 'Send Asset 7'],
+  ])(
+    'titles a payment link that names an asset with the %s',
+    async (_what, assets, title) => {
+      mockStoreBalance = storeBalance(assets);
+      mockRouteParams = {
+        asset: '7',
+        networkId: VOI,
+        recipient: PAYEE,
+        paymentRequest: true,
+      };
+      const screen = await render(<SendScreen />);
+      await settle();
+      expect(screen.getByTestId('header-title')).toHaveTextContent(title);
+    }
+  );
+
+  it('titles the screen with the route name until another token is picked', async () => {
+    mockStoreBalance = storeBalance([holding(7, 'GOLD'), holding(8, 'SLVR')]);
+    mockRouteParams = { assetId: 7, networkId: VOI, assetName: 'Gold Token' };
+    const screen = await render(<SendScreen />);
+    await settle();
+    expect(screen.getByTestId('header-title')).toHaveTextContent(
+      'Send Gold Token'
+    );
+    await fireEvent.press(screen.getByTestId(`asset-option-${VOI}-8`));
+    expect(screen.getByTestId('header-title')).toHaveTextContent('Send SLVR');
+  });
 
   it("passes Pera's logo to confirmation for an Algorand asset without an image", async () => {
     const logo = 'https://example.com/seven.png';

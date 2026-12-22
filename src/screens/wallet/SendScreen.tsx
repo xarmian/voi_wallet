@@ -1594,9 +1594,7 @@ function SendForm() {
               ? 'Send NFT'
               : hasNoContext
                 ? 'Send'
-                : contextAssetName
-                  ? `Send ${contextAssetName}`
-                  : `Send ${currentNetworkConfig.nativeToken}`
+                : `Send ${(!userPick && contextAssetName) || getAssetSymbol()}`
           }
           onAccountSelectorPress={handleAccountSelectorPress}
           showBackButton={true}
