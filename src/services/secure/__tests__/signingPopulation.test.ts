@@ -39,7 +39,6 @@ it.each<[string, RegExp, string[]]>([
     'SecureKeyManager.signTransaction',
     /\bSecureKeyManager\s*\??\.\s*signTransaction\s*\(/,
     [
-      'services/remoteSigner/index.ts',
       'services/transactions/asa.ts',
       'services/transactions/index.ts',
       'services/transactions/unifiedSigner.ts',

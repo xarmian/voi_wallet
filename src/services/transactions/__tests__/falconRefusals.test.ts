@@ -6,8 +6,7 @@ import { chainIdFor, NETWORK_CONFIGURATIONS } from '@/services/network/config';
  * opts in and plans a post-quantum signer's entries for signing (declining
  * only a signer that can't sign here); an in-app batch (swaps, claims)
  * refuses whole, unless the wallet built it with its own fees, as it does to
- * publish a chat key; the remote-signer signer role refuses. Sending a chat
- * message opts in.
+ * publish a chat key. Sending a chat message opts in.
  *
  * Storage is mocked so each test can assert that no key was read.
  */
@@ -102,12 +101,10 @@ import {
 } from '../batchEligibility';
 import { AppLockSignal } from '@/services/secure/appLockState';
 import { SecureKeyManager } from '@/services/secure/keyManager';
-import { RemoteSignerService } from '@/services/remoteSigner';
 import { deriveChatKey } from '@/services/messaging/chatKeys';
 import { buildRegistrationGroup } from '@/services/messaging/registration';
 import {
   POST_QUANTUM_SIGNER_UNAVAILABLE_COPY,
-  POST_QUANTUM_UNSUPPORTED_COPY,
   PostQuantumUnsupportedError,
 } from '@/services/secure/falcon/postQuantum';
 import { AccountType } from '@/types/wallet';
@@ -342,21 +339,6 @@ describe('a pre-signed group member', () => {
         },
       })
     ).rejects.toThrow(/no single valid authorization/);
-    expect(mockGetPrivateKey).not.toHaveBeenCalled();
-  });
-});
-
-describe('the remote-signer signer role', () => {
-  it('a signing request for a post-quantum signer returns an error response and reads no key', async () => {
-    const response = await RemoteSignerService.signRequest(
-      {
-        id: 'req-1',
-        txns: [{ i: 0, b: b64(txn(F)), s: F }],
-      } as never,
-      '1234'
-    );
-    expect(response.ok).toBe(false);
-    expect(response.err?.m).toBe(POST_QUANTUM_UNSUPPORTED_COPY);
     expect(mockGetPrivateKey).not.toHaveBeenCalled();
   });
 });
