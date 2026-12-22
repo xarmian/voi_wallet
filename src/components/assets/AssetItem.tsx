@@ -2,7 +2,7 @@ import NativeTokenIcon from '@/components/common/NativeTokenIcon';
 import { PeraVerificationBadge } from '@/components/pera/PeraVerificationBadge';
 import { usePeraAssetDetails } from '@/hooks/usePeraAssetDetails';
 import { networkCapability } from '@/services/network/config';
-import React, { useState } from 'react';
+import React, { memo, useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@/components/common/Ionicons';
@@ -19,10 +19,11 @@ interface AssetItemProps {
   asset: AssetBalance;
   isNative?: boolean;
   nativePrice?: number;
-  onPress: () => void;
+  /** Shared by every row, so that a row is rendered only when it changes. */
+  onPress: (asset: AssetBalance) => void;
 }
 
-export default function AssetItem({
+function AssetItem({
   asset,
   isNative = false,
   nativePrice,
@@ -131,7 +132,7 @@ export default function AssetItem({
   );
 
   return (
-    <TouchableOpacity style={styles.container} onPress={onPress}>
+    <TouchableOpacity style={styles.container} onPress={() => onPress(asset)}>
       {renderAssetImage()}
       <View style={styles.assetInfo}>
         {showPera ? (
@@ -161,6 +162,8 @@ export default function AssetItem({
     </TouchableOpacity>
   );
 }
+
+export default memo(AssetItem);
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
