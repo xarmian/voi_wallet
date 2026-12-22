@@ -6,12 +6,12 @@
 import { columnStyle } from '@/constants/layout';
 import { NoticeSurface } from '@/components/common/NoticeSurface';
 import { useMotion } from '@/hooks/useMotion';
+import { useCoverPaused } from '@/hooks/useCoverPaused';
 import { GlassButton } from '@/components/common/GlassButton';
 import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
-  Modal,
   ScrollView,
   TouchableOpacity,
   TextInput,
@@ -19,6 +19,7 @@ import {
   TouchableWithoutFeedback,
   Animated,
 } from 'react-native';
+import { AppModal } from '@/components/common/AppModal';
 import { Ionicons } from '@/components/common/Ionicons';
 import { Theme } from '../../constants/themes';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -50,6 +51,10 @@ export const SlippageSettingsModal: React.FC<SlippageSettingsModalProps> = ({
   const [isCustom, setIsCustom] = useState<boolean>(false);
   const { reduced } = useMotion();
   const [slideAnim] = useState(new Animated.Value(0));
+  // The lock cover hides the Modal without closing it. The entrance follows
+  // both, so it plays again after unlock.
+  const covered = useCoverPaused();
+  const shown = visible && !covered;
 
   // Seed the slippage selection the moment the modal transitions to visible (or
   // its currentSlippage changes while open) by adjusting state during render off
@@ -72,7 +77,7 @@ export const SlippageSettingsModal: React.FC<SlippageSettingsModalProps> = ({
   }
 
   useEffect(() => {
-    if (visible) {
+    if (shown) {
       Animated.spring(slideAnim, {
         toValue: 1,
         useNativeDriver: true,
@@ -86,8 +91,8 @@ export const SlippageSettingsModal: React.FC<SlippageSettingsModalProps> = ({
         useNativeDriver: true,
       }).start();
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- open/close animation keyed on visible; slideAnim is a stable Animated ref that never changes identity.
-  }, [visible]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- open/close animation keyed on shown; slideAnim is a stable Animated ref that never changes identity.
+  }, [shown]);
 
   const handlePresetSelect = (slippage: number) => {
     setSelectedSlippage(slippage);
@@ -144,7 +149,7 @@ export const SlippageSettingsModal: React.FC<SlippageSettingsModalProps> = ({
   });
 
   return (
-    <Modal
+    <AppModal
       visible={visible}
       transparent
       animationType="fade"
@@ -266,7 +271,7 @@ export const SlippageSettingsModal: React.FC<SlippageSettingsModalProps> = ({
           </TouchableWithoutFeedback>
         </View>
       </TouchableWithoutFeedback>
-    </Modal>
+    </AppModal>
   );
 };
 

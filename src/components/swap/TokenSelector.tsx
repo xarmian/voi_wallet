@@ -13,11 +13,11 @@ import { PeraAttribution } from '@/components/pera/PeraAttribution';
 import { PeraVerificationBadge } from '@/components/pera/PeraVerificationBadge';
 import { usePeraAssetDetails } from '@/hooks/usePeraAssetDetails';
 import { useMotion } from '@/hooks/useMotion';
+import { useCoverPaused } from '@/hooks/useCoverPaused';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   View,
   Text,
-  Modal,
   TouchableOpacity,
   FlatList,
   TextInput,
@@ -29,6 +29,7 @@ import {
   Platform,
   Keyboard,
 } from 'react-native';
+import { AppModal } from '@/components/common/AppModal';
 import { Image } from 'expo-image';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useTheme } from '../../contexts/ThemeContext';
@@ -188,6 +189,10 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const { reduced } = useMotion();
   const [slideAnim] = useState(new Animated.Value(0));
+  // The lock cover hides the Modal without closing it. The entrance follows
+  // both, so it plays again after unlock.
+  const covered = useCoverPaused();
+  const shown = visible && !covered;
   const [networkBalance, setNetworkBalance] = useState<AccountBalance | null>(
     null
   );
@@ -265,7 +270,7 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
   }
 
   useEffect(() => {
-    if (visible) {
+    if (shown) {
       Animated.spring(slideAnim, {
         toValue: 1,
         useNativeDriver: true,
@@ -279,8 +284,8 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
         useNativeDriver: true,
       }).start();
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- open/close animation keyed on visible; slideAnim is a stable Animated ref that never changes identity.
-  }, [visible]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- open/close animation keyed on shown; slideAnim is a stable Animated ref that never changes identity.
+  }, [shown]);
 
   // Load tokens when the modal opens, the balance arrives, OR the config that
   // shapes the list changes while the modal stays open (TASK-246 bug fix):
@@ -512,7 +517,7 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
   });
 
   return (
-    <Modal
+    <AppModal
       visible={visible}
       transparent
       animationType="fade"
@@ -648,7 +653,7 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
           </View>
         </TouchableWithoutFeedback>
       </KeyboardAvoidingView>
-    </Modal>
+    </AppModal>
   );
 };
 

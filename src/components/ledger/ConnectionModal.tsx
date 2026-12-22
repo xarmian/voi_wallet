@@ -10,12 +10,12 @@ import React, {
 import { GlassButton } from '@/components/common/GlassButton';
 import {
   ActivityIndicator,
-  Modal,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { AppModal } from '@/components/common/AppModal';
 
 import DeviceDiscovery from './DeviceDiscovery';
 import { DebugLogsModal } from '@/components/debug/DebugLogsModal';
@@ -288,7 +288,7 @@ const LedgerConnectionModal: React.FC<LedgerConnectionModalProps> = ({
   }, [permissionStatus]);
 
   return (
-    <Modal
+    <AppModal
       visible={visible}
       transparent
       animationType="slide"
@@ -391,7 +391,7 @@ const LedgerConnectionModal: React.FC<LedgerConnectionModalProps> = ({
         visible={showDebugLogs}
         onClose={() => setShowDebugLogs(false)}
       />
-    </Modal>
+    </AppModal>
   );
 };
 

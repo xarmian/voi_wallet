@@ -9,7 +9,6 @@ import {
   Pressable,
   StyleSheet,
   FlatList,
-  Modal,
   KeyboardAvoidingView,
   Keyboard,
   Platform,
@@ -17,6 +16,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
+import { AppModal } from '@/components/common/AppModal';
 import { Image } from 'expo-image';
 import { Ionicons } from '@/components/common/Ionicons';
 import { NetworkId } from '@/types/network';
@@ -439,7 +439,7 @@ export default function NetworkAssetSelector({
   return (
     <>
       {chip ?? renderCard()}
-      <Modal
+      <AppModal
         visible={pickerOpen}
         transparent
         animationType="fade"
@@ -524,7 +524,7 @@ export default function NetworkAssetSelector({
             </GlassSurface>
           </View>
         </KeyboardAvoidingView>
-      </Modal>
+      </AppModal>
     </>
   );
 }

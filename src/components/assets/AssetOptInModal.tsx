@@ -3,9 +3,9 @@ import { GlassButton } from '@/components/common/GlassButton';
 import { NoticeSurface } from '@/components/common/NoticeSurface';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { useMotion } from '@/hooks/useMotion';
+import { useCoverPaused } from '@/hooks/useCoverPaused';
 import React, { useState, useCallback, useEffect } from 'react';
 import {
-  Modal,
   View,
   Text,
   TextInput,
@@ -16,6 +16,7 @@ import {
   NativeSyntheticEvent,
   NativeScrollEvent,
 } from 'react-native';
+import { AppModal } from '@/components/common/AppModal';
 import { Ionicons } from '@/components/common/Ionicons';
 import {
   submitAsaOptIn,
@@ -89,6 +90,11 @@ export default function AssetOptInModal({
   const [error, setError] = useState<string>('');
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
+  // A cover unmounts the authentication step nested in the Modal, and showing
+  // it again would prompt again, even while an opt-in is being submitted. So a
+  // cover closes the step; the selected asset and isProcessing stay.
+  const covered = useCoverPaused();
+  if (covered && showAuthModal) setShowAuthModal(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(false);
   const [nextToken, setNextToken] = useState<string | undefined>(undefined);
@@ -292,7 +298,7 @@ export default function AssetOptInModal({
   };
 
   return (
-    <Modal
+    <AppModal
       visible={visible}
       animationType={reduced ? 'fade' : 'slide'}
       presentationStyle="pageSheet"
@@ -534,7 +540,7 @@ export default function AssetOptInModal({
         purpose="sign_transaction"
         isProcessing={isProcessing}
       />
-    </Modal>
+    </AppModal>
   );
 }
 

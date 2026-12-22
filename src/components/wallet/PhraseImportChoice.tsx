@@ -5,7 +5,8 @@
  */
 import { columnStyle } from '@/constants/layout';
 import React from 'react';
-import { Modal, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { AppModal } from '@/components/common/AppModal';
 import { useTheme } from '@/contexts/ThemeContext';
 import type { PhraseImportPlan } from '@/services/wallet/phraseResolve';
 import {
@@ -46,7 +47,7 @@ export default function PhraseImportChoice({
 }: Props) {
   const { theme } = useTheme();
   return (
-    <Modal
+    <AppModal
       visible={visible}
       transparent
       animationType="fade"
@@ -117,7 +118,7 @@ export default function PhraseImportChoice({
           </TouchableOpacity>
         </View>
       </View>
-    </Modal>
+    </AppModal>
   );
 }
 

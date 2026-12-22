@@ -23,9 +23,9 @@ import {
   Alert,
   ActivityIndicator,
   ScrollView,
-  Modal,
   BackHandler,
 } from 'react-native';
+import { AppModal } from '@/components/common/AppModal';
 import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@/components/common/Ionicons';
@@ -2146,7 +2146,7 @@ function SendForm() {
         />
 
         {/* Asset Selector Modal */}
-        <Modal
+        <AppModal
           visible={showAssetSelector}
           transparent={true}
           animationType="slide"
@@ -2212,7 +2212,7 @@ function SendForm() {
               </ScrollView>
             </GlassSurface>
           </View>
-        </Modal>
+        </AppModal>
       </SafeAreaView>
     </NFTBackground>
   );

@@ -109,6 +109,14 @@ export default function UnifiedAuthModal({
       setBiometricAuthenticated(false);
     }
   }, [covered]);
+  // The effects that discard a pending result do not run on an unmount.
+  useEffect(
+    () => () => {
+      coverEpoch.current += 1;
+      biometricRunRef.current += 1;
+    },
+    []
+  );
 
   const MAX_ATTEMPTS = 5;
   const LOCKOUT_TIME = 30000; // 30 seconds
@@ -341,6 +349,7 @@ export default function UnifiedAuthModal({
       }
     } catch (error) {
       console.error('Secret verification error:', error);
+      if (epoch !== coverEpoch.current) return;
       showAlert('Error', `Failed to verify ${secretNoun}`);
     } finally {
       setIsAuthenticating(false);

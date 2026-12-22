@@ -1,13 +1,13 @@
 import { GlassSurface } from '@/components/common/GlassSurface';
 import React from 'react';
 import {
-  Modal,
   View,
   Text,
   ScrollView,
   TouchableOpacity,
   StyleSheet,
 } from 'react-native';
+import { AppModal } from '@/components/common/AppModal';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import type { BackupReport } from '@/services/backup/backupReport';
@@ -49,7 +49,7 @@ export default function KeysNotInBackupModal({
   const styles = useThemedStyles(createStyles);
   if (!report.incomplete) return null;
   return (
-    <Modal
+    <AppModal
       visible={visible}
       transparent
       animationType="fade"
@@ -71,7 +71,7 @@ export default function KeysNotInBackupModal({
           </TouchableOpacity>
         </GlassSurface>
       </View>
-    </Modal>
+    </AppModal>
   );
 }
 

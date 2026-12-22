@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import {
-  Modal,
   View,
   Text,
   TextInput,
@@ -8,6 +7,7 @@ import {
   StyleSheet,
   ActivityIndicator,
 } from 'react-native';
+import { AppModal } from '@/components/common/AppModal';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -68,7 +68,7 @@ export default function RenameAccountModal({
     !isNameValid && hasEdited ? 'Account name cannot be empty.' : undefined;
 
   return (
-    <Modal
+    <AppModal
       visible={visible}
       transparent
       animationType="fade"
@@ -149,7 +149,7 @@ export default function RenameAccountModal({
           </GlassSurface>
         </KeyboardAwareScrollView>
       </View>
-    </Modal>
+    </AppModal>
   );
 }
 
