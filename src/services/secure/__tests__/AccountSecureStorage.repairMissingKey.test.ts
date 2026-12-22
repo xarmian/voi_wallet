@@ -20,6 +20,18 @@ jest.mock('@/platform', () => {
     substitute: '',
     held: [] as (() => void)[],
   };
+  // Every plain-storage set and remove, and how the NEXT set of a key behaves
+  // ('normal' again after it). `after` runs once that set has settled.
+  const kvWrites: { key: string; value: string | null }[] = [];
+  const nextKv = new Map<
+    string,
+    {
+      mode: 'normal' | 'reject' | 'hang' | 'substitute';
+      substitute?: string;
+      after?: () => void;
+    }
+  >();
+  const kvHeld: (() => void)[] = [];
   const read = (scope: string, map: Map<string, string>, k: string) => {
     reads.push(`${scope}:${k}`);
     if (failing.has(`${scope}:${k}`))
@@ -36,7 +48,12 @@ jest.mock('@/platform', () => {
     __reads: reads,
     __writes: writes,
     __nextSet: nextSet,
+    __kvWrites: kvWrites,
+    __nextKv: nextKv,
+    __kvHeld: kvHeld,
     __reset: () => {
+      kvWrites.length = 0;
+      nextKv.clear();
       secure.clear();
       kv.clear();
       failing.clear();
@@ -84,9 +101,23 @@ jest.mock('@/platform', () => {
     storage: {
       getItem: (k: string) => read('kv', kv, k),
       setItem: async (k: string, v: string) => {
-        kv.set(k, v);
+        kvWrites.push({ key: k, value: v });
+        const next = nextKv.get(k);
+        nextKv.delete(k);
+        if (next?.mode === 'reject') throw new Error('storage write failed');
+        if (next?.mode === 'hang') {
+          return new Promise<void>((resolve) => {
+            kvHeld.push(() => {
+              kv.set(k, v);
+              resolve();
+            });
+          });
+        }
+        kv.set(k, next?.mode === 'substitute' ? next.substitute! : v);
+        next?.after?.();
       },
       removeItem: async (k: string) => {
+        kvWrites.push({ key: k, value: null });
         kv.delete(k);
       },
     },
@@ -106,6 +137,8 @@ import {
 } from '../AccountSecureStorage';
 import { SessionKeyVault } from '../SessionKeyVault';
 import { WriteOutcomeUnknownError } from '../boundedWrites';
+import { deriveFalcon } from '../falcon/falconKeys';
+import { runFalconSelfTest } from '../falcon/selfTest';
 import { AccountType, ResetRacedError } from '@/types/wallet';
 import type { AccountMetadata } from '@/types/wallet';
 
@@ -121,6 +154,16 @@ const mockPlatform = platform as unknown as {
     substitute: string;
     held: (() => void)[];
   };
+  __kvWrites: { key: string; value: string | null }[];
+  __nextKv: Map<
+    string,
+    {
+      mode: 'normal' | 'reject' | 'hang' | 'substitute';
+      substitute?: string;
+      after?: () => void;
+    }
+  >;
+  __kvHeld: (() => void)[];
   __reset: () => void;
 };
 
@@ -141,6 +184,10 @@ const internals = AccountSecureStorage as unknown as {
     verifier: 'nonce' | 'presence',
     attempt?: string
   ): Promise<void>;
+  boundedStorageSet(key: string, value: string): Promise<void>;
+  encryptPrivateKey(key: Uint8Array): Promise<string>;
+  scheduleV2UpgradeAfterStore(ids: string[]): void;
+  secureResetGeneration: number;
 };
 
 let seq = 0;
@@ -198,13 +245,15 @@ function repair(
     sk?: Uint8Array;
     creationGen?: number;
     stillListed?: () => Promise<boolean>;
+    recreate?: boolean;
   } = {}
 ) {
   return AccountSecureStorage.repairMissingKeyForRestore(
     a.meta,
     options.sk ?? Uint8Array.from(a.sk),
     options.creationGen ?? gen(),
-    options.stillListed ?? (async () => true)
+    options.stillListed ?? (async () => true),
+    ...(options.recreate ? [{ recreateMissingRecord: true }] : [])
   );
 }
 
@@ -245,6 +294,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   for (const land of mockPlatform.__nextSet.held.splice(0)) land();
+  for (const land of mockPlatform.__kvHeld.splice(0)) land();
   for (let i = 0; i < 5; i++) await Promise.resolve();
   jest.useRealTimers();
 });
@@ -718,5 +768,674 @@ describe('TASK-505 repairMissingKeyForRestore: queued behind another key mutatio
     await expect(repaired).resolves.toEqual({ kind: 'not-eligible' });
     expect(mockPlatform.__secure.has(SECRET(a.id))).toBe(false);
     expect(slotWrites(a.id)).toHaveLength(1); // the seed only
+  });
+});
+
+describe('repairMissingKeyForRestore with recreateMissingRecord', () => {
+  const rekeyedAccount = () =>
+    makeAccount(AccountType.REKEYED, {
+      originalOwner: true,
+      canSign: false,
+      label: 'Rekeyed',
+      authAddress: algosdk.generateAccount().addr.toString(),
+    });
+  const OTHERS = ['other-1', 'other-2'];
+  const list = () => JSON.parse(mockPlatform.__kv.get(LIST)!) as string[];
+  const metadataOf = (id: string) =>
+    JSON.parse(mockPlatform.__kv.get(META(id))!);
+
+  /** A PIN set, the vault unlocked, two other accounts listed, nothing for `a`. */
+  async function withPin() {
+    await AccountSecureStorage.setupPin(PIN, 'pin');
+    SessionKeyVault.set(PIN, 'pin');
+    mockPlatform.__kv.set(LIST, JSON.stringify(OTHERS));
+  }
+  /** What storeAccount writes for `a`, without its key. */
+  async function storeRecord(a: Acct, parts: ('metadata' | 'list')[]) {
+    const listBefore = mockPlatform.__kv.get(LIST)!;
+    await AccountSecureStorage.storeAccountMetadataForCreation(a.meta, gen());
+    if (!parts.includes('metadata')) mockPlatform.__kv.delete(META(a.id));
+    if (!parts.includes('list')) mockPlatform.__kv.set(LIST, listBefore);
+  }
+  function forgetWrites() {
+    mockPlatform.__writes.length = 0;
+    mockPlatform.__kvWrites.length = 0;
+  }
+  async function expectNothingWritten(
+    act: () => Promise<unknown>
+  ): Promise<void> {
+    const before = snapshot();
+    forgetWrites();
+    await act();
+    expect(changedKeys(before)).toEqual([]);
+    expect(mockPlatform.__writes).toEqual([]);
+    expect(mockPlatform.__kvWrites).toEqual([]);
+  }
+  async function expectKeyReads(a: Acct) {
+    await expect(
+      AccountSecureStorage.inspectSecretSlot(a.id, a.address, 'ed25519')
+    ).resolves.toEqual({ state: 'key-matches', vault: 'unlocked' });
+  }
+  const recreate = (a: Acct, options: Parameters<typeof repair>[1] = {}) =>
+    repair(a, { ...options, recreate: true });
+
+  beforeEach(() => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    jest
+      .spyOn(internals, 'scheduleV2UpgradeAfterStore')
+      .mockImplementation(() => {});
+  });
+
+  describe('puts back what is absent, then the key', () => {
+    it('metadata and list entry both absent: both are recreated, and the other ids keep their order', async () => {
+      const a = rekeyedAccount();
+      await withPin();
+      // What a normal store of this record writes, to compare with.
+      await storeRecord(a, ['metadata', 'list']);
+      const stored = metadataOf(a.id);
+      mockPlatform.__kv.delete(META(a.id));
+      mockPlatform.__kv.set(LIST, JSON.stringify(OTHERS));
+      const before = snapshot();
+      forgetWrites();
+
+      await expect(recreate(a)).resolves.toEqual({ kind: 'repaired' });
+
+      expect(changedKeys(before)).toEqual(
+        [`kv:${LIST}`, `kv:${META(a.id)}`, `secure:${SECRET(a.id)}`].sort()
+      );
+      expect(list()).toEqual([...OTHERS, a.id]);
+      expect(metadataOf(a.id)).toEqual({
+        ...stored,
+        lastAccessed: expect.any(String),
+      });
+      expect(stored).toMatchObject({
+        accountId: a.id,
+        address: a.address,
+        authMethod: 'pin',
+        publicData: { label: 'Rekeyed' },
+      });
+      // Metadata first, then the list, then the key.
+      expect(mockPlatform.__kvWrites.map((w) => w.key)).toEqual([
+        META(a.id),
+        LIST,
+      ]);
+      expect(slotWrites(a.id)).toHaveLength(1);
+      await expectKeyReads(a);
+    });
+
+    it('only the metadata absent: the list is not written', async () => {
+      const a = rekeyedAccount();
+      await withPin();
+      await storeRecord(a, ['list']);
+      forgetWrites();
+
+      await expect(recreate(a)).resolves.toEqual({ kind: 'repaired' });
+
+      expect(mockPlatform.__kvWrites.map((w) => w.key)).toEqual([META(a.id)]);
+      expect(metadataOf(a.id)).toMatchObject({
+        accountId: a.id,
+        address: a.address,
+      });
+      expect(list()).toEqual([...OTHERS, a.id]);
+      await expectKeyReads(a);
+    });
+
+    it('only the list entry absent: the metadata is not written', async () => {
+      const a = rekeyedAccount();
+      await withPin();
+      await storeRecord(a, ['metadata']);
+      const metadata = mockPlatform.__kv.get(META(a.id));
+      forgetWrites();
+
+      await expect(recreate(a)).resolves.toEqual({ kind: 'repaired' });
+
+      expect(mockPlatform.__kvWrites.map((w) => w.key)).toEqual([LIST]);
+      expect(mockPlatform.__kv.get(META(a.id))).toBe(metadata);
+      expect(list()).toEqual([...OTHERS, a.id]);
+      await expectKeyReads(a);
+    });
+
+    it('no list stored at all: the list becomes this id alone', async () => {
+      const a = rekeyedAccount();
+      await withPin();
+      mockPlatform.__kv.delete(LIST);
+
+      await expect(recreate(a)).resolves.toEqual({ kind: 'repaired' });
+
+      expect(list()).toEqual([a.id]);
+      await expectKeyReads(a);
+    });
+
+    it('both present: only the key is written', async () => {
+      const a = rekeyedAccount();
+      await withPin();
+      await storeRecord(a, ['metadata', 'list']);
+      const before = snapshot();
+
+      await expect(recreate(a)).resolves.toEqual({ kind: 'repaired' });
+
+      expect(changedKeys(before)).toEqual([`secure:${SECRET(a.id)}`]);
+    });
+
+    it("after a repair, a PIN change re-wraps the key and it still reads as this account's", async () => {
+      const a = rekeyedAccount();
+      await withPin();
+      mockPlatform.__kv.delete(LIST);
+      await expect(recreate(a)).resolves.toEqual({ kind: 'repaired' });
+      // Wrapped under the PIN, so only a re-wrap carries it to the new one.
+      await expect(
+        AccountSecureStorage.migrateAccountToV2(a.id, PIN)
+      ).resolves.toBe('MIGRATED');
+      const wrapped = mockPlatform.__secure.get(SECRET(a.id));
+      expect(JSON.parse(wrapped!).blobs).toHaveLength(1);
+
+      await AccountSecureStorage.changePin(PIN, '654321');
+      SessionKeyVault.clear();
+      SessionKeyVault.set('654321', 'pin');
+      AccountSecureStorage.clearPrivateKeyCache();
+
+      expect(mockPlatform.__secure.get(SECRET(a.id))).not.toBe(wrapped);
+      await expectKeyReads(a);
+    });
+  });
+
+  describe('what is there and does not match is left alone', () => {
+    it.each([
+      [
+        'metadata for another address',
+        (a: Acct) =>
+          mockPlatform.__kv.set(
+            META(a.id),
+            JSON.stringify({
+              ...metadataOf(a.id),
+              address: algosdk.generateAccount().addr.toString(),
+            })
+          ),
+      ],
+      [
+        'metadata for another account id',
+        (a: Acct) =>
+          mockPlatform.__kv.set(
+            META(a.id),
+            JSON.stringify({ ...metadataOf(a.id), accountId: 'other-1' })
+          ),
+      ],
+      [
+        "metadata that doesn't parse",
+        (a: Acct) => mockPlatform.__kv.set(META(a.id), '{not json'),
+      ],
+      [
+        'metadata that parses to null',
+        (a: Acct) => mockPlatform.__kv.set(META(a.id), 'null'),
+      ],
+      [
+        'metadata that is an empty string',
+        (a: Acct) => mockPlatform.__kv.set(META(a.id), ''),
+      ],
+    ])('%s: not-eligible, no writes', async (_name, arrange) => {
+      for (const parts of [['metadata', 'list'], ['metadata']] as const) {
+        const a = rekeyedAccount();
+        mockPlatform.__reset();
+        await withPin();
+        await storeRecord(a, [...parts]);
+        arrange(a);
+        await expectNothingWritten(() =>
+          expect(recreate(a)).resolves.toEqual({ kind: 'not-eligible' })
+        );
+      }
+    });
+
+    it.each([
+      ['an empty string', ''],
+      ['not JSON', '["other-1"'],
+      ['not a list', '{"other-1":true}'],
+      ['a list with an entry that is no id', '["other-1",""]'],
+    ])('a list that is %s: skipped, no writes', async (_name, raw) => {
+      const a = rekeyedAccount();
+      await withPin();
+      mockPlatform.__kv.set(LIST, raw);
+      await expectNothingWritten(() =>
+        expect(recreate(a)).resolves.toEqual({ kind: 'skipped' })
+      );
+    });
+
+    it.each([
+      [
+        'this key',
+        'key-matches',
+        async (a: Acct) => {
+          await seedKeyed(a);
+          mockPlatform.__kv.delete(META(a.id));
+          mockPlatform.__kv.set(LIST, JSON.stringify(OTHERS));
+        },
+      ],
+      [
+        'another key',
+        'key-other',
+        async (a: Acct) => {
+          const b = makeAccount();
+          await seedKeyed(b);
+          mockPlatform.__secure.set(
+            SECRET(a.id),
+            mockPlatform.__secure.get(SECRET(b.id))!
+          );
+        },
+      ],
+      [
+        "something that doesn't open",
+        'occupied-unreadable',
+        async (a: Acct) => {
+          mockPlatform.__secure.set(SECRET(a.id), 'not json');
+        },
+      ],
+      [
+        'only a legacy blob',
+        'occupied-unreadable',
+        async (a: Acct) => {
+          mockPlatform.__secure.set(LEGACY(a.id), '{"legacy":true}');
+        },
+      ],
+    ] as const)(
+      'a slot holding %s: not-empty, and neither the metadata nor the list is written',
+      async (_name, state, arrange) => {
+        const a = rekeyedAccount();
+        await withPin();
+        await arrange(a);
+        await expectNothingWritten(() =>
+          expect(recreate(a)).resolves.toEqual({ kind: 'not-empty', state })
+        );
+      }
+    );
+  });
+
+  describe('an unresolved write on the metadata key or the list key', () => {
+    const KEYS = [
+      ['the metadata key', META],
+      ['the list key', () => LIST],
+    ] as const;
+
+    it.each(KEYS)(
+      'a journal entry for %s: skipped, no writes',
+      async (_name, keyOf) => {
+        const a = rekeyedAccount();
+        await withPin();
+        mockPlatform.__kv.set(
+          UNKNOWN,
+          JSON.stringify({
+            [keyOf(a.id)]: {
+              key: keyOf(a.id),
+              op: 'delete',
+              verifier: 'presence',
+              attempt: 'd1',
+              sessionId: 'an-earlier-session',
+              at: 1,
+            },
+          })
+        );
+        internals.unknownJournalDesired = undefined;
+        await expectNothingWritten(() =>
+          expect(recreate(a)).resolves.toEqual({ kind: 'skipped' })
+        );
+      }
+    );
+
+    it.each(KEYS)(
+      'a set of %s this process still tracks: skipped, no writes',
+      async (_name, keyOf) => {
+        const a = rekeyedAccount();
+        await withPin();
+        // Nothing here has to be written, so only the check can refuse it.
+        await storeRecord(a, ['metadata', 'list']);
+        const key = keyOf(a.id);
+        jest.useFakeTimers();
+        mockPlatform.__nextKv.set(key, { mode: 'hang' });
+        const hung = internals.boundedStorageSet(key, 'late');
+        const outcome = expect(hung).rejects.toBeInstanceOf(
+          WriteOutcomeUnknownError
+        );
+        await jest.advanceTimersByTimeAsync(5001);
+        await outcome;
+        // Only the in-memory record is left to see.
+        mockPlatform.__kv.delete(UNKNOWN);
+        internals.unknownJournalDesired = undefined;
+
+        await expectNothingWritten(async () => {
+          const result = recreate(a);
+          await jest.advanceTimersByTimeAsync(1);
+          await expect(result).resolves.toEqual({ kind: 'skipped' });
+        });
+      }
+    );
+  });
+
+  describe('a metadata or list write that does not succeed', () => {
+    const KEYS = [
+      ['metadata', META, []],
+      ['list', () => LIST, ['metadata']],
+    ] as const;
+
+    it.each(KEYS)(
+      'the %s write rejects: skipped, no key written; the next call repairs',
+      async (_name, keyOf, written) => {
+        const a = rekeyedAccount();
+        await withPin();
+        forgetWrites();
+        mockPlatform.__nextKv.set(keyOf(a.id), { mode: 'reject' });
+
+        await expect(recreate(a)).resolves.toEqual({ kind: 'skipped' });
+
+        expect(mockPlatform.__writes).toEqual([]);
+        expect(list()).toEqual(OTHERS);
+        // What was recreated before the failure stays.
+        expect(mockPlatform.__kv.has(META(a.id))).toBe(
+          (written as readonly string[]).includes('metadata')
+        );
+
+        await expect(recreate(a)).resolves.toEqual({ kind: 'repaired' });
+        expect(list()).toEqual([...OTHERS, a.id]);
+        await expectKeyReads(a);
+      }
+    );
+
+    it.each(KEYS)(
+      'the %s write hangs: skipped, no key written; once it settles the next call repairs',
+      async (_name, keyOf) => {
+        const a = rekeyedAccount();
+        await withPin();
+        forgetWrites();
+        jest.useFakeTimers();
+        mockPlatform.__nextKv.set(keyOf(a.id), { mode: 'hang' });
+
+        const first = recreate(a);
+        await jest.advanceTimersByTimeAsync(20000);
+        await expect(first).resolves.toEqual({ kind: 'skipped' });
+        expect(mockPlatform.__writes).toEqual([]);
+        expect(list()).toEqual(OTHERS);
+
+        // While it can still land, nothing is written.
+        const blocked = recreate(a);
+        await jest.advanceTimersByTimeAsync(20000);
+        await expect(blocked).resolves.toEqual({ kind: 'skipped' });
+        expect(mockPlatform.__writes).toEqual([]);
+
+        for (const land of mockPlatform.__kvHeld.splice(0)) land();
+        await jest.advanceTimersByTimeAsync(1);
+        const again = recreate(a);
+        await jest.advanceTimersByTimeAsync(1000);
+        await expect(again).resolves.toEqual({ kind: 'repaired' });
+        expect(list()).toEqual([...OTHERS, a.id]);
+        await expectKeyReads(a);
+      }
+    );
+
+    it.each([
+      ['after the metadata write', ['metadata']],
+      ['after the list write', ['metadata', 'list']],
+    ] as const)(
+      'the app stopped %s: the next call repairs',
+      async (_name, parts) => {
+        const a = rekeyedAccount();
+        await withPin();
+        await storeRecord(a, [...parts]);
+        expect(mockPlatform.__secure.has(SECRET(a.id))).toBe(false);
+
+        await expect(recreate(a)).resolves.toEqual({ kind: 'repaired' });
+        expect(list()).toEqual([...OTHERS, a.id]);
+        await expectKeyReads(a);
+      }
+    );
+  });
+
+  describe('the read-back before the key', () => {
+    const readBackCases: [
+      string,
+      (a: Acct) => [string, { mode: 'substitute'; substitute: string }],
+    ][] = [
+      [
+        'the metadata names another address',
+        (a) => [
+          META(a.id),
+          {
+            mode: 'substitute',
+            substitute: JSON.stringify({
+              accountId: a.id,
+              address: algosdk.generateAccount().addr.toString(),
+            }),
+          },
+        ],
+      ],
+      [
+        "the metadata doesn't parse",
+        (a) => [META(a.id), { mode: 'substitute', substitute: '{' }],
+      ],
+      [
+        'the list lacks this id',
+        () => [
+          LIST,
+          { mode: 'substitute', substitute: JSON.stringify(OTHERS) },
+        ],
+      ],
+      [
+        'the list lacks another id',
+        (a) => [
+          LIST,
+          {
+            mode: 'substitute',
+            substitute: JSON.stringify([OTHERS[0], a.id]),
+          },
+        ],
+      ],
+      [
+        "the list doesn't parse",
+        () => [LIST, { mode: 'substitute', substitute: '' }],
+      ],
+    ];
+    it.each(readBackCases)(
+      '%s: skipped, no key written',
+      async (_name, arrange) => {
+        const a = rekeyedAccount();
+        await withPin();
+        forgetWrites();
+        const [key, next] = arrange(a);
+        mockPlatform.__nextKv.set(key, next);
+
+        await expect(recreate(a)).resolves.toEqual({ kind: 'skipped' });
+
+        // Both were written, and what was written stays.
+        expect(mockPlatform.__kvWrites.map((w) => w.key)).toEqual([
+          META(a.id),
+          LIST,
+        ]);
+        expect(mockPlatform.__kv.get(key)).toBe(next.substitute);
+        expect(mockPlatform.__writes).toEqual([]);
+      }
+    );
+
+    it.each([
+      ['the metadata read fails', META, '__failing'],
+      ['the list read fails', () => LIST, '__failing'],
+      ['the metadata read hangs', META, '__hanging'],
+      ['the list read hangs', () => LIST, '__hanging'],
+    ] as const)('%s: skipped, no key written', async (_name, keyOf, how) => {
+      const a = rekeyedAccount();
+      await withPin();
+      forgetWrites();
+      jest.useFakeTimers();
+      // The list is the last write before the read-back.
+      mockPlatform.__nextKv.set(LIST, {
+        mode: 'normal',
+        after: () => mockPlatform[how].add(`kv:${keyOf(a.id)}`),
+      });
+
+      const result = recreate(a);
+      await jest.advanceTimersByTimeAsync(20000);
+
+      await expect(result).resolves.toEqual({ kind: 'skipped' });
+      expect(mockPlatform.__kvWrites).toHaveLength(2);
+      expect(mockPlatform.__writes).toEqual([]);
+    });
+  });
+
+  describe('the PIN, the vault and a reset', () => {
+    it.each([
+      ['both absent', []],
+      ['both present', ['metadata', 'list']],
+    ] as const)('no PIN, %s: skipped, no writes', async (_name, parts) => {
+      const a = rekeyedAccount();
+      mockPlatform.__kv.set(LIST, JSON.stringify(OTHERS));
+      await storeRecord(a, [...parts]);
+      await expectNothingWritten(() =>
+        expect(recreate(a)).resolves.toEqual({ kind: 'skipped' })
+      );
+    });
+
+    it('the vault locked: VaultChangedDuringReadError, no writes', async () => {
+      const a = rekeyedAccount();
+      await withPin();
+      SessionKeyVault.clear();
+      await expectNothingWritten(() =>
+        expect(recreate(a)).rejects.toBeInstanceOf(VaultChangedDuringReadError)
+      );
+    });
+
+    const between: [string, (act: () => void) => void][] = [
+      [
+        'as the list is written',
+        (act) =>
+          mockPlatform.__nextKv.set(LIST, { mode: 'normal', after: act }),
+      ],
+      [
+        'as the key is encrypted',
+        (act) => {
+          const encrypt = internals.encryptPrivateKey.bind(internals);
+          jest
+            .spyOn(internals, 'encryptPrivateKey')
+            .mockImplementation(async (key) => {
+              const out = await encrypt(key);
+              act();
+              return out;
+            });
+        },
+      ],
+    ];
+    it.each(between)(
+      'a reset %s: ResetRacedError, no key written',
+      async (_name, when) => {
+        const a = rekeyedAccount();
+        await withPin();
+        forgetWrites();
+        when(() => {
+          internals.secureResetGeneration += 1;
+        });
+
+        await expect(recreate(a)).rejects.toBeInstanceOf(ResetRacedError);
+        expect(mockPlatform.__writes).toEqual([]);
+      }
+    );
+
+    it.each(between)(
+      'the vault locks %s: VaultChangedDuringReadError, no key written; the next call repairs',
+      async (_name, when) => {
+        const a = rekeyedAccount();
+        await withPin();
+        forgetWrites();
+        when(() => SessionKeyVault.clear());
+
+        await expect(recreate(a)).rejects.toBeInstanceOf(
+          VaultChangedDuringReadError
+        );
+        expect(mockPlatform.__writes).toEqual([]);
+
+        jest.mocked(internals.encryptPrivateKey).mockRestore?.();
+        SessionKeyVault.set(PIN, 'pin');
+        await expect(recreate(a)).resolves.toEqual({ kind: 'repaired' });
+        await expectKeyReads(a);
+      }
+    );
+
+    it('the vault locks and unlocks again before the key is written: VaultChangedDuringReadError', async () => {
+      const a = rekeyedAccount();
+      await withPin();
+      forgetWrites();
+      mockPlatform.__nextKv.set(LIST, {
+        mode: 'normal',
+        after: () => {
+          SessionKeyVault.clear();
+          SessionKeyVault.set(PIN, 'pin');
+        },
+      });
+
+      await expect(recreate(a)).rejects.toBeInstanceOf(
+        VaultChangedDuringReadError
+      );
+      expect(mockPlatform.__writes).toEqual([]);
+    });
+  });
+
+  describe('any other record ignores the option', () => {
+    const records: [string, () => Promise<Acct>][] = [
+      ['STANDARD', async () => makeAccount()],
+      [
+        'REKEYED with originalOwner false',
+        async () =>
+          makeAccount(AccountType.REKEYED, {
+            originalOwner: false,
+            canSign: false,
+            authAddress: 'AUTH',
+          }),
+      ],
+      [
+        'REKEYED without originalOwner',
+        async () =>
+          makeAccount(AccountType.REKEYED, {
+            canSign: false,
+            authAddress: 'AUTH',
+          }),
+      ],
+      [
+        'FALCON',
+        async () => {
+          expect((await runFalconSelfTest()).ok).toBe(true);
+          const a = makeAccount(AccountType.FALCON);
+          const sk = a.sk.slice(0, 32);
+          const { address } = deriveFalcon(sk);
+          return { ...a, sk, address, meta: { ...a.meta, address } as never };
+        },
+      ],
+    ];
+    it.each(records)('%s', async (_name, make) => {
+      for (const pin of [true, false]) {
+        for (const parts of [
+          [],
+          ['metadata'],
+          ['list'],
+          ['metadata', 'list'],
+        ]) {
+          const answers: unknown[] = [];
+          for (const on of [false, true]) {
+            mockPlatform.__reset();
+            SessionKeyVault.clear();
+            const a = await make();
+            if (pin) await withPin();
+            else mockPlatform.__kv.set(LIST, JSON.stringify(OTHERS));
+            await storeRecord(a, parts as ('metadata' | 'list')[]);
+            const before = snapshot();
+            const result = await repair(a, { recreate: on });
+            answers.push([
+              result,
+              changedKeys(before).map((k) => k.replace(a.id, 'ID')),
+            ]);
+          }
+          expect(answers[1]).toEqual(answers[0]);
+          // Nothing but the key is ever written for these records.
+          expect(answers[0]).toEqual([
+            expect.anything(),
+            (answers[0] as [{ kind: string }])[0].kind === 'repaired'
+              ? ['secure:voi_account_secret_ID']
+              : [],
+          ]);
+        }
+      }
+    });
   });
 });
