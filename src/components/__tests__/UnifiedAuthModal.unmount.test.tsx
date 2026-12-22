@@ -1,6 +1,6 @@
 /**
- * An authentication result that settles after the modal unmounted is dropped:
- * no onSuccess, no alert and no OS prompt.
+ * An authentication result that settles after the modal unmounted or was hidden
+ * by its parent is dropped: no onSuccess, no alert and no OS prompt.
  */
 import React from 'react';
 import { Alert } from 'react-native';
@@ -47,15 +47,16 @@ function deferred<T>() {
 }
 
 const onSuccess = jest.fn();
-const open = (biometricEnabled: boolean) =>
-  render(
-    <UnifiedAuthModal
-      visible
-      biometricEnabled={biometricEnabled}
-      onSuccess={onSuccess}
-      onCancel={jest.fn()}
-    />
-  );
+const modal = (biometricEnabled: boolean, visible = true) => (
+  <UnifiedAuthModal
+    visible={visible}
+    biometricEnabled={biometricEnabled}
+    onSuccess={onSuccess}
+    onCancel={jest.fn()}
+  />
+);
+const open = (biometricEnabled: boolean) => render(modal(biometricEnabled));
+type View = Awaited<ReturnType<typeof open>>;
 
 async function openWithPendingPin() {
   const check = deferred<boolean>();
@@ -84,30 +85,31 @@ afterEach(() => {
 });
 
 describe.each([
-  ['while mounted', false],
-  ['after an unmount', true],
-] as const)('a result that settles %s', (_when, unmount) => {
+  ['while mounted', null],
+  ['after an unmount', (view: View) => view.unmount()],
+  ['after a hide', (view: View) => view.rerender(modal(false, false))],
+] as const)('a result that settles %s', (_when, close) => {
   it('a valid PIN', async () => {
     const { view, check } = await openWithPendingPin();
-    if (unmount) await view.unmount();
+    if (close) await close(view);
     await act(async () => check.resolve(true));
-    expect(onSuccess).toHaveBeenCalledTimes(unmount ? 0 : 1);
-    if (!unmount) expect(onSuccess).toHaveBeenCalledWith('123456');
+    expect(onSuccess).toHaveBeenCalledTimes(close ? 0 : 1);
+    if (!close) expect(onSuccess).toHaveBeenCalledWith('123456');
   });
 
   it('a wrong PIN', async () => {
     const { view, check } = await openWithPendingPin();
-    if (unmount) await view.unmount();
+    if (close) await close(view);
     await act(async () => check.resolve(false));
-    expect(alert).toHaveBeenCalledTimes(unmount ? 0 : 1);
+    expect(alert).toHaveBeenCalledTimes(close ? 0 : 1);
     expect(onSuccess).not.toHaveBeenCalled();
   });
 
   it('a failed PIN check', async () => {
     const { view, check } = await openWithPendingPin();
-    if (unmount) await view.unmount();
+    if (close) await close(view);
     await act(async () => check.reject(new Error('storage')));
-    expect(alert).toHaveBeenCalledTimes(unmount ? 0 : 1);
+    expect(alert).toHaveBeenCalledTimes(close ? 0 : 1);
     expect(onSuccess).not.toHaveBeenCalled();
   });
 
@@ -116,10 +118,10 @@ describe.each([
     authenticate.mockReturnValueOnce(prompt.promise);
     const view = await open(true);
     expect(authenticate).toHaveBeenCalledTimes(1);
-    if (unmount) await view.unmount();
+    if (close) await close(view);
     await act(async () => prompt.resolve({ success: true }));
-    if (!unmount) await fireEvent.press(view.getByText('Confirm'));
-    expect(onSuccess).toHaveBeenCalledTimes(unmount ? 0 : 1);
+    if (!close) await fireEvent.press(view.getByText('Confirm'));
+    expect(onSuccess).toHaveBeenCalledTimes(close ? 0 : 1);
     expect(alert).not.toHaveBeenCalled();
   });
 
@@ -131,9 +133,9 @@ describe.each([
     step.mockReturnValueOnce(check.promise);
     const view = await open(true);
     expect(authenticate).not.toHaveBeenCalled();
-    if (unmount) await view.unmount();
+    if (close) await close(view);
     await act(async () => check.resolve(true));
-    expect(authenticate).toHaveBeenCalledTimes(unmount ? 0 : 1);
+    expect(authenticate).toHaveBeenCalledTimes(close ? 0 : 1);
     expect(onSuccess).not.toHaveBeenCalled();
   });
 });

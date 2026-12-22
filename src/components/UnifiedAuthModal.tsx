@@ -64,6 +64,13 @@ interface UnifiedAuthModalProps {
   ledgerStatus?: LedgerStatus;
   ledgerDevice?: LedgerDeviceInfo | null;
   onLedgerRetry?: () => void;
+  /**
+   * Draw over the parent instead of in a native Modal of its own. For a parent
+   * that is itself a native Modal: iOS cannot dismiss two nested ones at once
+   * and leaves the outer one on screen, over the lock cover. The parent fills
+   * the screen and handles the Android back button.
+   */
+  inline?: boolean;
 }
 
 export default function UnifiedAuthModal({
@@ -79,6 +86,7 @@ export default function UnifiedAuthModal({
   ledgerStatus = 'searching',
   ledgerDevice = null,
   onLedgerRetry,
+  inline = false,
 }: UnifiedAuthModalProps) {
   const { theme } = useTheme();
   const covered = useCoverPaused();
@@ -133,7 +141,10 @@ export default function UnifiedAuthModal({
   useEffect(() => {
     // Bump on CLOSE only to invalidate results from the previous modal.
     // Reset before the auto-prompt effect so its attempted flag is retained.
-    if (!visible) biometricRunRef.current += 1;
+    if (!visible) {
+      coverEpoch.current += 1;
+      biometricRunRef.current += 1;
+    }
     if (visible) {
       setPin('');
       setAttempts(0);
@@ -497,6 +508,207 @@ export default function UnifiedAuthModal({
     </PinKeypad>
   );
 
+  const content = (
+    <View style={styles.overlay}>
+      <GlassSurface level={3} style={styles.modal}>
+        {/* Scrolls when large text makes the content taller than the card;
+            the buttons below stay fixed. */}
+        <ScrollView
+          style={styles.scrollArea}
+          keyboardShouldPersistTaps="handled"
+        >
+          <View style={styles.header}>
+            <Ionicons
+              name="shield-checkmark"
+              size={32}
+              color={theme.colors.primary}
+            />
+            <Text style={styles.title}>{title}</Text>
+            <Text style={styles.message}>{message}</Text>
+          </View>
+
+          {isAuthenticating ? (
+            <View style={styles.loadingContainer}>
+              <ActivityIndicator size="large" color={theme.colors.primary} />
+              <Text style={styles.loadingText}>Authenticating...</Text>
+            </View>
+          ) : isProcessing ? (
+            <View style={styles.processingContainer}>
+              {isLedgerFlow ? (
+                <>
+                  <Ionicons
+                    name={getLedgerStatusMessage(ledgerStatus).icon as any}
+                    size={48}
+                    color={
+                      ledgerStatus === 'error'
+                        ? theme.colors.error
+                        : theme.colors.primary
+                    }
+                  />
+                  <Text
+                    style={[
+                      styles.processingTitle,
+                      ledgerStatus === 'error' && styles.errorTitle,
+                    ]}
+                  >
+                    {getLedgerStatusMessage(ledgerStatus).title}
+                  </Text>
+                  <Text style={styles.processingMessage}>
+                    {getLedgerStatusMessage(ledgerStatus).message}
+                  </Text>
+                  {ledgerDevice && (
+                    <View style={styles.deviceStatusContainer}>
+                      <View
+                        style={[
+                          styles.deviceStatusIndicator,
+                          ledgerDevice.connected
+                            ? styles.deviceConnected
+                            : styles.deviceDisconnected,
+                        ]}
+                      />
+                      <Text style={styles.deviceStatusText}>
+                        {ledgerDevice.connected
+                          ? `${ledgerDevice.name} connected`
+                          : `${ledgerDevice.name} detected`}
+                      </Text>
+                    </View>
+                  )}
+                </>
+              ) : (
+                <>
+                  <ActivityIndicator
+                    size="large"
+                    color={theme.colors.primary}
+                  />
+                  <Text style={styles.processingTitle}>
+                    Processing Transaction
+                  </Text>
+                  <Text style={styles.processingMessage}>
+                    Please wait while your transaction is being processed...
+                  </Text>
+                </>
+              )}
+            </View>
+          ) : biometricAuthenticated ? (
+            <View style={styles.confirmationContainer}>
+              <Ionicons
+                name="checkmark-circle"
+                size={48}
+                color={theme.colors.success}
+              />
+              <Text style={styles.confirmationTitle}>
+                Authentication Successful
+              </Text>
+              <Text style={styles.confirmationMessage}>
+                Tap &quot;Confirm&quot; to proceed with the transaction
+              </Text>
+            </View>
+          ) : (
+            <>
+              {!isPassphrase && renderPinDots()}
+
+              {shouldUseBiometrics && !isLocked && (
+                <TouchableOpacity
+                  style={styles.biometricButton}
+                  onPress={promptBiometric}
+                  disabled={isAuthenticating}
+                >
+                  <Ionicons
+                    name="finger-print"
+                    size={26}
+                    color={theme.colors.primaryDark}
+                  />
+                  <Text style={styles.biometricText}>Use Biometric</Text>
+                </TouchableOpacity>
+              )}
+
+              {isPassphrase ? renderPassphraseInput() : keypad}
+
+              {isLocked && (
+                <View style={styles.lockoutContainer}>
+                  <Text style={styles.lockoutText}>
+                    Authentication temporarily locked due to too many failed
+                    attempts
+                  </Text>
+                </View>
+              )}
+            </>
+          )}
+        </ScrollView>
+
+        <View style={styles.buttonContainer}>
+          {isProcessing ? (
+            isLedgerFlow && ledgerStatus === 'error' ? (
+              // Show retry and cancel buttons for Ledger errors
+              <>
+                <TouchableOpacity
+                  style={[styles.button, styles.cancelButton]}
+                  onPress={onCancel}
+                >
+                  <Text style={styles.cancelButtonText}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.button, styles.confirmButton]}
+                  onPress={onLedgerRetry || (() => {})}
+                  disabled={!onLedgerRetry}
+                >
+                  <Text style={styles.confirmButtonText}>Try Again</Text>
+                </TouchableOpacity>
+              </>
+            ) : (
+              // No buttons during normal processing - user must wait
+              <View style={styles.processingButtons}>
+                <Text style={styles.processingButtonText}>
+                  {isLedgerFlow ? 'Waiting for Ledger...' : 'Please wait...'}
+                </Text>
+              </View>
+            )
+          ) : biometricAuthenticated ? (
+            <>
+              <TouchableOpacity
+                style={[styles.button, styles.cancelButton]}
+                onPress={handleBiometricCancel}
+                disabled={isAuthenticating}
+              >
+                <Text style={styles.cancelButtonText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.button, styles.confirmButton]}
+                onPress={handleBiometricConfirm}
+                disabled={isAuthenticating}
+              >
+                <Text style={styles.confirmButtonText}>Confirm</Text>
+              </TouchableOpacity>
+            </>
+          ) : (
+            <TouchableOpacity
+              style={[styles.button, styles.cancelButton]}
+              onPress={handleCancel}
+              disabled={isAuthenticating}
+            >
+              <Text style={styles.cancelButtonText}>Cancel</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+
+        {attempts > 0 && (
+          <Text style={styles.attemptsText}>
+            Failed attempts: {attempts}/{MAX_ATTEMPTS}
+          </Text>
+        )}
+      </GlassSurface>
+    </View>
+  );
+
+  if (inline) {
+    if (!visible || covered) return null;
+    return (
+      <View style={StyleSheet.absoluteFill} accessibilityViewIsModal>
+        {content}
+      </View>
+    );
+  }
+
   return (
     <Modal
       visible={visible && !covered}
@@ -509,195 +721,7 @@ export default function UnifiedAuthModal({
         }
       }}
     >
-      <View style={styles.overlay}>
-        <GlassSurface level={3} style={styles.modal}>
-          {/* Scrolls when large text makes the content taller than the card;
-              the buttons below stay fixed. */}
-          <ScrollView
-            style={styles.scrollArea}
-            keyboardShouldPersistTaps="handled"
-          >
-            <View style={styles.header}>
-              <Ionicons
-                name="shield-checkmark"
-                size={32}
-                color={theme.colors.primary}
-              />
-              <Text style={styles.title}>{title}</Text>
-              <Text style={styles.message}>{message}</Text>
-            </View>
-
-            {isAuthenticating ? (
-              <View style={styles.loadingContainer}>
-                <ActivityIndicator size="large" color={theme.colors.primary} />
-                <Text style={styles.loadingText}>Authenticating...</Text>
-              </View>
-            ) : isProcessing ? (
-              <View style={styles.processingContainer}>
-                {isLedgerFlow ? (
-                  <>
-                    <Ionicons
-                      name={getLedgerStatusMessage(ledgerStatus).icon as any}
-                      size={48}
-                      color={
-                        ledgerStatus === 'error'
-                          ? theme.colors.error
-                          : theme.colors.primary
-                      }
-                    />
-                    <Text
-                      style={[
-                        styles.processingTitle,
-                        ledgerStatus === 'error' && styles.errorTitle,
-                      ]}
-                    >
-                      {getLedgerStatusMessage(ledgerStatus).title}
-                    </Text>
-                    <Text style={styles.processingMessage}>
-                      {getLedgerStatusMessage(ledgerStatus).message}
-                    </Text>
-                    {ledgerDevice && (
-                      <View style={styles.deviceStatusContainer}>
-                        <View
-                          style={[
-                            styles.deviceStatusIndicator,
-                            ledgerDevice.connected
-                              ? styles.deviceConnected
-                              : styles.deviceDisconnected,
-                          ]}
-                        />
-                        <Text style={styles.deviceStatusText}>
-                          {ledgerDevice.connected
-                            ? `${ledgerDevice.name} connected`
-                            : `${ledgerDevice.name} detected`}
-                        </Text>
-                      </View>
-                    )}
-                  </>
-                ) : (
-                  <>
-                    <ActivityIndicator
-                      size="large"
-                      color={theme.colors.primary}
-                    />
-                    <Text style={styles.processingTitle}>
-                      Processing Transaction
-                    </Text>
-                    <Text style={styles.processingMessage}>
-                      Please wait while your transaction is being processed...
-                    </Text>
-                  </>
-                )}
-              </View>
-            ) : biometricAuthenticated ? (
-              <View style={styles.confirmationContainer}>
-                <Ionicons
-                  name="checkmark-circle"
-                  size={48}
-                  color={theme.colors.success}
-                />
-                <Text style={styles.confirmationTitle}>
-                  Authentication Successful
-                </Text>
-                <Text style={styles.confirmationMessage}>
-                  Tap &quot;Confirm&quot; to proceed with the transaction
-                </Text>
-              </View>
-            ) : (
-              <>
-                {!isPassphrase && renderPinDots()}
-
-                {shouldUseBiometrics && !isLocked && (
-                  <TouchableOpacity
-                    style={styles.biometricButton}
-                    onPress={promptBiometric}
-                    disabled={isAuthenticating}
-                  >
-                    <Ionicons
-                      name="finger-print"
-                      size={26}
-                      color={theme.colors.primaryDark}
-                    />
-                    <Text style={styles.biometricText}>Use Biometric</Text>
-                  </TouchableOpacity>
-                )}
-
-                {isPassphrase ? renderPassphraseInput() : keypad}
-
-                {isLocked && (
-                  <View style={styles.lockoutContainer}>
-                    <Text style={styles.lockoutText}>
-                      Authentication temporarily locked due to too many failed
-                      attempts
-                    </Text>
-                  </View>
-                )}
-              </>
-            )}
-          </ScrollView>
-
-          <View style={styles.buttonContainer}>
-            {isProcessing ? (
-              isLedgerFlow && ledgerStatus === 'error' ? (
-                // Show retry and cancel buttons for Ledger errors
-                <>
-                  <TouchableOpacity
-                    style={[styles.button, styles.cancelButton]}
-                    onPress={onCancel}
-                  >
-                    <Text style={styles.cancelButtonText}>Cancel</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[styles.button, styles.confirmButton]}
-                    onPress={onLedgerRetry || (() => {})}
-                    disabled={!onLedgerRetry}
-                  >
-                    <Text style={styles.confirmButtonText}>Try Again</Text>
-                  </TouchableOpacity>
-                </>
-              ) : (
-                // No buttons during normal processing - user must wait
-                <View style={styles.processingButtons}>
-                  <Text style={styles.processingButtonText}>
-                    {isLedgerFlow ? 'Waiting for Ledger...' : 'Please wait...'}
-                  </Text>
-                </View>
-              )
-            ) : biometricAuthenticated ? (
-              <>
-                <TouchableOpacity
-                  style={[styles.button, styles.cancelButton]}
-                  onPress={handleBiometricCancel}
-                  disabled={isAuthenticating}
-                >
-                  <Text style={styles.cancelButtonText}>Cancel</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.button, styles.confirmButton]}
-                  onPress={handleBiometricConfirm}
-                  disabled={isAuthenticating}
-                >
-                  <Text style={styles.confirmButtonText}>Confirm</Text>
-                </TouchableOpacity>
-              </>
-            ) : (
-              <TouchableOpacity
-                style={[styles.button, styles.cancelButton]}
-                onPress={handleCancel}
-                disabled={isAuthenticating}
-              >
-                <Text style={styles.cancelButtonText}>Cancel</Text>
-              </TouchableOpacity>
-            )}
-          </View>
-
-          {attempts > 0 && (
-            <Text style={styles.attemptsText}>
-              Failed attempts: {attempts}/{MAX_ATTEMPTS}
-            </Text>
-          )}
-        </GlassSurface>
-      </View>
+      {content}
     </Modal>
   );
 }

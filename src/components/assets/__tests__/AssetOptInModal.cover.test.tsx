@@ -104,6 +104,8 @@ async function openAsset(authenticateNow = true) {
 
 beforeEach(() => {
   resetCoverForTests();
+  onClose.mockClear();
+  verifyPin.mockReset();
   mockBiometricEnabled = false;
   submit.mockResolvedValue('TXID');
   jest.spyOn(Alert, 'alert').mockImplementation(() => {});
@@ -199,4 +201,55 @@ it('keeps the search and the selected asset, hidden while covered', async () => 
   expect(view.getByPlaceholderText(PLACEHOLDER).props.value).toBe('USDC');
   expect(view.getByRole('button', { name: 'Opt In' })).toBeEnabled();
   expect(onClose).not.toHaveBeenCalled();
+});
+
+const nativeModals = (view: Awaited<ReturnType<typeof openAsset>>) =>
+  view.container.queryAll((node) => node.type === 'Modal');
+
+it('authenticates inside its own native Modal, not a second one', async () => {
+  const view = await openAsset();
+  expect(nativeModals(view)).toHaveLength(1);
+});
+
+it.each([false, true])(
+  'the Android back button leaves a pending PIN check=%s unused',
+  async (pending) => {
+    const check = deferred<boolean>();
+    verifyPin.mockReturnValueOnce(check.promise);
+    const view = await openAsset();
+    if (pending)
+      for (const digit of ['1', '2', '3', '4', '5', '6'])
+        await fireEvent.press(view.getByText(digit));
+
+    await fireEvent(nativeModals(view)[0], 'requestClose');
+    expect(view.queryByText(AUTH_TITLE)).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    await act(async () => check.resolve(true));
+    expect(submit).not.toHaveBeenCalled();
+
+    await fireEvent(nativeModals(view)[0], 'requestClose');
+    expect(onClose).toHaveBeenCalledTimes(1);
+  }
+);
+
+it('stays open after a lock while an opt-in is being submitted', async () => {
+  verifyPin.mockResolvedValueOnce(true);
+  const pending = deferred<string>();
+  submit.mockReturnValueOnce(pending.promise);
+  const view = await openAsset();
+  for (const digit of ['1', '2', '3', '4', '5', '6'])
+    await fireEvent.press(view.getByText(digit));
+  expect(submit).toHaveBeenCalledTimes(1);
+  await cover(true);
+  await cover(false);
+
+  const close = view.getByRole('button', { name: 'Close' });
+  expect(close).toBeDisabled();
+  await fireEvent.press(close);
+  await fireEvent(nativeModals(view)[0], 'requestClose');
+  expect(onClose).not.toHaveBeenCalled();
+
+  await act(async () => pending.resolve('TXID'));
+  await fireEvent.press(view.getByRole('button', { name: 'Close' }));
+  expect(onClose).toHaveBeenCalledTimes(1);
 });

@@ -6,6 +6,7 @@ import { useMotion } from '@/hooks/useMotion';
 import { useCoverPaused } from '@/hooks/useCoverPaused';
 import React, { useState, useCallback, useEffect } from 'react';
 import {
+  Keyboard,
   View,
   Text,
   TextInput,
@@ -90,8 +91,8 @@ export default function AssetOptInModal({
   const [error, setError] = useState<string>('');
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
-  // A cover unmounts the authentication step nested in the Modal, and showing
-  // it again would prompt again, even while an opt-in is being submitted. So a
+  // A cover unmounts the authentication step inside the Modal, and showing it
+  // again would prompt again, even while an opt-in is being submitted. So a
   // cover closes the step; the selected asset and isProcessing stay.
   const covered = useCoverPaused();
   if (covered && showAuthModal) setShowAuthModal(false);
@@ -237,6 +238,7 @@ export default function AssetOptInModal({
     }
 
     setError('');
+    Keyboard.dismiss();
     setShowAuthModal(true);
   };
 
@@ -297,23 +299,34 @@ export default function AssetOptInModal({
     }
   };
 
+  // Closing resets the sheet, so while an opt-in is being submitted it stays
+  // open: reopened, it would offer the same opt-in for signing again.
+  const handleClose = () => {
+    if (!isProcessing) onClose();
+  };
+
   return (
     <AppModal
       visible={visible}
       animationType={reduced ? 'fade' : 'slide'}
       presentationStyle="pageSheet"
-      onRequestClose={onClose}
+      onRequestClose={showAuthModal ? handleAuthCancel : handleClose}
     >
       <View
         style={[
           styles.container,
           { paddingTop: insets.top, paddingBottom: insets.bottom },
         ]}
+        accessibilityElementsHidden={showAuthModal}
+        importantForAccessibility={
+          showAuthModal ? 'no-hide-descendants' : 'auto'
+        }
       >
         {/* Header */}
         <View style={styles.header}>
           <TouchableOpacity
-            onPress={onClose}
+            onPress={handleClose}
+            disabled={isProcessing}
             style={styles.closeButton}
             accessibilityRole="button"
             accessibilityLabel="Close"
@@ -528,6 +541,7 @@ export default function AssetOptInModal({
       </View>
 
       <UnifiedAuthModal
+        inline
         visible={showAuthModal}
         onSuccess={handleAuthSuccess}
         onCancel={handleAuthCancel}
