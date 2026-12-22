@@ -5,13 +5,26 @@ import { GlassSurface } from '@/components/common/GlassSurface';
 import WholeWordText from '@/components/common/WholeWordText';
 import { GlassSheet } from '@/components/common/GlassSheet';
 import { Ionicons } from '@/components/common/Ionicons';
+import LedgerPromptHost from '@/components/ledger/LedgerPromptHost';
+import { useLedgerPromptClaim } from '@/components/ledger/ledgerPromptClaim';
+import {
+  getLedgerActivity,
+  subscribeLedgerActivity,
+} from '@/services/ledger/activity';
 import { proposalStatusTone } from './proposalStatusTone';
 import { plainQuotes, stripDappText } from '@/utils/dappText';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import {
   Alert,
   Linking,
   ActivityIndicator,
+  Platform,
   StyleSheet,
   Text,
   TextInput,
@@ -103,6 +116,14 @@ export function ProposalCard({
   );
   const reason = approved ? 'approved' : approvalReason;
   const [rejecting, setRejecting] = useState(false);
+  // iOS drops a Modal presented over another, so the Ledger prompt is drawn
+  // inside the sheet there. Android stacks them.
+  const inlineLedgerPrompt = Platform.OS === 'ios';
+  useLedgerPromptClaim(inlineLedgerPrompt && rejecting && open);
+  const ledgerActive = !!useSyncExternalStore(
+    subscribeLedgerActivity,
+    getLedgerActivity
+  );
   const [text, setText] = useState('');
   const [quote, setQuote] = useState<{ text: string; fee: bigint }>();
   const quotedFee = quote?.text === text ? quote.fee : undefined;
@@ -538,6 +559,9 @@ export function ProposalCard({
           title="Reject proposal"
           scrollable
           keyboardAvoiding
+          overlay={
+            inlineLedgerPrompt && ledgerActive && <LedgerPromptHost inline />
+          }
         >
           <View style={styles.content}>
             <Text style={styles.body}>Reason (optional)</Text>

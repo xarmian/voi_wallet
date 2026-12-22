@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useSyncExternalStore } from 'react';
+import { Keyboard } from 'react-native';
 import { useIsFocused } from '@react-navigation/native';
 import {
   getLedgerActivity,
@@ -8,19 +9,32 @@ import { ledgerTransportService } from '@/services/ledger/transport';
 import { LEDGER_CHAT_DOMAIN } from '@/services/messaging/ledgerChatKey';
 import SigningPrompt from './SigningPrompt';
 import LedgerConnectionModal from './ConnectionModal';
+import { useLedgerPromptClaimed } from './ledgerPromptClaim';
 
-export default function LedgerPromptHost() {
+interface Props {
+  /**
+   * Draw the prompts over the parent, which is a native Modal, instead of in
+   * native Modals of their own. The parent's owner holds useLedgerPromptClaim.
+   */
+  inline?: boolean;
+}
+
+export default function LedgerPromptHost({ inline = false }: Props) {
   const activity = useSyncExternalStore(
     subscribeLedgerActivity,
     getLedgerActivity
   );
-  return activity ? <ActivePrompt activity={activity} /> : null;
+  const claimed = useLedgerPromptClaimed();
+  if (!activity || (claimed && !inline)) return null;
+  return <ActivePrompt activity={activity} inline={inline} />;
 }
 
 function ActivePrompt({
   activity,
+  inline,
 }: {
   activity: NonNullable<ReturnType<typeof getLedgerActivity>>;
+  inline: boolean;
 }) {
   const focused = useIsFocused();
   const [connecting, setConnecting] = useState(false);
@@ -40,12 +54,18 @@ function ActivePrompt({
       disconnected();
     };
   }, []);
+  // A native Modal takes the focus from a text field under it; an inline prompt
+  // has to close the keyboard itself.
+  useEffect(() => {
+    if (inline) Keyboard.dismiss();
+  }, [inline, activity]);
   if (!focused) return null;
   const chat = activity.kind === 'chat-key';
   const repeat = chat && activity.step === 'repeat';
   return (
     <>
       <SigningPrompt
+        inline={inline}
         visible={!connecting}
         onCancel={activity.cancel}
         device={device}
@@ -68,6 +88,7 @@ function ActivePrompt({
         }
       />
       <LedgerConnectionModal
+        inline={inline}
         visible={connecting}
         onClose={() => setConnecting(false)}
         initialDeviceId={activity.deviceId}

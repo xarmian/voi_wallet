@@ -1,7 +1,7 @@
 import React from 'react';
 import { fireEvent, render } from '@testing-library/react-native';
 
-let mockModalVisible: boolean;
+let mockModalVisible: boolean | undefined;
 jest.mock('react-native', () => {
   const native = jest.requireActual('react-native');
   const descriptors = Object.getOwnPropertyDescriptors(native);
@@ -69,5 +69,24 @@ describe('SigningPrompt lock cover', () => {
     await fireEvent.press(view.getByText('Try Again'));
     expect(onSuccess).toHaveBeenCalledTimes(1);
     expect(onCancel).not.toHaveBeenCalled();
+  });
+
+  it('draws inline without a native Modal, and nothing while covered or not visible', async () => {
+    const inline = (visible = true) => (
+      <SigningPrompt visible={visible} onCancel={onCancel} inline />
+    );
+    mockModalVisible = undefined;
+    const view = await render(inline());
+    expect(view.getByText('Confirm on Ledger')).toBeTruthy();
+    mockCovered = true;
+    await view.rerender(inline());
+    expect(view.toJSON()).toBeNull();
+    mockCovered = false;
+    await view.rerender(inline());
+    await fireEvent.press(view.getByText('Cancel'));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    await view.rerender(inline(false));
+    expect(view.toJSON()).toBeNull();
+    expect(mockModalVisible).toBeUndefined();
   });
 });

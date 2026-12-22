@@ -21,6 +21,7 @@ jest.mock('@/services/secure/keyManager', () => ({
     revealPrivateKey: (...args: unknown[]) => mockReveal(...(args as [])),
   },
 }));
+jest.mock('@/components/UnifiedAuthModal', () => () => null);
 jest.mock('@/services/secure/freshAuth', () => {
   class FreshAuthError extends Error {
     code: string;
@@ -31,6 +32,7 @@ jest.mock('@/services/secure/freshAuth', () => {
   }
   return {
     FreshAuthError,
+    registerFreshAuthPrompter: () => () => {},
     withFreshAuth: (
       _reason: string,
       fn: (cap: object) => unknown,

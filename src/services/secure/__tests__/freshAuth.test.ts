@@ -223,4 +223,66 @@ describe('fresh authentication capabilities', () => {
     ).resolves.toBe('ok');
     second();
   });
+
+  describe('with several prompters registered', () => {
+    const ask = () => withFreshAuth('reveal_recovery_phrase', async () => 'ok');
+    const register = () => {
+      const prompt = jest.fn(async () => true);
+      return { prompt, unregister: registerFreshAuthPrompter(prompt) };
+    };
+
+    it('asks only the newest', async () => {
+      const older = register();
+      const newest = register();
+      await expect(ask()).resolves.toBe('ok');
+      expect(newest.prompt).toHaveBeenCalledTimes(1);
+      expect(older.prompt).not.toHaveBeenCalled();
+      newest.unregister();
+      older.unregister();
+    });
+
+    it('asks the older one again once the newest is unregistered', async () => {
+      const older = register();
+      const newest = register();
+      newest.unregister();
+      await expect(ask()).resolves.toBe('ok');
+      expect(older.prompt).toHaveBeenCalledTimes(1);
+      expect(newest.prompt).not.toHaveBeenCalled();
+      older.unregister();
+    });
+
+    it('keeps the newest when the older one is unregistered first', async () => {
+      const older = register();
+      const newest = register();
+      older.unregister();
+      await expect(ask()).resolves.toBe('ok');
+      expect(newest.prompt).toHaveBeenCalledTimes(1);
+      expect(older.prompt).not.toHaveBeenCalled();
+      newest.unregister();
+      await expect(ask()).rejects.toMatchObject({ code: 'unavailable' });
+    });
+
+    it('ignores a second unregister, even for a prompter registered twice', async () => {
+      const prompt = jest.fn(async () => true);
+      const first = registerFreshAuthPrompter(prompt);
+      const second = registerFreshAuthPrompter(prompt);
+      second();
+      second();
+      await expect(ask()).resolves.toBe('ok');
+      expect(prompt).toHaveBeenCalledTimes(1);
+      first();
+      first();
+      await expect(ask()).rejects.toMatchObject({ code: 'unavailable' });
+    });
+
+    it('is unavailable once every prompter is unregistered', async () => {
+      const older = register();
+      const newest = register();
+      newest.unregister();
+      older.unregister();
+      await expect(ask()).rejects.toMatchObject({ code: 'unavailable' });
+      expect(older.prompt).not.toHaveBeenCalled();
+      expect(newest.prompt).not.toHaveBeenCalled();
+    });
+  });
 });

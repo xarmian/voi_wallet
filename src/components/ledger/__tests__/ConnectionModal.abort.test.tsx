@@ -61,18 +61,19 @@ const pendingConnect = () => {
   return handle;
 };
 
-const modal = (visible: boolean) => (
+const modal = (visible: boolean, inline?: boolean) => (
   <LedgerConnectionModal
     visible={visible}
+    inline={inline}
     onClose={() => {}}
     initialDeviceId={DEVICE.id}
   />
 );
 
 /** Open the modal on the device and start its connect. */
-async function connecting() {
+async function connecting(inline?: boolean) {
   const connect = pendingConnect();
-  const view = await render(modal(true));
+  const view = await render(modal(true, inline));
   await flush();
   // Not awaited: the press resolves only when the connect settles.
   void fireEvent.press(view.getByText('Connect'));
@@ -136,6 +137,34 @@ describe('LedgerConnectionModal connect abort', () => {
     expect(view.getByText('Close')).toBeTruthy();
     expect(connect.signal!.aborted).toBe(false);
     expect(service.connect).toHaveBeenCalledTimes(1);
+    await view.unmount();
+    resetCoverForTests();
+  });
+
+  it('draws inline without a native Modal, and hiding it aborts its connect', async () => {
+    const { view, connect } = await connecting(true);
+    expect(
+      view.container.queryAll((node) => node.type === 'Modal')
+    ).toHaveLength(0);
+
+    await view.rerender(modal(false, true));
+    await flush();
+
+    expect(view.toJSON()).toBeNull();
+    expect(connect.signal!.aborted).toBe(true);
+    await view.unmount();
+  });
+
+  it('a lock hides the inline view without aborting its connect', async () => {
+    resetCoverForTests();
+    const { view, connect } = await connecting(true);
+
+    await act(async () => setCovered(true));
+    expect(view.toJSON()).toBeNull();
+    await act(async () => setCovered(false));
+
+    expect(view.getByText('Close')).toBeTruthy();
+    expect(connect.signal!.aborted).toBe(false);
     await view.unmount();
     resetCoverForTests();
   });

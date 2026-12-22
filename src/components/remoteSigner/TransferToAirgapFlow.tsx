@@ -38,6 +38,7 @@ import { RemoteSignerResponse } from '@/types/remoteSigner';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { SecureKeyManager } from '@/services/secure/keyManager';
 import { withFreshAuth } from '@/services/secure/freshAuth';
+import UnifiedAuthModal from '@/components/UnifiedAuthModal';
 import { AnimatedQRCode } from '@/components/remoteSigner/AnimatedQRCode';
 import { AnimatedQRScanner } from '@/components/remoteSigner/AnimatedQRScanner';
 import { verifyAirgapTransferConfirmation } from '@/utils/signatureVerification';
@@ -45,6 +46,7 @@ import { generateArc0300AccountExportUri } from '@/utils/arc0300';
 import { getNetworkConfig } from '@/services/network/config';
 import { useCurrentNetwork } from '@/store/networkStore';
 import { useSecureScreen } from '@/hooks/useSecureScreen';
+import { useFreshAuthPrompt } from '@/hooks/useFreshAuthPrompt';
 
 // QR scan colors stay fixed in both themes.
 const QR_COLORS = { background: 'white' } as const;
@@ -81,6 +83,10 @@ export function TransferToAirgapFlow({
   // Block OS screenshots / screen recordings: this flow displays an ARC-0300 QR
   // code that encodes the account's PRIVATE KEY. No-op on web/extension.
   useSecureScreen();
+
+  // The key export's prompt draws inside this flow's Modal: iOS would drop the
+  // app-wide host's Modal while this one is presented.
+  const prompt = useFreshAuthPrompt();
 
   const [state, setState] = useState<TransferState>('disclaimer');
   const [error, setError] = useState<string | null>(null);
@@ -834,7 +840,9 @@ export function TransferToAirgapFlow({
       visible={!covered}
       animationType="slide"
       presentationStyle="pageSheet"
-      onRequestClose={canClose ? onCancel : undefined}
+      onRequestClose={
+        prompt.open ? prompt.cancel : canClose ? onCancel : undefined
+      }
     >
       <ColumnSafeArea
         style={[
@@ -842,6 +850,8 @@ export function TransferToAirgapFlow({
           { backgroundColor: theme.colors.modalBackground },
         ]}
         edges={['top', 'bottom']}
+        accessibilityElementsHidden={prompt.open}
+        importantForAccessibility={prompt.open ? 'no-hide-descendants' : 'auto'}
       >
         {/* Header */}
         <View
@@ -885,6 +895,8 @@ export function TransferToAirgapFlow({
         {/* Content */}
         <View style={styles.content}>{renderContent()}</View>
       </ColumnSafeArea>
+
+      <UnifiedAuthModal inline {...prompt.props} />
     </Modal>
   );
 }
