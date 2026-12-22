@@ -84,7 +84,8 @@ export function phrasePartialResultCopy(
 }
 
 /** The success text when onlyStandardKeyRestored. */
-export const STANDARD_KEY_RESTORED_COPY = 'The key for this account was added.';
+export const PHRASE_STANDARD_RESTORED_COPY =
+  'The key for this account was added.';
 
 /** All the import did was put the standard account's key back. */
 export function onlyStandardKeyRestored(result: PhraseImportOutcome): boolean {

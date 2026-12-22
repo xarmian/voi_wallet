@@ -58,7 +58,7 @@ import {
 import {
   onlyStandardKeyRestored,
   phrasePartialResultCopy,
-  STANDARD_KEY_RESTORED_COPY,
+  PHRASE_STANDARD_RESTORED_COPY,
 } from '@/services/secure/falcon/postQuantum';
 import { completeCreateCommit } from '@/utils/createAccountHandoff';
 import { AppLockSignal } from '@/services/secure/appLockState';
@@ -741,7 +741,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
               Alert.alert('Account partly added', partialResult);
             } else if (addingAccount) {
               successMessage = onlyStandardKeyRestored(result)
-                ? STANDARD_KEY_RESTORED_COPY
+                ? PHRASE_STANDARD_RESTORED_COPY
                 : 'Account imported successfully!';
             }
           } else {

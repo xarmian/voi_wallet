@@ -55,7 +55,7 @@ import {
   onlyStandardKeyRestored,
   PHRASE_RESOLVING_COPY,
   phrasePartialResultCopy,
-  STANDARD_KEY_RESTORED_COPY,
+  PHRASE_STANDARD_RESTORED_COPY,
 } from '@/services/secure/falcon/postQuantum';
 import {
   PhraseCheckNotReadyError,
@@ -728,7 +728,7 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
           if (result.added.length + result.keyRestored.length > 1) {
             successMessage = 'Accounts imported successfully!';
           } else if (onlyStandardKeyRestored(result)) {
-            successMessage = STANDARD_KEY_RESTORED_COPY;
+            successMessage = PHRASE_STANDARD_RESTORED_COPY;
           }
         } else {
           try {
@@ -745,7 +745,7 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
               .getState()
               .repairRekeyedKey({ mnemonic, backupVerified });
             if (!repaired) throw error;
-            successMessage = STANDARD_KEY_RESTORED_COPY;
+            successMessage = PHRASE_STANDARD_RESTORED_COPY;
           }
         }
 
