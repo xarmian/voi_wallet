@@ -49,6 +49,14 @@ import {
 } from '../secure/AccountSecureStorage';
 import { canTransferOwnKey, isOwnKeyType } from './ownKeyCustody';
 import {
+  REKEYED_KEY_REPAIR_LOCKED_COPY,
+  REKEYED_KEY_REPAIR_NOT_ELIGIBLE_COPY,
+  REKEYED_KEY_REPAIR_SKIPPED_COPY,
+  REKEYED_KEY_REPAIR_SLOT_OCCUPIED_COPY,
+  REKEYED_KEY_REPAIR_UNCONFIRMED_COPY,
+  RekeyedKeyRepairError,
+} from './rekeyedKeyRepairError';
+import {
   FALCON_SIGNER_BUSY_COPY,
   FALCON_SIGNER_UPGRADE_PENDING_COPY,
   tryLockFalconKey,
@@ -445,6 +453,111 @@ export class MultiAccountWalletService {
       return null;
     }
     return record;
+  }
+
+  /**
+   * A phrase import found the phrase's standard address taken. When the one
+   * record there is a rekeyed account that holds its original key, the
+   * phrase's key goes back into that record's empty key slot, and its secure
+   * metadata and account-list entry are written again when they are absent
+   * (repairMissingKeyForRestore). Returns the record, marked as backed up when
+   * `backupVerified`; a failure to mark it is a redacted warning. Returns
+   * null, with nothing written, when any other record is there, the slot
+   * already holds the key or the wallet can't be read: the account is a
+   * duplicate. A key that wasn't added, or whose write isn't confirmed, throws
+   * RekeyedKeyRepairError. ResetRacedError passes through. The derived key is
+   * zeroed on every path.
+   */
+  static async repairRekeyedKeyFromPhrase(request: {
+    mnemonic: string;
+    backupVerified: boolean;
+  }): Promise<RekeyedAccountMetadata | null> {
+    // Captured before the first await (see createStandardAccount).
+    const creationGen = AccountSecureStorage.getResetGeneration();
+    const { addr, sk } = this.accountFromMnemonic(request.mnemonic);
+    try {
+      const address = addr.toString();
+      let record: RekeyedAccountMetadata | null;
+      try {
+        record = this.rekeyedOwnerAt(await this.readWalletStrict(), address);
+      } catch {
+        return null;
+      }
+      if (!record) return null;
+      const { id } = record;
+      const refused = (copy: string) =>
+        new RekeyedKeyRepairError(copy, 'refused');
+      const unconfirmed = () =>
+        new RekeyedKeyRepairError(
+          REKEYED_KEY_REPAIR_UNCONFIRMED_COPY,
+          'unconfirmed'
+        );
+      let result: RepairResult;
+      try {
+        result = await AccountSecureStorage.repairMissingKeyForRestore(
+          record,
+          sk,
+          creationGen,
+          async () =>
+            this.rekeyedOwnerAt(await this.readWalletStrict(), address)?.id ===
+            id,
+          { recreateMissingRecord: true }
+        );
+      } catch (error) {
+        // The repair throws this only before the key is written.
+        if (error instanceof VaultChangedDuringReadError) {
+          throw refused(REKEYED_KEY_REPAIR_LOCKED_COPY);
+        }
+        if (error instanceof WriteOutcomeUnknownError) throw unconfirmed();
+        throw error;
+      }
+      switch (result.kind) {
+        case 'repaired':
+          break;
+        case 'not-empty':
+          if (result.state === 'key-matches') return null;
+          throw refused(REKEYED_KEY_REPAIR_SLOT_OCCUPIED_COPY);
+        case 'not-eligible':
+          throw refused(REKEYED_KEY_REPAIR_NOT_ELIGIBLE_COPY);
+        case 'skipped':
+          throw refused(REKEYED_KEY_REPAIR_SKIPPED_COPY);
+        case 'unconfirmed':
+          throw unconfirmed();
+      }
+      if (request.backupVerified) {
+        try {
+          const committed = await this.markBackupVerified(id, address);
+          if (committed.type === AccountType.REKEYED) return committed;
+        } catch (error) {
+          console.warn(
+            "Could not record the backup as verified after putting a rekeyed account's key back:",
+            redactError(error)
+          );
+        }
+      }
+      return record;
+    } finally {
+      sk.fill(0);
+    }
+  }
+
+  /**
+   * The rekeyed record at `address` that holds its original key, when it is
+   * the only record there. Else null.
+   */
+  private static rekeyedOwnerAt(
+    wallet: Wallet | null,
+    address: string
+  ): RekeyedAccountMetadata | null {
+    const there = (wallet?.accounts ?? []).filter(
+      (acc) => acc.address === address
+    );
+    const record = there[0];
+    return there.length === 1 &&
+      record.type === AccountType.REKEYED &&
+      record.originalOwner === true
+      ? record
+      : null;
   }
 
   /** The standard (ed25519) address of 32 bytes of phrase entropy. */
