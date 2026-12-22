@@ -48,6 +48,8 @@ jest.mock('@/services/network', () => {
     getSuggestedParams: (...args: unknown[]) => mockGetSuggestedParams(...args),
     getAlgodClient: (...args: unknown[]) => mockGetAlgodClient(...args),
     getAccountBalance: (...args: unknown[]) => mockGetAccountBalance(...args),
+    // The same figures, as a native send reads them.
+    getAccountFunds: (...args: unknown[]) => mockGetAccountBalance(...args),
     estimateTransactionFee: async () => 1000,
   };
   return {

@@ -176,6 +176,31 @@ function nftAsset(nft: NFTToken) {
       };
 }
 
+/**
+ * Validates `transfer` and prices the fee its confirmation shows, which the
+ * form's estimate can't be: it may still be running, or be for an earlier state
+ * of the form. Throws when a valid transfer can't be priced.
+ */
+async function validateAndPrice(
+  transfer: Parameters<typeof TransactionService.validateTransaction>[0],
+  account: WalletAccount
+): Promise<{ errors: string[]; fee?: number }> {
+  // Runs alongside validation. Its failure is kept as a value, so it is handled
+  // even when validation ends first.
+  const pricing = TransactionService.estimateTransactionCost(transfer).then(
+    (cost) => ({ fee: cost.fee }),
+    (error: unknown) => ({ error })
+  );
+  const errors = await TransactionService.validateTransaction(
+    transfer,
+    account
+  );
+  if (errors.length > 0) return { errors };
+  const priced = await pricing;
+  if ('error' in priced) throw priced.error;
+  return { errors, fee: priced.fee };
+}
+
 const NICKNAME_NOT_LOOKED_UP =
   "Matches one of your nicknames, so it wasn't looked up. Choose the friend from contacts, or enter their address.";
 
@@ -503,8 +528,8 @@ function SendForm() {
 
   // The options are known once the balance has loaded. Until then (the store
   // gives undefined while it loads, or after a failed load) nothing is
-  // selected, and Send reports a generic selection error rather than "Not
-  // available".
+  // selected: Send says an asset is still loading, and reports a generic
+  // selection error for the native token, never "Not available".
   const optionsBuildFinished = !!storeBalance;
 
   // With no balance in the store yet (Send opened from a link at launch, or
@@ -752,6 +777,15 @@ function SendForm() {
     );
   };
 
+  // The balance omits held assets whose details have not loaded, and counts
+  // them. Until it is complete, an asset missing from it may still be held:
+  // its decimals and balance are unknown, not zero.
+  const assetStillLoading =
+    !!effectiveAssetId &&
+    !getCurrentAssetOption() &&
+    !getCurrentAsset() &&
+    (!storeBalance || !!storeBalance.unresolvedAssets);
+
   const getAssetBalance = () => {
     // Use selectedAsset if available (for multi-network assets)
     const option = getCurrentAssetOption();
@@ -855,7 +889,7 @@ function SendForm() {
   // Inline (as-you-type) amount validation — mirrors the recipient inline-error
   // pattern. Exact BigInt comparison against the spendable base-unit amount.
   const amountError = React.useMemo<string | null>(() => {
-    if (!amount) return null;
+    if (!amount || assetStillLoading) return null;
     const option = getCurrentAssetOption();
     const isNative = option
       ? option.assetId === 0
@@ -872,7 +906,7 @@ function SendForm() {
     } catch {
       return 'Enter a valid amount';
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- deps hand-mirror the inputs of the helpers this memo calls (getCurrentAssetOption / getAssetDecimals / getSpendableBase): amount, accountBalance, estimatedFee, effectiveAssetId, selectedAsset, assetOptions. `accountBalance` here is the identity-validated DERIVED value (it already folds in accountBalanceRecord, activeAccount.address and effectiveNetworkId), so listing it also covers the effective-network keying. Those helpers are read at the current commit; mirror any new read they gain here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- deps hand-mirror the inputs of the helpers this memo calls (getCurrentAssetOption / getAssetDecimals / getSpendableBase): amount, accountBalance, estimatedFee, effectiveAssetId, selectedAsset, assetOptions; the memo reads assetStillLoading itself. `accountBalance` here is the identity-validated DERIVED value (it already folds in accountBalanceRecord, activeAccount.address and effectiveNetworkId), so listing it also covers the effective-network keying. Those helpers are read at the current commit; mirror any new read they gain here.
   }, [
     amount,
     accountBalance,
@@ -880,6 +914,7 @@ function SendForm() {
     effectiveAssetId,
     selectedAsset,
     assetOptions,
+    assetStillLoading,
   ]);
 
   // Removed problematic useEffect that was causing infinite balance reloading
@@ -903,13 +938,23 @@ function SendForm() {
   // prefill bumps `feeRequestNonce` rather than this effect keying on the
   // request itself, so the estimate runs one render later and prices the new
   // request's amount and note, not the previous one's.
+  // While the asset is still loading its decimals and type are unknown, so the
+  // estimate waits. An asset that joins the options later, from a load or a
+  // refresh, is priced when it does.
+  // Every run discards an estimate still in flight. A new request can change
+  // the options in the render before its reset lands, and the estimate that
+  // starts then, for the previous amount, must not outlive the reset. An NFT
+  // send has its own estimate below.
+  const hasAssetOption = !!getCurrentAssetOption();
   useEffect(() => {
-    if (amount && parseFloat(amount) > 0) {
+    if (contextNftToken) return;
+    feeEstimateSeq.current += 1;
+    if (amount && parseFloat(amount) > 0 && !assetStillLoading) {
       // eslint-disable-next-line react-hooks/immutability -- updateFeeEstimate is declared later (see note above); the effect runs post-commit when the binding exists.
       updateFeeEstimate();
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: keyed on `amount` and the request (see the notes above); updateFeeEstimate omitted on purpose.
-  }, [amount, feeRequestNonce]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: keyed on `amount`, the request and the asset joining the options (see the notes above); updateFeeEstimate omitted on purpose.
+  }, [amount, feeRequestNonce, assetStillLoading, hasAssetOption]);
 
   // Fee estimation for NFT transfers. Same item-3 decision: keyed on the token +
   // recipient (an NFT transfer has no user-entered amount), not on the asset/
@@ -1389,7 +1434,7 @@ function SendForm() {
           );
           return;
         }
-        const validationErrors = await TransactionService.validateTransaction(
+        const { errors: validationErrors, fee } = await validateAndPrice(
           {
             from: activeAccount.address,
             to: recipientAddress.trim(),
@@ -1417,7 +1462,7 @@ function SendForm() {
           ...nftAsset(contextNftToken),
           assetDecimals: 0, // NFTs have 0 decimals
           note: note || undefined,
-          estimatedFee: estimatedFee,
+          estimatedFee: fee,
           fromAccount: activeAccount as unknown as WalletAccount,
           nftToken: contextNftToken,
           networkId: contextNftToken.networkId as NetworkId,
@@ -1441,6 +1486,30 @@ function SendForm() {
       }
 
       if (!selectedAsset) {
+        const listIncomplete = !storeBalance || !!storeBalance.unresolvedAssets;
+        if (effectiveAssetId && listIncomplete) {
+          // Load again, so another try can find it. The store runs one load at
+          // a time: this one shares a load in progress or follows it.
+          void loadAccountBalance(activeAccount.id, true);
+          // A list still missing some assets doesn't say which, so ask the node
+          // whether this one is held. No answer means it may be. With no list
+          // yet it may be an ARC-200 token too, which the node can't rule out.
+          const mayBeHeld =
+            !storeBalance ||
+            (await NetworkService.getInstance(effectiveNetworkId)
+              .getAccountFunds(activeAccount.address, effectiveAssetId)
+              .then(
+                (funds) => funds.assetAmount !== null,
+                () => true
+              ));
+          if (mayBeHeld) {
+            Alert.alert(
+              'Still loading',
+              "Some of this account's assets are still loading. Try again in a moment."
+            );
+            return;
+          }
+        }
         // A request used on the active network is looked up there.
         const routeNetwork = (routeParams?.networkId ??
           (routeParams?.requestNetworkId ? currentNetwork : undefined)) as
@@ -1474,8 +1543,7 @@ function SendForm() {
           : 'asa';
       const contractId = assetOption.contractId;
 
-      // Validate transaction
-      const validationErrors = await TransactionService.validateTransaction(
+      const { errors: validationErrors, fee } = await validateAndPrice(
         {
           from: activeAccount.address,
           to: recipientAddress.trim(),
@@ -1505,7 +1573,7 @@ function SendForm() {
         contractId: contractId,
         assetDecimals: getAssetDecimals(),
         note: note || undefined,
-        estimatedFee: estimatedFee,
+        estimatedFee: fee,
         fromAccount: activeAccount as unknown as WalletAccount,
         networkId: effectiveNetworkId,
         ...requestParams,

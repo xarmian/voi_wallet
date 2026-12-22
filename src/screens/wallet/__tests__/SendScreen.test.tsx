@@ -1737,6 +1737,22 @@ describe('ASA NFT sends', () => {
     );
     expect(view.getByText('Asset ID: 2001')).toBeTruthy();
   });
+  it('an NFT send confirms the fee of what is sent, not an estimate still running', async () => {
+    mockEstimateTransactionCost.mockImplementation(() => new Promise(() => {}));
+    const view = await prepare();
+    mockEstimateTransactionCost.mockClear();
+    mockEstimateTransactionCost.mockResolvedValue({ fee: 3000 });
+    await fireEvent.press(
+      view.getByRole('button', { name: 'Send Transaction' })
+    );
+    expect(mockEstimateTransactionCost.mock.calls).toEqual([
+      [expect.objectContaining(transfer)],
+    ]);
+    expect(mockNavigate).toHaveBeenCalledWith(
+      'TransactionConfirmation',
+      expect.objectContaining({ assetId: 2001, estimatedFee: 3000 })
+    );
+  });
   it('an ASA NFT fee estimate uses the ASA path', async () => {
     await prepare();
     expect(mockEstimateTransactionCost).toHaveBeenCalledWith(

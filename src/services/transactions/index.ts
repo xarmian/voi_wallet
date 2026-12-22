@@ -1122,169 +1122,100 @@ export class TransactionService {
         ? NetworkService.getInstance(params.networkId)
         : NetworkService.getInstance();
 
-      const accountBalance = await networkService.getAccountBalance(
-        params.from
-      );
-      const estimatedFee = await networkService.estimateTransactionFee(
-        params.from
-      );
-
       // Check account balance based on asset type
       const assetType = TransactionService.determineAssetType(params);
 
-      if (assetType === 'arc200') {
-        // ARC-200 validation
-        if (!params.contractId) {
-          errors.push('Contract ID is required for ARC-200 transfers');
-        } else {
-          const arc200Asset = accountBalance.assets.find(
-            (a) =>
-              a.assetType === 'arc200' && a.contractId === params.contractId
-          );
-          if (!arc200Asset) {
-            errors.push('ARC-200 token not found in account');
-          } else if (compareBigInt(arc200Asset.amount, params.amount) < 0) {
-            errors.push('Insufficient ARC-200 token balance');
-          }
-        }
+      if (assetType === 'arc200' || assetType === 'arc72') {
+        const accountBalance = await networkService.getAccountBalance(
+          params.from
+        );
+        // Only for its failure: a fee that can't be read refuses the send.
+        await networkService.estimateTransactionFee(params.from);
 
-        // Check if account has enough VOI for fees (and potentially MBR)
-        try {
-          const costEstimate =
-            await Arc200TransactionService.estimateArc200TransferCost({
-              from: params.from,
-              to: params.to,
-              amount: params.amount,
-              contractId: params.contractId || 0,
-              networkId: params.networkId,
-            });
-
-          if (
-            compareBigIntSafe(accountBalance.amount, costEstimate.total) < 0
-          ) {
-            errors.push(
-              'Insufficient VOI balance for ARC-200 transfer fees and MBR'
+        if (assetType === 'arc200') {
+          // ARC-200 validation
+          if (!params.contractId) {
+            errors.push('Contract ID is required for ARC-200 transfers');
+          } else {
+            const arc200Asset = accountBalance.assets.find(
+              (a) =>
+                a.assetType === 'arc200' && a.contractId === params.contractId
             );
+            if (!arc200Asset) {
+              errors.push('ARC-200 token not found in account');
+            } else if (compareBigInt(arc200Asset.amount, params.amount) < 0) {
+              errors.push('Insufficient ARC-200 token balance');
+            }
           }
-        } catch {
-          errors.push('Failed to estimate ARC-200 transfer cost');
-        }
-      } else if (assetType === 'arc72') {
-        // ARC-72 validation
-        if (!params.contractId) {
-          errors.push('Contract ID is required for ARC-72 transfers');
-        }
-        if (!params.tokenId) {
-          errors.push('Token ID is required for ARC-72 transfers');
-        }
 
-        // For ARC-72, we need to verify the user owns this specific NFT
-        // This would typically involve checking with MimirAPI or similar
-        // For now, we'll do a basic contractId check
-        if (params.contractId && params.tokenId) {
-          // TODO: Add specific NFT ownership validation here
-          // This could involve calling MimirAPI to verify ownership
-        }
-
-        // Check if account has enough VOI for fees (and potentially MBR)
-        try {
-          if (params.contractId && params.tokenId) {
+          // Check if account has enough VOI for fees (and potentially MBR)
+          try {
             const costEstimate =
-              await Arc72TransactionService.estimateArc72TransferCost({
+              await Arc200TransactionService.estimateArc200TransferCost({
                 from: params.from,
                 to: params.to,
-                tokenId: params.tokenId,
-                contractId: params.contractId,
+                amount: params.amount,
+                contractId: params.contractId || 0,
+                networkId: params.networkId,
               });
 
             if (
               compareBigIntSafe(accountBalance.amount, costEstimate.total) < 0
             ) {
               errors.push(
-                'Insufficient VOI balance for ARC-72 transfer fees and MBR'
+                'Insufficient VOI balance for ARC-200 transfer fees and MBR'
               );
             }
+          } catch {
+            errors.push('Failed to estimate ARC-200 transfer cost');
           }
-        } catch {
-          errors.push('Failed to estimate ARC-72 transfer cost');
-        }
-      } else if (assetType === 'asa') {
-        // ASA validation
-        const asset = accountBalance.assets.find(
-          (a) => a.assetType === 'asa' && a.assetId === params.assetId
-        );
-        if (!asset) {
-          errors.push('ASA not found in account');
-        } else if (compareBigInt(asset.amount, params.amount) < 0) {
-          errors.push('Insufficient ASA balance');
-        }
+        } else if (assetType === 'arc72') {
+          // ARC-72 validation
+          if (!params.contractId) {
+            errors.push('Contract ID is required for ARC-72 transfers');
+          }
+          if (!params.tokenId) {
+            errors.push('Token ID is required for ARC-72 transfers');
+          }
 
-        // Check if recipient has opted in to receive this ASA
-        if (params.assetId) {
+          // For ARC-72, we need to verify the user owns this specific NFT
+          // This would typically involve checking with MimirAPI or similar
+          // For now, we'll do a basic contractId check
+          if (params.contractId && params.tokenId) {
+            // TODO: Add specific NFT ownership validation here
+            // This could involve calling MimirAPI to verify ownership
+          }
+
+          // Check if account has enough VOI for fees (and potentially MBR)
           try {
-            const recipientBalance = await networkService.getAccountBalance(
-              params.to
-            );
-            const recipientHasAsset = recipientBalance.assets.some(
-              (a) => a.assetType === 'asa' && a.assetId === params.assetId
-            );
+            if (params.contractId && params.tokenId) {
+              const costEstimate =
+                await Arc72TransactionService.estimateArc72TransferCost({
+                  from: params.from,
+                  to: params.to,
+                  tokenId: params.tokenId,
+                  contractId: params.contractId,
+                });
 
-            if (!recipientHasAsset) {
-              // Get asset info for better error message
-              try {
-                const assetInfo = await networkService
-                  .getAlgodClient()
-                  .getAssetByID(params.assetId)
-                  .do();
-                const assetName =
-                  safeDappText(assetInfo.params?.name) ||
-                  safeDappText(assetInfo.params?.unitName) ||
-                  `Asset ${params.assetId}`;
+              if (
+                compareBigIntSafe(accountBalance.amount, costEstimate.total) < 0
+              ) {
                 errors.push(
-                  `Recipient must opt-in to receive ${assetName} (Asset ID: ${params.assetId}). ` +
-                    `The recipient needs to add this asset to their account before they can receive it.`
-                );
-              } catch {
-                errors.push(
-                  `Recipient must opt-in to receive Asset ID ${params.assetId}. ` +
-                    `The recipient needs to add this asset to their account before they can receive it.`
+                  'Insufficient VOI balance for ARC-72 transfer fees and MBR'
                 );
               }
             }
-          } catch (error) {
-            console.warn(
-              'Failed to check recipient ASA opt-in status:',
-              redactError(error)
-            );
-            // Don't fail validation if we can't check - the network will reject it anyway
+          } catch {
+            errors.push('Failed to estimate ARC-72 transfer cost');
           }
         }
-
-        // Check if account has enough VOI for fees
-        if (compareBigInt(accountBalance.amount, estimatedFee) < 0) {
-          errors.push('Insufficient VOI balance for transaction fee');
-        }
-
-        // Paying the fee must not drop the native balance below the account's MBR.
-        const remainingAfterFee =
-          BigInt(accountBalance.amount) - BigInt(Math.trunc(estimatedFee));
-        if (compareBigInt(remainingAfterFee, accountBalance.minBalance) < 0) {
-          errors.push('Transaction would violate minimum balance requirement');
-        }
       } else {
-        // VOI payment validation — keep the entire balance check in bigint so
-        // large balances/amounts are never downcast to Number.
-        const totalRequired =
-          BigInt(params.amount) + BigInt(Math.trunc(estimatedFee));
-        if (compareBigInt(accountBalance.amount, totalRequired) < 0) {
-          errors.push('Insufficient VOI balance');
-        }
-
-        // Check minimum balance requirement
-        const remainingBalance = BigInt(accountBalance.amount) - totalRequired;
-        if (compareBigInt(remainingBalance, accountBalance.minBalance) < 0) {
-          errors.push('Transaction would violate minimum balance requirement');
-        }
+        await TransactionService.appendFundsValidation(
+          errors,
+          params,
+          assetType,
+          networkService
+        );
       }
     } catch (error) {
       console.error('Failed to validate transaction:', redactError(error));
@@ -1298,6 +1229,104 @@ export class TransactionService {
     );
 
     return errors;
+  }
+
+  /**
+   * The balance checks of an ASA or native send. They ask the node about the
+   * one asset being sent: a balance list omits held assets whose details have
+   * not loaded, and loading it takes a lookup per token.
+   */
+  private static async appendFundsValidation(
+    errors: string[],
+    params: TransactionParams,
+    assetType: 'asa' | 'voi',
+    networkService: NetworkService
+  ): Promise<void> {
+    const assetId = assetType === 'asa' ? params.assetId : undefined;
+
+    // Runs alongside the sender's reads. Its failure is kept as a value, so it
+    // is handled even when those throw first.
+    const recipientRead = assetId
+      ? networkService.isOptedIn(params.to, assetId).then(
+          (optedIn) => ({ optedIn }),
+          (error: unknown) => ({ error })
+        )
+      : undefined;
+    const [funds, estimatedFee] = await Promise.all([
+      networkService.getAccountFunds(params.from, assetId),
+      networkService.estimateTransactionFee(params.from),
+    ]);
+    const fee = BigInt(Math.trunc(estimatedFee));
+
+    if (assetType === 'voi') {
+      // Keep the entire balance check in bigint so large balances/amounts are
+      // never downcast to Number.
+      const totalRequired = BigInt(params.amount) + fee;
+      if (compareBigInt(funds.amount, totalRequired) < 0) {
+        errors.push('Insufficient VOI balance');
+      }
+
+      // Check minimum balance requirement
+      const remainingBalance = BigInt(funds.amount) - totalRequired;
+      if (compareBigInt(remainingBalance, funds.minBalance) < 0) {
+        errors.push('Transaction would violate minimum balance requirement');
+      }
+      return;
+    }
+
+    if (funds.assetAmount === null) {
+      errors.push('ASA not found in account');
+    } else if (compareBigInt(funds.assetAmount, params.amount) < 0) {
+      errors.push('Insufficient ASA balance');
+    }
+
+    // Check if recipient has opted in to receive this ASA
+    const recipient = await recipientRead;
+    if (assetId && recipient) {
+      if ('error' in recipient) {
+        console.warn(
+          'Failed to check recipient ASA opt-in status:',
+          redactError(recipient.error)
+        );
+        // Don't fail validation if we can't check - the network will reject it anyway
+      } else if (!recipient.optedIn) {
+        errors.push(
+          await TransactionService.optInNeededMessage(assetId, networkService)
+        );
+      }
+    }
+
+    // Check if account has enough VOI for fees
+    if (compareBigInt(funds.amount, estimatedFee) < 0) {
+      errors.push('Insufficient VOI balance for transaction fee');
+    }
+
+    // Paying the fee must not drop the native balance below the account's MBR.
+    const remainingAfterFee = BigInt(funds.amount) - fee;
+    if (compareBigInt(remainingAfterFee, funds.minBalance) < 0) {
+      errors.push('Transaction would violate minimum balance requirement');
+    }
+  }
+
+  private static async optInNeededMessage(
+    assetId: number,
+    networkService: NetworkService
+  ): Promise<string> {
+    // Without the asset's details the message goes without its name.
+    const assetInfo = await networkService
+      .getAssetInfo(assetId)
+      .catch(() => null);
+    const asset = assetInfo
+      ? `${
+          safeDappText(assetInfo.params?.name) ||
+          safeDappText(assetInfo.params?.unitName) ||
+          `Asset ${assetId}`
+        } (Asset ID: ${assetId})`
+      : `Asset ID ${assetId}`;
+    return (
+      `Recipient must opt-in to receive ${asset}. ` +
+      `The recipient needs to add this asset to their account before they can receive it.`
+    );
   }
 
   static async estimateTransactionCost(params: TransactionParams): Promise<{

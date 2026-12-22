@@ -54,6 +54,7 @@ let mockStoreBalance: StoreBalanceView['balance'];
 let mockStoreLoading: boolean;
 let mockStoreError: string | null;
 const mockReloadBalance = jest.fn(async () => {});
+const mockGetAccountFunds = jest.fn();
 const mockLoadAccountBalance = jest.fn(
   async (_accountId: string, _force?: boolean) => {}
 );
@@ -146,6 +147,8 @@ jest.mock('@/services/network', () => ({
     getInstance: (networkId: string) => ({
       getAccountBalance: (address: string) =>
         mockGetAccountBalance(networkId, address),
+      getAccountFunds: (address: string, assetId?: number) =>
+        mockGetAccountFunds(networkId, address, assetId),
       getAssetInfo: (assetId: number) => mockGetAssetInfo(networkId, assetId),
       getSingleAssetBalance: jest.fn(async () => null),
       getAlgodClient: () => ({
@@ -398,6 +401,12 @@ beforeEach(() => {
     minBalance: 0n,
     assets: [],
   }));
+  mockGetAccountFunds.mockReset();
+  mockGetAccountFunds.mockResolvedValue({
+    amount: 5_000_000n,
+    minBalance: 0n,
+    assetAmount: 100n,
+  });
   mockEstimateTransactionCost.mockReset();
   mockEstimateTransactionCost.mockResolvedValue({ fee: 1000 });
   mockGetAssetInfo.mockReset();
@@ -1064,7 +1073,13 @@ describe('options from the active account balance', () => {
     expect(params.assetId).toBe(7);
   });
 
-  it('uses the generic selection error until the balance has loaded', async () => {
+  it('says an asset is still loading until the balance has loaded', async () => {
+    // What the node says of an ARC-200 token: no such ASA is held.
+    mockGetAccountFunds.mockResolvedValue({
+      amount: 5_000_000n,
+      minBalance: 0n,
+      assetAmount: null,
+    });
     mockStoreBalance = undefined;
     mockStoreLoading = true;
     mockRouteParams = { assetId: 999999, networkId: VOI, recipient: PAYEE };
@@ -1072,11 +1087,284 @@ describe('options from the active account balance', () => {
     await settle();
     await prepareSend(screen);
     await pressSend();
-    expect(Alert.alert).toHaveBeenCalledWith('Error', 'Asset not selected');
+    expect(Alert.alert).toHaveBeenCalledWith(
+      'Still loading',
+      expect.any(String)
+    );
     expect(Alert.alert).not.toHaveBeenCalledWith(
       'Not available',
       expect.anything()
     );
+  });
+
+  // The balance leaves out held assets whose details have not loaded and
+  // counts them, so a missing one may still be held.
+  describe('while details of held assets are still loading', () => {
+    const typeAmount = async (screen: Screen, amount: string) => {
+      await fireEvent.changeText(screen.getByPlaceholderText(/^0\./), amount);
+      await settle();
+    };
+    const expectNoAmountError = (screen: Screen) => {
+      expect(screen.queryByText('Amount exceeds your balance')).toBeNull();
+      expect(screen.queryByText('Enter a valid amount')).toBeNull();
+      expect(screen.queryByText(/^Enter an amount/)).toBeNull();
+    };
+
+    beforeEach(() => {
+      mockStoreBalance = { ...storeBalance([holding(5)]), unresolvedAssets: 2 };
+      mockRouteParams = { assetId: 7, networkId: VOI, recipient: PAYEE };
+    });
+
+    it('says the asset is still loading, and loads the balance again', async () => {
+      const screen = await render(<SendScreen />);
+      await settle();
+      await prepareSend(screen);
+      expectNoAmountError(screen);
+      await typeAmount(screen, '1.5');
+      expectNoAmountError(screen);
+      expect(
+        screen.getByRole('button', { name: 'Send Transaction' })
+      ).toBeEnabled();
+
+      mockLoadAccountBalance.mockClear();
+      await pressSend();
+      expect(jest.mocked(Alert.alert).mock.calls).toEqual([
+        [
+          'Still loading',
+          "Some of this account's assets are still loading. Try again in a moment.",
+        ],
+      ]);
+      expect(mockLoadAccountBalance.mock.calls).toEqual([['a1', true]]);
+      expect(mockGetAccountFunds.mock.calls).toEqual([[VOI, 'ADDR_VOI', 7]]);
+      expect(TransactionService.validateTransaction).not.toHaveBeenCalled();
+      expect(mockNavigate).not.toHaveBeenCalled();
+    });
+
+    it('says the asset is not held when only other assets are loading', async () => {
+      mockGetAccountFunds.mockResolvedValue({
+        amount: 5_000_000n,
+        minBalance: 0n,
+        assetAmount: null,
+      });
+      const screen = await render(<SendScreen />);
+      await settle();
+      await prepareSend(screen);
+      await pressSend();
+      expect(jest.mocked(Alert.alert).mock.calls).toEqual([
+        ['Not available', expect.stringMatching(/^You don't hold this asset/)],
+      ]);
+      expect(mockNavigate).not.toHaveBeenCalled();
+    });
+
+    it('says the asset is still loading when the node gives no answer', async () => {
+      mockGetAccountFunds.mockRejectedValue(new Error('timed out'));
+      const screen = await render(<SendScreen />);
+      await settle();
+      await prepareSend(screen);
+      await pressSend();
+      expect(Alert.alert).toHaveBeenCalledTimes(1);
+      expect(Alert.alert).toHaveBeenCalledWith(
+        'Still loading',
+        expect.any(String)
+      );
+    });
+
+    it('says so for a request that names no network too', async () => {
+      mockRouteParams = { assetId: 7, recipient: PAYEE };
+      const screen = await render(<SendScreen />);
+      await settle();
+      await prepareSend(screen);
+      await pressSend();
+      expect(Alert.alert).toHaveBeenCalledWith(
+        'Still loading',
+        expect.any(String)
+      );
+    });
+
+    it('selects the asset when it arrives and checks the amount again', async () => {
+      const screen = await render(<SendScreen />);
+      await settle();
+      await typeAmount(screen, '101');
+      expectNoAmountError(screen);
+      expect(selectedOf(screen)).toBe('undefined:undefined');
+
+      mockStoreBalance = {
+        ...storeBalance([holding(5), holding(7)]),
+        unresolvedAssets: 1,
+      };
+      await screen.rerender(<SendScreen />);
+      await settle();
+      expect(selectedOf(screen)).toBe(`${VOI}:7`);
+      expect(screen.getByText('Amount exceeds your balance')).toBeTruthy();
+      await typeAmount(screen, '100');
+      expectNoAmountError(screen);
+    });
+
+    it('estimates the fee once the asset has arrived, not before', async () => {
+      mockEstimateTransactionCost.mockClear();
+      const screen = await render(<SendScreen />);
+      await settle();
+      await prepareSend(screen);
+      await typeAmount(screen, '3');
+      expect(mockEstimateTransactionCost).not.toHaveBeenCalled();
+
+      mockStoreBalance = storeBalance([holding(5), holding(7)]);
+      await screen.rerender(<SendScreen />);
+      await settle();
+      expect(mockEstimateTransactionCost).toHaveBeenCalledTimes(1);
+      expect(mockEstimateTransactionCost).toHaveBeenCalledWith(
+        expect.objectContaining({ assetType: 'asa', assetId: 7, amount: 3n })
+      );
+      await pressSend();
+      expect(mockNavigate).toHaveBeenCalledWith(
+        'TransactionConfirmation',
+        expect.objectContaining({ assetId: 7, estimatedFee: 1000 })
+      );
+    });
+
+    it('checks the amount again when the list completes without the asset', async () => {
+      const screen = await render(<SendScreen />);
+      await settle();
+      await typeAmount(screen, '1');
+      expectNoAmountError(screen);
+      mockStoreBalance = storeBalance([holding(5)]);
+      await screen.rerender(<SendScreen />);
+      await settle();
+      expect(screen.getByText('Amount exceeds your balance')).toBeTruthy();
+    });
+
+    it('sends an asset that is already in the list', async () => {
+      mockStoreBalance = { ...storeBalance([holding(7)]), unresolvedAssets: 2 };
+      const screen = await render(<SendScreen />);
+      await settle();
+      await prepareSend(screen);
+      await pressSend();
+      expect(Alert.alert).not.toHaveBeenCalled();
+      expect(TransactionService.validateTransaction).toHaveBeenCalledWith(
+        expect.objectContaining({ assetType: 'asa', assetId: 7, amount: 1n }),
+        expect.anything()
+      );
+      expect(mockNavigate).toHaveBeenCalledWith(
+        'TransactionConfirmation',
+        expect.objectContaining({ assetId: 7 })
+      );
+    });
+
+    it('sends the native token as before', async () => {
+      mockRouteParams = { networkId: VOI, recipient: PAYEE };
+      const screen = await render(<SendScreen />);
+      await settle();
+      await prepareSend(screen);
+      await typeAmount(screen, '6');
+      expect(screen.getByText(/^Amount exceeds spendable/)).toBeTruthy();
+      await typeAmount(screen, '1');
+      await pressSend();
+      expect(mockNavigate).toHaveBeenCalledWith(
+        'TransactionConfirmation',
+        expect.objectContaining({ assetType: 'voi' })
+      );
+    });
+  });
+
+  it('estimates the fee when a refresh adds the asset to a cached list', async () => {
+    mockStoreBalance = storeBalance([holding(5)]);
+    mockRouteParams = { assetId: 7, networkId: VOI, recipient: PAYEE };
+    const screen = await render(<SendScreen />);
+    await settle();
+    await prepareSend(screen);
+    mockEstimateTransactionCost.mockClear();
+    mockStoreBalance = storeBalance([holding(5), holding(7)]);
+    await screen.rerender(<SendScreen />);
+    await settle();
+    expect(mockEstimateTransactionCost.mock.calls).toEqual([
+      [expect.objectContaining({ assetType: 'asa', assetId: 7, amount: 1n })],
+    ]);
+    // The same assets again: nothing new to price.
+    mockStoreBalance = storeBalance([holding(5), holding(7)]);
+    await screen.rerender(<SendScreen />);
+    await settle();
+    expect(mockEstimateTransactionCost).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops the previous request's estimate when a request for another asset arrives", async () => {
+    mockStoreBalance = storeBalance([holding(5)]);
+    mockRouteParams = { recipient: PAYEE, amount: '1000000' };
+    const screen = await render(<SendScreen />);
+    await settle();
+    expect(screen.getByText(/Estimated Fee: 0\.001/)).toBeTruthy();
+
+    const landLate: (() => void)[] = [];
+    mockEstimateTransactionCost.mockImplementation(
+      () =>
+        new Promise((resolve) => landLate.push(() => resolve({ fee: 7000 })))
+    );
+    // Not held, so the options no longer have the asset to send.
+    mockRouteParams = { assetId: 7, networkId: VOI, recipient: PAYEE };
+    await screen.rerender(<SendScreen />);
+    await settle();
+    await act(async () => landLate.forEach((land) => land()));
+    expect(screen.getByPlaceholderText(/^0\./).props.value).toBe('');
+    expect(screen.queryByText(/Estimated Fee/)).toBeNull();
+  });
+
+  it('confirms the fee of what is sent, not an estimate still running', async () => {
+    mockStoreBalance = storeBalance([holding(7)]);
+    mockRouteParams = { assetId: 7, networkId: VOI, recipient: PAYEE };
+    const screen = await render(<SendScreen />);
+    await settle();
+    mockEstimateTransactionCost.mockImplementation(() => new Promise(() => {}));
+    await prepareSend(screen);
+    mockEstimateTransactionCost.mockClear();
+    mockEstimateTransactionCost.mockResolvedValue({ fee: 3000 });
+    await pressSend();
+    expect(mockEstimateTransactionCost.mock.calls).toEqual([
+      [expect.objectContaining({ to: PAYEE, assetId: 7, amount: 1n })],
+    ]);
+    expect(mockNavigate).toHaveBeenCalledWith(
+      'TransactionConfirmation',
+      expect.objectContaining({ assetId: 7, estimatedFee: 3000 })
+    );
+  });
+
+  it("stops when a valid transfer can't be priced, and shows a validation error without waiting for the price", async () => {
+    mockStoreBalance = storeBalance([holding(7)]);
+    mockRouteParams = { assetId: 7, networkId: VOI, recipient: PAYEE };
+    const screen = await render(<SendScreen />);
+    await settle();
+    await prepareSend(screen);
+    mockEstimateTransactionCost.mockRejectedValue(new Error('offline'));
+    await pressSend();
+    expect(Alert.alert).toHaveBeenCalledTimes(1);
+    expect(mockNavigate).not.toHaveBeenCalled();
+
+    jest.mocked(Alert.alert).mockClear();
+    // Not even for an estimate that never ends.
+    mockEstimateTransactionCost.mockImplementation(() => new Promise(() => {}));
+    jest
+      .mocked(TransactionService.validateTransaction)
+      .mockResolvedValueOnce(['Insufficient ASA balance']);
+    await pressSend();
+    expect(jest.mocked(Alert.alert).mock.calls).toEqual([
+      ['Transaction Error', 'Insufficient ASA balance'],
+    ]);
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('does not judge the amount before the balance has loaded', async () => {
+    mockStoreBalance = undefined;
+    mockStoreLoading = true;
+    mockRouteParams = { assetId: 7, networkId: VOI, recipient: PAYEE };
+    const screen = await render(<SendScreen />);
+    await settle();
+    await prepareSend(screen);
+    expect(screen.queryByText('Amount exceeds your balance')).toBeNull();
+    await pressSend();
+    expect(Alert.alert).toHaveBeenCalledTimes(1);
+    expect(Alert.alert).toHaveBeenCalledWith(
+      'Still loading',
+      expect.any(String)
+    );
+    expect(mockNavigate).not.toHaveBeenCalled();
   });
 
   it.each([ALGO, VOI, undefined])(
@@ -1398,7 +1686,10 @@ describe('options from the active account balance', () => {
     expect(selectedOf(screen)).toBe('undefined:undefined');
     expect(screen.queryByTestId(`asset-option-${VOI}-0`)).toBeNull();
     await pressSend();
-    expect(Alert.alert).toHaveBeenCalledWith('Error', 'Asset not selected');
+    expect(Alert.alert).toHaveBeenCalledWith(
+      'Still loading',
+      expect.any(String)
+    );
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 
