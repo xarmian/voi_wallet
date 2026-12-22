@@ -156,11 +156,13 @@ jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
   }),
 }));
 const mockNavigate = jest.fn();
+// One object, as the real hook keeps returning on every render.
+const mockNavigation = { navigate: mockNavigate, dispatch: jest.fn() };
 jest.mock('@react-navigation/native', () => ({
   useIsFocused: () => true,
   useFocusEffect: (effect: () => unknown) =>
     require('react').useEffect(effect, [effect]),
-  useNavigation: () => ({ navigate: mockNavigate, dispatch: jest.fn() }),
+  useNavigation: () => mockNavigation,
   CommonActions: { navigate: jest.fn() },
   NavigationContext: require('react').createContext(undefined),
 }));
@@ -170,11 +172,11 @@ jest.mock('react-native-safe-area-context', () => ({
   initialWindowMetrics: null,
 }));
 jest.mock('react-native-reanimated', () => {
-  const { View, ScrollView } = require('react-native');
+  const { View, ScrollView, FlatList } = require('react-native');
   const same = (value: unknown) => value;
   return {
     __esModule: true,
-    default: { View, ScrollView },
+    default: { View, ScrollView, FlatList },
     useAnimatedScrollHandler: () => jest.fn(),
     useSharedValue: (value: unknown) => ({ value }),
     useAnimatedStyle: () => ({}),
@@ -239,14 +241,28 @@ jest.mock('@gorhom/bottom-sheet', () => {
     BottomSheetBackdrop: () => null,
   };
 });
+// Memoized as the real row is (see AssetItem.test.tsx), so what is counted is
+// whether Home gives a row new props.
+const mockRowRenders: string[] = [];
 jest.mock('@/components/assets/AssetItem', () => {
+  const { memo } = require('react');
   const { Text: RNText } = require('react-native');
-  return {
-    __esModule: true,
-    default: ({ asset }: { asset: { name?: string } }) => (
-      <RNText>{`asset:${asset.name}`}</RNText>
-    ),
+  const Row = ({
+    asset,
+    onPress,
+  }: {
+    asset: { name?: string; amount: number | bigint };
+    onPress: (asset: unknown) => void;
+  }) => {
+    mockRowRenders.push(asset.name ?? '');
+    return (
+      <>
+        <RNText onPress={() => onPress(asset)}>{`asset:${asset.name}`}</RNText>
+        <RNText>{`amount:${asset.amount}`}</RNText>
+      </>
+    );
   };
+  return { __esModule: true, default: memo(Row) };
 });
 jest.mock('@/components/common/ErrorStateView', () => {
   const { Text: RNText } = require('react-native');
@@ -292,10 +308,10 @@ jest.mock('@/components/common/GlassButton', () => {
     ),
   };
 });
-jest.mock('@/components/wallet/HomeEmptyState', () => ({
-  __esModule: true,
-  default: () => null,
-}));
+jest.mock('@/components/wallet/HomeEmptyState', () => {
+  const { Text: RNText } = require('react-native');
+  return { __esModule: true, default: () => <RNText>no-account</RNText> };
+});
 jest.mock('@/components/wallet/WalletLoadFailedBanner', () => ({
   __esModule: true,
   default: () => null,
@@ -1155,4 +1171,206 @@ it('attributes Pera once below the active asset list and hides it for native onl
   });
   expect(view.getByText('asset:ALGO')).toBeTruthy();
   expect(view.queryByTestId('pera-attribution')).toBeNull();
+});
+
+describe('the asset list', () => {
+  const MANY = 300;
+  // The last one read is worth the most, so it sorts first.
+  const manyAssets = Array.from({ length: MANY }, (_, index) => ({
+    assetId: 1000 + index,
+    amount: 1n,
+    decimals: 0,
+    name: `Token ${index}`,
+    assetType: 'asa' as const,
+    usdValue: String(index + 1),
+  }));
+  type View = Awaited<ReturnType<typeof render>>;
+  const setAccount = (patch: object) =>
+    act(async () =>
+      useWalletStore.setState(({ accountStates }) => ({
+        accountStates: {
+          [account.id]: { ...accountStates[account.id], ...patch },
+        } as never,
+      }))
+    );
+  const setBalance = (patch: object) =>
+    setAccount({
+      balance: {
+        ...useWalletStore.getState().accountStates[account.id].balance!,
+        ...patch,
+      },
+    });
+  const rows = (view: View) =>
+    view.queryAllByText(/^asset:/).map((row) => String(row.children[0]));
+  const scrollHost = (view: View) =>
+    view.container.queryAll((node) => !!node.props.refreshControl)[0];
+  const open = async () => {
+    const view = await render(<HomeScreen />);
+    await flush();
+    return view;
+  };
+  const openMany = async () => {
+    await setBalance({ assets: manyAssets });
+    return open();
+  };
+
+  beforeEach(() => mockNavigate.mockClear());
+
+  it('renders only the first rows of a long list at first', async () => {
+    const view = await openMany();
+    const shown = rows(view);
+    expect(shown.slice(0, 2)).toEqual(['asset:VOI', `asset:Token ${MANY - 1}`]);
+    expect(shown.length).toBeGreaterThanOrEqual(8);
+    expect(shown.length).toBeLessThanOrEqual(20);
+  });
+
+  it('renders later rows as the list is scrolled', async () => {
+    const view = await openMany();
+    const later = `asset:Token ${MANY - 20}`;
+    expect(view.queryByText(later)).toBeNull();
+    const host = scrollHost(view);
+    const height = 800;
+    await fireEvent(host, 'layout', {
+      nativeEvent: { layout: { x: 0, y: 0, width: 390, height } },
+    });
+    await fireEvent(host, 'contentSizeChange', 390, 1000);
+    await fireEvent.scroll(host, {
+      nativeEvent: {
+        contentOffset: { x: 0, y: 200 },
+        contentSize: { width: 390, height: 1000 },
+        layoutMeasurement: { width: 390, height },
+      },
+    });
+    expect(await view.findByText(later)).toBeTruthy();
+  });
+
+  it('renders a row again only when what it shows changed', async () => {
+    const view = await openMany();
+    mockRowRenders.length = 0;
+    await setBalance({ minBalance: 200_000n });
+    expect(mockRowRenders).toEqual([]);
+
+    // A new price for the native token is its row's alone.
+    await setBalance({ nativePrice: 0.75 });
+    expect(mockRowRenders).toEqual(['VOI']);
+
+    mockRowRenders.length = 0;
+    const changed = MANY - 1;
+    await setBalance({
+      assets: manyAssets.map((asset, index) =>
+        index === changed ? { ...asset, amount: 77n } : asset
+      ),
+    });
+    expect(mockRowRenders).toEqual([`Token ${changed}`]);
+    expect(view.getByText('amount:77')).toBeTruthy();
+  });
+
+  it('opens the pressed asset on its network and account', async () => {
+    const view = await open();
+    await fireEvent.press(view.getByText('asset:Token Seven'));
+    expect(mockNavigate).toHaveBeenCalledTimes(1);
+    expect(mockNavigate).toHaveBeenCalledWith('AssetDetail', {
+      assetName: 'Token Seven',
+      assetId: 7,
+      accountId: account.id,
+      networkId: VOI,
+    });
+  });
+
+  it('shows no rows while it loads and keeps the header when they arrive', async () => {
+    const { balance } = useWalletStore.getState().accountStates[account.id];
+    await setAccount({ balance: undefined, isBalanceLoading: true });
+    const view = await open();
+    const polite = () =>
+      view.container.queryAll(
+        (node) => node.props.accessibilityLiveRegion === 'polite'
+      );
+    const address = view.getByText(account.address);
+    const regions = polite();
+    expect(view.getByText('Assets')).toBeTruthy();
+    expect(view.getByText('Loading assets...')).toBeTruthy();
+    expect(rows(view)).toEqual([]);
+
+    await setAccount({ balance, isBalanceLoading: false });
+    expect(view.queryByText('Loading assets...')).toBeNull();
+    expect(rows(view)).toEqual(['asset:VOI', 'asset:Token Seven']);
+    expect(view.getByText(account.address)).toBe(address);
+    expect(regions.length).toBeGreaterThan(0);
+    expect(polite()).toEqual(regions);
+  });
+
+  it('shows no rows when the balance failed to load', async () => {
+    await setAccount({
+      balance: undefined,
+      balanceError: new Error('indexer down'),
+    });
+    const view = await open();
+    expect(view.getByTestId('home-assets-error')).toHaveTextContent(
+      "Couldn't load your assets."
+    );
+    expect(rows(view)).toEqual([]);
+  });
+
+  it('shows only the empty state without an account', async () => {
+    useWalletStore.setState({
+      wallet: { accounts: [], activeAccountId: null } as never,
+    });
+    const view = await open();
+    expect(view.getByText('no-account')).toBeTruthy();
+    expect(view.queryByText('Assets')).toBeNull();
+    expect(rows(view)).toEqual([]);
+    expect(
+      StyleSheet.flatten(scrollHost(view).props.contentContainerStyle)
+    ).toMatchObject({ flexGrow: 1 });
+  });
+
+  it('puts the Pera line after the rows', async () => {
+    useNetworkStore.setState({ currentNetwork: ALGO as NetworkId });
+    await setAccount({ balanceNetworkId: ALGO });
+    const view = await open();
+    const nodes = view.container.queryAll(
+      (node) =>
+        node.props.testID === 'pera-attribution' ||
+        String(node.children[0]).startsWith('asset:')
+    );
+    expect(nodes.at(-1)).toBe(view.getByTestId('pera-attribution'));
+    expect(nodes).toHaveLength(3);
+  });
+
+  it('keeps the card mounted while its header is off screen', async () => {
+    const view = await openMany();
+    expect(scrollHost(view).props.removeClippedSubviews).toBe(false);
+  });
+
+  it('sizes the card from the content, without rendering Home', async () => {
+    const view = await open();
+    const card = () =>
+      view.getByTestId('home-assets-card', { includeHiddenElements: true });
+    const cardStyle = () => StyleSheet.flatten(card().props.style);
+    // Not measured yet: behind the title row only.
+    expect(cardStyle().height).toBeUndefined();
+    expect(cardStyle().bottom).toBe(0);
+    expect(card().props).toMatchObject({
+      pointerEvents: 'none',
+      accessibilityElementsHidden: true,
+      importantForAccessibility: 'no-hide-descendants',
+    });
+
+    mockUseCrossNetworkTotal.mockClear();
+    const host = scrollHost(view);
+    await fireEvent(card().parent!, 'layout', {
+      nativeEvent: { layout: { x: 0, y: 300, width: 358, height: 60 } },
+    });
+    await fireEvent(host, 'contentSizeChange', 390, 1000);
+    // Padding above (16), the header above the card (300), the margin below
+    // the card (16) and the padding below it (48 + 20).
+    expect(cardStyle().height).toBe(1000 - 16 - 300 - 16 - 68);
+    await fireEvent(host, 'contentSizeChange', 390, 600);
+    expect(cardStyle().height).toBe(600 - 16 - 300 - 16 - 68);
+    expect(mockUseCrossNetworkTotal).not.toHaveBeenCalled();
+    // A short list must not be stretched to the height of the screen.
+    expect(
+      StyleSheet.flatten(host.props.contentContainerStyle).flexGrow
+    ).toBeUndefined();
+  });
 });

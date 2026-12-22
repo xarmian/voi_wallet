@@ -11,6 +11,7 @@ import {
   Alert,
   ActivityIndicator,
   BackHandler,
+  type ListRenderItemInfo,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@/components/common/Ionicons';
@@ -59,6 +60,11 @@ import { networkCapability } from '@/services/network/config';
 import AssetItem from '@/components/assets/AssetItem';
 import AccountAvatar from '@/components/account/AccountAvatar';
 import AccountAddressLine from '@/components/wallet/AccountAddressLine';
+import {
+  AssetsCard,
+  AssetsCardBottom,
+  useContentHeight,
+} from '@/components/wallet/AssetsCard';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useButtonRowStyles } from '@/hooks/useButtonRowStyles';
 import { FIT_ONE_LINE, useEnlargedText } from '@/hooks/useEnlargedText';
@@ -113,6 +119,12 @@ import {
   useCrossNetworkTotal,
 } from '@/hooks/useCrossNetworkTotal';
 import { useCrossNetworkTotalStore } from '@/store/crossNetworkTotalStore';
+
+// Rows are at least 64 high: these fill a tall phone below the shortest header.
+const INITIAL_ROWS = 10;
+const NO_ASSETS: AssetBalance[] = [];
+const assetKey = (asset: AssetBalance) =>
+  `${asset.assetType || 'asa'}-${asset.assetId}`;
 
 const BALANCE_LOAD_FAILED = "Couldn't load your balance.";
 const BALANCE_REFRESH_FAILED = "Couldn't refresh your balance.";
@@ -236,6 +248,7 @@ export default function HomeScreen() {
   const buttonRow = useButtonRowStyles();
   const enlarged = useEnlargedText();
   const { scrollY, onScroll } = useHeaderFrost();
+  const contentHeight = useContentHeight();
   const { reduced, move, tap } = useMotion();
   const { theme } = useTheme();
 
@@ -820,79 +833,77 @@ export default function HomeScreen() {
   );
 
   const handleAssetPress = useCallback(
-    (assetName: string, assetId: number) => {
-      if (!activeAccount) return;
+    (asset: AssetBalance) => {
+      if (!activeAccountId) return;
       // The asset's network: should it stop being the active one before the
       // screen opens, AssetDetail offers the switch instead of showing another
       // network's asset under the same id.
       navigation.navigate('AssetDetail', {
-        assetName,
-        assetId,
-        accountId: activeAccount.id,
+        assetName:
+          asset.name ||
+          asset.symbol ||
+          asset.unitName ||
+          `Asset ${asset.assetId}`,
+        assetId: asset.assetId,
+        accountId: activeAccountId,
         networkId: currentNetwork,
       });
     },
-    [activeAccount, navigation, currentNetwork]
+    [activeAccountId, navigation, currentNetwork]
   );
 
-  // Memoize single-network asset list to prevent excessive re-renders
-  const singleNetworkAssetList = React.useMemo(() => {
-    if (!accountBalance) {
-      return null;
-    }
+  // Built apart from the list, so that its row is rendered only when the native
+  // balance or price changes.
+  const nativeAmount = accountBalance?.amount;
+  const nativePrice = accountBalance?.nativePrice;
+  const nativeAsset = React.useMemo(
+    (): AssetBalance | null =>
+      nativeAmount === undefined
+        ? null
+        : {
+            assetId: 0,
+            amount: nativeAmount,
+            decimals: currentNetworkConfig.nativeDecimals,
+            name: currentNetworkConfig.nativeToken,
+            symbol: currentNetworkConfig.nativeToken,
+            assetType: 'asa',
+            usdValue: nativePrice?.toString(),
+          },
+    [nativeAmount, nativePrice, currentNetworkConfig]
+  );
 
-    // Build asset list: native token + all other assets
-    const nativeAsset: AssetBalance = {
-      assetId: 0,
-      amount: accountBalance.amount,
-      decimals: currentNetworkConfig.nativeDecimals,
-      name: currentNetworkConfig.nativeToken,
-      symbol: currentNetworkConfig.nativeToken,
-      assetType: 'asa',
-      usdValue: accountBalance.nativePrice?.toString(),
-    };
+  // The native token and all other assets, filtered and sorted.
+  const heldAssets = accountBalance?.assets;
+  const singleNetworkAssets = React.useMemo(
+    () =>
+      nativeAsset
+        ? filterAndSortSingleNetworkAssets([nativeAsset, ...(heldAssets || [])])
+        : NO_ASSETS,
+    [nativeAsset, heldAssets, filterAndSortSingleNetworkAssets]
+  );
+  const showAssets =
+    !!activeAccount &&
+    !(activeBalanceError && !hasBalanceData) &&
+    !isBalanceLoading;
+  const listedAssets = showAssets ? singleNetworkAssets : NO_ASSETS;
+  const showPera =
+    !!networkCapability(currentNetwork, 'assetMetadata') &&
+    listedAssets.some((asset) => asset.assetId !== 0);
 
-    const allAssets = [nativeAsset, ...(accountBalance.assets || [])];
-
-    // Apply filter and sort
-    const filteredAndSortedAssets = filterAndSortSingleNetworkAssets(allAssets);
-
-    if (filteredAndSortedAssets.length === 0) {
-      return null;
-    }
-
-    return (
-      <>
-        {filteredAndSortedAssets.map((asset) => (
-          <AssetItem
-            key={`${asset.assetType || 'asa'}-${asset.assetId}`}
-            asset={asset}
-            isNative={asset.assetId === 0}
-            nativePrice={accountBalance.nativePrice}
-            onPress={() =>
-              handleAssetPress(
-                asset.name ||
-                  asset.symbol ||
-                  asset.unitName ||
-                  `Asset ${asset.assetId}`,
-                asset.assetId
-              )
-            }
-          />
-        ))}
-        {networkCapability(currentNetwork, 'assetMetadata') &&
-          filteredAndSortedAssets.some((asset) => asset.assetId !== 0) && (
-            <PeraAttribution />
-          )}
-      </>
-    );
-  }, [
-    accountBalance,
-    currentNetwork,
-    currentNetworkConfig,
-    handleAssetPress,
-    filterAndSortSingleNetworkAssets,
-  ]);
+  const renderAsset = useCallback(
+    ({ item }: ListRenderItemInfo<AssetBalance>) => {
+      const isNative = item.assetId === 0;
+      return (
+        <AssetItem
+          asset={item}
+          isNative={isNative}
+          nativePrice={isNative ? nativePrice : undefined}
+          onPress={handleAssetPress}
+        />
+      );
+    },
+    [nativePrice, handleAssetPress]
+  );
 
   const loadAccountData = async () => {
     if (!activeAccount) return;
@@ -1136,6 +1147,13 @@ export default function HomeScreen() {
     );
   }
 
+  // With an account the content is only as tall as what it holds: the card is
+  // measured from it, and must not reach down to the tab bar under a few rows.
+  const contentStyle = tabBar.content([
+    styles.content,
+    !activeAccount && styles.fillScreen,
+  ]);
+
   return (
     <NFTBackground>
       <SafeAreaView style={styles.container} edges={['top']}>
@@ -1146,381 +1164,422 @@ export default function HomeScreen() {
           rightAction={<NetworkPill />}
         />
 
-        <Animated.ScrollView
+        <Animated.FlatList
+          data={listedAssets}
+          renderItem={renderAsset}
+          keyExtractor={assetKey}
           onScroll={onScroll}
           scrollEventThrottle={16}
           style={styles.scrollView}
-          contentContainerStyle={tabBar.content(styles.content)}
+          contentContainerStyle={contentStyle}
+          onContentSizeChange={(_width, height) =>
+            contentHeight.setState(height, true)
+          }
           refreshControl={
             <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
           }
           onScrollBeginDrag={handleUserInteraction}
-        >
-          {/* Signer Mode Banner */}
-          {appMode === 'signer' && (
-            <SignerModeBanner onScanPress={handleScanSigningRequest} />
-          )}
-
-          {activeAccount && (
+          initialNumToRender={INITIAL_ROWS}
+          windowSize={7}
+          // Keep the cells when only Home is rendered again.
+          strictMode
+          // The card's background is in the header and reaches behind the rows.
+          // Clipping, on by default on Android, would remove it together with
+          // the header once that is scrolled off.
+          removeClippedSubviews={false}
+          // The rows of the first render fade in with the card. Later ones are
+          // built off screen, so they are spared an animated style each.
+          CellRendererComponentStyle={({ index }) =>
+            index < INITIAL_ROWS ? assetsAnimatedStyle : undefined
+          }
+          // An element, not a component: a new component on each render would
+          // remount the header, losing its announcements and state.
+          ListHeaderComponent={
             <>
-              <RemovedAccountNoticeHost
-                onReimport={() =>
-                  navigation.navigate('MnemonicImport', { isOnboarding: false })
-                }
-              />
-              <FoundAccountsNoticeHost
-                onReview={() =>
-                  navigation.dispatch(
-                    CommonActions.navigate({
-                      name: 'Settings',
-                      params: { screen: 'FoundAccounts' },
-                    })
-                  )
-                }
-              />
-              {/* Update Available Banner */}
-              {isUpdateAvailable && (
-                <UpdateBanner
-                  onInstall={downloadAndInstall}
-                  onDismiss={dismissUpdate}
-                  isDownloading={isDownloading}
-                  isInstalling={isInstalling}
-                />
+              {/* Signer Mode Banner */}
+              {appMode === 'signer' && (
+                <SignerModeBanner onScanPress={handleScanSigningRequest} />
               )}
 
-              {/* Network health notice — the device is online but the node or
-                  indexer is not answering. Suppressed while offline, where the
-                  app-wide OfflineBanner already says it better. */}
-              <StatusRegion message={networkNoticeMessage}>
-                {!!networkNotice && (
-                  <ErrorStateView
-                    variant="inline"
-                    error={networkNotice.error}
-                    fallbackMessage={networkNotice.fallbackMessage}
-                    onRetry={onRefresh}
-                    style={styles.networkNotice}
-                    testID="home-network-notice"
+              {activeAccount && (
+                <>
+                  <RemovedAccountNoticeHost
+                    onReimport={() =>
+                      navigation.navigate('MnemonicImport', {
+                        isOnboarding: false,
+                      })
+                    }
                   />
-                )}
-              </StatusRegion>
-
-              <Animated.View
-                style={[styles.balanceContainerWrapper, balanceAnimatedStyle]}
-              >
-                <GlassSurface
-                  level={2}
-                  style={[
-                    styles.balanceContainer,
-                    !subduedScene && styles.besideSails,
-                  ]}
-                >
-                  <SailScene subdued={subduedScene} />
-                  <View
-                    style={[
-                      styles.balanceHeader,
-                      subduedScene && styles.clearQrButton,
-                    ]}
-                  >
-                    <View style={styles.balanceHeaderLeft}>
-                      <Text style={styles.balanceLabel}>Account Value</Text>
-                      <Pressable
-                        onPress={handleAccountInfo}
-                        style={styles.infoButtonInline}
-                        accessibilityRole="button"
-                        accessibilityLabel="Show account info"
-                      >
-                        <Ionicons
-                          name="information-circle-outline"
-                          size={18}
-                          color={theme.colors.primaryDark}
-                        />
-                      </Pressable>
-                      {isRefreshingStale && <BalanceRefreshIndicator />}
-                    </View>
-                  </View>
-                  <StatusRegion message={loadFailedMessage}>
-                    {!!loadFailedMessage && (
-                      // A failed balance load used to render as a plain
-                      // "$0.00", which in a wallet reads as lost funds
-                      // (TASK-40 / U-03).
-                      <ErrorStateView
-                        error={activeBalanceError}
-                        fallbackMessage={BALANCE_LOAD_FAILED}
-                        onRetry={retryBalance}
-                        style={styles.balanceErrorState}
-                        testID="home-balance-error"
-                      />
-                    )}
-                  </StatusRegion>
-                  {loadFailedMessage ? null : isBalanceLoading ||
-                    (hasBalanceData && totalUsdValue === null) ? (
-                    appMode === 'signer' ? (
-                      // In signer mode, show offline fallback instead of spinner
-                      <View style={styles.loadingBalance}>
-                        <Ionicons
-                          name="cloud-offline-outline"
-                          size={16}
-                          color={theme.colors.textMuted}
-                        />
-                        <Text style={styles.loadingText}>Offline</Text>
-                      </View>
-                    ) : (
-                      <>
-                        <View style={styles.loadingBalance}>
-                          <ActivityIndicator
-                            size="small"
-                            color={theme.colors.primary}
-                          />
-                          <Text style={styles.loadingText}>
-                            Loading balance...
-                          </Text>
-                        </View>
-                        {unresolvedLine}
-                      </>
-                    )
-                  ) : totalUsdValue === null ? null : (
-                    <>
-                      <Text style={styles.balance} {...FIT_ONE_LINE}>
-                        {whole}
-                        <Text style={styles.fraction}>{fraction}</Text>
-                      </Text>
-                      {unresolvedLine}
-                      {crossNetworkTotalEnabled &&
-                        (crossNetworkTotal.total !== null ? (
-                          <Text
-                            style={styles.valueNote}
-                            testID="home-cross-network-total"
-                          >
-                            {`All networks ≈ ${formatCurrency(crossNetworkTotal.total)}`}
-                            {crossNetworkTotal.unavailable.length > 0 &&
-                              ` · ${crossNetworkTotal.unavailable.join(', ')} unavailable`}
-                            {crossNetworkTotal.incomplete && ' · still loading'}
-                          </Text>
-                        ) : crossNetworkTotal.pending ? (
-                          <Text
-                            style={styles.valueNote}
-                            testID="home-cross-network-total-loading"
-                          >
-                            All networks · Loading…
-                          </Text>
-                        ) : null)}
-                    </>
+                  <FoundAccountsNoticeHost
+                    onReview={() =>
+                      navigation.dispatch(
+                        CommonActions.navigate({
+                          name: 'Settings',
+                          params: { screen: 'FoundAccounts' },
+                        })
+                      )
+                    }
+                  />
+                  {/* Update Available Banner */}
+                  {isUpdateAvailable && (
+                    <UpdateBanner
+                      onInstall={downloadAndInstall}
+                      onDismiss={dismissUpdate}
+                      isDownloading={isDownloading}
+                      isInstalling={isInstalling}
+                    />
                   )}
-                  {/* Under the value, whatever the balance's state: it stays
-                      mounted as the balance loads, so a post-quantum
-                      account's check is not run again. */}
-                  <AccountAddressLine account={activeAccount} />
-                  <StatusRegion message={staleBalanceMessage}>
-                    {!!activeBalanceError && hasBalanceData && (
-                      // Data on screen is cached and a refresh failed — say
-                      // so rather than presenting stale numbers as current.
+
+                  {/* Network health notice — the device is online but the node or
+                      indexer is not answering. Suppressed while offline, where the
+                      app-wide OfflineBanner already says it better. */}
+                  <StatusRegion message={networkNoticeMessage}>
+                    {!!networkNotice && (
                       <ErrorStateView
                         variant="inline"
-                        error={activeBalanceError}
-                        fallbackMessage={BALANCE_REFRESH_FAILED}
-                        onRetry={retryBalance}
-                        style={styles.balanceStaleNotice}
-                        testID="home-balance-stale"
+                        error={networkNotice.error}
+                        fallbackMessage={networkNotice.fallbackMessage}
+                        onRetry={onRefresh}
+                        style={styles.networkNotice}
+                        testID="home-network-notice"
                       />
                     )}
                   </StatusRegion>
-                </GlassSurface>
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={handleQRScan}
-                  accessibilityLabel="Scan QR code"
-                  style={styles.qrButtonTopRight}
-                >
-                  <GlassSurface level={2} style={styles.qrButtonInner}>
-                    <Ionicons
-                      name="qr-code-outline"
-                      size={20}
-                      color={theme.colors.text}
-                    />
-                  </GlassSurface>
-                </Pressable>
-              </Animated.View>
 
-              {false && (
-                <View style={styles.addressContainer}>
-                  <Text style={styles.addressLabel}>Your Address</Text>
-                  <View style={styles.addressHeader}>
-                    <AccountAvatar
-                      address={activeAccount?.address || ''}
-                      size={56}
-                    />
-                    <View style={styles.addressDetails}>
-                      {isEnvoiLoading ? (
-                        <View style={styles.envoiLoading}>
-                          <ActivityIndicator
-                            size="small"
-                            color={theme.colors.info}
+                  <Animated.View
+                    style={[
+                      styles.balanceContainerWrapper,
+                      balanceAnimatedStyle,
+                    ]}
+                  >
+                    <GlassSurface
+                      level={2}
+                      style={[
+                        styles.balanceContainer,
+                        !subduedScene && styles.besideSails,
+                      ]}
+                    >
+                      <SailScene subdued={subduedScene} />
+                      <View
+                        style={[
+                          styles.balanceHeader,
+                          subduedScene && styles.clearQrButton,
+                        ]}
+                      >
+                        <View style={styles.balanceHeaderLeft}>
+                          <Text style={styles.balanceLabel}>Account Value</Text>
+                          <Pressable
+                            onPress={handleAccountInfo}
+                            style={styles.infoButtonInline}
+                            accessibilityRole="button"
+                            accessibilityLabel="Show account info"
+                          >
+                            <Ionicons
+                              name="information-circle-outline"
+                              size={18}
+                              color={theme.colors.primaryDark}
+                            />
+                          </Pressable>
+                          {isRefreshingStale && <BalanceRefreshIndicator />}
+                        </View>
+                      </View>
+                      <StatusRegion message={loadFailedMessage}>
+                        {!!loadFailedMessage && (
+                          // A failed balance load used to render as a plain
+                          // "$0.00", which in a wallet reads as lost funds
+                          // (TASK-40 / U-03).
+                          <ErrorStateView
+                            error={activeBalanceError}
+                            fallbackMessage={BALANCE_LOAD_FAILED}
+                            onRetry={retryBalance}
+                            style={styles.balanceErrorState}
+                            testID="home-balance-error"
                           />
-                          <Text style={styles.loadingText}>
-                            Looking up name...
+                        )}
+                      </StatusRegion>
+                      {loadFailedMessage ? null : isBalanceLoading ||
+                        (hasBalanceData && totalUsdValue === null) ? (
+                        appMode === 'signer' ? (
+                          // In signer mode, show offline fallback instead of spinner
+                          <View style={styles.loadingBalance}>
+                            <Ionicons
+                              name="cloud-offline-outline"
+                              size={16}
+                              color={theme.colors.textMuted}
+                            />
+                            <Text style={styles.loadingText}>Offline</Text>
+                          </View>
+                        ) : (
+                          <>
+                            <View style={styles.loadingBalance}>
+                              <ActivityIndicator
+                                size="small"
+                                color={theme.colors.primary}
+                              />
+                              <Text style={styles.loadingText}>
+                                Loading balance...
+                              </Text>
+                            </View>
+                            {unresolvedLine}
+                          </>
+                        )
+                      ) : totalUsdValue === null ? null : (
+                        <>
+                          <Text style={styles.balance} {...FIT_ONE_LINE}>
+                            {whole}
+                            <Text style={styles.fraction}>{fraction}</Text>
+                          </Text>
+                          {unresolvedLine}
+                          {crossNetworkTotalEnabled &&
+                            (crossNetworkTotal.total !== null ? (
+                              <Text
+                                style={styles.valueNote}
+                                testID="home-cross-network-total"
+                              >
+                                {`All networks ≈ ${formatCurrency(crossNetworkTotal.total)}`}
+                                {crossNetworkTotal.unavailable.length > 0 &&
+                                  ` · ${crossNetworkTotal.unavailable.join(', ')} unavailable`}
+                                {crossNetworkTotal.incomplete &&
+                                  ' · still loading'}
+                              </Text>
+                            ) : crossNetworkTotal.pending ? (
+                              <Text
+                                style={styles.valueNote}
+                                testID="home-cross-network-total-loading"
+                              >
+                                All networks · Loading…
+                              </Text>
+                            ) : null)}
+                        </>
+                      )}
+                      {/* Under the value, whatever the balance's state: it stays
+                          mounted as the balance loads, so a post-quantum
+                          account's check is not run again. */}
+                      <AccountAddressLine account={activeAccount} />
+                      <StatusRegion message={staleBalanceMessage}>
+                        {!!activeBalanceError && hasBalanceData && (
+                          // Data on screen is cached and a refresh failed — say
+                          // so rather than presenting stale numbers as current.
+                          <ErrorStateView
+                            variant="inline"
+                            error={activeBalanceError}
+                            fallbackMessage={BALANCE_REFRESH_FAILED}
+                            onRetry={retryBalance}
+                            style={styles.balanceStaleNotice}
+                            testID="home-balance-stale"
+                          />
+                        )}
+                      </StatusRegion>
+                    </GlassSurface>
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={handleQRScan}
+                      accessibilityLabel="Scan QR code"
+                      style={styles.qrButtonTopRight}
+                    >
+                      <GlassSurface level={2} style={styles.qrButtonInner}>
+                        <Ionicons
+                          name="qr-code-outline"
+                          size={20}
+                          color={theme.colors.text}
+                        />
+                      </GlassSurface>
+                    </Pressable>
+                  </Animated.View>
+
+                  {false && (
+                    <View style={styles.addressContainer}>
+                      <Text style={styles.addressLabel}>Your Address</Text>
+                      <View style={styles.addressHeader}>
+                        <AccountAvatar
+                          address={activeAccount?.address || ''}
+                          size={56}
+                        />
+                        <View style={styles.addressDetails}>
+                          {isEnvoiLoading ? (
+                            <View style={styles.envoiLoading}>
+                              <ActivityIndicator
+                                size="small"
+                                color={theme.colors.info}
+                              />
+                              <Text style={styles.loadingText}>
+                                Looking up name...
+                              </Text>
+                            </View>
+                          ) : envoiNameInfo?.name ? (
+                            <Text style={styles.envoiName}>
+                              {envoiNameInfo?.name}
+                            </Text>
+                          ) : (
+                            <Text style={styles.address}>
+                              {formatAddress(activeAccount?.address || '')}
+                            </Text>
+                          )}
+                          <Text style={styles.fullAddress}>
+                            {activeAccount?.address}
                           </Text>
                         </View>
-                      ) : envoiNameInfo?.name ? (
-                        <Text style={styles.envoiName}>
-                          {envoiNameInfo?.name}
-                        </Text>
-                      ) : (
-                        <Text style={styles.address}>
-                          {formatAddress(activeAccount?.address || '')}
-                        </Text>
-                      )}
-                      <Text style={styles.fullAddress}>
-                        {activeAccount?.address}
-                      </Text>
+                      </View>
                     </View>
-                  </View>
-                </View>
+                  )}
+
+                  <Animated.View
+                    style={[
+                      styles.actionButtonsRow,
+                      buttonRow.row,
+                      actionsAnimatedStyle,
+                    ]}
+                  >
+                    <GlassButton
+                      variant="primary"
+                      size="action"
+                      icon="send"
+                      label="Send"
+                      onPress={handleSend}
+                      style={buttonRow.button}
+                    />
+                    <GlassButton
+                      variant="secondary"
+                      size="action"
+                      icon="download"
+                      label="Receive"
+                      onPress={handleReceive}
+                      style={buttonRow.button}
+                    />
+                    <GlassButton
+                      variant="secondary"
+                      size="action"
+                      icon="time"
+                      label="History"
+                      onPress={handleHistory}
+                      style={buttonRow.button}
+                    />
+                  </Animated.View>
+
+                  {/* Un-backed-up account warning (TASK-45) */}
+                  {showBackupWarning && (
+                    <BackupWarningBanner onPress={handleBackupBannerPress} />
+                  )}
+
+                  {/* What a post-quantum restore added and found */}
+                  <RestoreResultNotice />
+
+                  <ControlledByNotice />
+
+                  {/* A failed wallet read while accounts are on screen (TASK-514) */}
+                  <WalletLoadFailedBanner
+                    walletLoadFailed={walletLoadFailed}
+                    failureCount={walletLoadFailures}
+                    onTryAgain={() => {
+                      void useWalletStore.getState().refresh();
+                    }}
+                  />
+
+                  {/* Claimable Tokens Banner: only on a network with claims */}
+                  {visibleClaimableCount > 0 &&
+                    !!currentNetworkConfig.capabilities.claims && (
+                      <ClaimableBanner
+                        count={visibleClaimableCount}
+                        onPress={handleClaimableBannerPress}
+                      />
+                    )}
+
+                  {/* Offer to turn on notifications (TASK-565) */}
+                  {notificationsOffer.visible && (
+                    <NotificationsOfferBanner
+                      onPress={handleNotificationsOfferPress}
+                      onDismiss={notificationsOffer.dismiss}
+                    />
+                  )}
+
+                  <AssetsCard
+                    contentHeight={contentHeight}
+                    contentStyle={contentStyle}
+                    style={assetsAnimatedStyle}
+                  >
+                    <View style={styles.assetsHeader}>
+                      <View style={styles.assetsHeaderLeft}>
+                        <Text style={styles.assetsTitle}>Assets</Text>
+                      </View>
+                      <View style={styles.assetsHeaderCenter} />
+                      <View style={styles.assetsHeaderRight}>
+                        <Pressable
+                          accessibilityRole="button"
+                          onPress={handleOpenAssetFilter}
+                          accessibilityLabel="Filter assets"
+                          style={({ pressed }) => [
+                            styles.headerIconButton,
+                            pressed && styles.headerIconPressed,
+                          ]}
+                        >
+                          <Ionicons
+                            name="filter-outline"
+                            size={22}
+                            color={theme.colors.primaryDark}
+                          />
+                        </Pressable>
+                        <Pressable
+                          accessibilityRole="button"
+                          onPress={handleAddAsset}
+                          accessibilityLabel="Add asset"
+                          style={({ pressed }) => [
+                            styles.headerIconButton,
+                            pressed && styles.headerIconPressed,
+                          ]}
+                        >
+                          <Ionicons
+                            name="add-circle-outline"
+                            size={22}
+                            color={theme.colors.primaryDark}
+                          />
+                        </Pressable>
+                      </View>
+                    </View>
+
+                    {activeBalanceError && !hasBalanceData ? (
+                      // Never show "No assets found" for a FAILED load — that is
+                      // indistinguishable from an empty account (TASK-40 / U-03).
+                      <ErrorStateView
+                        error={activeBalanceError}
+                        fallbackMessage="Couldn't load your assets."
+                        onRetry={retryBalance}
+                        testID="home-assets-error"
+                      />
+                    ) : isBalanceLoading ? (
+                      <View style={styles.loadingAssets}>
+                        <ActivityIndicator
+                          size="small"
+                          color={theme.colors.primary}
+                        />
+                        <Text style={styles.loadingText}>
+                          Loading assets...
+                        </Text>
+                      </View>
+                    ) : null}
+                  </AssetsCard>
+                </>
               )}
-
-              <Animated.View
-                style={[
-                  styles.actionButtonsRow,
-                  buttonRow.row,
-                  actionsAnimatedStyle,
-                ]}
-              >
-                <GlassButton
-                  variant="primary"
-                  size="action"
-                  icon="send"
-                  label="Send"
-                  onPress={handleSend}
-                  style={buttonRow.button}
-                />
-                <GlassButton
-                  variant="secondary"
-                  size="action"
-                  icon="download"
-                  label="Receive"
-                  onPress={handleReceive}
-                  style={buttonRow.button}
-                />
-                <GlassButton
-                  variant="secondary"
-                  size="action"
-                  icon="time"
-                  label="History"
-                  onPress={handleHistory}
-                  style={buttonRow.button}
-                />
-              </Animated.View>
-
-              {/* Un-backed-up account warning (TASK-45) */}
-              {showBackupWarning && (
-                <BackupWarningBanner onPress={handleBackupBannerPress} />
-              )}
-
-              {/* What a post-quantum restore added and found */}
-              <RestoreResultNotice />
-
-              <ControlledByNotice />
-
-              {/* A failed wallet read while accounts are on screen (TASK-514) */}
-              <WalletLoadFailedBanner
+            </>
+          }
+          ListEmptyComponent={
+            activeAccount ? undefined : (
+              <HomeEmptyState
                 walletLoadFailed={walletLoadFailed}
-                failureCount={walletLoadFailures}
+                onGetStarted={() => setIsOnboardingModalVisible(true)}
                 onTryAgain={() => {
                   void useWalletStore.getState().refresh();
                 }}
               />
-
-              {/* Claimable Tokens Banner: only on a network with claims */}
-              {visibleClaimableCount > 0 &&
-                !!currentNetworkConfig.capabilities.claims && (
-                  <ClaimableBanner
-                    count={visibleClaimableCount}
-                    onPress={handleClaimableBannerPress}
-                  />
-                )}
-
-              {/* Offer to turn on notifications (TASK-565) */}
-              {notificationsOffer.visible && (
-                <NotificationsOfferBanner
-                  onPress={handleNotificationsOfferPress}
-                  onDismiss={notificationsOffer.dismiss}
-                />
-              )}
-
-              <Animated.View style={assetsAnimatedStyle}>
-                <GlassSurface level={2} style={styles.assetsContainer}>
-                  <View style={styles.assetsHeader}>
-                    <View style={styles.assetsHeaderLeft}>
-                      <Text style={styles.assetsTitle}>Assets</Text>
-                    </View>
-                    <View style={styles.assetsHeaderCenter} />
-                    <View style={styles.assetsHeaderRight}>
-                      <Pressable
-                        accessibilityRole="button"
-                        onPress={handleOpenAssetFilter}
-                        accessibilityLabel="Filter assets"
-                        style={({ pressed }) => [
-                          styles.headerIconButton,
-                          pressed && styles.headerIconPressed,
-                        ]}
-                      >
-                        <Ionicons
-                          name="filter-outline"
-                          size={22}
-                          color={theme.colors.primaryDark}
-                        />
-                      </Pressable>
-                      <Pressable
-                        accessibilityRole="button"
-                        onPress={handleAddAsset}
-                        accessibilityLabel="Add asset"
-                        style={({ pressed }) => [
-                          styles.headerIconButton,
-                          pressed && styles.headerIconPressed,
-                        ]}
-                      >
-                        <Ionicons
-                          name="add-circle-outline"
-                          size={22}
-                          color={theme.colors.primaryDark}
-                        />
-                      </Pressable>
-                    </View>
-                  </View>
-
-                  {activeBalanceError && !hasBalanceData ? (
-                    // Never show "No assets found" for a FAILED load — that is
-                    // indistinguishable from an empty account (TASK-40 / U-03).
-                    <ErrorStateView
-                      error={activeBalanceError}
-                      fallbackMessage="Couldn't load your assets."
-                      onRetry={retryBalance}
-                      testID="home-assets-error"
-                    />
-                  ) : isBalanceLoading ? (
-                    <View style={styles.loadingAssets}>
-                      <ActivityIndicator
-                        size="small"
-                        color={theme.colors.primary}
-                      />
-                      <Text style={styles.loadingText}>Loading assets...</Text>
-                    </View>
-                  ) : (
-                    singleNetworkAssetList
-                  )}
-                </GlassSurface>
-              </Animated.View>
-            </>
-          )}
-          {!activeAccount && (
-            <HomeEmptyState
-              walletLoadFailed={walletLoadFailed}
-              onGetStarted={() => setIsOnboardingModalVisible(true)}
-              onTryAgain={() => {
-                void useWalletStore.getState().refresh();
-              }}
-            />
-          )}
-        </Animated.ScrollView>
+            )
+          }
+          ListFooterComponent={
+            activeAccount ? (
+              <AssetsCardBottom style={assetsAnimatedStyle}>
+                {showPera && <PeraAttribution />}
+              </AssetsCardBottom>
+            ) : undefined
+          }
+        />
 
         {/* Account List Modal */}
         <AccountListModal
@@ -1634,8 +1693,8 @@ const createStyles = (theme: Theme) =>
     scrollView: {
       flex: 1,
     },
+    fillScreen: { flexGrow: 1 },
     content: {
-      flexGrow: 1,
       paddingHorizontal: theme.spacing.md,
       paddingTop: theme.spacing.md,
       paddingBottom: theme.spacing.xxl + 20,
@@ -1809,11 +1868,6 @@ const createStyles = (theme: Theme) =>
       marginTop: 4,
     },
     // Assets Section
-    assetsContainer: {
-      borderRadius: theme.borderRadius.xl,
-      paddingVertical: theme.spacing.xs,
-      marginBottom: theme.spacing.md,
-    },
     assetsHeader: {
       flexDirection: 'row',
       alignItems: 'center',
