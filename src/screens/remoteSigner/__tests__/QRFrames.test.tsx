@@ -58,8 +58,10 @@ jest.mock('@/services/network/config', () => ({
 jest.mock('@/services/secure', () => ({
   AccountSecureStorage: { hasPin: async () => true },
 }));
+jest.mock('@/components/UnifiedAuthModal', () => () => null);
 jest.mock('@/services/secure/freshAuth', () => ({
   withFreshAuth: async () => new Uint8Array(),
+  registerFreshAuthPrompter: () => () => {},
 }));
 jest.mock('@/services/secure/keyManager', () => ({}));
 jest.mock('@/services/wallet', () => ({

@@ -40,7 +40,10 @@ export type FreshAuthPrompter = (
   signal: AbortSignal
 ) => Promise<boolean>;
 
-let prompter: FreshAuthPrompter | undefined;
+// The newest registration, last, is the one asked: a native Modal registers its
+// own prompter while it is mounted, because iOS drops a second Modal presented
+// over it.
+const prompters: { prompter: FreshAuthPrompter }[] = [];
 let promptOpen = false;
 const capabilities = new WeakMap<
   FreshAuthCapability,
@@ -48,9 +51,11 @@ const capabilities = new WeakMap<
 >();
 
 export function registerFreshAuthPrompter(p: FreshAuthPrompter): () => void {
-  prompter = p;
+  const entry = { prompter: p };
+  prompters.push(entry);
   return () => {
-    if (prompter === p) prompter = undefined;
+    const index = prompters.indexOf(entry);
+    if (index !== -1) prompters.splice(index, 1);
   };
 }
 
@@ -59,7 +64,7 @@ export async function withFreshAuth<T>(
   fn: (cap: FreshAuthCapability) => Promise<T>,
   opts?: { maxReads?: number; timeoutMs?: number; signal?: AbortSignal }
 ): Promise<T> {
-  if (!prompter) throw new FreshAuthError('unavailable');
+  if (!prompters.length) throw new FreshAuthError('unavailable');
   if (promptOpen) throw new FreshAuthError('busy');
   // A caller that has already gone away (its screen unmounted) reads nothing.
   if (opts?.signal?.aborted) throw new FreshAuthError('cancelled');
@@ -71,7 +76,7 @@ export async function withFreshAuth<T>(
   opts?.signal?.addEventListener('abort', onCallerAbort, { once: true });
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const currentPrompter = prompter;
+    const currentPrompter = prompters.at(-1)?.prompter;
     if (!currentPrompter) throw new FreshAuthError('unavailable');
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
