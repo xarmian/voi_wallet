@@ -12,7 +12,14 @@ import { NFTBackground } from '@/components/common/NFTBackground';
 import { NoticeSurface } from '@/components/common/NoticeSurface';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { SignerHeaderFrame } from '@/components/remoteSigner/SignerHeaderFrame';
-import React, { useState, useMemo, useCallback, useEffect } from 'react';
+import React, {
+  useState,
+  useMemo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+} from 'react';
 import {
   Alert,
   View,
@@ -36,6 +43,10 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { Theme } from '@/constants/themes';
 import { useRemoteSignerStore } from '@/store/remoteSignerStore';
 import { RemoteSignerService } from '@/services/remoteSigner';
+import {
+  mintReviewAck,
+  reviewContentKey,
+} from '@/services/remoteSigner/reviewAck';
 import {
   RemoteSignerRequest,
   DecodedTransactionInfo,
@@ -138,15 +149,25 @@ const TRANSACTION_TYPE_ICONS: Record<TransactionDisplayType, string> = {
   unknown: 'help-circle-outline',
 };
 
+/**
+ * The route can be given another request while this screen stays mounted. The
+ * key gives each request its own review: a different one starts with nothing
+ * acknowledged and no authentication under way.
+ */
 export default function TransactionReviewScreen() {
+  const { request } =
+    useRoute<RouteProp<RouteParams, 'TransactionReview'>>().params;
+  return (
+    <TransactionReview key={reviewContentKey(request)} request={request} />
+  );
+}
+
+function TransactionReview({ request }: { request: RemoteSignerRequest }) {
   const tabBar = useTabBarLayout();
   const { theme } = useTheme();
   const styles = useThemedStyles(createStyles);
   const { scrollY, onScroll } = useHeaderFrost();
   const navigation = useNavigation<any>();
-  const route = useRoute<RouteProp<RouteParams, 'TransactionReview'>>();
-
-  const { request } = route.params;
 
   const setPendingRequest = useRemoteSignerStore(
     (state) => state.setPendingRequest
@@ -314,11 +335,22 @@ export default function TransactionReviewScreen() {
   const dangerList = useTransactionDangers(dangerEntries);
   const hasDanger = dangerList.length > 0;
   const [dangerAcknowledged, setDangerAcknowledged] = useState(false);
-  const signBlocked =
-    isSigning ||
+  const reviewBlocked =
     txnNetworkLabel.unknown ||
     unavailableNetworkName !== null ||
     (hasDanger && !dangerAcknowledged);
+  const signBlocked = isSigning || reviewBlocked;
+
+  // The auth modal calls the onSuccess it had when authentication started, so
+  // handleAuthSuccess reads the current state here. A review that is no longer
+  // on screen counts as blocked.
+  const reviewBlockedRef = useRef(true);
+  useLayoutEffect(() => {
+    reviewBlockedRef.current = reviewBlocked;
+    return () => {
+      reviewBlockedRef.current = true;
+    };
+  }, [reviewBlocked]);
 
   const handleReject = () => {
     showAlert(
@@ -354,13 +386,17 @@ export default function TransactionReviewScreen() {
   const handleAuthSuccess = useCallback(
     (pin?: string) => {
       setShowAuthModal(false);
+      // The review may have become blocked, or been replaced or closed, during
+      // authentication
+      if (reviewBlockedRef.current) return;
       setIsSigning(true);
 
-      // Navigate to signature display with the request and optional PIN
-      // The SignatureDisplayScreen will handle actual signing with the PIN
+      // Navigate to signature display with the request, the optional PIN and a
+      // one-use ack. The SignatureDisplayScreen signs only with a valid ack.
       navigation.navigate('SignatureDisplay', {
         request,
         pin, // Pass PIN for signing (undefined if biometric was used)
+        reviewAck: mintReviewAck(request),
       });
     },
     [navigation, request]

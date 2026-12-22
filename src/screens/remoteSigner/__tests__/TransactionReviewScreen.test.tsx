@@ -30,9 +30,15 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
   },
 }));
 
+// The expo-crypto preset mock returns no value.
+jest.mock('expo-crypto', () => ({
+  randomUUID: () => jest.requireActual('crypto').randomUUID(),
+}));
+
 let mockRequest: any;
 const mockNavigate = jest.fn();
 let mockAuthVisible = false;
+let mockAuthSuccess: (pin?: string) => void;
 const mockGetAssetInfo = jest.fn();
 
 jest.mock('@react-navigation/native', () => ({
@@ -48,8 +54,9 @@ jest.mock('@/store/remoteSignerStore', () => ({
 
 jest.mock('@/components/remoteSigner/SignerAuthModal', () => ({
   __esModule: true,
-  default: (props: { visible: boolean }) => {
+  default: (props: { visible: boolean; onSuccess: (pin?: string) => void }) => {
     mockAuthVisible = props.visible;
+    mockAuthSuccess = props.onSuccess;
     return null;
   },
 }));
@@ -96,6 +103,11 @@ import {
 } from '@/services/network/config';
 import { customConfig } from '@/__tests__/fixtures/customNetwork';
 import { useExperimentalStore } from '@/store/experimentalStore';
+import {
+  consumeReviewAck,
+  mintReviewAck,
+  resetReviewAckForTests,
+} from '@/services/remoteSigner/reviewAck';
 import TransactionReviewScreen from '../TransactionReviewScreen';
 
 const VOI = NetworkId.VOI_MAINNET;
@@ -118,6 +130,7 @@ const reserve = makeAccount('rs-reserve').addr.toString();
 
 beforeEach(() => {
   mockAuthVisible = false;
+  resetReviewAckForTests();
   jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   mockGetAssetInfo.mockResolvedValue({
     params: { manager, reserve, freeze: reserve, clawback: reserve },
@@ -129,13 +142,13 @@ afterEach(() => {
   jest.clearAllMocks();
 });
 
-const reconfigRequest = () => ({
+const reconfigRequest = (assetIndex = 4242n) => ({
   txns: [
     {
       b: b64(
         algosdk.makeAssetConfigTxnWithSuggestedParamsFromObject({
           sender: manager,
-          assetIndex: 4242n,
+          assetIndex,
           manager: attacker,
           reserve,
           freeze: reserve,
@@ -346,6 +359,140 @@ describe('a transaction for a test network', () => {
     await fireEvent.press(view.getByText(/^Sign/));
     await waitFor(() => expect(mockAuthVisible).toBe(true));
     useExperimentalStore.setState({ showTestNetworks: false });
+  });
+
+  it('is not sent to signing when test networks are turned off during authentication', async () => {
+    setTestNetworksShownResolver(
+      () => useExperimentalStore.getState().showTestNetworks
+    );
+    useExperimentalStore.setState({ showTestNetworks: true });
+    mockRequest = testnetPayment();
+    const view = await render(<TransactionReviewScreen />);
+    await fireEvent.press(view.getByText(/^Sign/));
+    await waitFor(() => expect(mockAuthVisible).toBe(true));
+
+    // A mint would replace this ack.
+    const outstanding = mintReviewAck(mockRequest);
+    // The auth modal calls the onSuccess it had when authentication started.
+    const authSuccess = mockAuthSuccess;
+    await act(async () => {
+      useExperimentalStore.getState().setShowTestNetworks(false);
+    });
+    await act(async () => authSuccess('123456'));
+
+    expect(mockAuthVisible).toBe(false);
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(consumeReviewAck(outstanding, mockRequest)).toBe(true);
+    expect(view.getByLabelText('Sign').props.accessibilityState).toEqual(
+      expect.objectContaining({ busy: false, disabled: true })
+    );
+  });
+});
+
+it.each([
+  ['a PIN', '123456'],
+  ['biometrics', undefined],
+])(
+  'sends an acknowledged request to signing with a usable ack after %s',
+  async (_, pin) => {
+    mockRequest = { id: 'acknowledged-request', ...reconfigRequest() };
+    const view = await render(<TransactionReviewScreen />);
+    await fireEvent.press(
+      view.getByLabelText('Acknowledge dangerous transaction warning')
+    );
+    await fireEvent.press(view.getByText(/^Sign/));
+    await waitFor(() => expect(mockAuthVisible).toBe(true));
+    expect(mockNavigate).not.toHaveBeenCalled();
+
+    await act(async () => mockAuthSuccess(pin));
+
+    expect(mockAuthVisible).toBe(false);
+    expect(mockNavigate).toHaveBeenCalledTimes(1);
+    expect(mockNavigate).toHaveBeenCalledWith('SignatureDisplay', {
+      request: mockRequest,
+      pin,
+      reviewAck: expect.any(String),
+    });
+    const { reviewAck } = mockNavigate.mock.calls[0][1];
+    expect(consumeReviewAck(reviewAck, mockRequest)).toBe(true);
+  }
+);
+
+describe('when the route is given another request', () => {
+  const WARNING = 'Acknowledge dangerous transaction warning';
+  const requestA = () => ({ id: 'request-a', ...reconfigRequest() });
+  const openAuthForA = async () => {
+    mockRequest = requestA();
+    const view = await render(<TransactionReviewScreen />);
+    await fireEvent.press(view.getByLabelText(WARNING));
+    await fireEvent.press(view.getByText(/^Sign/));
+    await waitFor(() => expect(mockAuthVisible).toBe(true));
+    return view;
+  };
+  const isTicked = (view: Awaited<ReturnType<typeof render>>) =>
+    view.getByLabelText(WARNING).props.accessibilityState.checked;
+
+  it.each([
+    ['a different id', 'request-b'],
+    ['the same id and different transactions', 'request-a'],
+  ])('reviews a request with %s from the start', async (_, id) => {
+    const view = await openAuthForA();
+
+    mockRequest = { id, ...reconfigRequest(4343n) };
+    await view.rerender(<TransactionReviewScreen />);
+
+    expect(mockAuthVisible).toBe(false);
+    expect(await view.findByText(/of asset #4343 /)).toBeTruthy();
+    expect(isTicked(view)).toBe(false);
+    await fireEvent.press(view.getByText(/^Sign/));
+    expect(mockAuthVisible).toBe(false);
+    expect(mockNavigate).not.toHaveBeenCalled();
+
+    await fireEvent.press(view.getByLabelText(WARNING));
+    await fireEvent.press(view.getByText(/^Sign/));
+    await waitFor(() => expect(mockAuthVisible).toBe(true));
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('ignores an authentication started for the earlier request', async () => {
+    const view = await openAuthForA();
+    const authSuccess = mockAuthSuccess;
+
+    mockRequest = { id: 'request-b', ...reconfigRequest(4343n) };
+    await view.rerender(<TransactionReviewScreen />);
+    // A mint would replace this ack.
+    const outstanding = mintReviewAck(mockRequest);
+    await act(async () => authSuccess('123456'));
+
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(consumeReviewAck(outstanding, mockRequest)).toBe(true);
+    expect(view.getByLabelText('Sign').props.accessibilityState).toEqual(
+      expect.objectContaining({ busy: false, disabled: true })
+    );
+  });
+
+  it('ignores an authentication that finishes after the review closed', async () => {
+    const view = await openAuthForA();
+    const authSuccess = mockAuthSuccess;
+
+    await view.unmount();
+    // A mint would replace this ack.
+    const outstanding = mintReviewAck(mockRequest);
+    await act(async () => authSuccess('123456'));
+
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(consumeReviewAck(outstanding, mockRequest)).toBe(true);
+  });
+
+  it('keeps the acknowledgment for an equal copy of the request', async () => {
+    mockRequest = requestA();
+    const view = await render(<TransactionReviewScreen />);
+    await fireEvent.press(view.getByLabelText(WARNING));
+
+    mockRequest = requestA();
+    await view.rerender(<TransactionReviewScreen />);
+
+    expect(isTicked(view)).toBe(true);
   });
 });
 

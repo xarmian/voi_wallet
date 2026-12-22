@@ -6,8 +6,16 @@ import type {
   RemoteSignerResponse,
 } from '@/types/remoteSigner';
 import { resetCoverForTests, setCovered } from '@/utils/lockCover';
+import {
+  mintReviewAck,
+  resetReviewAckForTests,
+} from '@/services/remoteSigner/reviewAck';
 import SignatureDisplayScreen from '../SignatureDisplayScreen';
 
+// The expo-crypto preset mock returns no value.
+jest.mock('expo-crypto', () => ({
+  randomUUID: () => jest.requireActual('crypto').randomUUID(),
+}));
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({ goBack: mockGoBack, popToTop: jest.fn() }),
   useRoute: () => ({ params: mockRouteParams }),
@@ -85,7 +93,11 @@ const mockCreateSuccessResponse = jest.fn(
   })
 );
 const mockAccounts: { id: string; address: string }[] = [];
-const mockRouteParams: { request: RemoteSignerRequest; pin: string } = {
+const mockRouteParams: {
+  request: RemoteSignerRequest;
+  pin: string;
+  reviewAck?: string;
+} = {
   request: {
     v: 1,
     t: 'req',
@@ -101,6 +113,7 @@ let signingAccount: algosdk.Account;
 
 beforeEach(() => {
   resetCoverForTests();
+  resetReviewAckForTests();
   jest.clearAllMocks();
   jest.spyOn(console, 'error').mockImplementation(() => {});
   signingAccount = algosdk.generateAccount();
@@ -127,6 +140,7 @@ beforeEach(() => {
       )
     ).toString('base64'),
   }));
+  mockRouteParams.reviewAck = mintReviewAck(mockRouteParams.request);
   // The screen wipes each returned key, so each read needs a fresh copy.
   mockGetPrivateKey.mockImplementation(async () => signingAccount.sk.slice());
 });

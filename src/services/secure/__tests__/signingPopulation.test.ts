@@ -80,6 +80,24 @@ it.each<[string, RegExp, string[]]>([
     /\b(SecureKeyManager|ledgerAlgorandService)\s+as\s+\w/,
     [],
   ],
+  [
+    // The signer's approval: given only by the screen that shows the request
+    // and authenticates, spent only by the screen that signs. The definitions
+    // are not calls.
+    'mintReviewAck',
+    /(?<!function\s)\bmintReviewAck\s*\(/,
+    ['screens/remoteSigner/TransactionReviewScreen.tsx'],
+  ],
+  [
+    'consumeReviewAck',
+    /(?<!function\s)\bconsumeReviewAck\s*\(/,
+    ['screens/remoteSigner/SignatureDisplayScreen.tsx'],
+  ],
+  [
+    'a renamed mintReviewAck or consumeReviewAck',
+    /\b(mintReviewAck|consumeReviewAck)\s+as\s+\w/,
+    [],
+  ],
 ])('keeps %s within its reviewed population', (call, pattern, expected) => {
   const found = files
     // The raw match first: only a file that names the call is parsed.
