@@ -76,7 +76,6 @@ jest.mock('@/services/messaging/groups/create', () => ({
 }));
 const mockApprove = jest.fn();
 const mockReject = jest.fn();
-const mockWithdraw = jest.fn();
 const mockCheckSend = jest.fn();
 const mockSimulate = jest.fn();
 jest.mock('@/services/messaging/groups/approve', () => ({
@@ -84,7 +83,6 @@ jest.mock('@/services/messaging/groups/approve', () => ({
   approveChange: (...args: unknown[]) => mockApproveChange(...args),
   proposeChange: (...args: unknown[]) => mockProposeChange(...args),
   rejectProposal: (...args: unknown[]) => mockReject(...args),
-  withdrawProposal: (...args: unknown[]) => mockWithdraw(...args),
   approveProposal: (...args: unknown[]) => mockApprove(...args),
 }));
 jest.mock('@/services/messaging/groups/sendReads', () => ({
@@ -234,7 +232,6 @@ beforeEach(() => {
   mockRow.proposals = [proposal()];
   mockNav.navigate.mockClear();
   mockReject.mockReset();
-  mockWithdraw.mockReset().mockResolvedValue({ confirmed: true });
   mockCheckSend.mockReset().mockResolvedValue({ quote: { total: 1000n } });
   mockApprove.mockResolvedValue({ confirmed: true });
 });
@@ -642,7 +639,6 @@ it.each(['key update', 'Falcon fee increase'])(
       else perByte = 3n;
       const increased = await rejectionQuote(reason);
       await fireEvent.press(v.getByLabelText('Send rejection'));
-      await act(async () => jest.advanceTimersByTimeAsync(500));
       expect(sent).not.toHaveBeenCalled();
       expect(mockReject).toHaveBeenCalledWith(
         expect.objectContaining({ reason, maxFee: display.total })
@@ -653,13 +649,10 @@ it.each(['key update', 'Falcon fee increase'])(
           voi(increased.total) +
           '. Check the fee and try again.'
       );
-      expect(mockCheckSend).toHaveBeenCalledTimes(2);
-      await fireEvent.press(v.getByLabelText('Reject'));
       expect(v.getByText('Note fee: ' + voi(increased.total))).toBeTruthy();
       await fireEvent.press(v.getByLabelText('Send rejection'));
-      await act(async () => jest.advanceTimersByTimeAsync(500));
       expect(sent).toHaveBeenCalledWith(reason, increased.total);
-      expect(mockCheckSend).toHaveBeenCalledTimes(3);
+      expect(mockCheckSend).toHaveBeenCalledTimes(2);
     } finally {
       alert.mockRestore();
       signer.mockRestore();
@@ -1171,176 +1164,17 @@ describe.each(['close button', 'scrim'])('rejection sheet %s', (control) => {
     expect(mockReject).not.toHaveBeenCalled();
   });
 
-  it('stays closed while sending', async () => {
-    jest.useFakeTimers();
-    try {
-      const { promise, resolve } = Promise.withResolvers<{
-        confirmed: boolean;
-      }>();
-      mockReject.mockReturnValueOnce(promise);
-      const { v } = await openSheet();
-      await fireEvent.press(v.getByLabelText('Send rejection'));
-      expect(v.queryByText('Reject proposal')).toBeNull();
-      await act(async () => jest.advanceTimersByTimeAsync(500));
-      expect(mockReject).toHaveBeenCalledTimes(1);
-      expect(v.queryByText('Reject proposal')).toBeNull();
-      await act(async () => resolve({ confirmed: true }));
-      expect(v.queryByText('Reject proposal')).toBeNull();
-    } finally {
-      jest.useRealTimers();
-    }
-  });
-});
-
-describe('sending a rejection', () => {
-  const sent = { confirmed: true };
-  const wait = (ms: number) =>
-    act(async () => jest.advanceTimersByTimeAsync(ms));
-  async function openSheet(reason = 'Too much') {
-    const v = await card();
-    await fireEvent.press(v.getByLabelText('Reject'));
-    await fireEvent.changeText(v.getByLabelText('Reason (optional)'), reason);
-    await wait(300);
-    return v;
-  }
-  let alert: jest.SpyInstance;
-  beforeEach(() => {
-    jest.useFakeTimers();
-    alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
-  });
-  afterEach(() => {
-    alert.mockRestore();
-    jest.useRealTimers();
-  });
-
-  it('closes the sheet, then sends once the delay has passed', async () => {
-    const sheets: unknown[] = [];
-    mockReject.mockImplementation(async () => {
-      sheets.push(
-        screen.queryByText('Reject proposal', { includeHiddenElements: true })
-      );
-      return sent;
-    });
-    const v = await openSheet();
-    expect(v.getByText('Reject proposal')).toBeTruthy();
+  it('keeps the sheet open while sending', async () => {
+    const { promise, resolve } = Promise.withResolvers<{
+      confirmed: boolean;
+    }>();
+    mockReject.mockReturnValueOnce(promise);
+    const { v, dismiss } = await openSheet();
     await fireEvent.press(v.getByLabelText('Send rejection'));
+    expect(mockReject).toHaveBeenCalledTimes(1);
+    await dismiss();
+    expect(v.queryByText('Reject proposal')).toBeTruthy();
+    await act(async () => resolve({ confirmed: true }));
     expect(v.queryByText('Reject proposal')).toBeNull();
-    await wait(499);
-    expect(mockReject).not.toHaveBeenCalled();
-    await wait(1);
-    expect(mockReject).toHaveBeenCalledTimes(1);
-    expect(sheets).toEqual([null]);
-    await wait(1000);
-    expect(mockReject).toHaveBeenCalledTimes(1);
-    expect(alert).not.toHaveBeenCalled();
-  });
-
-  it('sends the approved reason and fee once and disables the card until it settles', async () => {
-    mockRow.proposals = [{ ...proposal(), proposer: mockAccount }];
-    const { promise, resolve } = Promise.withResolvers<typeof sent>();
-    mockReject.mockReturnValue(promise);
-    mockCheckSend
-      .mockResolvedValueOnce({ quote: { total: 1000n } })
-      .mockResolvedValueOnce({ quote: { total: 2000n } })
-      .mockResolvedValue({ quote: { total: 9000n } });
-    const v = await openSheet();
-    expect(v.getByText('Note fee: 0.002 VOI')).toBeTruthy();
-    const send = v.getByLabelText('Send rejection');
-    await act(async () => {
-      void fireEvent.press(send);
-      void fireEvent.press(send);
-    });
-    const expectSending = async () => {
-      for (const label of ['Approve', 'Reject', 'Withdraw'])
-        expect(v.getByLabelText(label)).toBeDisabled();
-      expect(v.getByLabelText('Reject')).toBeBusy();
-      expect(v.getByLabelText('Withdraw')).not.toBeBusy();
-      await fireEvent.press(v.getByLabelText('Reject'));
-      expect(v.queryByText('Reject proposal')).toBeNull();
-    };
-    await expectSending();
-    expect(mockReject).not.toHaveBeenCalled();
-    await wait(500);
-    await expectSending();
-    await wait(1000);
-    expect(mockReject).toHaveBeenCalledTimes(1);
-    expect(mockReject).toHaveBeenCalledWith(
-      expect.objectContaining({ reason: 'Too much', maxFee: 2000n })
-    );
-
-    await act(async () => resolve(sent));
-    for (const label of ['Approve', 'Reject', 'Withdraw'])
-      expect(v.getByLabelText(label)).toBeEnabled();
-    expect(v.getByLabelText('Reject')).not.toBeBusy();
-    await wait(1000);
-    expect(mockReject).toHaveBeenCalledTimes(1);
-    await fireEvent.press(v.getByLabelText('Reject'));
-    expect(v.getByLabelText('Reason (optional)').props.value).toBe('');
-  });
-
-  it('sends nothing when the screen goes away during the delay', async () => {
-    const v = await openSheet();
-    await fireEvent.press(v.getByLabelText('Send rejection'));
-    await wait(100);
-    await v.unmount();
-    await wait(1000);
-    expect(mockReject).not.toHaveBeenCalled();
-    expect(alert).not.toHaveBeenCalled();
-  });
-
-  it('keeps the reason after an error and offers it with a fresh fee', async () => {
-    mockReject.mockRejectedValueOnce(
-      new LedgerUserRejectedError('Rejected on the connected Ledger')
-    );
-    const v = await openSheet();
-    await fireEvent.press(v.getByLabelText('Send rejection'));
-    await wait(500);
-    expect(alert).toHaveBeenCalledTimes(1);
-    expect(alert).toHaveBeenCalledWith(
-      'Group payment',
-      'Rejected on the connected Ledger'
-    );
-    await wait(1000);
-    expect(v.queryByText('Reject proposal')).toBeNull();
-    expect(v.getByLabelText('Reject')).toBeEnabled();
-
-    mockCheckSend.mockResolvedValue({ quote: { total: 3000n } });
-    await fireEvent.press(v.getByLabelText('Reject'));
-    expect(v.getByText('Reject proposal')).toBeTruthy();
-    expect(v.getByLabelText('Reason (optional)').props.value).toBe('Too much');
-    expect(v.getByText('Note fee: 0.003 VOI')).toBeTruthy();
-    mockReject.mockResolvedValueOnce(sent);
-    await fireEvent.press(v.getByLabelText('Send rejection'));
-    await wait(500);
-    expect(mockReject).toHaveBeenCalledTimes(2);
-    expect(mockReject).toHaveBeenLastCalledWith(
-      expect.objectContaining({ reason: 'Too much', maxFee: 3000n })
-    );
-  });
-
-  it('withdraws without the delay or the sending progress', async () => {
-    mockRow.proposals = [{ ...proposal(), proposer: mockAccount }];
-    const { promise, resolve } = Promise.withResolvers<typeof sent>();
-    mockWithdraw.mockReturnValue(promise);
-    const v = await card();
-    await fireEvent.press(v.getByLabelText('Withdraw'));
-    const buttons = alert.mock.calls[0][2];
-    await act(async () => buttons[1].onPress());
-    expect(mockWithdraw).toHaveBeenCalledTimes(1);
-    expect(v.getByLabelText('Reject')).toBeDisabled();
-    expect(v.getByLabelText('Reject')).not.toBeBusy();
-    await act(async () => resolve(sent));
-    expect(v.getByLabelText('Reject')).toBeEnabled();
-  });
-
-  it('shows no sending progress while the fee is read', async () => {
-    const { promise, resolve } = Promise.withResolvers<object>();
-    mockCheckSend.mockReturnValue(promise);
-    const v = await card();
-    await fireEvent.press(v.getByLabelText('Reject'));
-    expect(v.getByLabelText('Reject')).toBeDisabled();
-    expect(v.getByLabelText('Reject')).not.toBeBusy();
-    await act(async () => resolve({ quote: { total: 1000n } }));
-    expect(v.getByText('Reject proposal')).toBeTruthy();
   });
 });

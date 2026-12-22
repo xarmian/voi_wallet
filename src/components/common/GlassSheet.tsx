@@ -33,6 +33,8 @@ interface GlassSheetProps {
   closeAccessibilityLabel?: string;
   scrollable?: boolean;
   keyboardAvoiding?: boolean;
+  /** Drawn last in the sheet's Modal, over the scrim and the whole sheet. */
+  overlay?: React.ReactNode;
 }
 
 export function GlassSheet({
@@ -44,6 +46,7 @@ export function GlassSheet({
   closeAccessibilityLabel = 'Close',
   scrollable = false,
   keyboardAvoiding = false,
+  overlay,
 }: GlassSheetProps) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
@@ -160,6 +163,7 @@ export function GlassSheet({
           </ChromeGlass>
         </Animated.View>
       </Container>
+      {overlay}
     </AppModal>
   );
 }

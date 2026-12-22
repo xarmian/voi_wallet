@@ -5,6 +5,8 @@ import { GlassSurface } from '@/components/common/GlassSurface';
 import WholeWordText from '@/components/common/WholeWordText';
 import { GlassSheet } from '@/components/common/GlassSheet';
 import { Ionicons } from '@/components/common/Ionicons';
+import LedgerPromptHost from '@/components/ledger/LedgerPromptHost';
+import { useLedgerPromptClaim } from '@/components/ledger/ledgerPromptClaim';
 import { proposalStatusTone } from './proposalStatusTone';
 import { plainQuotes, stripDappText } from '@/utils/dappText';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -12,6 +14,7 @@ import {
   Alert,
   Linking,
   ActivityIndicator,
+  Platform,
   StyleSheet,
   Text,
   TextInput,
@@ -49,11 +52,6 @@ import { messagingNetworkId } from '@/services/messaging/messagingNetwork';
 import { useGroupsStore, type GroupRow } from '@/store/groupsStore';
 import type { AccountBalance } from '@/types/wallet';
 import { getTransactionUrl } from '@/utils/blockExplorer';
-
-// iOS drops a Modal presented while another is still being dismissed, and a
-// Ledger account's signing prompt is one. So the rejection is sent this long
-// after its sheet closes.
-const SHEET_DISMISS_DELAY_MS = 500;
 
 interface Props {
   state: AnyState | GroupRow['localProposals'][number];
@@ -108,11 +106,14 @@ export function ProposalCard({
   );
   const reason = approved ? 'approved' : approvalReason;
   const [rejecting, setRejecting] = useState(false);
+  // iOS drops a Modal presented over another, so the Ledger prompt is drawn
+  // inside the sheet there. Android stacks them.
+  const inlineLedgerPrompt = Platform.OS === 'ios';
+  useLedgerPromptClaim(inlineLedgerPrompt && rejecting && open);
   const [text, setText] = useState('');
   const [quote, setQuote] = useState<{ text: string; fee: bigint }>();
   const quotedFee = quote?.text === text ? quote.fee : undefined;
   const [busy, setBusy] = useState(false);
-  const [sendingRejection, setSendingRejection] = useState(false);
   const lock = useRef(false);
   const signal = usePaymentSignal();
   const count = byteCount(text);
@@ -162,14 +163,6 @@ export function ProposalCard({
     setBusy(true);
     lock.current = true;
     try {
-      if (withdrawFee === undefined) {
-        setSendingRejection(true);
-        setRejecting(false);
-        await new Promise((resolve) =>
-          setTimeout(resolve, SHEET_DISMISS_DELAY_MS)
-        );
-        if (active.aborted) return;
-      }
       const input = {
         account: address,
         group,
@@ -181,6 +174,7 @@ export function ProposalCard({
         ? withdrawProposal(input)
         : rejectProposal({ ...input, reason: text }));
       if (active.aborted) return;
+      setRejecting(false);
       setText('');
       if (!result.confirmed)
         Alert.alert('Group payment', 'Waiting for confirmation.');
@@ -191,7 +185,6 @@ export function ProposalCard({
     } finally {
       lock.current = false;
       setBusy(false);
-      setSendingRejection(false);
     }
   }
   async function prepare(withdraw: boolean) {
@@ -493,7 +486,6 @@ export function ProposalCard({
                 style={styles.decision}
                 labelStyle={[styles.decisionLabel, styles.error]}
                 variant="secondary"
-                loading={sendingRejection}
                 disabled={busy}
                 onPress={() => void prepare(false)}
               />
@@ -553,6 +545,7 @@ export function ProposalCard({
           title="Reject proposal"
           scrollable
           keyboardAvoiding
+          overlay={inlineLedgerPrompt && <LedgerPromptHost inline />}
         >
           <View style={styles.content}>
             <Text style={styles.body}>Reason (optional)</Text>

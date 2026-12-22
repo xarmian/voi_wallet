@@ -157,3 +157,20 @@ it('unmounts after a controlled dismissal without requesting another close', asy
   await rerender(sheet());
   expect(screen.getByText('Filter')).toBeTruthy();
 });
+
+it('draws an overlay last in its Modal, over the scrim and the sheet', async () => {
+  const { container } = await render(
+    <GlassSheet
+      visible
+      title="Filter"
+      onClose={onClose}
+      overlay={<Text testID="overlay">Prompt</Text>}
+    >
+      <Text>Options</Text>
+    </GlassSheet>
+  );
+  const [modal] = container.queryAll((node) => node.type === 'Modal');
+  const overlay = screen.getByTestId('overlay');
+  expect(modal.children).toHaveLength(2);
+  expect(modal.children[1]).toBe(overlay);
+});

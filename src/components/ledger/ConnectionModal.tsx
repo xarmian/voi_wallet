@@ -16,6 +16,7 @@ import {
   View,
 } from 'react-native';
 import { AppModal } from '@/components/common/AppModal';
+import { useCoverPaused } from '@/hooks/useCoverPaused';
 
 import DeviceDiscovery from './DeviceDiscovery';
 import { DebugLogsModal } from '@/components/debug/DebugLogsModal';
@@ -36,6 +37,13 @@ export interface LedgerConnectionModalProps {
   initialDeviceId?: string;
   title?: string;
   description?: string;
+  /**
+   * Draw over the parent instead of in a native Modal of its own. For a parent
+   * that is itself a native Modal: iOS cannot dismiss two nested ones at once
+   * and leaves the outer one on screen, over the lock cover. The parent fills
+   * the screen and handles the Android back button.
+   */
+  inline?: boolean;
 }
 
 type ConnectionStatus = 'idle' | 'connecting' | 'connected' | 'failed';
@@ -48,7 +56,9 @@ const LedgerConnectionModal: React.FC<LedgerConnectionModalProps> = ({
   initialDeviceId,
   title = 'Connect Ledger Device',
   description = 'Select your Ledger device to pair with Voi Wallet. Make sure the device is unlocked and the Algorand app is open.',
+  inline = false,
 }) => {
+  const covered = useCoverPaused();
   const colors = useThemeColors();
   const styles = useThemedStyles(createStyles);
 
@@ -287,53 +297,47 @@ const LedgerConnectionModal: React.FC<LedgerConnectionModalProps> = ({
     return !permissionStatus.bluetoothAuthorized;
   }, [permissionStatus]);
 
-  return (
-    <AppModal
-      visible={visible}
-      transparent
-      animationType="slide"
-      onRequestClose={onClose}
-    >
-      <View style={styles.overlay}>
-        <View style={styles.modalContainer}>
-          <Text style={styles.title}>{title}</Text>
-          <Text style={styles.description}>{description}</Text>
+  const content = (
+    <View style={styles.overlay}>
+      <View style={styles.modalContainer}>
+        <Text style={styles.title}>{title}</Text>
+        <Text style={styles.description}>{description}</Text>
 
-          {showPermissionWarning && (
-            <NoticeSurface tone="warning" style={styles.permissionBanner}>
-              <Text style={styles.permissionBannerText}>
-                Bluetooth permissions are required to discover Ledger devices.
-                Please enable Bluetooth for Voi Wallet in your device settings.
-              </Text>
-            </NoticeSurface>
-          )}
+        {showPermissionWarning && (
+          <NoticeSurface tone="warning" style={styles.permissionBanner}>
+            <Text style={styles.permissionBannerText}>
+              Bluetooth permissions are required to discover Ledger devices.
+              Please enable Bluetooth for Voi Wallet in your device settings.
+            </Text>
+          </NoticeSurface>
+        )}
 
-          <DeviceDiscovery
-            selectedDeviceId={selectedDevice?.id}
-            onSelectDevice={handleDeviceSelect}
-            onPermissionsChange={handlePermissionsChange}
-            onError={setError}
+        <DeviceDiscovery
+          selectedDeviceId={selectedDevice?.id}
+          onSelectDevice={handleDeviceSelect}
+          onPermissionsChange={handlePermissionsChange}
+          onError={setError}
+        />
+
+        {statusMessage ? (
+          <Text style={styles.statusMessage}>{statusMessage}</Text>
+        ) : null}
+
+        {error ? (
+          <NoticeSurface tone="error" style={styles.errorContainer}>
+            <Text style={styles.errorText}>{error}</Text>
+          </NoticeSurface>
+        ) : null}
+
+        <View style={styles.buttonRow}>
+          <GlassButton
+            variant="secondary"
+            label="Close"
+            style={styles.closeButton}
+            onPress={onClose}
           />
 
-          {statusMessage ? (
-            <Text style={styles.statusMessage}>{statusMessage}</Text>
-          ) : null}
-
-          {error ? (
-            <NoticeSurface tone="error" style={styles.errorContainer}>
-              <Text style={styles.errorText}>{error}</Text>
-            </NoticeSurface>
-          ) : null}
-
-          <View style={styles.buttonRow}>
-            <GlassButton
-              variant="secondary"
-              label="Close"
-              style={styles.closeButton}
-              onPress={onClose}
-            />
-
-            {/*
+          {/*
             <TouchableOpacity
               style={[styles.button, styles.debugButton]}
               onPress={() => setShowDebugLogs(true)}
@@ -342,50 +346,69 @@ const LedgerConnectionModal: React.FC<LedgerConnectionModalProps> = ({
             </TouchableOpacity>
             */}
 
-            <TouchableOpacity
-              accessibilityRole="button"
-              accessibilityLabel={
-                selectedDevice?.connected ? 'Disconnect' : connectionButtonLabel
-              }
-              accessibilityState={{ busy: connectionStatus === 'connecting' }}
-              style={[
-                styles.button,
-                styles.primaryButton,
-                connectionDisabled &&
-                  !selectedDevice?.connected &&
-                  styles.buttonDisabled,
-              ]}
-              onPress={
-                selectedDevice?.connected ? disconnectDevice : connectToDevice
-              }
-              disabled={connectionDisabled && !selectedDevice?.connected}
-            >
-              {connectionStatus === 'connecting' ? (
-                <ActivityIndicator
-                  size="small"
-                  color={
-                    connectionDisabled && !selectedDevice?.connected
-                      ? colors.card
-                      : colors.buttonText
-                  }
-                />
-              ) : (
-                <Text
-                  style={[
-                    styles.primaryButtonText,
-                    connectionDisabled &&
-                      !selectedDevice?.connected && { color: colors.card },
-                  ]}
-                >
-                  {selectedDevice?.connected
-                    ? 'Disconnect'
-                    : connectionButtonLabel}
-                </Text>
-              )}
-            </TouchableOpacity>
-          </View>
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel={
+              selectedDevice?.connected ? 'Disconnect' : connectionButtonLabel
+            }
+            accessibilityState={{ busy: connectionStatus === 'connecting' }}
+            style={[
+              styles.button,
+              styles.primaryButton,
+              connectionDisabled &&
+                !selectedDevice?.connected &&
+                styles.buttonDisabled,
+            ]}
+            onPress={
+              selectedDevice?.connected ? disconnectDevice : connectToDevice
+            }
+            disabled={connectionDisabled && !selectedDevice?.connected}
+          >
+            {connectionStatus === 'connecting' ? (
+              <ActivityIndicator
+                size="small"
+                color={
+                  connectionDisabled && !selectedDevice?.connected
+                    ? colors.card
+                    : colors.buttonText
+                }
+              />
+            ) : (
+              <Text
+                style={[
+                  styles.primaryButtonText,
+                  connectionDisabled &&
+                    !selectedDevice?.connected && { color: colors.card },
+                ]}
+              >
+                {selectedDevice?.connected
+                  ? 'Disconnect'
+                  : connectionButtonLabel}
+              </Text>
+            )}
+          </TouchableOpacity>
         </View>
       </View>
+    </View>
+  );
+
+  if (inline) {
+    if (!visible || covered) return null;
+    return (
+      <View style={StyleSheet.absoluteFill} accessibilityViewIsModal>
+        {content}
+      </View>
+    );
+  }
+
+  return (
+    <AppModal
+      visible={visible}
+      transparent
+      animationType="slide"
+      onRequestClose={onClose}
+    >
+      {content}
 
       <DebugLogsModal
         visible={showDebugLogs}
