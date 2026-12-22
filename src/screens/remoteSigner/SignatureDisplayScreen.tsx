@@ -2,9 +2,10 @@ import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 /**
  * Signature Display Screen (Signer Mode)
  *
- * This screen displays the signed transaction as a QR code
- * for the wallet device to scan. Authentication is handled
- * by the TransactionReviewScreen before navigating here.
+ * This screen signs the request and displays the signed transaction as a QR
+ * code for the wallet device to scan. The TransactionReviewScreen collects the
+ * danger acknowledgment and the authentication, then passes a one-use review
+ * ack; without a valid one for this exact request, nothing is signed here.
  */
 
 import { NFTBackground } from '@/components/common/NFTBackground';
@@ -33,6 +34,7 @@ import { Theme } from '@/constants/themes';
 import { useRemoteSignerStore } from '@/store/remoteSignerStore';
 import { useWalletStore } from '@/store/walletStore';
 import { RemoteSignerService } from '@/services/remoteSigner';
+import { consumeReviewAck } from '@/services/remoteSigner/reviewAck';
 import { AccountSecureStorage } from '@/services/secure';
 import {
   RemoteSignerRequest,
@@ -53,6 +55,7 @@ type RouteParams = {
   SignatureDisplay: {
     request: RemoteSignerRequest;
     pin?: string; // Optional PIN (undefined if biometric auth was used)
+    reviewAck: string; // One-use proof that the review screen approved request
   };
 };
 
@@ -70,7 +73,7 @@ export default function SignatureDisplayScreen() {
   // on screen (no-op on web/extension).
   useSecureScreen();
 
-  const { request, pin } = route.params;
+  const { request, pin, reviewAck } = route.params;
 
   const accounts = useWalletStore((state) => state.wallet?.accounts ?? []);
   const setPendingRequest = useRemoteSignerStore(
@@ -95,10 +98,24 @@ export default function SignatureDisplayScreen() {
     return RemoteSignerService.encodePayload(response);
   }, [response]);
 
-  // Start signing when component mounts (auth already done in TransactionReviewScreen)
+  // Start signing when component mounts, once the review ack shows that
+  // TransactionReviewScreen approved and authenticated this request
   useEffect(() => {
     if (hasStartedSigning) return;
     setHasStartedSigning(true);
+
+    if (isCovered()) {
+      setErrorMessage('Signing failed');
+      setScreenState('error');
+      return;
+    }
+    if (!consumeReviewAck(reviewAck, request)) {
+      setErrorMessage(
+        'This request was not approved on the review screen. Nothing was signed. Go back and review it again.'
+      );
+      setScreenState('error');
+      return;
+    }
 
     const signTransactions = async () => {
       setSigningProgress({ current: 0, total: request.txns.length });
@@ -201,6 +218,7 @@ export default function SignatureDisplayScreen() {
     hasStartedSigning,
     request,
     pin,
+    reviewAck,
     accounts,
     markRequestProcessed,
     setPendingRequest,

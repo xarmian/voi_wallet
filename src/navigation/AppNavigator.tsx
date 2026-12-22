@@ -343,6 +343,8 @@ export type RootStackParamList = {
   };
   SignatureDisplay: {
     request: RemoteSignerRequest;
+    pin?: string;
+    reviewAck: string;
   };
   RestoreWallet: { isOnboarding?: boolean } | undefined;
   // ARC-0090 deep link screens
@@ -665,7 +667,11 @@ export type AirgapStackParamList = {
   ExportAccounts: undefined;
   SignRequestScanner: undefined;
   RemoteSignerTransactionReview: { request: RemoteSignerRequest };
-  SignatureDisplay: { request: RemoteSignerRequest };
+  SignatureDisplay: {
+    request: RemoteSignerRequest;
+    pin?: string;
+    reviewAck: string;
+  };
   ImportFromOnlineWallet: undefined;
   // Account management screens (accessible in airgap mode)
   // These use RootStackParamList types internally

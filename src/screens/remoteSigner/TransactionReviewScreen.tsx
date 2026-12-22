@@ -36,6 +36,7 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { Theme } from '@/constants/themes';
 import { useRemoteSignerStore } from '@/store/remoteSignerStore';
 import { RemoteSignerService } from '@/services/remoteSigner';
+import { mintReviewAck } from '@/services/remoteSigner/reviewAck';
 import {
   RemoteSignerRequest,
   DecodedTransactionInfo,
@@ -314,11 +315,11 @@ export default function TransactionReviewScreen() {
   const dangerList = useTransactionDangers(dangerEntries);
   const hasDanger = dangerList.length > 0;
   const [dangerAcknowledged, setDangerAcknowledged] = useState(false);
-  const signBlocked =
-    isSigning ||
+  const reviewBlocked =
     txnNetworkLabel.unknown ||
     unavailableNetworkName !== null ||
     (hasDanger && !dangerAcknowledged);
+  const signBlocked = isSigning || reviewBlocked;
 
   const handleReject = () => {
     showAlert(
@@ -354,16 +355,19 @@ export default function TransactionReviewScreen() {
   const handleAuthSuccess = useCallback(
     (pin?: string) => {
       setShowAuthModal(false);
+      // The review may have become blocked while the auth modal was open
+      if (reviewBlocked) return;
       setIsSigning(true);
 
-      // Navigate to signature display with the request and optional PIN
-      // The SignatureDisplayScreen will handle actual signing with the PIN
+      // Navigate to signature display with the request, the optional PIN and a
+      // one-use ack. The SignatureDisplayScreen signs only with a valid ack.
       navigation.navigate('SignatureDisplay', {
         request,
         pin, // Pass PIN for signing (undefined if biometric was used)
+        reviewAck: mintReviewAck(request),
       });
     },
-    [navigation, request]
+    [navigation, request, reviewBlocked]
   );
 
   const handleAuthCancel = useCallback(() => {

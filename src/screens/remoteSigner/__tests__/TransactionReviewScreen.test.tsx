@@ -30,9 +30,15 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
   },
 }));
 
+// The expo-crypto preset mock returns no value.
+jest.mock('expo-crypto', () => ({
+  randomUUID: () => jest.requireActual('crypto').randomUUID(),
+}));
+
 let mockRequest: any;
 const mockNavigate = jest.fn();
 let mockAuthVisible = false;
+let mockAuthSuccess: (pin?: string) => void;
 const mockGetAssetInfo = jest.fn();
 
 jest.mock('@react-navigation/native', () => ({
@@ -48,8 +54,9 @@ jest.mock('@/store/remoteSignerStore', () => ({
 
 jest.mock('@/components/remoteSigner/SignerAuthModal', () => ({
   __esModule: true,
-  default: (props: { visible: boolean }) => {
+  default: (props: { visible: boolean; onSuccess: (pin?: string) => void }) => {
     mockAuthVisible = props.visible;
+    mockAuthSuccess = props.onSuccess;
     return null;
   },
 }));
@@ -96,6 +103,11 @@ import {
 } from '@/services/network/config';
 import { customConfig } from '@/__tests__/fixtures/customNetwork';
 import { useExperimentalStore } from '@/store/experimentalStore';
+import {
+  consumeReviewAck,
+  mintReviewAck,
+  resetReviewAckForTests,
+} from '@/services/remoteSigner/reviewAck';
 import TransactionReviewScreen from '../TransactionReviewScreen';
 
 const VOI = NetworkId.VOI_MAINNET;
@@ -118,6 +130,7 @@ const reserve = makeAccount('rs-reserve').addr.toString();
 
 beforeEach(() => {
   mockAuthVisible = false;
+  resetReviewAckForTests();
   jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   mockGetAssetInfo.mockResolvedValue({
     params: { manager, reserve, freeze: reserve, clawback: reserve },
@@ -347,7 +360,61 @@ describe('a transaction for a test network', () => {
     await waitFor(() => expect(mockAuthVisible).toBe(true));
     useExperimentalStore.setState({ showTestNetworks: false });
   });
+
+  it('is not sent to signing when test networks are turned off during authentication', async () => {
+    setTestNetworksShownResolver(
+      () => useExperimentalStore.getState().showTestNetworks
+    );
+    useExperimentalStore.setState({ showTestNetworks: true });
+    mockRequest = testnetPayment();
+    const view = await render(<TransactionReviewScreen />);
+    await fireEvent.press(view.getByText(/^Sign/));
+    await waitFor(() => expect(mockAuthVisible).toBe(true));
+
+    // A mint would replace this ack.
+    const outstanding = mintReviewAck(mockRequest);
+    await act(async () => {
+      useExperimentalStore.getState().setShowTestNetworks(false);
+    });
+    await act(async () => mockAuthSuccess('123456'));
+
+    expect(mockAuthVisible).toBe(false);
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(consumeReviewAck(outstanding, mockRequest)).toBe(true);
+    expect(view.getByLabelText('Sign').props.accessibilityState).toEqual(
+      expect.objectContaining({ busy: false, disabled: true })
+    );
+  });
 });
+
+it.each([
+  ['a PIN', '123456'],
+  ['biometrics', undefined],
+])(
+  'sends an acknowledged request to signing with a usable ack after %s',
+  async (_, pin) => {
+    mockRequest = { id: 'acknowledged-request', ...reconfigRequest() };
+    const view = await render(<TransactionReviewScreen />);
+    await fireEvent.press(
+      view.getByLabelText('Acknowledge dangerous transaction warning')
+    );
+    await fireEvent.press(view.getByText(/^Sign/));
+    await waitFor(() => expect(mockAuthVisible).toBe(true));
+    expect(mockNavigate).not.toHaveBeenCalled();
+
+    await act(async () => mockAuthSuccess(pin));
+
+    expect(mockAuthVisible).toBe(false);
+    expect(mockNavigate).toHaveBeenCalledTimes(1);
+    expect(mockNavigate).toHaveBeenCalledWith('SignatureDisplay', {
+      request: mockRequest,
+      pin,
+      reviewAck: expect.any(String),
+    });
+    const { reviewAck } = mockNavigate.mock.calls[0][1];
+    expect(consumeReviewAck(reviewAck, mockRequest)).toBe(true);
+  }
+);
 
 // The signer signs only for networks it knows. An unknown genesis hash, a
 // group spanning networks, or a custom network (which an offline signer can't

@@ -3,6 +3,8 @@ import { StyleSheet } from 'react-native';
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import { TransferToAirgapFlow } from '@/components/remoteSigner/TransferToAirgapFlow';
 import type { OwnKeyAccount } from '@/services/wallet/ownKeyCustody';
+import type { RemoteSignerRequest } from '@/types/remoteSigner';
+import { mintReviewAck } from '@/services/remoteSigner/reviewAck';
 import ExportAccountsScreen from '../ExportAccountsScreen';
 import ImportFromOnlineWalletScreen from '../ImportFromOnlineWalletScreen';
 import SignatureDisplayScreen from '../SignatureDisplayScreen';
@@ -13,12 +15,19 @@ const mockAccount = {
   address: 'A'.repeat(58),
 } as OwnKeyAccount;
 let mockAnimated = true;
+const mockRouteParams: { request: RemoteSignerRequest; reviewAck?: string } = {
+  request: { id: 'request', txns: [] } as unknown as RemoteSignerRequest,
+};
+// The expo-crypto preset mock returns no value.
+jest.mock('expo-crypto', () => ({
+  randomUUID: () => jest.requireActual('crypto').randomUUID(),
+}));
 jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
 }));
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({}),
-  useRoute: () => ({ params: { request: { id: 'request', txns: [] } } }),
+  useRoute: () => ({ params: mockRouteParams }),
 }));
 jest.mock('@/components/common/UniversalHeader', () => () => null);
 jest.mock('@/hooks/useSecureScreen', () => ({ useSecureScreen: () => {} }));
@@ -57,7 +66,6 @@ jest.mock('@/services/wallet', () => ({
   MultiAccountWalletService: { getAllAccounts: async () => [mockAccount] },
 }));
 jest.mock('@/utils/keyIdentity', () => ({ keyBelongsToAddress: () => true }));
-jest.mock('@/utils/lockCover', () => ({}));
 jest.mock('@/utils/signatureVerification', () => ({}));
 jest.mock('@/utils/arc0300', () => ({
   generateArc0300AccountExportUri: () => 'payload',
@@ -151,6 +159,7 @@ it('frames the transfer code in white', async () => {
   await expectWhiteFrame();
 });
 it('frames the signature response in white', async () => {
+  mockRouteParams.reviewAck = mintReviewAck(mockRouteParams.request);
   await render(<SignatureDisplayScreen />);
   await expectWhiteFrame();
 });
