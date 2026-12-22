@@ -83,7 +83,6 @@ export interface AuthState {
   isLocked: boolean;
   isAuthenticated: boolean;
   sessionId: string | null;
-  lastActivity: number;
   biometricEnabled: boolean;
   backgroundedAt: number | null;
   timeoutMinutes: number | 'never';
@@ -340,16 +339,12 @@ const runLockTeardown = () => {
 };
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  // Lazy initializer: the seed runs exactly once (React keeps only the first
-  // render's value anyway), so evaluating Date.now() here — instead of in a
-  // plain object literal re-created and discarded every render — is both a
-  // Rules-of-React-clean read (impure call outside render) and zero behavioral
-  // change: lastActivity is still seeded to mount time.
+  // Lazy initializer: the seed is built once, on the first render, instead of
+  // as an object literal re-created and discarded every render.
   const [authState, setAuthState] = useState<AuthState>(() => ({
     isLocked: true,
     isAuthenticated: false,
     sessionId: null,
-    lastActivity: Date.now(),
     biometricEnabled: false,
     backgroundedAt: null,
     timeoutMinutes: 5,
@@ -359,6 +354,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     hasWallet: false,
     pinSetupResume: false,
   }));
+
+  // WHEN the user was last active, for the inactivity interval below. A ref and
+  // not auth state: every touch writes it, no component renders it, and a state
+  // update would re-render every useAuth() consumer. Written synchronously, so
+  // the interval never reads a time older than the last activity. Seeded to
+  // mount time through a lazy useState initializer, so the clock is read once and
+  // not on every render; useRef ignores its argument after the first one.
+  const [mountedAt] = useState(() => Date.now());
+  const lastActivityRef = useRef<number>(mountedAt);
 
   const activityTimer = useRef<NodeJS.Timeout | undefined>(undefined);
   const sessionTimer = useRef<NodeJS.Timeout | undefined>(undefined);
@@ -374,11 +378,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const backgroundedAtRef = useRef<number | null>(null);
 
   // Always-fresh mirror of authState so the inactivity interval can read the
-  // latest activity/auth flags and route through lock() (below) rather than
-  // mutating state inline (needed so the session teardown runs). The auth-check
-  // verdicts that land locked run the same teardown through landLocked().
+  // latest auth flags and route through lock() (below) rather than mutating
+  // state inline (needed so the session teardown runs). The auth-check verdicts
+  // that land locked run the same teardown through landLocked(). The activity
+  // time is not here: it lives in lastActivityRef (above).
   const authStateRef = useRef(authState);
-  // eslint-disable-next-line react-hooks/refs -- HT-250 (Option A): the mirror is written in the render body ON PURPOSE. This ref is the inactivity-lock source of truth (ACTIVITY_CHECK_INTERVAL reads authStateRef.current). Deferring the write into an effect flushes it AFTER paint, reopening exactly the suspend-before-commit lock-BYPASS window the :186-193 ref comment documents (a commit skipped by the OS suspending the JS runtime would leave the interval reading stale auth flags). Must NOT be relocated to useEffect/useLayoutEffect. TASK-248 carries this one documented refs exception when promoting the rule to error.
+  // eslint-disable-next-line react-hooks/refs -- HT-250 (Option A): the mirror is written in the render body ON PURPOSE. This ref is the inactivity lock's source of truth for the auth flags (ACTIVITY_CHECK_INTERVAL reads authStateRef.current). Deferring the write into an effect flushes it AFTER paint, reopening exactly the suspend-before-commit lock-BYPASS window the :186-193 ref comment documents (a commit skipped by the OS suspending the JS runtime would leave the interval reading stale auth flags). Must NOT be relocated to useEffect/useLayoutEffect. TASK-248 carries this one documented refs exception when promoting the rule to error.
   authStateRef.current = authState;
 
   // TASK-222: one-shot latch for the cross-store boot reconcile. checkInitialAuthState
@@ -441,7 +446,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     // A pending one-shot session timer was armed with the previous timeout. A
     // timeout change must not leave it armed: the interval below locks on the
-    // new value from lastActivity, and 'never' must not lock at all.
+    // new value from lastActivityRef, and 'never' must not lock at all.
     if (sessionTimer.current) {
       clearTimeout(sessionTimer.current);
       sessionTimer.current = undefined;
@@ -455,7 +460,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const timeoutMs = authState.timeoutMinutes * 60 * 1000;
 
     activityTimer.current = setInterval(() => {
-      // Read the latest state from the ref (the interval closure is stale) and
+      // Read the latest state from the refs (the interval closure is stale) and
       // route inactivity locking through the single lock() so its session
       // teardown (vault + 60 s cache + messaging cache) always runs.
       const currentState = authStateRef.current;
@@ -465,7 +470,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      const timeSinceLastActivity = Date.now() - currentState.lastActivity;
+      const timeSinceLastActivity = Date.now() - lastActivityRef.current;
       if (timeSinceLastActivity > timeoutMs) {
         lock();
       }
@@ -1081,12 +1086,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           // Grace period expired - lock the app (lock() clears the ref)
           lock();
         } else {
-          // Within grace period - update activity and keep unlocked
+          // Within grace period - update activity and keep unlocked. The
+          // activity time is written before the state update, so no commit shows
+          // the cleared background time beside an old one.
+          lastActivityRef.current = now;
           backgroundedAtRef.current = null;
           setAuthState((prev) => ({
             ...prev,
             backgroundedAt: null,
-            lastActivity: now,
           }));
         }
       }
@@ -1100,11 +1107,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const updateActivity = () => {
-    const now = Date.now();
-    setAuthState((prev) => ({
-      ...prev,
-      lastActivity: now,
-    }));
+    // No state update: activity must not re-render the useAuth() consumers.
+    lastActivityRef.current = Date.now();
 
     // Clear existing session timer
     if (sessionTimer.current) {
@@ -1218,7 +1222,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           isLocked: false,
           isAuthenticated: true,
           sessionId,
-          lastActivity: Date.now(),
         }));
         updateActivity();
         // Fire-and-forget post-unlock work: release the quarantine entries a
@@ -1376,7 +1379,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           isLocked: false,
           isAuthenticated: true,
           sessionId,
-          lastActivity: Date.now(),
         }));
         updateActivity();
         // Fire-and-forget post-unlock work: release the quarantine entries a
@@ -1470,11 +1472,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await AccountSecureStorage.setupPin(secret, source);
     // Setting the first PIN is activity: without this the inactivity check
     // measures from app launch and can lock mid-setup, which discards a
-    // create flow's phrase before its account is stored.
+    // create flow's phrase before its account is stored. Written before the
+    // state update, so no commit shows hasPin beside an old activity time.
+    lastActivityRef.current = Date.now();
     setAuthState((prev) => ({
       ...prev,
       hasPin: true,
-      lastActivity: Date.now(),
     }));
   };
 

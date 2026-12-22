@@ -384,11 +384,8 @@ describe('recheck from a live session with a wallet and a PIN', () => {
       biometricEnabled: true,
       timeoutMinutes: 15,
     });
-    // sessionId, lastActivity and backgroundedAt are the session's own.
+    // sessionId and backgroundedAt are the session's own.
     expect(rendered.result.current.authState.sessionId).toBe(before.sessionId);
-    expect(rendered.result.current.authState.lastActivity).toBe(
-      before.lastActivity
-    );
     expect(rendered.result.current.authState.backgroundedAt).toBe(
       before.backgroundedAt
     );

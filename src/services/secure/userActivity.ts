@@ -1,15 +1,16 @@
 /**
  * UserActivitySignal
  *
- * The inactivity lock measures idleness from AuthContext's lastActivity, which
- * tab presses and a few screens refresh. Screens where a user works for minutes
- * without any of those (writing down a recovery phrase, the word quiz, PIN
- * setup) report their touches here, so a user who is busy on them is not
+ * The inactivity lock measures idleness from AuthContext's lastActivityRef,
+ * which tab presses and a few screens refresh. Screens where a user works for
+ * minutes without any of those (writing down a recovery phrase, the word quiz,
+ * PIN setup) report their touches here, so a user who is busy on them is not
  * locked out mid-task. AuthContext is the one listener.
  *
- * Reports are throttled: a burst of touches costs one state update at most
- * every THROTTLE_MS, and the lock can lag real activity by no more than that.
- * Like AppLockSignal, it is a plain module so screens and their tests need no
+ * Reports are throttled: a burst of touches restarts the session timer at most
+ * once every THROTTLE_MS, and the lock can lag real activity by no more than
+ * that. A report renders nothing: AuthContext keeps the time in a ref. Like
+ * AppLockSignal, it is a plain module so screens and their tests need no
  * provider.
  */
 
