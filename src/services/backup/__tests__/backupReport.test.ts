@@ -99,8 +99,31 @@ describe('TASK-504: backup report copy', () => {
   });
 
   it('the keep-installed advice shows only when a key could not be read', () => {
-    expect(report(none(1)).withoutKey?.advice).toBeUndefined();
-    expect(report(none(1), bad(2)).withoutKey?.advice).toBe(
+    expect(report(none(1)).withoutKey?.advice).not.toContain(
+      KEY_UNREADABLE_ADVICE
+    );
+    expect(report(bad(2)).withoutKey?.advice).toBe(KEY_UNREADABLE_ADVICE);
+    expect(report(none(1), bad(2)).withoutKey?.advice).toContain(
+      KEY_UNREADABLE_ADVICE
+    );
+  });
+
+  it('an account with no key on this device: how to add the key from its phrase', () => {
+    const one =
+      "If you have this account's recovery phrase, you can import it to add the key to this wallet. In your account list, tap Add, then Import Account. Then make a new backup.";
+    const several =
+      'If you have the recovery phrase for an account marked "No key on this device", you can import it to add the key to this wallet. In your account list, tap Add, then Import Account. Then make a new backup.';
+    expect(report(none(1)).withoutKey?.advice).toBe(one);
+    // An account in the other block does not change which text this is.
+    expect(report(none(1), other(2)).withoutKey?.advice).toBe(one);
+    expect(report(none(1), none(2)).withoutKey?.advice).toBe(several);
+    // Whatever the row order, the advice to keep the wallet installed leads.
+    for (const mixed of [report(none(1), bad(2)), report(bad(2), none(1))]) {
+      expect(mixed.withoutKey?.advice).toBe(
+        `${KEY_UNREADABLE_ADVICE}\n\n${several}`
+      );
+    }
+    expect(report(bad(1), bad(2)).withoutKey?.advice).toBe(
       KEY_UNREADABLE_ADVICE
     );
   });
