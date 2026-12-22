@@ -139,6 +139,14 @@ const isNotFound = (error: unknown): boolean =>
   (error as { response?: { status?: unknown } } | null)?.response?.status ===
   404;
 
+/** What an account can spend, read from the node alone. */
+export interface AccountFunds {
+  amount: bigint;
+  minBalance: bigint;
+  /** The asset asked about: its held amount, or null when it is not held. */
+  assetAmount: bigint | null;
+}
+
 export interface AccountBalanceOptions {
   /**
    * Called while asset details are still being looked up, with everything known
@@ -683,6 +691,83 @@ export class NetworkService {
       throw new Error(
         `Failed to fetch balance: ${error instanceof Error ? error.message : 'Unknown error'}`
       );
+    }
+  }
+
+  /** One algod read within the request deadline; a late one is aborted. */
+  private async boundedRead<T>(
+    request: {
+      do(
+        headers?: Record<string, string>,
+        options?: Record<string, unknown>
+      ): Promise<T>;
+    },
+    label: string
+  ): Promise<T> {
+    const controller = new AbortController();
+    try {
+      return await this.withTimeout(
+        request.do(undefined, { signal: controller.signal }),
+        label
+      );
+    } catch (error) {
+      controller.abort();
+      throw error;
+    }
+  }
+
+  /**
+   * The native figures of an account and, given an asset id, how much of that
+   * ASA it holds. getAccountBalance omits a held asset whose details have not
+   * loaded, so its list can't show that an asset is not held; this can. A read
+   * that fails throws.
+   */
+  async getAccountFunds(
+    address: string,
+    assetId?: number | bigint
+  ): Promise<AccountFunds> {
+    if (!algosdk.isValidAddress(address)) {
+      throw new Error('Invalid Algorand address');
+    }
+    const account = await this.boundedRead(
+      this.algodClient.accountInformation(address),
+      'account funds'
+    );
+    // Ids are uint64: compared as strings, a large one is never rounded.
+    const holding =
+      assetId === undefined
+        ? undefined
+        : account.assets?.find(
+            (asset) => String(asset.assetId) === String(assetId)
+          );
+    return {
+      amount: account.amount,
+      minBalance: account.minBalance,
+      assetAmount: holding?.amount ?? null,
+    };
+  }
+
+  /**
+   * Whether an account can receive an ASA. False only when the node says so; a
+   * read that fails throws.
+   */
+  async isOptedIn(address: string, assetId: number | bigint): Promise<boolean> {
+    if (!algosdk.isValidAddress(address)) {
+      throw new Error('Invalid Algorand address');
+    }
+    try {
+      const { assetHolding } = await this.boundedRead(
+        this.algodClient.accountAssetInformation(address, assetId),
+        `opt-in to asset ${assetId}`
+      );
+      // An asset's creator that opted out gets an answer too, with only the
+      // asset it created in it.
+      return !!assetHolding;
+    } catch (error) {
+      // The answer for an asset the account doesn't hold, and for an account
+      // with nothing in it.
+      if (isNotFound(error)) return false;
+      throw error;
     }
   }
 

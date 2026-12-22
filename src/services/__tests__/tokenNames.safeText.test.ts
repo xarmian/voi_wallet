@@ -284,25 +284,16 @@ describe('transaction validation names the asset as safe text', () => {
       .spyOn(SecureKeyManager, 'getSigningInfo')
       .mockResolvedValue({ canSign: true } as never);
     const stub = {
-      getAccountBalance: async (address: string) =>
-        address === ADDRESS
-          ? {
-              address,
-              amount: 10_000_000n,
-              minBalance: 0n,
-              assets: [
-                { assetType: 'asa', assetId: 7, amount: 1_000n, decimals: 0 },
-              ],
-            }
-          : { address, amount: 0n, minBalance: 0n, assets: [] },
+      getAccountFunds: async () => ({
+        amount: 10_000_000n,
+        minBalance: 0n,
+        assetAmount: 1_000n,
+      }),
+      isOptedIn: async () => false,
       estimateTransactionFee: async () => 1_000,
       getCurrentNetworkId: () => NetworkId.VOI_MAINNET,
-      getAlgodClient: () => ({
-        getAssetByID: () => ({
-          do: async () => ({
-            params: { name: '\u200b', unitName: 'U\u202eN' },
-          }),
-        }),
+      getAssetInfo: async () => ({
+        params: { name: '\u200b', unitName: 'U\u202eN' },
       }),
     };
     jest.spyOn(NetworkService, 'getInstance').mockReturnValue(stub as never);

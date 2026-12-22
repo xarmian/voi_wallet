@@ -79,15 +79,11 @@ beforeEach(() => {
     firstValid: 1n,
     lastValid: 1001n,
   }));
-  jest.spyOn(voi, 'getAccountBalance').mockImplementation(
-    async (address: string) =>
-      ({
-        address,
-        amount: BALANCE,
-        minBalance: MIN_BALANCE,
-        assets: [],
-      }) as never
-  );
+  jest.spyOn(voi, 'getAccountFunds').mockResolvedValue({
+    amount: BALANCE,
+    minBalance: MIN_BALANCE,
+    assetAmount: null,
+  });
 });
 
 afterEach(() => jest.restoreAllMocks());
@@ -152,15 +148,12 @@ describe('cost estimate and max-send', () => {
   );
 
   it('an ASA send from a post-quantum account reserves the Falcon fee in native balance', async () => {
-    jest.spyOn(voi, 'getAccountBalance').mockImplementation(
-      async (address: string) =>
-        ({
-          address,
-          amount: MIN_BALANCE + 2_999n,
-          minBalance: MIN_BALANCE,
-          assets: [{ assetType: 'asa', assetId: 7, amount: 100n }],
-        }) as never
-    );
+    jest.spyOn(voi, 'getAccountFunds').mockResolvedValue({
+      amount: MIN_BALANCE + 2_999n,
+      minBalance: MIN_BALANCE,
+      assetAmount: 100n,
+    });
+    jest.spyOn(voi, 'isOptedIn').mockResolvedValue(true);
     const errors = await TransactionService.validateTransaction(
       {
         from: FS,
