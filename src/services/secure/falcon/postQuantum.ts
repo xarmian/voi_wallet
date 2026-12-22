@@ -51,7 +51,7 @@ export const PHRASE_ASK_COULD_NOT_CHECK_COPY =
   "We couldn't check the network, so we can't tell which account this phrase was used for. Choose which to add.";
 export const PHRASE_ASK_NO_ACTIVITY_COPY =
   "Neither account this phrase controls has any activity yet, so we can't tell which one you use. Choose which to add.";
-export const PHRASE_POST_QUANTUM_UNAVAILABLE_COPY = `${POST_QUANTUM_UNAVAILABLE_COPY} It couldn't check whether this phrase also controls a post-quantum account, so only the standard account was added.`;
+export const PHRASE_POST_QUANTUM_UNAVAILABLE_COPY = `${POST_QUANTUM_UNAVAILABLE_COPY} It couldn't check whether this phrase also controls a post-quantum account, so only the standard account was checked.`;
 /** `keyRestored`: the standard account was here, and its key was put back. */
 export const phrasePartialImportCopy = (
   why: string,
