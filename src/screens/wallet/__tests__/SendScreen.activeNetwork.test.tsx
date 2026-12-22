@@ -1130,6 +1130,58 @@ describe('options from the active account balance', () => {
     }
   );
 
+  it('offers and sends an unnamed ASA under its asset ID', async () => {
+    mockStoreBalance = storeBalance([
+      {
+        ...holding(7),
+        symbol: undefined,
+        unitName: undefined,
+        name: undefined,
+      },
+    ]);
+    mockRouteParams = { assetId: 7, networkId: VOI, recipient: PAYEE };
+    const screen = await render(<SendScreen />);
+    await settle();
+    expect(screen.getByTestId(`asset-option-${VOI}-7`)).toHaveAccessibleName(
+      'Asset 7'
+    );
+    expect(screen.getByText('Amount (Asset 7)')).toBeTruthy();
+    await prepareSend(screen);
+    await pressSend();
+    expect(mockNavigate).toHaveBeenCalledWith(
+      'TransactionConfirmation',
+      expect.objectContaining({ assetId: 7, assetSymbol: 'Asset 7' })
+    );
+  });
+
+  it('offers and sends an unnamed ARC-200 token under its contract ID', async () => {
+    mockStoreBalance = storeBalance([
+      {
+        ...holding(12, ''),
+        name: '',
+        assetType: 'arc200',
+        contractId: 302190,
+      },
+    ]);
+    mockRouteParams = { assetId: 302190, networkId: VOI, recipient: PAYEE };
+    const screen = await render(<SendScreen />);
+    await settle();
+    expect(
+      screen.getByTestId(`asset-option-${VOI}-302190`)
+    ).toHaveAccessibleName('Asset 302190');
+    await prepareSend(screen);
+    await pressSend();
+    expect(mockNavigate).toHaveBeenCalledWith(
+      'TransactionConfirmation',
+      expect.objectContaining({
+        assetId: 302190,
+        contractId: 302190,
+        assetType: 'arc200',
+        assetSymbol: 'Asset 302190',
+      })
+    );
+  });
+
   it.each([
     ['unit name', undefined, 'GLD'],
     ['symbol', 'GOLD', 'GOLD'],
@@ -1145,6 +1197,23 @@ describe('options from the active account balance', () => {
         networkId: ALGO,
         assetName: 'Gold Token',
       };
+      const screen = await render(<SendScreen />);
+      await settle();
+      expect(screen.getByText(`Amount (${label})`)).toBeTruthy();
+    }
+  );
+
+  it.each([
+    ['name', 'Gold Token', undefined, 'Gold Token'],
+    ['name over the route name', 'Gold Token', 'Route Token', 'Gold Token'],
+    ['asset ID when nothing names it', undefined, undefined, 'Asset 7'],
+  ])(
+    'labels an asset without a symbol or unit name, not yet among the options, with its %s',
+    async (_what, name, assetName, label) => {
+      mockGetAccountBalance.mockResolvedValue(
+        storeBalance([{ ...holding(7), symbol: undefined, name }])
+      );
+      mockRouteParams = { assetId: 7, networkId: VOI, assetName };
       const screen = await render(<SendScreen />);
       await settle();
       expect(screen.getByText(`Amount (${label})`)).toBeTruthy();
