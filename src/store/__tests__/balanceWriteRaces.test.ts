@@ -50,7 +50,8 @@ const mockGetCurrentWallet = jest.fn();
 jest.mock('@/services/network', () => ({
   NetworkService: {
     getInstance: () => ({
-      getAccountBalance: (address: string) => mockGetAccountBalance(address),
+      getAccountBalance: (address: string, options?: unknown) =>
+        mockGetAccountBalance(address, options),
       getCurrentNetworkId: () => mockNetworkId,
     }),
   },
@@ -83,6 +84,14 @@ jest.mock('@/services/notifications', () => ({
 }));
 jest.mock('@/services/realtime', () => ({ realtimeService: {} }));
 
+jest.mock('../rekeyDisplayStatus', () => {
+  const actual = jest.requireActual('../rekeyDisplayStatus');
+  return {
+    ...actual,
+    recordRekeyObservation: jest.fn(actual.recordRekeyObservation),
+  };
+});
+
 jest.mock('@react-native-async-storage/async-storage', () => ({
   __esModule: true,
   default: {
@@ -103,6 +112,9 @@ import {
   useWalletStore,
 } from '../walletStore';
 import { invalidateRekeyStatus } from '@/services/wallet/rekeyStatusInvalidation';
+import { __relaunchCrossNetworkTotalForTests } from '@/services/crossNetworkTotal';
+import { runWipeResets } from '@/services/wipe/gate';
+import { recordRekeyObservation } from '../rekeyDisplayStatus';
 import type { AccountBalance, Wallet } from '@/types/wallet';
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -587,3 +599,196 @@ it.each([
     expect(stateOf('acc-1').balance?.amount).toBe(9007199254740993n);
   }
 );
+
+describe('a balance still loading its assets', () => {
+  type Partial = (balance: AccountBalance) => void;
+  /** Each fetch stays pending; its partial callback is handed to the test. */
+  const deferPartials = () => {
+    const pending: {
+      partial: Partial;
+      resolve: (b: AccountBalance) => void;
+      reject: (error: Error) => void;
+    }[] = [];
+    mockGetAccountBalance.mockImplementation(
+      (_address: string, options?: { onPartial?: Partial }) =>
+        new Promise<AccountBalance>((resolve, reject) => {
+          pending.push({
+            partial: (balance) => options?.onPartial?.(balance),
+            resolve,
+            reject,
+          });
+        })
+    );
+    return pending;
+  };
+  const partialOf = (amount: bigint): AccountBalance => ({
+    ...balanceOf(amount),
+    unresolvedAssets: 3,
+  });
+  const begin = async (id = 'acc-1') => {
+    const pending = deferPartials();
+    const load = useWalletStore.getState().loadAccountBalance(id, true);
+    await flush();
+    return { load, fetch: pending[0], pending };
+  };
+
+  it('shows on an account with no balance, still reads as old, and the result replaces it', async () => {
+    const { load, fetch } = await begin();
+    fetch.partial(partialOf(1n));
+    expect(stateOf('acc-1')).toMatchObject({
+      balance: { amount: 1n, unresolvedAssets: 3 },
+      balanceNetworkId: 'voi-mainnet',
+      isBalanceLoading: false,
+      isBackgroundRefreshing: true,
+      balanceLastUpdated: 0,
+    });
+    fetch.partial(partialOf(2n));
+    expect(stateOf('acc-1')?.balance?.amount).toBe(2n);
+    await settle();
+    expect(mockSetItem).not.toHaveBeenCalled();
+
+    fetch.resolve(balanceOf(9n));
+    await load;
+    expect(stateOf('acc-1')?.balance).toEqual(balanceOf(9n));
+    expect(stateOf('acc-1')?.isBackgroundRefreshing).toBe(false);
+    expect(stateOf('acc-1')?.balanceLastUpdated).toBeGreaterThan(0);
+    await settle();
+    const saved = JSON.parse(mockStorage['@voi_wallet_balance_cache_v2']);
+    expect(
+      saved['acc-1_single_voi-mainnet'].balance.unresolvedAssets
+    ).toBeUndefined();
+  });
+
+  it('never replaces a balance that is already there', async () => {
+    const known = balanceOf(50n);
+    useWalletStore.setState({
+      accountStates: {
+        'acc-1': { balance: known, balanceLastUpdated: 1 } as never,
+      },
+    });
+    const { load, fetch } = await begin();
+    fetch.partial(partialOf(1n));
+    expect(stateOf('acc-1')?.balance).toBe(known);
+    fetch.resolve(balanceOf(9n));
+    await load;
+    expect(stateOf('acc-1')?.balance?.amount).toBe(9n);
+  });
+
+  it('does not replace a balance that arrives after it, such as a cached one', async () => {
+    const { load, fetch } = await begin();
+    fetch.partial(partialOf(1n));
+    const cached = balanceOf(50n);
+    useWalletStore.setState((state) => ({
+      accountStates: {
+        'acc-1': { ...state.accountStates['acc-1'], balance: cached },
+      },
+    }));
+    fetch.partial(partialOf(2n));
+    expect(stateOf('acc-1')?.balance).toBe(cached);
+    fetch.resolve(balanceOf(9n));
+    await load;
+  });
+
+  it('is dropped after a network switch', async () => {
+    const { load, fetch } = await begin();
+    switchNetwork('algorand-mainnet');
+    fetch.partial(partialOf(1n));
+    expect(stateOf('acc-1')?.balance).toBeUndefined();
+    fetch.resolve(balanceOf(9n));
+    await load;
+  });
+
+  it('is dropped after the account is deleted', async () => {
+    const { load, fetch } = await begin('acc-2');
+    const remaining = { ...wallet, accounts: [wallet.accounts[0]] };
+    mockDeleteAccount.mockResolvedValueOnce(undefined);
+    mockGetCurrentWallet.mockResolvedValueOnce(remaining);
+    await useWalletStore.getState().deleteAccount('acc-2', {
+      address: 'ADDR-acc-2',
+      type: wallet.accounts[1].type,
+      keyless: true,
+    });
+    fetch.partial(partialOf(1n));
+    expect(stateOf('acc-2')).toBeUndefined();
+    fetch.resolve(balanceOf(9n));
+    await load;
+  });
+
+  it('is dropped after a wipe', async () => {
+    const { load, fetch } = await begin();
+    runWipeResets();
+    fetch.partial(partialOf(1n));
+    expect(stateOf('acc-1')).toBeUndefined();
+    fetch.resolve(balanceOf(9n));
+    await load;
+    expect(stateOf('acc-1')).toBeUndefined();
+  });
+
+  it('stays under the refresh error when the load then fails', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    const { load, fetch } = await begin();
+    fetch.partial(partialOf(1n));
+    fetch.reject(new Error('node down'));
+    await load;
+    expect(stateOf('acc-1')).toMatchObject({
+      balance: { amount: 1n, unresolvedAssets: 3 },
+      balanceError: 'node down',
+      isBalanceLoading: false,
+      isBackgroundRefreshing: false,
+      balanceLastUpdated: 0,
+    });
+  });
+
+  it('does not feed the rekey label; the result does', async () => {
+    const { load, fetch } = await begin();
+    const record = jest.mocked(recordRekeyObservation);
+    record.mockClear();
+    fetch.partial(partialOf(1n));
+    expect(record).not.toHaveBeenCalled();
+    fetch.resolve(balanceOf(9n));
+    await load;
+    expect(record).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('deleteAccount and the total across networks', () => {
+  const KEY = '@voi_wallet_cross_network_totals';
+  const remove = (accounts: unknown[]) => {
+    mockDeleteAccount.mockResolvedValueOnce(undefined);
+    mockGetCurrentWallet.mockResolvedValueOnce({ ...wallet, accounts });
+    return useWalletStore.getState().deleteAccount('acc-2', {
+      address: 'ADDR-acc-2',
+      type: wallet.accounts[1].type,
+      keyless: true,
+    });
+  };
+  /** What the last session kept, before this one has read it. */
+  beforeEach(() => {
+    mockStorage[KEY] = JSON.stringify([
+      ['voi-mainnet|ADDR-acc-1', 1],
+      ['voi-mainnet|ADDR-acc-2', 2],
+    ]);
+    __relaunchCrossNetworkTotalForTests();
+  });
+
+  it('keeps it while another account has the address, then forgets it', async () => {
+    await remove([wallet.accounts[0], { ...wallet.accounts[1], id: 'acc-3' }]);
+    expect(mockStorage[KEY]).toContain('ADDR-acc-2');
+
+    await remove([wallet.accounts[0]]);
+    expect(JSON.parse(mockStorage[KEY])).toEqual([
+      ['voi-mainnet|ADDR-acc-1', 1],
+    ]);
+  });
+
+  it('a storage failure there does not fail the deletion', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    mockSetItem.mockRejectedValueOnce(new Error('disk full'));
+    await expect(remove([wallet.accounts[0]])).resolves.toBeUndefined();
+    expect(mockSetItem).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('crossNetworkTotals'),
+      expect.anything()
+    );
+  });
+});

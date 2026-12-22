@@ -379,6 +379,11 @@ export interface AccountBalance {
   minBalance: number | bigint;
   assets: AssetBalance[];
   nativePrice?: number; // USD price per native token
+  /**
+   * Held assets missing from `assets` because their details are not known yet.
+   * Set only above 0.
+   */
+  unresolvedAssets?: number;
   rekeyInfo?: {
     isRekeyed: boolean;
     authAddress?: string;

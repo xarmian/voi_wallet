@@ -17,6 +17,7 @@ import { PeraAssetMetadataService } from '@/services/assetMetadata/pera';
 import algosdk from 'algosdk';
 import { NetworkService } from '../index';
 import { NetworkId } from '@/types/network';
+import type { AccountBalance } from '@/types/wallet';
 import AlgorandPriceService from '@/services/algorand-price';
 
 const ADDRESS = algosdk.encodeAddress(new Uint8Array(32));
@@ -218,5 +219,218 @@ describe('NetworkService.getAccountBalance: bounded ASA metadata pass (TASK-489)
     expect(result.assets).toEqual([]);
     expect(probe.started.length).toBe(startedAtBudget);
     expect(probe.started.length).toBeLessThan(40);
+  });
+
+  // What was left out is counted, and what is known is shown at once.
+  type Answer = (id: number, signal?: AbortSignal) => Promise<unknown>;
+  const useAlgod = (assets: unknown[], answer: Answer) => {
+    (service as any).algodClient = {
+      accountInformation: () => ({
+        do: async () => ({ amount: 5_000_000n, minBalance: 100_000n, assets }),
+      }),
+      getAssetByID: (id: number) => ({
+        do: (_headers?: unknown, options?: { signal?: AbortSignal }) =>
+          answer(id, options?.signal),
+      }),
+    };
+  };
+  const found: Answer = async (id) => ({
+    params: { decimals: 6, name: `Asset ${id}`, unitName: `A${id}` },
+  });
+  const hangs: Answer = (_id, signal) =>
+    new Promise((_resolve, reject) => {
+      signal?.addEventListener('abort', () => reject(new Error('aborted')));
+    });
+  const after =
+    (ms: number, answer: Answer): Answer =>
+    (id) =>
+      new Promise((resolve) => setTimeout(() => resolve(answer(id)), ms));
+  const ids = (balance: AccountBalance) => balance.assets.map((a) => a.assetId);
+
+  describe('unresolvedAssets', () => {
+    it('counts a holding whose lookup is too slow, and the next refresh clears it', async () => {
+      const assets = makeAssets(3);
+      useAlgod(assets, (id, signal) =>
+        id === 1001 ? hangs(id, signal) : found(id)
+      );
+      const run = service.getAccountBalance(ADDRESS);
+      await jest.advanceTimersByTimeAsync(BUDGET_MS + 1);
+      const first = await run;
+      expect(first.unresolvedAssets).toBe(1);
+      expect(ids(first)).toEqual([1000, 1002]);
+
+      useAlgod(assets, found);
+      const second = await service.getAccountBalance(ADDRESS);
+      expect(ids(second)).toEqual([1000, 1001, 1002]);
+      expect(second).not.toHaveProperty('unresolvedAssets');
+    });
+
+    it('counts the holdings the spent budget never asked about', async () => {
+      useAlgod(makeAssets(40), hangs);
+      const run = service.getAccountBalance(ADDRESS);
+      await jest.advanceTimersByTimeAsync(BUDGET_MS + 1);
+      expect((await run).unresolvedAssets).toBe(40);
+    });
+
+    it('counts a failed lookup and unusable decimals', async () => {
+      useAlgod(makeAssets(4), async (id) => {
+        if (id === 1000) throw new Error('connection reset');
+        if (id === 1001)
+          throw Object.assign(new Error('down'), { response: { status: 503 } });
+        if (id === 1002) return { params: { name: 'No decimals' } };
+        return found(id);
+      });
+      const balance = await service.getAccountBalance(ADDRESS);
+      expect(balance.unresolvedAssets).toBe(3);
+      expect(ids(balance)).toEqual([1003]);
+    });
+
+    it('does not count an asset algod says does not exist, by status and not by text', async () => {
+      useAlgod(makeAssets(2), async (id) => {
+        if (id === 1000)
+          throw Object.assign(new Error('gone'), { response: { status: 404 } });
+        throw new Error('proxy said 404 not found');
+      });
+      const balance = await service.getAccountBalance(ADDRESS);
+      expect(balance.assets).toEqual([]);
+      expect(balance.unresolvedAssets).toBe(1);
+    });
+
+    it("reads the status off the SDK client's own 404 error", async () => {
+      const realFetch = global.fetch;
+      global.fetch = jest.fn(async () => ({
+        ok: false,
+        status: 404,
+        statusText: 'Not Found',
+        headers: new Map(),
+        arrayBuffer: async () =>
+          new TextEncoder().encode('{"message":"asset does not exist"}').buffer,
+      })) as never;
+      try {
+        const real = new algosdk.Algodv2('', 'https://node.invalid', 443);
+        useAlgod(makeAssets(1), (id, signal) =>
+          real.getAssetByID(id).do(undefined, { signal } as never)
+        );
+        const balance = await service.getAccountBalance(ADDRESS);
+        expect(global.fetch).toHaveBeenCalledTimes(1);
+        expect(balance).not.toHaveProperty('unresolvedAssets');
+      } finally {
+        global.fetch = realFetch;
+      }
+    });
+  });
+
+  describe('onPartial', () => {
+    /** Run a load, noting when each partial arrives. */
+    const start = () => {
+      const began = Date.now();
+      const partials: { at: number; balance: AccountBalance }[] = [];
+      const run = service.getAccountBalance(ADDRESS, {
+        onPartial: (balance) =>
+          partials.push({ at: Date.now() - began, balance }),
+      });
+      return { run, partials };
+    };
+
+    it('gives the native balance and the known assets before any slow lookup ends', async () => {
+      (service as any).assetParamsCache.set('1001', {
+        decimals: 2,
+        name: 'Known',
+      });
+      jest.mocked(AlgorandPriceService.getAssetPrices).mockResolvedValue(
+        new Map([
+          [0, 1.5],
+          [1001, 4],
+        ])
+      );
+      jest
+        .mocked(PeraAssetMetadataService.prototype.getVerifiedTiers)
+        .mockResolvedValue(new Map([[1001, 'verified' as const]]));
+      useAlgod(makeAssets(3), hangs);
+      const { run, partials } = start();
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(partials).toHaveLength(1);
+      const [{ balance }] = partials;
+      expect(balance).toMatchObject({
+        address: ADDRESS,
+        amount: 5_000_000n,
+        nativePrice: 1.5,
+        unresolvedAssets: 2,
+      });
+      expect(balance.assets).toEqual([
+        expect.objectContaining({
+          assetId: 1001,
+          decimals: 2,
+          usdValue: '4.000000',
+          verificationTier: 'verified',
+        }),
+      ]);
+      await jest.advanceTimersByTimeAsync(BUDGET_MS + 1);
+      await run;
+    });
+
+    it("does not wait for Pera's verified list", async () => {
+      let answer!: (tiers: Map<number, 'trusted'>) => void;
+      jest
+        .mocked(PeraAssetMetadataService.prototype.getVerifiedTiers)
+        .mockReturnValue(new Promise((resolve) => (answer = resolve)));
+      useAlgod(makeAssets(1), found);
+      const { run, partials } = start();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(partials).toHaveLength(1);
+      answer(new Map([[1000, 'trusted' as const]]));
+      expect((await run).assets[0].verificationTier).toBe('trusted');
+    });
+
+    it('comes again as lookups resolve, at most once a second, in holdings order', async () => {
+      useAlgod(makeAssets(24), (id) => after((id - 999) * 150, found)(id));
+      const { run, partials } = start();
+      await jest.advanceTimersByTimeAsync(BUDGET_MS);
+      const final = await run;
+
+      expect(partials.length).toBeGreaterThan(2);
+      partials.slice(1).forEach(({ at }, i) => {
+        expect(at - partials[i].at).toBeGreaterThanOrEqual(1_000);
+      });
+      for (const { balance } of partials) {
+        expect(ids(balance)).toEqual([...ids(balance)].sort((a, b) => a - b));
+        expect(balance.assets.length + balance.unresolvedAssets!).toBe(24);
+      }
+      expect(final.assets).toHaveLength(24);
+      expect(final).not.toHaveProperty('unresolvedAssets');
+    });
+
+    it('sends none after the load settles, and leaves no timer behind', async () => {
+      useAlgod(makeAssets(2), (id) =>
+        after(id === 1000 ? 100 : 300, found)(id)
+      );
+      const { run, partials } = start();
+      await jest.advanceTimersByTimeAsync(300);
+      await run;
+      expect(jest.getTimerCount()).toBe(0);
+      const sent = partials.length;
+      await jest.advanceTimersByTimeAsync(60_000);
+      expect(partials).toHaveLength(sent);
+    });
+
+    it('is not called when every holding is known', async () => {
+      useAlgod(makeAssets(2), found);
+      await service.getAccountBalance(ADDRESS);
+      const { run, partials } = start();
+      await run;
+      expect(partials).toEqual([]);
+    });
+
+    it('a throwing callback does not break the load', async () => {
+      useAlgod(makeAssets(2), after(50, found));
+      const onPartial = jest.fn(() => {
+        throw new Error('render failed');
+      });
+      const run = service.getAccountBalance(ADDRESS, { onPartial });
+      await jest.advanceTimersByTimeAsync(100);
+      expect((await run).assets).toHaveLength(2);
+      expect(onPartial).toHaveBeenCalled();
+    });
   });
 });

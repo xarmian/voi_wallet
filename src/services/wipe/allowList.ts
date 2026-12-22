@@ -39,7 +39,7 @@ export const ALLOWED_KEYS: Readonly<Record<string, string>> = {
   '@wallet-asset-filter-value-threshold': 'UI preference: asset filter',
   '@wallet-asset-native-tokens-first': 'UI preference: asset list order',
   '@wallet-cross-network-total':
-    'UI preference: a toggle; the totals it shows are kept in memory only',
+    'UI preference: a toggle; the totals it shows are stored under another key, which is wiped',
   '@voi_wallet_slippage_tolerance': 'swap preference: a number',
   'experimental-features': 'feature toggles, keyed by nothing',
   voi_rate_limits:

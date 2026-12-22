@@ -7,7 +7,6 @@ import {
 } from '@/services/assetMetadata/pera';
 import { getActiveNetworkId } from './activeNetwork';
 import { withTimeout } from '@/utils/withTimeout';
-import { safeDappText } from '@/utils/dappText';
 import { fetchBuffered, type BufferedResponse } from '@/utils/fetchBuffered';
 import { getRekeyStatusEpoch } from '@/services/wallet/rekeyStatusInvalidation';
 import {
@@ -44,6 +43,9 @@ import {
 import { getCustomNetworkTokens } from './customNetworkTokens';
 import { fetchNoRedirect, NoRedirectHTTPClient } from './noRedirectFetch';
 import { isAlreadySubmittedError } from './alreadySubmitted';
+import { persistAssetParams, safeAssetText } from './assetParamsStore';
+import type { PersistedMap } from '@/utils/persistedMap';
+import { registerWipeReset, wipeEpoch, wipedSince } from '@/services/wipe/gate';
 import {
   toAssetSearchResult,
   type AssetSearchResult,
@@ -118,16 +120,31 @@ const ASSET_METADATA_CONCURRENCY = 8;
 // Total wall-clock budget for the ASA metadata pass of ONE balance load
 // (TASK-489). Past it the in-flight lookups are aborted, nothing more is
 // dispatched, and the balance publishes with every still-unresolved asset
-// omitted, exactly as a failed lookup already is. Whatever did resolve is
-// cached, so each refresh gets further. Longer than one request timeout
-// (REQUEST_TIMEOUT_MS) so a single slow lookup is not cut short by it.
+// omitted and counted, exactly as a failed lookup already is. Whatever did
+// resolve is cached, so each refresh gets further. Longer than one request
+// timeout (REQUEST_TIMEOUT_MS) so a single slow lookup is not cut short by it.
 const ASSET_METADATA_BUDGET_MS = 20_000;
 
-// An ASA's name and unit name are chosen by its creator: hand them out as safe
-// text. A value that is empty once stripped stays unset, so callers' fallbacks
-// still apply.
-const safeAssetText = (value: unknown): string | undefined =>
-  safeDappText(value) || undefined;
+// The least time between two partial balances of one load.
+const PARTIAL_BALANCE_INTERVAL_MS = 1_000;
+
+// What a holding resolves to: its balance, null while its details are not
+// known, or 'gone' when algod says the asset does not exist. A destroyed asset
+// has no units left, so it is not reported as missing.
+type ResolvedHolding = AssetBalance | null | 'gone';
+
+const isNotFound = (error: unknown): boolean =>
+  (error as { response?: { status?: unknown } } | null)?.response?.status ===
+  404;
+
+export interface AccountBalanceOptions {
+  /**
+   * Called while asset details are still being looked up, with everything known
+   * so far, and again as more arrive. Never called once the load settles, nor
+   * when no lookup is needed.
+   */
+  onPartial?: (balance: AccountBalance) => void;
+}
 
 // Re-export types for backwards compatibility
 export type {
@@ -149,10 +166,8 @@ export class NetworkService {
   private rekeyInfoCacheTTL: number = 10000; // 10 second cache
   // Immutable ASA params belong to this fixed network instance. Keys are
   // strings so uint64 IDs above Number.MAX_SAFE_INTEGER cannot collide.
-  private assetParamsCache: Map<
-    string,
-    { decimals: number; name?: string; unitName?: string }
-  > = new Map();
+  private readonly assetParamsCache: Map<string, AssetParams> = new Map();
+  private readonly assetParamsStore?: PersistedMap;
 
   // Each network owns its health TTL cache and in-flight probes.
   private static readonly HEALTH_CHECK_TTL_MS = 5000;
@@ -185,6 +200,10 @@ export class NetworkService {
       this.algodToken = this.config.algod.token;
       this.indexerToken = this.config.indexer.token;
     }
+    this.assetParamsStore = persistAssetParams(
+      this.config,
+      this.assetParamsCache
+    );
     this.initializeClients();
     this.mimirService = MimirApiService.forNetwork(networkId) ?? undefined;
 
@@ -211,6 +230,12 @@ export class NetworkService {
       this.instances.set(id, instance);
     }
     return instance;
+  }
+
+  /** Forget every network's asset details in memory. */
+  static clearAssetParams(): void {
+    for (const instance of this.instances.values())
+      instance.assetParamsCache.clear();
   }
 
   private tokensCurrent(): boolean {
@@ -395,7 +420,12 @@ export class NetworkService {
     }
   }
 
-  async getAccountBalance(address: string): Promise<AccountBalance> {
+  async getAccountBalance(
+    address: string,
+    { onPartial }: AccountBalanceOptions = {}
+  ): Promise<AccountBalance> {
+    const epoch = wipeEpoch();
+    const paramsReady = this.assetParamsStore?.ready();
     try {
       if (!algosdk.isValidAddress(address)) {
         throw new Error('Invalid Algorand address');
@@ -414,7 +444,13 @@ export class NetworkService {
         'account info'
       );
 
-      const [accountInfo, mimirAssets, priceData, rekeyInfo, peraTiers] =
+      // Badges only: the lookups below do not wait for it, the result does.
+      let tiers: ReadonlyMap<number, AssetVerificationTier> | undefined;
+      const tiersRead = peraTiersFor(this.currentNetworkId)?.then((read) => {
+        tiers = read;
+      });
+
+      const [accountInfo, mimirAssets, priceData, rekeyInfo] =
         await Promise.allSettled([
           accountInfoPromise,
           this.getMimirAssets(address),
@@ -423,18 +459,86 @@ export class NetworkService {
           // the wallet shows on the next refresh even inside the 10s cache
           // TTL (Codex pass C #3). The cache still serves signing lookups.
           this.getAccountRekeyInfo(address, false, true),
-          peraTiersFor(this.currentNetworkId),
         ]);
 
       if (accountInfo.status === 'rejected') {
         throw new Error(`Failed to fetch account info: ${accountInfo.reason}`);
       }
 
-      const accountAssets = accountInfo.value.assets ?? [];
+      const account = accountInfo.value;
+      const accountAssets = account.assets ?? [];
+      if (mimirAssets.status === 'rejected') {
+        console.warn('Failed to fetch Mimir assets:', mimirAssets.reason);
+      }
+      await paramsReady;
 
-      // Resolve a single ASA holding to an AssetBalance, or null to omit it.
-      // Cache hits skip the network entirely; misses fetch the immutable params
-      // and populate this network's cache.
+      // Asset params are immutable: a known asset needs no lookup.
+      const knownHolding = (
+        asset: (typeof accountAssets)[number]
+      ): AssetBalance | null => {
+        const params = this.assetParamsCache.get(String(asset.assetId));
+        if (!params) return null;
+        return {
+          assetId: Number(asset.assetId),
+          amount: asset.amount,
+          decimals: params.decimals,
+          name: params.name,
+          unitName: params.unitName,
+          assetType: 'asa',
+        };
+      };
+
+      // The known holdings in holdings order, through the same steps whether or
+      // not lookups are still running.
+      const resolvedHoldings: ResolvedHolding[] =
+        accountAssets.map(knownHolding);
+      const composeBalance = (): AccountBalance => {
+        let assets = resolvedHoldings.filter(
+          (holding): holding is AssetBalance =>
+            holding !== null && holding !== 'gone'
+        );
+        if (mimirAssets.status === 'fulfilled') {
+          assets = this.mergeAssetsWithMimirData(assets, mimirAssets.value);
+        }
+        if (tiers?.size) {
+          const known = tiers;
+          assets = assets.map((asset) =>
+            withPeraTier(asset, known.get(asset.assetId))
+          );
+        }
+        // Enhance assets with pricing data for Algorand network
+        const pricing = priceData.status === 'fulfilled' ? priceData.value : {};
+        assets = this.enhanceAssetsWithPricing(assets, pricing.assetPrices);
+        const unresolvedAssets = resolvedHoldings.filter(
+          (holding) => holding === null
+        ).length;
+
+        return {
+          address,
+          amount: account.amount,
+          minBalance: account.minBalance,
+          assets,
+          nativePrice: pricing.nativePrice,
+          ...(unresolvedAssets > 0 && { unresolvedAssets }),
+          rekeyInfo:
+            rekeyInfo.status === 'fulfilled'
+              ? rekeyInfo.value
+              : { isRekeyed: false, unavailable: true },
+        };
+      };
+
+      let partialTimer: ReturnType<typeof setTimeout> | undefined;
+      const sendPartial = () => {
+        partialTimer = undefined;
+        try {
+          onPartial?.(composeBalance());
+        } catch (error) {
+          console.warn('A partial balance was not taken:', redactError(error));
+        }
+      };
+
+      // Resolve a holding whose params are not cached: fetch them and populate
+      // this network's cache, or leave it null to omit it.
       //
       // Lookups are bounded in time and in LIVE requests (TASK-489): each one
       // carries an AbortController (a timed-out lookup is aborted, not left
@@ -444,26 +548,16 @@ export class NetworkService {
       let metadataBudgetSpent = false;
       let metadataBudgetTimer: ReturnType<typeof setTimeout> | undefined;
       let omittedForBudget = 0;
+      let learned = false;
 
       const resolveAssetBalance = async (
         asset: (typeof accountAssets)[number]
-      ): Promise<AssetBalance | null> => {
+      ): Promise<ResolvedHolding> => {
         const assetId = Number(asset.assetId);
-        const assetKey = String(asset.assetId);
 
-        // Asset params are immutable: reuse the cached entry and skip the
-        // network call entirely once we've seen this asset before.
-        const cachedParams = this.assetParamsCache.get(assetKey);
-        if (cachedParams) {
-          return {
-            assetId,
-            amount: asset.amount,
-            decimals: cachedParams.decimals,
-            name: cachedParams.name,
-            unitName: cachedParams.unitName,
-            assetType: 'asa',
-          };
-        }
+        // Another load may have learned it meanwhile.
+        const known = knownHolding(asset);
+        if (known) return known;
 
         if (metadataBudgetSpent) {
           omittedForBudget += 1;
@@ -503,7 +597,10 @@ export class NetworkService {
             name: safeAssetText(assetInfo.params?.name),
             unitName: safeAssetText(assetInfo.params?.unitName),
           };
-          this.assetParamsCache.set(assetKey, params);
+          if (!wipedSince(epoch)) {
+            this.assetParamsCache.set(String(asset.assetId), params);
+            learned = true;
+          }
           return {
             assetId,
             amount: asset.amount,
@@ -517,6 +614,7 @@ export class NetworkService {
             `Failed to fetch asset info for ${asset.assetId}:`,
             assetError
           );
+          if (isNotFound(assetError)) return 'gone';
           // Never fall back to decimals: 0 for an unknown asset — that would
           // display a 10^N x inflated balance. Omit the asset until a later
           // refresh can resolve its real params.
@@ -529,39 +627,45 @@ export class NetworkService {
         }
       };
 
-      // Resolve holdings with a pool of ASSET_METADATA_CONCURRENCY workers so
-      // cache-miss lookups run in parallel without fanning out to all N at once
+      // Resolve the rest with a pool of ASSET_METADATA_CONCURRENCY workers so
+      // lookups run in parallel without fanning out to all N at once
       // (which could rate-limit the node). Each holding is isolated — a
       // rejected lookup resolves to null and only omits that one asset — and
       // output order matches the holdings order. Because every lookup is
       // aborted when it times out or the budget runs out, the cap holds for
       // LIVE requests, not just dispatches.
-      const resolvedHoldings: (AssetBalance | null)[] = new Array(
-        accountAssets.length
-      ).fill(null);
-      let nextHolding = 0;
+      const missing = [...resolvedHoldings.keys()].filter(
+        (index) => resolvedHoldings[index] === null
+      );
+      let nextMissing = 0;
       const worker = async (): Promise<void> => {
-        while (nextHolding < accountAssets.length) {
-          const index = nextHolding++;
-          resolvedHoldings[index] = await resolveAssetBalance(
-            accountAssets[index]
-          );
+        while (nextMissing < missing.length) {
+          const index = missing[nextMissing++];
+          const holding = await resolveAssetBalance(accountAssets[index]);
+          resolvedHoldings[index] = holding;
+          if (onPartial && holding !== null)
+            partialTimer ??= setTimeout(
+              sendPartial,
+              PARTIAL_BALANCE_INTERVAL_MS
+            );
         }
       };
+      if (missing.length > 0) sendPartial();
       try {
-        await Promise.all(
-          Array.from(
-            {
-              length: Math.min(
-                ASSET_METADATA_CONCURRENCY,
-                accountAssets.length
-              ),
-            },
-            worker
-          )
-        );
+        try {
+          await Promise.all(
+            Array.from(
+              { length: Math.min(ASSET_METADATA_CONCURRENCY, missing.length) },
+              worker
+            )
+          );
+        } finally {
+          clearTimeout(metadataBudgetTimer);
+          if (learned) void this.assetParamsStore?.save();
+        }
+        await tiersRead;
       } finally {
-        clearTimeout(metadataBudgetTimer);
+        clearTimeout(partialTimer);
       }
       if (metadataBudgetSpent) {
         console.warn(
@@ -570,41 +674,8 @@ export class NetworkService {
             'which a later refresh retries'
         );
       }
-      const algodAssets: AssetBalance[] = resolvedHoldings.filter(
-        (assetBalance): assetBalance is AssetBalance => assetBalance !== null
-      );
 
-      // Merge with Mimir data if available
-      let assets = algodAssets;
-      if (mimirAssets.status === 'fulfilled') {
-        assets = this.mergeAssetsWithMimirData(algodAssets, mimirAssets.value);
-      } else {
-        console.warn('Failed to fetch Mimir assets:', mimirAssets.reason);
-      }
-
-      const tiers =
-        peraTiers.status === 'fulfilled' ? peraTiers.value : undefined;
-      if (tiers?.size) {
-        assets = assets.map((asset) =>
-          withPeraTier(asset, tiers.get(asset.assetId))
-        );
-      }
-
-      // Enhance assets with pricing data for Algorand network
-      const pricing = priceData.status === 'fulfilled' ? priceData.value : {};
-      assets = this.enhanceAssetsWithPricing(assets, pricing.assetPrices);
-
-      return {
-        address,
-        amount: accountInfo.value.amount,
-        minBalance: accountInfo.value.minBalance,
-        assets,
-        nativePrice: pricing.nativePrice,
-        rekeyInfo:
-          rekeyInfo.status === 'fulfilled'
-            ? rekeyInfo.value
-            : { isRekeyed: false, unavailable: true },
-      };
+      return composeBalance();
     } catch (error) {
       console.error('Failed to fetch account balance:', redactError(error));
       throw new Error(
@@ -769,9 +840,9 @@ export class NetworkService {
     );
 
     // `decimals` is a REQUIRED ASA param, so treat "genuinely present" and
-    // "absent" differently: 0 is a legitimate value, but getCachedAssetParams'
-    // `?? 0` would fabricate a 0 for a missing/failed response and silently
-    // inflate the displayed balance by 10^N. algod is authoritative when it's
+    // "absent" differently: 0 is a legitimate value, but a `?? 0` default
+    // would fabricate a 0 for a missing/failed response and silently inflate
+    // the displayed balance by 10^N. algod is authoritative when it's
     // reachable — trust its decimals (0 included). Only when the algod lookup
     // THREW (transient/unreachable) do we fall back to Mimir; a reachable algod
     // that returned unusable params must NOT be papered over with (possibly
@@ -1953,17 +2024,24 @@ export class NetworkService {
       return cached;
     }
 
+    const epoch = wipeEpoch();
     try {
       const assetInfo = await this.getAssetInfo(assetId);
-      if (!assetInfo?.params) {
+      // Never guess decimals: the entry would be kept, and every amount of the
+      // asset shown 10^N too large.
+      const decimals = this.normalizeDecimals(assetInfo?.params?.decimals);
+      if (decimals === null) {
         return null;
       }
       const params: AssetParams = {
-        decimals: Number(assetInfo.params.decimals ?? 0),
+        decimals,
         name: safeAssetText(assetInfo.params.name),
         unitName: safeAssetText(assetInfo.params.unitName),
       };
-      this.assetParamsCache.set(assetKey, params);
+      if (!wipedSince(epoch)) {
+        this.assetParamsCache.set(assetKey, params);
+        void this.assetParamsStore?.save();
+      }
       return params;
     } catch (error) {
       console.error(`Failed to resolve asset params for ${assetId}:`, error);
@@ -2318,3 +2396,5 @@ export class NetworkService {
 
 // An edited or deleted custom network's cached service is dropped.
 onCustomNetworksChanged(() => NetworkService.evictStaleCustomInstances());
+
+registerWipeReset('assetParams', () => NetworkService.clearAssetParams());

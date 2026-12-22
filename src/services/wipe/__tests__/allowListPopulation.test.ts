@@ -54,6 +54,8 @@ const KNOWN_WIPED_KEYS = new Set([
   '@voi_wallet_balance_cache_v2',
   '@voi_wallet_multi_network_balance_cache',
   'voi_transaction_cache',
+  // The last total of each address on each network.
+  '@voi_wallet_cross_network_totals',
   // The retired combined view's storage (removed at launch, retiredPrefs.ts).
   '@wallet-asset-network-filter',
   '@voi_wallet_token_mappings',
@@ -99,6 +101,8 @@ const KNOWN_WIPED_PREFIXES = [
   '@messages/',
   '@claimable/hidden/',
   'voi_account_',
+  // Token details per network: together they are the tokens the wallet held.
+  '@voi_wallet_asset_params/',
   'wc@2:',
   EXTENSION_SECURE_PREFIX,
   PRESENCE_SENTINEL_PREFIX,
@@ -274,6 +278,8 @@ test('the scan sees the population (guards against a scan that silently finds no
     '@wallet-asset-network-filter',
     'wc@2:core:',
     '@voi_wallet_multi_network_balance_cache',
+    '@voi_wallet_asset_params/',
+    '@voi_wallet_cross_network_totals',
   ])
     expect(values).toContain(expected);
 });

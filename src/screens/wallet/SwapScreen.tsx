@@ -717,7 +717,8 @@ function SwapForm() {
       console.error('Error getting balance:', redactError(error));
     }
 
-    return '0';
+    // It may be one of the assets still loading, so its amount is not known.
+    return accountBalance.unresolvedAssets ? '—' : '0';
   };
 
   const isSwapDisabled = (): boolean => {
