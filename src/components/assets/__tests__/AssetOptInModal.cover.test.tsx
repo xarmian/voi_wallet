@@ -1,5 +1,5 @@
 /** A lock during an opt-in, with the real authentication step. */
-import React from 'react';
+import React, { useState } from 'react';
 import { Alert } from 'react-native';
 import { act, fireEvent, render } from '@testing-library/react-native';
 import * as LocalAuthentication from 'expo-local-authentication';
@@ -89,11 +89,24 @@ function deferred<T>() {
 }
 
 const onClose = jest.fn();
-/** Search, select the asset and, unless told not to, open authentication. */
-async function openAsset(authenticateNow = true) {
-  const view = await render(
-    <AssetOptInModal visible onClose={onClose} onSuccess={jest.fn()} />
+const onSuccess = jest.fn();
+/** The caller: with `closes`, onClose hides the sheet as HomeScreen does. */
+function Host({ closes }: { closes: boolean }) {
+  const [visible, setVisible] = useState(true);
+  return (
+    <AssetOptInModal
+      visible={visible}
+      onClose={() => {
+        onClose();
+        if (closes) setVisible(false);
+      }}
+      onSuccess={onSuccess}
+    />
   );
+}
+/** Search, select the asset and, unless told not to, open authentication. */
+async function openAsset(authenticateNow = true, closes = false) {
+  const view = await render(<Host closes={closes} />);
   await fireEvent.changeText(view.getByPlaceholderText(PLACEHOLDER), 'USDC');
   await fireEvent.press(view.getByRole('button', { name: 'Search assets' }));
   await fireEvent.press(view.getByText('USD Coin'));
@@ -107,6 +120,7 @@ async function openAsset(authenticateNow = true) {
 beforeEach(() => {
   resetCoverForTests();
   onClose.mockClear();
+  onSuccess.mockClear();
   verifyPin.mockReset();
   mockBiometricEnabled = false;
   submit.mockResolvedValue('TXID');
@@ -254,16 +268,15 @@ it('stays open after a lock while an opt-in is being submitted', async () => {
   expect(onClose).toHaveBeenCalledTimes(1);
 });
 
-it.each([
+describe.each([
   ['a confirmed', null, 'Success'],
   [
     'a not yet confirmed',
     new TransactionPendingError('TXID'),
     PENDING_TRANSACTION_ALERT.title,
   ],
-] as const)(
-  '%s opt-in that ends under a lock closes the sheet before its alert',
-  async (_name, error, title) => {
+] as const)('%s opt-in', (_name, error, title) => {
+  async function submitWithPin(closes: boolean) {
     verifyPin.mockResolvedValueOnce(true);
     const pending = deferred<string>();
     submit.mockReturnValueOnce(
@@ -272,17 +285,37 @@ it.each([
         return txId;
       })
     );
-    const view = await openAsset();
+    const view = await openAsset(true, closes);
     for (const digit of ['1', '2', '3', '4', '5', '6'])
       await fireEvent.press(view.getByText(digit));
+    return { view, pending };
+  }
+
+  it('that ends under a lock closes the sheet before its alert', async () => {
+    const { view, pending } = await submitWithPin(true);
     await cover(true);
     await act(async () => pending.resolve('TXID'));
 
+    expect(onSuccess).toHaveBeenCalledTimes(error ? 0 : 1);
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(Alert.alert).toHaveBeenCalledTimes(1);
     expect(jest.mocked(Alert.alert).mock.calls[0][0]).toBe(title);
     expect(onClose.mock.invocationCallOrder[0]).toBeLessThan(
       jest.mocked(Alert.alert).mock.invocationCallOrder[0]
     );
-  }
-);
+
+    await cover(false);
+    expect(view.queryByPlaceholderText(PLACEHOLDER)).toBeNull();
+    expect(view.queryByRole('button', { name: 'Opt In' })).toBeNull();
+  });
+
+  // iOS keeps the sheet's content on screen while it slides away, so the
+  // sheet is left visible here to see what it would show.
+  it('closes its authentication step itself', async () => {
+    const { view, pending } = await submitWithPin(false);
+    expect(view.getByText(AUTH_TITLE)).toBeTruthy();
+    await act(async () => pending.resolve('TXID'));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(view.queryByText(AUTH_TITLE)).toBeNull();
+  });
+});

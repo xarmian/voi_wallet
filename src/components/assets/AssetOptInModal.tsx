@@ -264,7 +264,9 @@ export default function AssetOptInModal({
 
       // Close before the alert here and below. On Android a lock and unlock
       // puts the sheet back above an alert raised before it, with Opt In
-      // offered again.
+      // offered again. The authentication step closes in the same commit, so it
+      // cannot offer Confirm once more while the sheet slides away.
+      setShowAuthModal(false);
       onSuccess();
       onClose();
       Alert.alert('Success', `Successfully opted into ${selectedAsset.name}`);
@@ -273,6 +275,7 @@ export default function AssetOptInModal({
       // must not invite a resend (TASK-447).
       const unsettled = toUnsettledTransactionAlert(err);
       if (unsettled) {
+        setShowAuthModal(false);
         onClose();
         Alert.alert(unsettled.title, unsettled.message);
         return;
