@@ -48,9 +48,10 @@ export interface PhraseImporters {
   /**
    * Puts the phrase's key back into the rekeyed account that is already at
    * its standard address and owns the key. Null when there is none, or it has
-   * its key.
+   * its key. Left out where the wallet is still locked while it imports, as in
+   * security setup: the repair needs the unlocked vault.
    */
-  repairRekeyed: (request: {
+  repairRekeyed?: (request: {
     mnemonic: string;
     backupVerified: boolean;
   }) => Promise<{ address: string } | null>;
@@ -185,7 +186,7 @@ export async function importResolvedPhrase(
     } catch (error) {
       if (!(error instanceof AccountExistsError)) throw error;
       try {
-        const repaired = await importers.repairRekeyed({
+        const repaired = await importers.repairRekeyed?.({
           mnemonic,
           backupVerified,
         });

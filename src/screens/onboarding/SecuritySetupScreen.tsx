@@ -55,11 +55,7 @@ import {
   importResolvedPhrase,
   peekPhraseResolution,
 } from '@/services/wallet/postQuantumRestore';
-import {
-  onlyStandardKeyRestored,
-  phrasePartialResultCopy,
-  PHRASE_STANDARD_RESTORED_COPY,
-} from '@/services/secure/falcon/postQuantum';
+import { phrasePartialImportCopy } from '@/services/secure/falcon/postQuantum';
 import { completeCreateCommit } from '@/utils/createAccountHandoff';
 import { AppLockSignal } from '@/services/secure/appLockState';
 import { reportUserActivity } from '@/services/secure/userActivity';
@@ -720,8 +716,6 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
                       useWalletStore.getState().importAccount(r),
                     importPostQuantum: (r) =>
                       useWalletStore.getState().importFalconAccount(r),
-                    repairRekeyed: (r) =>
-                      useWalletStore.getState().repairRekeyedKey(r),
                   }
                 : {
                     importStandard: (r) =>
@@ -730,19 +724,17 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
                       MultiAccountWalletService.importFalconAccountFromMnemonic(
                         r
                       ),
-                    repairRekeyed: (r) =>
-                      MultiAccountWalletService.repairRekeyedKeyFromPhrase(r),
                   },
             });
             imported = true;
             accountAdded = true;
-            const partialResult = phrasePartialResultCopy(result);
-            if (partialResult) {
-              Alert.alert('Account partly added', partialResult);
+            if (result.postQuantumFailed) {
+              Alert.alert(
+                'Account partly added',
+                phrasePartialImportCopy(result.postQuantumFailed)
+              );
             } else if (addingAccount) {
-              successMessage = onlyStandardKeyRestored(result)
-                ? PHRASE_STANDARD_RESTORED_COPY
-                : 'Account imported successfully!';
+              successMessage = 'Account imported successfully!';
             }
           } else {
             // TASK-522: an added account goes through the wallet store, as the

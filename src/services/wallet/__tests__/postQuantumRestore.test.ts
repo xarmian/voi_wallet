@@ -459,6 +459,18 @@ describe('the standard account is already here as a rekeyed one', () => {
   const F = { kind: 'post-quantum', address: 'F_ADDRESS' };
   const notice = () => useRestoreNoticeStore.getState().notice;
 
+  it('an importer with no repair: the account is reported as already present', async () => {
+    const { repairRekeyed: _none, ...imp } = importers({
+      importStandard: exists(),
+    });
+    await expect(run('both', imp)).resolves.toMatchObject({
+      added: [F],
+      alreadyPresent: [A],
+      keyRestored: [],
+    });
+    expect(notice()?.standardKeyFailed).toBeUndefined();
+  });
+
   it('standard: a key put back is a key restored, not an account already present', async () => {
     const repairRekeyed = jest.fn(async () => ({ address: 'A_ADDRESS' }));
     const result = await run(

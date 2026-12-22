@@ -140,6 +140,21 @@ export interface SecretSlotInspection {
   vault: 'locked' | 'unlocked';
 }
 
+/**
+ * The address in metadata from older versions, which stored algosdk's Address
+ * object: `{"publicKey":{"0":n,...}}`. Null for anything else.
+ */
+function addressOfStoredObject(stored: unknown): string | null {
+  const publicKey = (stored as { publicKey?: unknown } | null)?.publicKey;
+  if (!publicKey || typeof publicKey !== 'object') return null;
+  const bytes: unknown[] = Object.values(publicKey);
+  const isByte = (n: unknown) =>
+    Number.isInteger(n) && (n as number) >= 0 && (n as number) <= 255;
+  return bytes.length === 32 && bytes.every(isByte)
+    ? algosdk.encodeAddress(Uint8Array.from(bytes as number[]))
+    : null;
+}
+
 /** TASK-505: what AccountSecureStorage.repairMissingKeyForRestore did. */
 export type RepairResult =
   | { kind: 'repaired' }
@@ -2095,7 +2110,11 @@ export class AccountSecureStorage {
    *
    * `opts.recreateMissingRecord` changes this for a rekeyed record that holds
    * its original key, and is ignored for any other record:
+   *  - a slot that already holds the key is `not-empty` with `key-matches`
+   *    before anything else is checked;
    *  - with no PIN set the answer is `skipped`;
+   *  - metadata that stores this address as a serialized Address object, as
+   *    older versions wrote it, is this record's, and is left as it is;
    *  - metadata or a list entry that is absent is no longer `not-eligible`.
    *    Metadata that is there and doesn't parse or names another account still
    *    is, and a list that doesn't parse is still a failed read;
@@ -2151,6 +2170,20 @@ export class AccountSecureStorage {
         return skipped('key check');
       }
 
+      if (recreate) {
+        // A key that is already here is reported as such, before a check of
+        // anything else can answer that it wasn't added.
+        try {
+          const { state } = await bound(
+            this.inspectSecretSlot(id, entry.address, keyKind),
+            'repair first slot read'
+          );
+          if (state === 'key-matches') return { kind: 'not-empty', state };
+        } catch {
+          // The slot is read again below, where a failure counts.
+        }
+      }
+
       let hasPin: boolean;
       try {
         hasPin = await bound(this.hasPinStrict(), 'repair PIN presence read');
@@ -2170,7 +2203,10 @@ export class AccountSecureStorage {
         try {
           const metadata = raw ? JSON.parse(raw) : null;
           return (
-            metadata?.accountId === id && metadata.address === entry.address
+            metadata?.accountId === id &&
+            (metadata.address === entry.address ||
+              (recreate &&
+                addressOfStoredObject(metadata.address) === entry.address))
           );
         } catch {
           return false;

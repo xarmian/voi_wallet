@@ -826,6 +826,82 @@ describe('repairMissingKeyForRestore with recreateMissingRecord', () => {
       .mockImplementation(() => {});
   });
 
+  /** The address as an algosdk Address object serializes: its bytes by index. */
+  const objectAddress = (address: string) =>
+    JSON.parse(
+      JSON.stringify({ publicKey: algosdk.decodeAddress(address).publicKey })
+    );
+
+  describe('a slot that already holds the key says so, whatever else is wrong', () => {
+    it.each([
+      [
+        'the metadata names another address',
+        (a: Acct) =>
+          mockPlatform.__kv.set(
+            META(a.id),
+            JSON.stringify({ accountId: a.id, address: 'someone else' })
+          ),
+      ],
+      [
+        'a pending-creates entry for the id',
+        (a: Acct) =>
+          mockPlatform.__kv.set(PENDING, JSON.stringify({ [a.id]: 't99' })),
+      ],
+      ['a corrupt account list', () => mockPlatform.__kv.set(LIST, 'not json')],
+    ] as const)('%s: key-matches, nothing written', async (_n, arrange) => {
+      const a = rekeyedAccount();
+      await withPin();
+      await seedKeyed(a);
+      arrange(a);
+
+      await expectNothingWritten(() =>
+        expect(recreate(a)).resolves.toEqual({
+          kind: 'not-empty',
+          state: 'key-matches',
+        })
+      );
+    });
+  });
+
+  describe('metadata that stores the address as an object', () => {
+    it('of this address: it is this record, and is left as it is', async () => {
+      const a = rekeyedAccount();
+      await withPin();
+      await storeRecord(a, ['metadata', 'list']);
+      const old = JSON.stringify({
+        ...metadataOf(a.id),
+        address: objectAddress(a.address),
+      });
+      mockPlatform.__kv.set(META(a.id), old);
+
+      await expect(recreate(a)).resolves.toEqual({ kind: 'repaired' });
+
+      expect(mockPlatform.__kv.get(META(a.id))).toBe(old);
+      await expectKeyReads(a);
+    });
+
+    it.each([
+      [
+        'another address',
+        () => objectAddress(algosdk.generateAccount().addr.toString()),
+      ],
+      ['too few bytes', () => ({ publicKey: { '0': 1 } })],
+      ['no bytes', () => ({ publicKey: null })],
+    ] as const)('of %s: not-eligible, nothing written', async (_n, address) => {
+      const a = rekeyedAccount();
+      await withPin();
+      await storeRecord(a, ['metadata', 'list']);
+      mockPlatform.__kv.set(
+        META(a.id),
+        JSON.stringify({ ...metadataOf(a.id), address: address() })
+      );
+
+      await expectNothingWritten(() =>
+        expect(recreate(a)).resolves.toEqual({ kind: 'not-eligible' })
+      );
+    });
+  });
+
   describe('puts back what is absent, then the key', () => {
     it('metadata and list entry both absent: both are recreated, and the other ids keep their order', async () => {
       const a = rekeyedAccount();
