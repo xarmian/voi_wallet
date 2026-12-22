@@ -1257,6 +1257,59 @@ describe('options from the active account balance', () => {
     });
   });
 
+  it('estimates the fee when a refresh adds the asset to a cached list', async () => {
+    mockStoreBalance = storeBalance([holding(5)]);
+    mockRouteParams = { assetId: 7, networkId: VOI, recipient: PAYEE };
+    const screen = await render(<SendScreen />);
+    await settle();
+    await prepareSend(screen);
+    mockEstimateTransactionCost.mockClear();
+    mockStoreBalance = storeBalance([holding(5), holding(7)]);
+    await screen.rerender(<SendScreen />);
+    await settle();
+    expect(mockEstimateTransactionCost.mock.calls).toEqual([
+      [expect.objectContaining({ assetType: 'asa', assetId: 7, amount: 1n })],
+    ]);
+    // The same assets again: nothing new to price.
+    mockStoreBalance = storeBalance([holding(5), holding(7)]);
+    await screen.rerender(<SendScreen />);
+    await settle();
+    expect(mockEstimateTransactionCost).toHaveBeenCalledTimes(1);
+  });
+
+  it('confirms the fee of what is sent, not an estimate still running', async () => {
+    mockStoreBalance = storeBalance([holding(7)]);
+    mockRouteParams = { assetId: 7, networkId: VOI, recipient: PAYEE };
+    const screen = await render(<SendScreen />);
+    await settle();
+    mockEstimateTransactionCost.mockImplementation(() => new Promise(() => {}));
+    await prepareSend(screen);
+    mockEstimateTransactionCost.mockClear();
+    mockEstimateTransactionCost.mockResolvedValue({ fee: 3000 });
+    await pressSend();
+    expect(mockEstimateTransactionCost.mock.calls).toEqual([
+      [expect.objectContaining({ to: PAYEE, assetId: 7, amount: 1n })],
+    ]);
+    expect(mockNavigate).toHaveBeenCalledWith(
+      'TransactionConfirmation',
+      expect.objectContaining({ assetId: 7, estimatedFee: 3000 })
+    );
+  });
+
+  it("keeps the form's estimate when the fee can't be priced again", async () => {
+    mockStoreBalance = storeBalance([holding(7)]);
+    mockRouteParams = { assetId: 7, networkId: VOI, recipient: PAYEE };
+    const screen = await render(<SendScreen />);
+    await settle();
+    await prepareSend(screen);
+    mockEstimateTransactionCost.mockRejectedValue(new Error('offline'));
+    await pressSend();
+    expect(mockNavigate).toHaveBeenCalledWith(
+      'TransactionConfirmation',
+      expect.objectContaining({ assetId: 7, estimatedFee: 1000 })
+    );
+  });
+
   it('does not judge the amount before the balance has loaded', async () => {
     mockStoreBalance = undefined;
     mockStoreLoading = true;

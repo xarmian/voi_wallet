@@ -914,14 +914,16 @@ function SendForm() {
   // request itself, so the estimate runs one render later and prices the new
   // request's amount and note, not the previous one's.
   // While the asset is still loading its decimals and type are unknown, so the
-  // estimate waits and runs once the asset is there.
+  // estimate waits. An asset that joins the options later, from a load or a
+  // refresh, is priced when it does.
+  const hasAssetOption = !!getCurrentAssetOption();
   useEffect(() => {
     if (amount && parseFloat(amount) > 0 && !assetStillLoading) {
       // eslint-disable-next-line react-hooks/immutability -- updateFeeEstimate is declared later (see note above); the effect runs post-commit when the binding exists.
       updateFeeEstimate();
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: keyed on `amount`, the request and the asset's arrival (see the notes above); updateFeeEstimate omitted on purpose.
-  }, [amount, feeRequestNonce, assetStillLoading]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: keyed on `amount`, the request and the asset joining the options (see the notes above); updateFeeEstimate omitted on purpose.
+  }, [amount, feeRequestNonce, assetStillLoading, hasAssetOption]);
 
   // Fee estimation for NFT transfers. Same item-3 decision: keyed on the token +
   // recipient (an NFT transfer has no user-entered amount), not on the asset/
@@ -1506,20 +1508,28 @@ function SendForm() {
           : 'asa';
       const contractId = assetOption.contractId;
 
-      // Validate transaction
-      const validationErrors = await TransactionService.validateTransaction(
-        {
-          from: activeAccount.address,
-          to: recipientAddress.trim(),
-          amount: amountInBaseUnits,
-          note: note || undefined,
-          assetId: assetType === 'asa' ? assetOption.assetId : undefined,
-          assetType,
-          contractId,
-          networkId: effectiveNetworkId,
-        },
-        activeAccount as unknown as WalletAccount
-      );
+      const transfer = {
+        from: activeAccount.address,
+        to: recipientAddress.trim(),
+        amount: amountInBaseUnits,
+        note: note || undefined,
+        assetId: assetType === 'asa' ? assetOption.assetId : undefined,
+        assetType,
+        contractId,
+        networkId: effectiveNetworkId,
+      } as const;
+      // The fee is priced again for exactly what is confirmed: the form's
+      // estimate may still be running, or be for an earlier state of the form.
+      const [validationErrors, confirmedFee] = await Promise.all([
+        TransactionService.validateTransaction(
+          transfer,
+          activeAccount as unknown as WalletAccount
+        ),
+        TransactionService.estimateTransactionCost(transfer).then(
+          (cost) => cost.fee,
+          () => estimatedFee
+        ),
+      ]);
 
       if (validationErrors.length > 0) {
         Alert.alert('Transaction Error', validationErrors.join('\n'));
@@ -1537,7 +1547,7 @@ function SendForm() {
         contractId: contractId,
         assetDecimals: getAssetDecimals(),
         note: note || undefined,
-        estimatedFee: estimatedFee,
+        estimatedFee: confirmedFee,
         fromAccount: activeAccount as unknown as WalletAccount,
         networkId: effectiveNetworkId,
         ...requestParams,
