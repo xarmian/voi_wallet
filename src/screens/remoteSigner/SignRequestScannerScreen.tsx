@@ -100,6 +100,9 @@ export default function SignRequestScannerScreen() {
 
   const processQRData = useCallback(
     async (data: string) => {
+      // This screen stays mounted under the ones it opens; a scan counts only
+      // while it is the focused screen.
+      if (!navigation.isFocused()) return;
       if (isProcessing) return;
       setIsProcessing(true);
 
@@ -149,6 +152,9 @@ export default function SignRequestScannerScreen() {
           setIsProcessing(false);
           return;
         }
+
+        // Focus may have moved during the key lookup
+        if (!navigation.isFocused()) return;
 
         // All validations passed - set as pending and navigate to review
         setPendingRequest(payload);

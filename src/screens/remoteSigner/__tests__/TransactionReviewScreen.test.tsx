@@ -142,13 +142,13 @@ afterEach(() => {
   jest.clearAllMocks();
 });
 
-const reconfigRequest = () => ({
+const reconfigRequest = (assetIndex = 4242n) => ({
   txns: [
     {
       b: b64(
         algosdk.makeAssetConfigTxnWithSuggestedParamsFromObject({
           sender: manager,
-          assetIndex: 4242n,
+          assetIndex,
           manager: attacker,
           reserve,
           freeze: reserve,
@@ -373,10 +373,12 @@ describe('a transaction for a test network', () => {
 
     // A mint would replace this ack.
     const outstanding = mintReviewAck(mockRequest);
+    // The auth modal calls the onSuccess it had when authentication started.
+    const authSuccess = mockAuthSuccess;
     await act(async () => {
       useExperimentalStore.getState().setShowTestNetworks(false);
     });
-    await act(async () => mockAuthSuccess('123456'));
+    await act(async () => authSuccess('123456'));
 
     expect(mockAuthVisible).toBe(false);
     expect(mockNavigate).not.toHaveBeenCalled();
@@ -415,6 +417,84 @@ it.each([
     expect(consumeReviewAck(reviewAck, mockRequest)).toBe(true);
   }
 );
+
+describe('when the route is given another request', () => {
+  const WARNING = 'Acknowledge dangerous transaction warning';
+  const requestA = () => ({ id: 'request-a', ...reconfigRequest() });
+  const openAuthForA = async () => {
+    mockRequest = requestA();
+    const view = await render(<TransactionReviewScreen />);
+    await fireEvent.press(view.getByLabelText(WARNING));
+    await fireEvent.press(view.getByText(/^Sign/));
+    await waitFor(() => expect(mockAuthVisible).toBe(true));
+    return view;
+  };
+  const isTicked = (view: Awaited<ReturnType<typeof render>>) =>
+    view.getByLabelText(WARNING).props.accessibilityState.checked;
+
+  it.each([
+    ['a different id', 'request-b'],
+    ['the same id and different transactions', 'request-a'],
+  ])('reviews a request with %s from the start', async (_, id) => {
+    const view = await openAuthForA();
+
+    mockRequest = { id, ...reconfigRequest(4343n) };
+    await view.rerender(<TransactionReviewScreen />);
+
+    expect(mockAuthVisible).toBe(false);
+    expect(await view.findByText(/of asset #4343 /)).toBeTruthy();
+    expect(isTicked(view)).toBe(false);
+    await fireEvent.press(view.getByText(/^Sign/));
+    expect(mockAuthVisible).toBe(false);
+    expect(mockNavigate).not.toHaveBeenCalled();
+
+    await fireEvent.press(view.getByLabelText(WARNING));
+    await fireEvent.press(view.getByText(/^Sign/));
+    await waitFor(() => expect(mockAuthVisible).toBe(true));
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('ignores an authentication started for the earlier request', async () => {
+    const view = await openAuthForA();
+    const authSuccess = mockAuthSuccess;
+
+    mockRequest = { id: 'request-b', ...reconfigRequest(4343n) };
+    await view.rerender(<TransactionReviewScreen />);
+    // A mint would replace this ack.
+    const outstanding = mintReviewAck(mockRequest);
+    await act(async () => authSuccess('123456'));
+
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(consumeReviewAck(outstanding, mockRequest)).toBe(true);
+    expect(view.getByLabelText('Sign').props.accessibilityState).toEqual(
+      expect.objectContaining({ busy: false, disabled: true })
+    );
+  });
+
+  it('ignores an authentication that finishes after the review closed', async () => {
+    const view = await openAuthForA();
+    const authSuccess = mockAuthSuccess;
+
+    await view.unmount();
+    // A mint would replace this ack.
+    const outstanding = mintReviewAck(mockRequest);
+    await act(async () => authSuccess('123456'));
+
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(consumeReviewAck(outstanding, mockRequest)).toBe(true);
+  });
+
+  it('keeps the acknowledgment for an equal copy of the request', async () => {
+    mockRequest = requestA();
+    const view = await render(<TransactionReviewScreen />);
+    await fireEvent.press(view.getByLabelText(WARNING));
+
+    mockRequest = requestA();
+    await view.rerender(<TransactionReviewScreen />);
+
+    expect(isTicked(view)).toBe(true);
+  });
+});
 
 // The signer signs only for networks it knows. An unknown genesis hash, a
 // group spanning networks, or a custom network (which an offline signer can't

@@ -17,8 +17,11 @@ let outstanding: {
   unsubscribe: () => void;
 } | null = null;
 
-/** What the ack approves: the request id and every field of its transactions. */
-const snapshotOf = ({ id, txns }: RemoteSignerRequest): string =>
+/**
+ * What a review covers and its ack approves: the request id and every field of
+ * its transactions.
+ */
+export const reviewContentKey = ({ id, txns }: RemoteSignerRequest): string =>
   JSON.stringify({ id, txns });
 
 function clearOutstanding(): void {
@@ -36,7 +39,7 @@ export function mintReviewAck(request: RemoteSignerRequest): string {
   if (isCovered()) return ack;
   outstanding = {
     ack,
-    snapshot: snapshotOf(request),
+    snapshot: reviewContentKey(request),
     unsubscribe: subscribeCovered(() => {
       if (isCovered()) clearOutstanding();
     }),
@@ -56,7 +59,7 @@ export function consumeReviewAck(
   if (!ack || ack !== outstanding?.ack) return false;
   const { snapshot } = outstanding;
   clearOutstanding();
-  return snapshot === snapshotOf(request);
+  return snapshot === reviewContentKey(request);
 }
 
 export function resetReviewAckForTests(): void {
