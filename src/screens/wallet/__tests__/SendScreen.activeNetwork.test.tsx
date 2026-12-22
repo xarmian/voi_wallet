@@ -1074,6 +1074,12 @@ describe('options from the active account balance', () => {
   });
 
   it('says an asset is still loading until the balance has loaded', async () => {
+    // What the node says of an ARC-200 token: no such ASA is held.
+    mockGetAccountFunds.mockResolvedValue({
+      amount: 5_000_000n,
+      minBalance: 0n,
+      assetAmount: null,
+    });
     mockStoreBalance = undefined;
     mockStoreLoading = true;
     mockRouteParams = { assetId: 999999, networkId: VOI, recipient: PAYEE };
@@ -1320,7 +1326,7 @@ describe('options from the active account balance', () => {
     );
   });
 
-  it("stops when a valid transfer can't be priced, and shows a validation error first", async () => {
+  it("stops when a valid transfer can't be priced, and shows a validation error without waiting for the price", async () => {
     mockStoreBalance = storeBalance([holding(7)]);
     mockRouteParams = { assetId: 7, networkId: VOI, recipient: PAYEE };
     const screen = await render(<SendScreen />);
@@ -1332,6 +1338,8 @@ describe('options from the active account balance', () => {
     expect(mockNavigate).not.toHaveBeenCalled();
 
     jest.mocked(Alert.alert).mockClear();
+    // Not even for an estimate that never ends.
+    mockEstimateTransactionCost.mockImplementation(() => new Promise(() => {}));
     jest
       .mocked(TransactionService.validateTransaction)
       .mockResolvedValueOnce(['Insufficient ASA balance']);

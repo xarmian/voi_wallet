@@ -185,15 +185,20 @@ async function validateAndPrice(
   transfer: Parameters<typeof TransactionService.validateTransaction>[0],
   account: WalletAccount
 ): Promise<{ errors: string[]; fee?: number }> {
-  const [validation, cost] = await Promise.allSettled([
-    TransactionService.validateTransaction(transfer, account),
-    TransactionService.estimateTransactionCost(transfer),
-  ]);
-  if (validation.status === 'rejected') throw validation.reason;
-  // What is wrong with the transfer says more than why it has no price.
-  if (validation.value.length > 0) return { errors: validation.value };
-  if (cost.status === 'rejected') throw cost.reason;
-  return { errors: [], fee: cost.value.fee };
+  // Runs alongside validation. Its failure is kept as a value, so it is handled
+  // even when validation ends first.
+  const pricing = TransactionService.estimateTransactionCost(transfer).then(
+    (cost) => ({ fee: cost.fee }),
+    (error: unknown) => ({ error })
+  );
+  const errors = await TransactionService.validateTransaction(
+    transfer,
+    account
+  );
+  if (errors.length > 0) return { errors };
+  const priced = await pricing;
+  if ('error' in priced) throw priced.error;
+  return { errors, fee: priced.fee };
 }
 
 const NICKNAME_NOT_LOOKED_UP =
@@ -1486,14 +1491,17 @@ function SendForm() {
           // Load again, so another try can find it. The store runs one load at
           // a time: this one shares a load in progress or follows it.
           void loadAccountBalance(activeAccount.id, true);
-          // The count covers every asset still loading, so ask the node
-          // whether this one is held. No answer means it may be.
-          const mayBeHeld = await NetworkService.getInstance(effectiveNetworkId)
-            .getAccountFunds(activeAccount.address, effectiveAssetId)
-            .then(
-              (funds) => funds.assetAmount !== null,
-              () => true
-            );
+          // A list still missing some assets doesn't say which, so ask the node
+          // whether this one is held. No answer means it may be. With no list
+          // yet it may be an ARC-200 token too, which the node can't rule out.
+          const mayBeHeld =
+            !storeBalance ||
+            (await NetworkService.getInstance(effectiveNetworkId)
+              .getAccountFunds(activeAccount.address, effectiveAssetId)
+              .then(
+                (funds) => funds.assetAmount !== null,
+                () => true
+              ));
           if (mayBeHeld) {
             Alert.alert(
               'Still loading',
