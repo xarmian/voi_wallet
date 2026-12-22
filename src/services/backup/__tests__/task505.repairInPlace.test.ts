@@ -74,6 +74,12 @@ jest.mock('@/platform', () => {
   };
 });
 
+// Real key derivation, through Node's crypto. The pure-JS fallback is slow
+// enough on a busy machine to run out the storage and test time limits.
+jest.mock('react-native-quick-crypto', () => {
+  const nodeCrypto = require('crypto');
+  return { pbkdf2: nodeCrypto.pbkdf2, scrypt: nodeCrypto.scrypt };
+});
 jest.mock('@react-native-async-storage/async-storage', () => ({
   __esModule: true,
   default: {
@@ -188,6 +194,9 @@ beforeEach(() => {
   AccountSecureStorage.clearPrivateKeyCache();
   jest.restoreAllMocks();
 });
+
+// Each test derives and checks several real keys.
+jest.setTimeout(60_000);
 
 describe('TASK-505: the key goes back under the device record', () => {
   it('a same-id file record: key-repaired, the wallet blob unchanged, the key reads', async () => {

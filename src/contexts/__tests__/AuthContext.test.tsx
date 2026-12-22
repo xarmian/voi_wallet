@@ -1315,9 +1315,12 @@ describe('AuthContext — old-PIN verify for a restore (TASK-504)', () => {
   it('clearRestoreVault keeps its identity across provider renders', async () => {
     const { result } = await mountAuth();
     const first = result.current.clearRestoreVault;
+    // A timeout refresh sets auth state, so the provider renders again.
+    const stateBefore = result.current.authState;
     await act(async () => {
-      result.current.updateActivity();
+      await result.current.updateTimeoutSetting();
     });
+    expect(result.current.authState).not.toBe(stateBefore);
     await act(async () => {
       await result.current.unlockForRestore(TEST_PIN);
     });
@@ -1558,6 +1561,62 @@ describe('AuthContext — inactivity timeout lock', () => {
   });
 });
 
+describe('AuthContext — activity renders nothing', () => {
+  const MINUTE = 60 * 1000;
+
+  // An unlocked session whose consumer reports each of its renders.
+  const countedSession = async () => {
+    UserActivitySignal.resetForTests();
+    const onRender = jest.fn();
+    const rendered = await renderHook(
+      () => {
+        onRender();
+        return useAuth();
+      },
+      { wrapper }
+    );
+    await flush();
+    onRender.mockClear();
+    await act(async () => {
+      await rendered.result.current.unlock(TEST_PIN);
+    });
+    // The counter does see a state change.
+    expect(onRender).toHaveBeenCalled();
+    expect(rendered.result.current.authState.isLocked).toBe(false);
+    return { ...rendered, onRender };
+  };
+
+  it.each([
+    [
+      'updateActivity()',
+      (auth: ReturnType<typeof useAuth>) => auth.updateActivity(),
+    ],
+    ['a reported touch', () => UserActivitySignal.report()],
+  ])('%s does not render a useAuth() consumer', async (_name, touch) => {
+    const { result, onRender } = await countedSession();
+    await act(async () => {
+      jest.advanceTimersByTime(4 * MINUTE);
+      await Promise.resolve();
+    });
+    onRender.mockClear();
+    const stateBefore = result.current.authState;
+
+    await act(async () => {
+      touch(result.current);
+    });
+
+    expect(onRender).not.toHaveBeenCalled();
+    expect(result.current.authState).toBe(stateBefore);
+
+    // The touch still counted: six minutes after the unlock, two after it.
+    await act(async () => {
+      jest.advanceTimersByTime(2 * MINUTE);
+      await Promise.resolve();
+    });
+    expect(result.current.authState.isLocked).toBe(false);
+  });
+});
+
 describe('AuthContext — changing the auto-lock timeout', () => {
   const MINUTE = 60 * 1000;
   // Mirrors ACTIVITY_CHECK_INTERVAL in AuthContext.
@@ -1658,6 +1717,116 @@ describe('AuthContext — changing the auto-lock timeout', () => {
     await advance(MINUTE + CHECK_INTERVAL);
     expect(rendered.result.current.authState.isLocked).toBe(true);
     expect(rendered.result.current.authState.isAuthenticated).toBe(false);
+  });
+
+  // The idle deadline of the periodic check alone. A timeout change clears the
+  // one-shot session timer and restarts the check, so from there only the check
+  // can lock. It locks on its first run past the deadline.
+  describe('the periodic check', () => {
+    const expectLocksAfter = async (
+      rendered: Awaited<ReturnType<typeof unlockedSession>>,
+      remaining: number
+    ) => {
+      await advance(remaining);
+      expect(rendered.result.current.authState.isLocked).toBe(false);
+      await advance(CHECK_INTERVAL);
+      expect(rendered.result.current.authState.isLocked).toBe(true);
+      expect(rendered.result.current.authState.isAuthenticated).toBe(false);
+    };
+
+    it('measures from the last updateActivity()', async () => {
+      const rendered = await unlockedSession(10);
+      await advance(4 * MINUTE);
+      await act(async () => {
+        rendered.result.current.updateActivity();
+      });
+      await changeTimeoutTo(rendered, 5);
+
+      await expectLocksAfter(rendered, 5 * MINUTE);
+    });
+
+    it('measures from a return within the background grace period', async () => {
+      const rendered = await unlockedSession(10);
+      await advance(4 * MINUTE);
+      await act(async () => {
+        appStateHandler!('background');
+      });
+      await advance(30 * 1000);
+      await act(async () => {
+        appStateHandler!('active');
+      });
+      await changeTimeoutTo(rendered, 5);
+
+      await expectLocksAfter(rendered, 5 * MINUTE);
+    });
+
+    it('is not moved by a recheck of a live session', async () => {
+      const rendered = await unlockedSession(10);
+      await advance(3 * MINUTE);
+      await changeTimeoutTo(rendered, 5);
+      await advance(MINUTE);
+      const { sessionId } = rendered.result.current.authState;
+      await act(async () => {
+        await rendered.result.current.recheckAuthState();
+      });
+      // The recheck kept the session.
+      expect(rendered.result.current.authState.isLocked).toBe(false);
+      expect(rendered.result.current.authState.sessionId).toBe(sessionId);
+
+      // Four of the five minutes since the unlock are gone.
+      await expectLocksAfter(rendered, MINUTE);
+    });
+
+    it('measures from mount before any activity, whatever renders since', async () => {
+      // A PIN left without a wallet: setup access, with no unlock and no touch.
+      mockHasWalletStrict.mockResolvedValue(false);
+      mockGetPinTimeout.mockResolvedValue(10);
+      const rendered = await mountAuth();
+      expect(rendered.result.current.authState).toMatchObject({
+        isLocked: false,
+        isAuthenticated: true,
+        hasPin: true,
+      });
+      await advance(4 * MINUTE);
+      await changeTimeoutTo(rendered, 5);
+
+      await expectLocksAfter(rendered, MINUTE);
+    });
+  });
+});
+
+describe('AuthContext — unlocking after a long time on the lock screen', () => {
+  const MINUTE = 60 * 1000;
+
+  it.each([
+    ['a PIN', (auth: ReturnType<typeof useAuth>) => auth.unlock(TEST_PIN)],
+    [
+      'biometrics',
+      (auth: ReturnType<typeof useAuth>) => auth.unlockWithBiometrics(),
+    ],
+  ])('%s starts a fresh idle window', async (_name, unlockWith) => {
+    const { result } = await mountAuth();
+    const advance = async (ms: number) => {
+      await act(async () => {
+        jest.advanceTimersByTime(ms);
+        await Promise.resolve();
+      });
+    };
+    // Four times the five-minute timeout.
+    await advance(20 * MINUTE);
+    await act(async () => {
+      await unlockWith(result.current);
+    });
+    expect(result.current.authState.isLocked).toBe(false);
+
+    // The next check does not lock, nor does any other inside the window.
+    await advance(30 * 1000);
+    expect(result.current.authState.isLocked).toBe(false);
+    await advance(4 * MINUTE + 29 * 1000);
+    expect(result.current.authState.isLocked).toBe(false);
+
+    await advance(31 * 1000);
+    expect(result.current.authState.isLocked).toBe(true);
   });
 });
 
