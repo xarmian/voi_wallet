@@ -6,10 +6,10 @@ import {
   Text,
   StyleSheet,
   TouchableOpacity,
-  Modal,
   ScrollView,
   Dimensions,
 } from 'react-native';
+import { AppModal } from '@/components/common/AppModal';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useTheme } from '@/contexts/ThemeContext';
 
@@ -76,7 +76,7 @@ export default function OnboardingOptionsModal({
   ];
 
   return (
-    <Modal
+    <AppModal
       visible={isVisible}
       transparent={true}
       animationType="slide"
@@ -188,7 +188,7 @@ export default function OnboardingOptionsModal({
           </ScrollView>
         </View>
       </View>
-    </Modal>
+    </AppModal>
   );
 }
 

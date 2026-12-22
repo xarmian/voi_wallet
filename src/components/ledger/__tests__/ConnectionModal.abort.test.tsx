@@ -29,6 +29,7 @@ jest.mock('@/services/ledger/transport', () => ({
 }));
 
 import { ledgerTransportService } from '@/services/ledger/transport';
+import { resetCoverForTests, setCovered } from '@/utils/lockCover';
 import LedgerConnectionModal from '../ConnectionModal';
 
 const service = ledgerTransportService as unknown as Record<string, jest.Mock>;
@@ -122,5 +123,20 @@ describe('LedgerConnectionModal connect abort', () => {
     expect(view.queryByText('Connection cancelled')).toBeNull();
     expect(view.getByText('Connect')).toBeTruthy();
     await view.unmount();
+  });
+
+  it('a lock hides the modal without aborting its connect', async () => {
+    resetCoverForTests();
+    const { view, connect } = await connecting();
+
+    await act(async () => setCovered(true));
+    expect(view.queryByText('Close')).toBeNull();
+    await act(async () => setCovered(false));
+
+    expect(view.getByText('Close')).toBeTruthy();
+    expect(connect.signal!.aborted).toBe(false);
+    expect(service.connect).toHaveBeenCalledTimes(1);
+    await view.unmount();
+    resetCoverForTests();
   });
 });

@@ -4,12 +4,12 @@ import {
   View,
   Text,
   StyleSheet,
-  Modal,
   ScrollView,
   TouchableOpacity,
   TouchableWithoutFeedback,
   useWindowDimensions,
 } from 'react-native';
+import { AppModal } from '@/components/common/AppModal';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
@@ -71,7 +71,7 @@ export default function MessagingInfoModal({
   const maxHeight = height - top - bottom - 4 * theme.spacing.lg;
 
   return (
-    <Modal
+    <AppModal
       visible={visible}
       transparent
       animationType="fade"
@@ -187,7 +187,7 @@ export default function MessagingInfoModal({
           </View>
         </ChromeGlass>
       </View>
-    </Modal>
+    </AppModal>
   );
 }
 

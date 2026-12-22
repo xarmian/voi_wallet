@@ -9,6 +9,33 @@
 const expoConfig = require('eslint-config-expo/flat');
 const prettierRecommended = require('eslint-plugin-prettier/recommended');
 
+// The no-restricted-imports entries. Flat config replaces a rule's options per
+// file, so each block below that sets the rule lists every entry it keeps.
+
+// Use expo-image so Delete Everything clears image caches; React Native's
+// Fresco caches on Android are not cleared by the wipe.
+const IMAGE_IMPORTS = {
+  name: 'react-native',
+  importNames: ['Image', 'ImageBackground'],
+  message:
+    "Use expo-image. React Native's Image caches through Fresco on Android, which the Delete Everything wipe does not clear; expo-image's caches are cleared.",
+};
+const MODAL_IMPORT = {
+  name: 'react-native',
+  importNames: ['Modal'],
+  message:
+    "Use AppModal from '@/components/common/AppModal'. React Native's Modal draws in its own native window above the lock cover, so one left open stays readable and usable over the lock screen; AppModal hides it.",
+};
+// Icons go through the wrapper so the glyph stays hidden from screen readers.
+const ICON_MESSAGE =
+  "Import Ionicons from '@/components/common/Ionicons', which hides the icon-font glyph from screen readers.";
+const ICON_IMPORTS = { name: '@expo/vector-icons', message: ICON_MESSAGE };
+// Deep imports would bypass the wrapper the same way.
+const ICON_DEEP_IMPORTS = {
+  group: ['@expo/vector-icons/*'],
+  message: ICON_MESSAGE,
+};
+
 module.exports = [
   ...expoConfig,
   prettierRecommended,
@@ -20,33 +47,11 @@ module.exports = [
       // without extra resolver config — so it only produces false positives.
       'import/no-unresolved': 'off',
 
-      // Use expo-image so Delete Everything clears image caches; React Native's
-      // Fresco caches on Android are not cleared by the wipe.
       'no-restricted-imports': [
         'error',
         {
-          paths: [
-            {
-              name: 'react-native',
-              importNames: ['Image', 'ImageBackground'],
-              message:
-                "Use expo-image. React Native's Image caches through Fresco on Android, which the Delete Everything wipe does not clear; expo-image's caches are cleared.",
-            },
-            // Icons go through the wrapper so the glyph stays hidden from screen readers.
-            {
-              name: '@expo/vector-icons',
-              message:
-                "Import Ionicons from '@/components/common/Ionicons', which hides the icon-font glyph from screen readers.",
-            },
-          ],
-          patterns: [
-            // Deep imports would bypass the wrapper the same way.
-            {
-              group: ['@expo/vector-icons/*'],
-              message:
-                "Import Ionicons from '@/components/common/Ionicons', which hides the icon-font glyph from screen readers.",
-            },
-          ],
+          paths: [IMAGE_IMPORTS, MODAL_IMPORT, ICON_IMPORTS],
+          patterns: [ICON_DEEP_IMPORTS],
         },
       ],
 
@@ -269,21 +274,38 @@ module.exports = [
     },
   },
   {
-    // The Ionicons wrapper is the one file allowed to import @expo/vector-icons;
-    // flat config replaces the rule's options here, so the Image restriction is repeated.
+    // The Ionicons wrapper is the one file allowed to import @expo/vector-icons.
     files: ['src/components/common/Ionicons.tsx'],
     rules: {
       'no-restricted-imports': [
         'error',
+        { paths: [IMAGE_IMPORTS, MODAL_IMPORT] },
+      ],
+    },
+  },
+  {
+    // The files allowed to import React Native's Modal: AppModal, the ones that
+    // hide their own while the lock cover is up, and tests.
+    files: [
+      'src/components/common/AppModal.tsx',
+      'src/components/UnifiedAuthModal.tsx',
+      'src/components/UnifiedTransactionAuthModal.tsx',
+      'src/components/account/DeleteAccountModal.tsx',
+      'src/components/backup/PasswordInputModal.tsx',
+      'src/components/backup/RestoreConfirmationModal.tsx',
+      'src/components/ledger/SigningPrompt.tsx',
+      'src/components/rekey/AirgapVerificationFlow.tsx',
+      'src/components/remoteSigner/SignerAuthModal.tsx',
+      'src/components/remoteSigner/TransferToAirgapFlow.tsx',
+      'src/screens/remoteSigner/RemoteSignerSettingsScreen.tsx',
+      '**/__tests__/**',
+    ],
+    rules: {
+      'no-restricted-imports': [
+        'error',
         {
-          paths: [
-            {
-              name: 'react-native',
-              importNames: ['Image', 'ImageBackground'],
-              message:
-                "Use expo-image. React Native's Image caches through Fresco on Android, which the Delete Everything wipe does not clear; expo-image's caches are cleared.",
-            },
-          ],
+          paths: [IMAGE_IMPORTS, ICON_IMPORTS],
+          patterns: [ICON_DEEP_IMPORTS],
         },
       ],
     },

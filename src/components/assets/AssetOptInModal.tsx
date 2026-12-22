@@ -3,9 +3,10 @@ import { GlassButton } from '@/components/common/GlassButton';
 import { NoticeSurface } from '@/components/common/NoticeSurface';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { useMotion } from '@/hooks/useMotion';
+import { useCoverPaused } from '@/hooks/useCoverPaused';
 import React, { useState, useCallback, useEffect } from 'react';
 import {
-  Modal,
+  Keyboard,
   View,
   Text,
   TextInput,
@@ -16,6 +17,7 @@ import {
   NativeSyntheticEvent,
   NativeScrollEvent,
 } from 'react-native';
+import { AppModal } from '@/components/common/AppModal';
 import { Ionicons } from '@/components/common/Ionicons';
 import {
   submitAsaOptIn,
@@ -89,6 +91,11 @@ export default function AssetOptInModal({
   const [error, setError] = useState<string>('');
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
+  // A cover unmounts the authentication step inside the Modal, and showing it
+  // again would prompt again, even while an opt-in is being submitted. So a
+  // cover closes the step; the selected asset and isProcessing stay.
+  const covered = useCoverPaused();
+  if (covered && showAuthModal) setShowAuthModal(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(false);
   const [nextToken, setNextToken] = useState<string | undefined>(undefined);
@@ -231,6 +238,7 @@ export default function AssetOptInModal({
     }
 
     setError('');
+    Keyboard.dismiss();
     setShowAuthModal(true);
   };
 
@@ -254,26 +262,22 @@ export default function AssetOptInModal({
       await networkService.waitForConfirmation(txId, 4);
       await refreshAllBalances({ force: true });
 
+      // Close before the alert here and below. On Android a lock and unlock
+      // puts the sheet back above an alert raised before it, with Opt In
+      // offered again. The authentication step closes in the same commit, so it
+      // cannot offer Confirm once more while the sheet slides away.
       setShowAuthModal(false);
-
-      Alert.alert('Success', `Successfully opted into ${selectedAsset.name}`, [
-        {
-          text: 'OK',
-          onPress: () => {
-            onSuccess();
-            onClose();
-          },
-        },
-      ]);
+      onSuccess();
+      onClose();
+      Alert.alert('Success', `Successfully opted into ${selectedAsset.name}`);
     } catch (err) {
       // Submitted but not confirmed is not a failure, and the Opt In button
       // must not invite a resend (TASK-447).
       const unsettled = toUnsettledTransactionAlert(err);
       if (unsettled) {
         setShowAuthModal(false);
-        Alert.alert(unsettled.title, unsettled.message, [
-          { text: 'OK', onPress: onClose },
-        ]);
+        onClose();
+        Alert.alert(unsettled.title, unsettled.message);
         return;
       }
       setError(
@@ -291,23 +295,34 @@ export default function AssetOptInModal({
     }
   };
 
+  // Closing resets the sheet, so while an opt-in is being submitted it stays
+  // open: reopened, it would offer the same opt-in for signing again.
+  const handleClose = () => {
+    if (!isProcessing) onClose();
+  };
+
   return (
-    <Modal
+    <AppModal
       visible={visible}
       animationType={reduced ? 'fade' : 'slide'}
       presentationStyle="pageSheet"
-      onRequestClose={onClose}
+      onRequestClose={showAuthModal ? handleAuthCancel : handleClose}
     >
       <View
         style={[
           styles.container,
           { paddingTop: insets.top, paddingBottom: insets.bottom },
         ]}
+        accessibilityElementsHidden={showAuthModal}
+        importantForAccessibility={
+          showAuthModal ? 'no-hide-descendants' : 'auto'
+        }
       >
         {/* Header */}
         <View style={styles.header}>
           <TouchableOpacity
-            onPress={onClose}
+            onPress={handleClose}
+            disabled={isProcessing}
             style={styles.closeButton}
             accessibilityRole="button"
             accessibilityLabel="Close"
@@ -522,6 +537,7 @@ export default function AssetOptInModal({
       </View>
 
       <UnifiedAuthModal
+        inline
         visible={showAuthModal}
         onSuccess={handleAuthSuccess}
         onCancel={handleAuthCancel}
@@ -534,7 +550,7 @@ export default function AssetOptInModal({
         purpose="sign_transaction"
         isProcessing={isProcessing}
       />
-    </Modal>
+    </AppModal>
   );
 }
 

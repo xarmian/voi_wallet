@@ -2,7 +2,6 @@ import { columnStyle } from '@/constants/layout';
 import React, { useEffect, useState } from 'react';
 import {
   KeyboardAvoidingView,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -11,6 +10,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { AppModal } from './AppModal';
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
@@ -83,7 +83,7 @@ export function GlassSheet({
   const Container = keyboardAvoiding ? KeyboardAvoidingView : View;
   const behavior = Platform.OS === 'ios' ? 'padding' : 'height';
   return (
-    <Modal
+    <AppModal
       transparent
       animationType="none"
       statusBarTranslucent
@@ -160,7 +160,7 @@ export function GlassSheet({
           </ChromeGlass>
         </Animated.View>
       </Container>
-    </Modal>
+    </AppModal>
   );
 }
 

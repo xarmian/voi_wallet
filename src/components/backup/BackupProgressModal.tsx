@@ -1,6 +1,7 @@
 import { GlassSurface } from '@/components/common/GlassSurface';
 import React from 'react';
-import { Modal, View, Text, StyleSheet, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, ActivityIndicator } from 'react-native';
+import { AppModal } from '@/components/common/AppModal';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
@@ -42,7 +43,7 @@ export default function BackupProgressModal({
   const currentStepIndex = progress ? steps.indexOf(progress.step) : -1;
 
   return (
-    <Modal visible={visible} transparent animationType="fade">
+    <AppModal visible={visible} transparent animationType="fade">
       <View style={styles.overlay}>
         <GlassSurface level={3} style={styles.modal}>
           <Text style={styles.title}>
@@ -113,7 +114,7 @@ export default function BackupProgressModal({
           </View>
         </GlassSurface>
       </View>
-    </Modal>
+    </AppModal>
   );
 }
 

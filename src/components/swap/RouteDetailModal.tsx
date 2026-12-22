@@ -5,11 +5,11 @@
 
 import { columnStyle } from '@/constants/layout';
 import { useMotion } from '@/hooks/useMotion';
+import { useCoverPaused } from '@/hooks/useCoverPaused';
 import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
-  Modal,
   TouchableOpacity,
   ScrollView,
   StyleSheet,
@@ -18,6 +18,7 @@ import {
   Dimensions,
   Pressable,
 } from 'react-native';
+import { AppModal } from '@/components/common/AppModal';
 import { Image } from 'expo-image';
 import { Ionicons } from '@/components/common/Ionicons';
 import { Theme } from '../../constants/themes';
@@ -65,11 +66,24 @@ export const RouteDetailModal: React.FC<RouteDetailModalProps> = ({
   const [loading, setLoading] = useState(true);
   const { reduced } = useMotion();
   const [slideAnim] = useState(new Animated.Value(0));
+  // The lock cover hides the Modal without closing it. The entrance follows
+  // both, so it plays again after unlock.
+  const covered = useCoverPaused();
+  const shown = visible && !covered;
 
   useEffect(() => {
     if (visible) {
       loadRouteDetails();
+    } else {
+      // Reset loading state when modal closes
+      setLoading(true);
+      setRouteSteps([]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- load/reset keyed on visible/route, never on the lock cover; loadRouteDetails is read at that commit.
+  }, [visible, route]);
 
+  useEffect(() => {
+    if (shown) {
       Animated.spring(slideAnim, {
         toValue: 1,
         useNativeDriver: true,
@@ -82,12 +96,9 @@ export const RouteDetailModal: React.FC<RouteDetailModalProps> = ({
         duration: 200,
         useNativeDriver: true,
       }).start();
-      // Reset loading state when modal closes
-      setLoading(true);
-      setRouteSteps([]);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- open/close animation + load, keyed on visible/route; slideAnim is a stable Animated ref and loadRouteDetails is read at that commit.
-  }, [visible, route]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- open/close animation keyed on shown; slideAnim is a stable Animated ref that never changes identity.
+  }, [shown]);
 
   const loadRouteDetails = async () => {
     setLoading(true);
@@ -273,7 +284,7 @@ export const RouteDetailModal: React.FC<RouteDetailModalProps> = ({
   });
 
   return (
-    <Modal
+    <AppModal
       visible={visible}
       transparent
       animationType="fade"
@@ -467,7 +478,7 @@ export const RouteDetailModal: React.FC<RouteDetailModalProps> = ({
           </View>
         </Animated.View>
       </View>
-    </Modal>
+    </AppModal>
   );
 };
 

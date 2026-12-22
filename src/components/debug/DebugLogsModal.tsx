@@ -2,13 +2,13 @@ import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
-  Modal,
   ScrollView,
   TouchableOpacity,
   StyleSheet,
   Share,
   Alert,
 } from 'react-native';
+import { AppModal } from '@/components/common/AppModal';
 import { Ionicons } from '@/components/common/Ionicons';
 import { Theme } from '@/constants/themes';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
@@ -123,7 +123,7 @@ export const DebugLogsModal: React.FC<DebugLogsModalProps> = ({
   };
 
   return (
-    <Modal
+    <AppModal
       visible={visible}
       animationType="slide"
       presentationStyle="fullScreen"
@@ -213,7 +213,7 @@ export const DebugLogsModal: React.FC<DebugLogsModalProps> = ({
           </GlassSurface>
         </SafeAreaView>
       </NFTBackground>
-    </Modal>
+    </AppModal>
   );
 };
 

@@ -1,7 +1,8 @@
 import { columnStyle } from '@/constants/layout';
 import { ChromeGlass } from '@/components/common/ChromeGlass';
 import React from 'react';
-import { ActivityIndicator, Modal, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { AppModal } from '@/components/common/AppModal';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -29,7 +30,7 @@ export default function WaitingForConfirmationModal({
   const colors = createColors(theme);
 
   return (
-    <Modal
+    <AppModal
       visible={visible}
       animationType="fade"
       transparent
@@ -50,7 +51,7 @@ export default function WaitingForConfirmationModal({
           />
         </ChromeGlass>
       </View>
-    </Modal>
+    </AppModal>
   );
 }
 
