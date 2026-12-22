@@ -59,9 +59,6 @@ jest.mock('@/store/walletStore', () => ({
 jest.mock('@/services/secure/falcon/falconReady', () => ({
   whenFalconReady: async () => mockFalconReady.value,
 }));
-jest.mock('@/services/ledger/simpleLedgerSigner', () => ({
-  simpleLedgerSigner: {},
-}));
 jest.mock('@/services/ledger/algorand', () => ({ ledgerAlgorandService: {} }));
 jest.mock('@/services/ledger/transport', () => ({
   ledgerTransportService: {

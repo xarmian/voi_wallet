@@ -43,9 +43,6 @@ jest.mock('@/store/walletStore', () => ({
 jest.mock('@/services/secure/falcon/falconReady', () => ({
   whenFalconReady: async () => true,
 }));
-jest.mock('@/services/ledger/simpleLedgerSigner', () => ({
-  simpleLedgerSigner: {},
-}));
 jest.mock('@/services/ledger/algorand', () => ({ ledgerAlgorandService: {} }));
 jest.mock('@/services/ledger/transport', () => ({
   ledgerTransportService: {
@@ -56,7 +53,6 @@ jest.mock('@/services/ledger/transport', () => ({
 
 import algosdk from 'algosdk';
 import { SecureKeyManager } from '../keyManager';
-import { SimplifiedKeyManager } from '../simplifiedKeyManager';
 import { registerFreshAuthPrompter, withFreshAuth } from '../freshAuth';
 import {
   POST_QUANTUM_UNSUPPORTED_COPY,
@@ -335,21 +331,6 @@ describe('key reads', () => {
     }
     expect(mockStorageGetPrivateKey).toHaveBeenCalledTimes(1);
     expect(mockStorageGetPrivateKey).toHaveBeenCalledWith('std-export');
-  });
-
-  it('SimplifiedKeyManager refuses a post-quantum account', async () => {
-    await expect(
-      SimplifiedKeyManager.getPrivateKey({ address: PQ, purpose: 'export' })
-    ).rejects.toBeInstanceOf(PostQuantumUnsupportedError);
-    await expect(
-      SimplifiedKeyManager.signTransaction(
-        txn(PQ),
-        PQ,
-        undefined,
-        NetworkId.VOI_MAINNET
-      )
-    ).rejects.toBeInstanceOf(PostQuantumUnsupportedError);
-    expect(mockStorageGetPrivateKey).not.toHaveBeenCalled();
   });
 
   it('the pairing proof refuses a post-quantum account before any key read', async () => {

@@ -44,9 +44,6 @@ jest.mock('@/services/wallet/ownKeyCustody', () => {
   const actual = jest.requireActual('@/services/wallet/ownKeyCustody');
   return { ...actual, findOwnKeySigner: jest.fn(actual.findOwnKeySigner) };
 });
-jest.mock('@/services/ledger/simpleLedgerSigner', () => ({
-  simpleLedgerSigner: {},
-}));
 jest.mock('@/services/ledger/algorand', () => ({ ledgerAlgorandService: {} }));
 jest.mock('@/services/ledger/transport', () => ({
   ledgerTransportService: {

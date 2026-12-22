@@ -23,7 +23,6 @@ import {
   SignedTransaction,
   DecodedTransactionInfo,
   TransactionDisplayType,
-  RemoteSignerErrorCode,
   isRemoteSignerRequest,
   isRemoteSignerResponse,
   isRemoteSignerPairing,
@@ -40,7 +39,6 @@ import {
   describeTransactionDangers,
   detectTransactionDangers,
 } from '@/utils/transactionDangers';
-import { assertSignableKeyreg } from '@/utils/keyregSafety';
 
 // ============================================================================
 // Authenticated pairing crypto core (v2) — signer-side (key-touching)
@@ -316,24 +314,6 @@ class RemoteSignerServiceClass {
     };
   }
 
-  /**
-   * Create an error response
-   */
-  createErrorResponse(
-    requestId: string,
-    code: RemoteSignerErrorCode,
-    message: string
-  ): RemoteSignerResponse {
-    return {
-      v: REMOTE_SIGNER_CONSTANTS.PROTOCOL_VERSION,
-      t: 'res',
-      id: requestId,
-      ts: Date.now(),
-      ok: false,
-      err: { c: code, m: message },
-    };
-  }
-
   // ============ Pairing ============
 
   /**
@@ -419,7 +399,7 @@ class RemoteSignerServiceClass {
     // (`payment`, `assetTransfer`, `applicationCall`, ...), not at the top level
     // as v2 did. Reading the v2 names left the review screen's amount,
     // receiver, asset id and close-to blank (TASK-393). Display only: the bytes
-    // that get signed are decoded separately in signRequest.
+    // that get signed are decoded separately by SignatureDisplayScreen.
     const encodeAddr = (addr: algosdk.Address | undefined) =>
       addr ? addr.toString() : undefined;
     const pay = txn.payment;
@@ -461,53 +441,6 @@ class RemoteSignerServiceClass {
     request: RemoteSignerRequest
   ): DecodedTransactionInfo[] {
     return request.txns.map((txn) => this.decodeTransaction(txn.b));
-  }
-
-  // ============ Signing (Signer Mode) ============
-
-  /**
-   * Sign all transactions in a request
-   * This is called on the signer device
-   */
-  async signRequest(
-    request: RemoteSignerRequest,
-    pin: string,
-    onProgress?: (index: number, total: number) => void
-  ): Promise<RemoteSignerResponse> {
-    try {
-      const signedTxns: Uint8Array[] = [];
-      const total = request.txns.length;
-
-      // TASK-439: refuse the whole request, before any key is loaded, if any
-      // transaction is a permanent non-participation keyreg.
-      for (const txnData of request.txns) {
-        assertSignableKeyreg(Buffer.from(txnData.b, 'base64'));
-      }
-
-      for (let i = 0; i < total; i++) {
-        const txnData = request.txns[i];
-        onProgress?.(i + 1, total);
-
-        // Decode the unsigned transaction
-        const txnBytes = Buffer.from(txnData.b, 'base64');
-        const txn = algosdk.decodeUnsignedTransaction(txnBytes);
-
-        // Sign with the appropriate address
-        const signerAddress = txnData.a || txnData.s; // Use auth address if provided
-        const signedTxnBlob = await SecureKeyManager.signTransaction(
-          txn,
-          signerAddress,
-          pin
-        );
-
-        signedTxns.push(signedTxnBlob);
-      }
-
-      return this.createSuccessResponse(request.id, signedTxns);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Signing failed';
-      return this.createErrorResponse(request.id, 'FAILED', message);
-    }
   }
 
   // ============ Response Processing (Wallet Mode) ============

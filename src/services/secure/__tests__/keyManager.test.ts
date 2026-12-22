@@ -93,9 +93,6 @@ jest.mock('@/store/walletStore', () => ({
     return deriveRekeyState(address, info, accounts, ownKeyIds);
   },
 }));
-jest.mock('@/services/ledger/simpleLedgerSigner', () => ({
-  simpleLedgerSigner: {},
-}));
 
 jest.mock('@/services/ledger/algorand', () => ({
   ledgerAlgorandService: {
@@ -135,7 +132,6 @@ import { getLedgerActivity } from '@/services/ledger/activity';
 import { v1 } from '@/services/ledger/__tests__/authVectors';
 import { SecureKeyManager } from '../keyManager';
 import { registerFreshAuthPrompter, withFreshAuth } from '../freshAuth';
-import { SimplifiedKeyManager } from '../simplifiedKeyManager';
 import {
   makeAccount,
   paymentTxn,
@@ -1463,18 +1459,6 @@ describe('SecureKeyManager.getSigningInfo', () => {
       isRekeyed: true,
       authAddress: AUTH.addr,
     });
-    expect(
-      await SimplifiedKeyManager.getSigningInfo(REKEYED.addr, networkId)
-    ).toEqual({ ...info, requiresLedger: false });
-    expect(
-      await SimplifiedKeyManager.validateSigningCapability(
-        [REKEYED.addr],
-        networkId
-      )
-    ).toMatchObject({ canSign: true });
-    expect(
-      await SimplifiedKeyManager.getSigningAccounts(networkId)
-    ).toMatchObject([{ canSign: true }, { canSign: true }]);
     expect(mockGetAccountRekeyInfo).toHaveBeenCalledWith(REKEYED.addr, true);
   });
 
@@ -1537,18 +1521,13 @@ describe('SecureKeyManager.getSigningInfo', () => {
     ).rejects.toThrow(/keychain|Signer custody unavailable/);
   });
 
-  it('propagates strict fetch failure for every signing preflight reader', async () => {
+  it('propagates a strict rekey fetch failure', async () => {
     const networkId = NetworkId.ALGORAND_MAINNET;
     setWallet([standardAccount(OWNER, 'acc-owner')]);
     mockGetAccountRekeyInfo.mockRejectedValue(new Error('offline'));
-    for (const read of [
-      () => SecureKeyManager.getSigningInfo(OWNER.addr, networkId),
-      () => SimplifiedKeyManager.getSigningInfo(OWNER.addr, networkId),
-      () =>
-        SimplifiedKeyManager.validateSigningCapability([OWNER.addr], networkId),
-      () => SimplifiedKeyManager.getSigningAccounts(networkId),
-    ])
-      await expect(read()).rejects.toThrow('offline');
+    await expect(
+      SecureKeyManager.getSigningInfo(OWNER.addr, networkId)
+    ).rejects.toThrow('offline');
     expect(mockNetworkGetInstance).toHaveBeenCalledWith(networkId);
   });
 

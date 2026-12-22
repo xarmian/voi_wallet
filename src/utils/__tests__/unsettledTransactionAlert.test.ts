@@ -5,9 +5,9 @@
  *
  * toUnsettledTransactionAlert is the switch every caller branches on, so it has
  * to recognise both outcomes after the wrapping they get on the way to a screen
- * (SecureTransactionManager prefixes the message; the remote-signer controller
- * rebuilds a plain Error from the message), and must stay silent for genuine
- * failures, which keep their caller's rendering.
+ * (a caller can prefix the message; the remote-signer controller rebuilds a
+ * plain Error from the message), and must stay silent for genuine failures,
+ * which keep their caller's rendering.
  */
 
 import {

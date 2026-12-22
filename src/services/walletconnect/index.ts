@@ -5,7 +5,6 @@ import {
   parseExpirerTarget,
 } from '@walletconnect/utils';
 import { EventEmitter } from 'events';
-import algosdk from 'algosdk';
 import { Platform } from 'react-native';
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -14,21 +13,14 @@ import { WalletConnectClient } from './client';
 import { sweepWalletConnectMessageStore } from './messagesRetention';
 import { markWipeResidue, sweepWipeResidue } from './wipeResidue';
 import { MultiAccountWalletService } from '@/services/wallet';
-import { SecureKeyManager } from '@/services/secure/keyManager';
-import {
-  POST_QUANTUM_WALLETCONNECT_COPY,
-  PostQuantumUnsupportedError,
-} from '@/services/secure/falcon/postQuantum';
-import { AccountMetadata, AccountType } from '@/types/wallet';
+import { AccountMetadata } from '@/types/wallet';
 import {
   WalletConnectSession,
   SessionProposal,
-  WalletTransaction,
   WalletConnectRequestEvent,
 } from './types';
 import {
   formatAccountAddress,
-  validateAlgorandTransaction,
   sanitizeMetadata,
   isSessionExpired,
   getProposalChains,
@@ -1337,64 +1329,6 @@ export class WalletConnectService extends EventEmitter {
     }
   }
 
-  async signTransactions(
-    transactions: WalletTransaction[],
-    accountAddress: string,
-    pin: string
-  ): Promise<string[]> {
-    try {
-      const signedTxns: string[] = [];
-
-      for (const wtxn of transactions) {
-        if (!validateAlgorandTransaction(wtxn)) {
-          throw new Error('Invalid transaction format');
-        }
-
-        // Decode the transaction
-        const txnBytes = Buffer.from(wtxn.txn, 'base64');
-        const txn = algosdk.decodeUnsignedTransaction(txnBytes);
-
-        // Determine the signer
-        let signerAddress = accountAddress;
-        if (wtxn.signers && wtxn.signers.length > 0 && wtxn.signers[0]) {
-          signerAddress = wtxn.signers[0];
-        }
-
-        // Handle auth address for rekeyed accounts
-        if (wtxn.authAddr) {
-          // Verify we can sign for this auth address
-          const signerAccount = await this.findAccountByAddress(wtxn.authAddr);
-          if (!signerAccount || signerAccount.type !== AccountType.STANDARD) {
-            throw new Error(`Cannot sign with auth address: ${wtxn.authAddr}`);
-          }
-          signerAddress = wtxn.authAddr;
-        }
-
-        // Sign the transaction
-        const signedTxnBlob = await SecureKeyManager.signTransaction(
-          txn,
-          signerAddress,
-          pin
-        );
-        signedTxns.push(Buffer.from(signedTxnBlob).toString('base64'));
-      }
-
-      return signedTxns;
-    } catch (error) {
-      // Redact any full address (e.g. the rekey auth-address) from the log; the
-      // re-thrown error below preserves the full message for the caller/UX.
-      console.error('Failed to sign transactions:', redactError(error));
-      // This path passes no post-quantum opt-in, so a post-quantum signer is
-      // refused before any key read; say so in WalletConnect's words.
-      if (error instanceof PostQuantumUnsupportedError) {
-        throw new PostQuantumUnsupportedError(POST_QUANTUM_WALLETCONNECT_COPY);
-      }
-      throw new Error(
-        `Transaction signing failed: ${error instanceof Error ? error.message : 'Unknown error'}`
-      );
-    }
-  }
-
   async respondToRequest(
     topic: string,
     id: number,
@@ -1446,13 +1380,6 @@ export class WalletConnectService extends EventEmitter {
         `Request rejection failed: ${err instanceof Error ? err.message : 'Unknown error'}`
       );
     }
-  }
-
-  private async findAccountByAddress(
-    address: string
-  ): Promise<AccountMetadata | null> {
-    const accounts = await MultiAccountWalletService.getAllAccounts();
-    return accounts.find((acc) => acc.address === address) || null;
   }
 
   private async loadExistingSessions(): Promise<void> {
