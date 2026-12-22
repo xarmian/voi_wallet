@@ -262,26 +262,19 @@ export default function AssetOptInModal({
       await networkService.waitForConfirmation(txId, 4);
       await refreshAllBalances({ force: true });
 
-      setShowAuthModal(false);
-
-      Alert.alert('Success', `Successfully opted into ${selectedAsset.name}`, [
-        {
-          text: 'OK',
-          onPress: () => {
-            onSuccess();
-            onClose();
-          },
-        },
-      ]);
+      // Close before the alert here and below. On Android a lock and unlock
+      // puts the sheet back above an alert raised before it, with Opt In
+      // offered again.
+      onSuccess();
+      onClose();
+      Alert.alert('Success', `Successfully opted into ${selectedAsset.name}`);
     } catch (err) {
       // Submitted but not confirmed is not a failure, and the Opt In button
       // must not invite a resend (TASK-447).
       const unsettled = toUnsettledTransactionAlert(err);
       if (unsettled) {
-        setShowAuthModal(false);
-        Alert.alert(unsettled.title, unsettled.message, [
-          { text: 'OK', onPress: onClose },
-        ]);
+        onClose();
+        Alert.alert(unsettled.title, unsettled.message);
         return;
       }
       setError(

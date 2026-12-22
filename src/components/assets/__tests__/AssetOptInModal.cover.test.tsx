@@ -5,6 +5,8 @@ import { act, fireEvent, render } from '@testing-library/react-native';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { AccountSecureStorage } from '@/services/secure';
 import { submitAsaOptIn } from '@/services/transactions/asa';
+import { TransactionPendingError } from '@/types/network';
+import { PENDING_TRANSACTION_ALERT } from '@/utils/errorMapping';
 import { resetCoverForTests, setCovered } from '@/utils/lockCover';
 
 jest.mock('@/store', () => ({
@@ -184,8 +186,7 @@ it('a lock during a submit neither prompts nor submits again', async () => {
   expect(Alert.alert).toHaveBeenCalledTimes(1);
   expect(Alert.alert).toHaveBeenCalledWith(
     'Success',
-    'Successfully opted into USD Coin',
-    expect.anything()
+    'Successfully opted into USD Coin'
   );
 });
 
@@ -250,6 +251,38 @@ it('stays open after a lock while an opt-in is being submitted', async () => {
   expect(onClose).not.toHaveBeenCalled();
 
   await act(async () => pending.resolve('TXID'));
-  await fireEvent.press(view.getByRole('button', { name: 'Close' }));
   expect(onClose).toHaveBeenCalledTimes(1);
 });
+
+it.each([
+  ['a confirmed', null, 'Success'],
+  [
+    'a not yet confirmed',
+    new TransactionPendingError('TXID'),
+    PENDING_TRANSACTION_ALERT.title,
+  ],
+] as const)(
+  '%s opt-in that ends under a lock closes the sheet before its alert',
+  async (_name, error, title) => {
+    verifyPin.mockResolvedValueOnce(true);
+    const pending = deferred<string>();
+    submit.mockReturnValueOnce(
+      pending.promise.then((txId) => {
+        if (error) throw error;
+        return txId;
+      })
+    );
+    const view = await openAsset();
+    for (const digit of ['1', '2', '3', '4', '5', '6'])
+      await fireEvent.press(view.getByText(digit));
+    await cover(true);
+    await act(async () => pending.resolve('TXID'));
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(Alert.alert).toHaveBeenCalledTimes(1);
+    expect(jest.mocked(Alert.alert).mock.calls[0][0]).toBe(title);
+    expect(onClose.mock.invocationCallOrder[0]).toBeLessThan(
+      jest.mocked(Alert.alert).mock.invocationCallOrder[0]
+    );
+  }
+);

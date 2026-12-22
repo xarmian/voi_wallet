@@ -2,7 +2,7 @@ import { GlassSurface } from '@/components/common/GlassSurface';
 import { PinKeypad, pinStyles } from '@/components/common/PinKeypad';
 import { useCoverPaused } from '@/hooks/useCoverPaused';
 import { isCovered } from '@/utils/lockCover';
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import {
   Alert,
   Modal,
@@ -117,13 +117,14 @@ export default function UnifiedAuthModal({
       setBiometricAuthenticated(false);
     }
   }, [covered]);
-  // The effects that discard a pending result do not run on an unmount.
-  useEffect(
+  // Discard a pending result once the modal is hidden or unmounted. A layout
+  // effect, so no result can settle between that commit and the discard.
+  useLayoutEffect(
     () => () => {
       coverEpoch.current += 1;
       biometricRunRef.current += 1;
     },
-    []
+    [visible]
   );
 
   const MAX_ATTEMPTS = 5;
@@ -139,12 +140,7 @@ export default function UnifiedAuthModal({
 
   // Reset state when modal opens
   useEffect(() => {
-    // Bump on CLOSE only to invalidate results from the previous modal.
     // Reset before the auto-prompt effect so its attempted flag is retained.
-    if (!visible) {
-      coverEpoch.current += 1;
-      biometricRunRef.current += 1;
-    }
     if (visible) {
       setPin('');
       setAttempts(0);
