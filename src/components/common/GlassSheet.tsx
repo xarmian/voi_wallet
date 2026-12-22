@@ -33,7 +33,10 @@ interface GlassSheetProps {
   closeAccessibilityLabel?: string;
   scrollable?: boolean;
   keyboardAvoiding?: boolean;
-  /** Drawn last in the sheet's Modal, over the scrim and the whole sheet. */
+  /**
+   * Drawn last in the sheet's Modal, over the scrim and the whole sheet. While
+   * it is set, screen readers reach only the overlay.
+   */
   overlay?: React.ReactNode;
 }
 
@@ -94,6 +97,8 @@ export function GlassSheet({
     >
       <Container
         style={styles.container}
+        accessibilityElementsHidden={!!overlay}
+        importantForAccessibility={overlay ? 'no-hide-descendants' : 'auto'}
         {...(keyboardAvoiding && { behavior })}
       >
         <Animated.View
@@ -112,7 +117,9 @@ export function GlassSheet({
         </Animated.View>
         <Animated.View
           testID={testID}
-          accessibilityViewIsModal
+          // Not under an overlay: iOS would reach only this view, never the
+          // overlay, which is a modal view too.
+          accessibilityViewIsModal={!overlay}
           accessibilityLabel={title}
           style={[columnStyle, { maxHeight: height - insets.top }, sheetStyle]}
         >

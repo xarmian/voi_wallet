@@ -174,3 +174,34 @@ it('draws an overlay last in its Modal, over the scrim and the sheet', async () 
   expect(modal.children).toHaveLength(2);
   expect(modal.children[1]).toBe(overlay);
 });
+
+it('hands screen readers to the overlay while there is one', async () => {
+  const sheet = (overlay?: React.ReactNode) => (
+    <GlassSheet visible title="Filter" onClose={onClose} overlay={overlay}>
+      <Text>Options</Text>
+    </GlassSheet>
+  );
+  const { container, rerender } = await render(sheet());
+  const layers = () => {
+    const [modal] = container.queryAll((node) => node.type === 'Modal');
+    const [content] = container.queryAll(
+      (node) => node.props.accessibilityLabel === 'Filter'
+    );
+    const outer = modal.children[0] as typeof modal;
+    return {
+      hidden: outer.props.accessibilityElementsHidden,
+      android: outer.props.importantForAccessibility,
+      modal: content.props.accessibilityViewIsModal,
+    };
+  };
+  const alone = { hidden: false, android: 'auto', modal: true };
+  expect(layers()).toEqual(alone);
+  await rerender(sheet(<Text>Prompt</Text>));
+  expect(layers()).toEqual({
+    hidden: true,
+    android: 'no-hide-descendants',
+    modal: false,
+  });
+  await rerender(sheet());
+  expect(layers()).toEqual(alone);
+});

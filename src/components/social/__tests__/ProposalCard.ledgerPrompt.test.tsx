@@ -245,6 +245,9 @@ describe('on iOS', () => {
     expect(screen.getAllByText(PROMPT, ANYWHERE)).toHaveLength(1);
     // The sheet's own controls are behind the prompt.
     expect(screen.queryByLabelText('Send rejection')).toBeNull();
+    expect(
+      screen.getByLabelText(SHEET, ANYWHERE).props.accessibilityViewIsModal
+    ).toBe(false);
     expect(Keyboard.dismiss).toHaveBeenCalled();
     expect(mockShown).not.toContain('fade');
     await act(async () => current.finish());

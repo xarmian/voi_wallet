@@ -7,9 +7,19 @@ import { GlassSheet } from '@/components/common/GlassSheet';
 import { Ionicons } from '@/components/common/Ionicons';
 import LedgerPromptHost from '@/components/ledger/LedgerPromptHost';
 import { useLedgerPromptClaim } from '@/components/ledger/ledgerPromptClaim';
+import {
+  getLedgerActivity,
+  subscribeLedgerActivity,
+} from '@/services/ledger/activity';
 import { proposalStatusTone } from './proposalStatusTone';
 import { plainQuotes, stripDappText } from '@/utils/dappText';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import {
   Alert,
   Linking,
@@ -110,6 +120,10 @@ export function ProposalCard({
   // inside the sheet there. Android stacks them.
   const inlineLedgerPrompt = Platform.OS === 'ios';
   useLedgerPromptClaim(inlineLedgerPrompt && rejecting && open);
+  const ledgerActive = !!useSyncExternalStore(
+    subscribeLedgerActivity,
+    getLedgerActivity
+  );
   const [text, setText] = useState('');
   const [quote, setQuote] = useState<{ text: string; fee: bigint }>();
   const quotedFee = quote?.text === text ? quote.fee : undefined;
@@ -545,7 +559,9 @@ export function ProposalCard({
           title="Reject proposal"
           scrollable
           keyboardAvoiding
-          overlay={inlineLedgerPrompt && <LedgerPromptHost inline />}
+          overlay={
+            inlineLedgerPrompt && ledgerActive && <LedgerPromptHost inline />
+          }
         >
           <View style={styles.content}>
             <Text style={styles.body}>Reason (optional)</Text>
