@@ -1073,7 +1073,7 @@ describe('options from the active account balance', () => {
     expect(params.assetId).toBe(7);
   });
 
-  it('uses the generic selection error until the balance has loaded', async () => {
+  it('says an asset is still loading until the balance has loaded', async () => {
     mockStoreBalance = undefined;
     mockStoreLoading = true;
     mockRouteParams = { assetId: 999999, networkId: VOI, recipient: PAYEE };
@@ -1081,7 +1081,10 @@ describe('options from the active account balance', () => {
     await settle();
     await prepareSend(screen);
     await pressSend();
-    expect(Alert.alert).toHaveBeenCalledWith('Error', 'Asset not selected');
+    expect(Alert.alert).toHaveBeenCalledWith(
+      'Still loading',
+      expect.any(String)
+    );
     expect(Alert.alert).not.toHaveBeenCalledWith(
       'Not available',
       expect.anything()
@@ -1277,6 +1280,27 @@ describe('options from the active account balance', () => {
     expect(mockEstimateTransactionCost).toHaveBeenCalledTimes(1);
   });
 
+  it("drops the previous request's estimate when a request for another asset arrives", async () => {
+    mockStoreBalance = storeBalance([holding(5)]);
+    mockRouteParams = { recipient: PAYEE, amount: '1000000' };
+    const screen = await render(<SendScreen />);
+    await settle();
+    expect(screen.getByText(/Estimated Fee: 0\.001/)).toBeTruthy();
+
+    const landLate: (() => void)[] = [];
+    mockEstimateTransactionCost.mockImplementation(
+      () =>
+        new Promise((resolve) => landLate.push(() => resolve({ fee: 7000 })))
+    );
+    // Not held, so the options no longer have the asset to send.
+    mockRouteParams = { assetId: 7, networkId: VOI, recipient: PAYEE };
+    await screen.rerender(<SendScreen />);
+    await settle();
+    await act(async () => landLate.forEach((land) => land()));
+    expect(screen.getByPlaceholderText(/^0\./).props.value).toBe('');
+    expect(screen.queryByText(/Estimated Fee/)).toBeNull();
+  });
+
   it('confirms the fee of what is sent, not an estimate still running', async () => {
     mockStoreBalance = storeBalance([holding(7)]);
     mockRouteParams = { assetId: 7, networkId: VOI, recipient: PAYEE };
@@ -1296,7 +1320,7 @@ describe('options from the active account balance', () => {
     );
   });
 
-  it("keeps the form's estimate when the fee can't be priced again", async () => {
+  it("stops when a valid transfer can't be priced, and shows a validation error first", async () => {
     mockStoreBalance = storeBalance([holding(7)]);
     mockRouteParams = { assetId: 7, networkId: VOI, recipient: PAYEE };
     const screen = await render(<SendScreen />);
@@ -1304,10 +1328,18 @@ describe('options from the active account balance', () => {
     await prepareSend(screen);
     mockEstimateTransactionCost.mockRejectedValue(new Error('offline'));
     await pressSend();
-    expect(mockNavigate).toHaveBeenCalledWith(
-      'TransactionConfirmation',
-      expect.objectContaining({ assetId: 7, estimatedFee: 1000 })
-    );
+    expect(Alert.alert).toHaveBeenCalledTimes(1);
+    expect(mockNavigate).not.toHaveBeenCalled();
+
+    jest.mocked(Alert.alert).mockClear();
+    jest
+      .mocked(TransactionService.validateTransaction)
+      .mockResolvedValueOnce(['Insufficient ASA balance']);
+    await pressSend();
+    expect(jest.mocked(Alert.alert).mock.calls).toEqual([
+      ['Transaction Error', 'Insufficient ASA balance'],
+    ]);
+    expect(mockNavigate).not.toHaveBeenCalled();
   });
 
   it('does not judge the amount before the balance has loaded', async () => {
@@ -1318,6 +1350,13 @@ describe('options from the active account balance', () => {
     await settle();
     await prepareSend(screen);
     expect(screen.queryByText('Amount exceeds your balance')).toBeNull();
+    await pressSend();
+    expect(Alert.alert).toHaveBeenCalledTimes(1);
+    expect(Alert.alert).toHaveBeenCalledWith(
+      'Still loading',
+      expect.any(String)
+    );
+    expect(mockNavigate).not.toHaveBeenCalled();
   });
 
   it.each([ALGO, VOI, undefined])(
@@ -1639,7 +1678,10 @@ describe('options from the active account balance', () => {
     expect(selectedOf(screen)).toBe('undefined:undefined');
     expect(screen.queryByTestId(`asset-option-${VOI}-0`)).toBeNull();
     await pressSend();
-    expect(Alert.alert).toHaveBeenCalledWith('Error', 'Asset not selected');
+    expect(Alert.alert).toHaveBeenCalledWith(
+      'Still loading',
+      expect.any(String)
+    );
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 

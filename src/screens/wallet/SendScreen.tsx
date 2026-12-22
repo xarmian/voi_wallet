@@ -176,6 +176,26 @@ function nftAsset(nft: NFTToken) {
       };
 }
 
+/**
+ * Validates `transfer` and prices the fee its confirmation shows, which the
+ * form's estimate can't be: it may still be running, or be for an earlier state
+ * of the form. Throws when a valid transfer can't be priced.
+ */
+async function validateAndPrice(
+  transfer: Parameters<typeof TransactionService.validateTransaction>[0],
+  account: WalletAccount
+): Promise<{ errors: string[]; fee?: number }> {
+  const [validation, cost] = await Promise.allSettled([
+    TransactionService.validateTransaction(transfer, account),
+    TransactionService.estimateTransactionCost(transfer),
+  ]);
+  if (validation.status === 'rejected') throw validation.reason;
+  // What is wrong with the transfer says more than why it has no price.
+  if (validation.value.length > 0) return { errors: validation.value };
+  if (cost.status === 'rejected') throw cost.reason;
+  return { errors: [], fee: cost.value.fee };
+}
+
 const NICKNAME_NOT_LOOKED_UP =
   "Matches one of your nicknames, so it wasn't looked up. Choose the friend from contacts, or enter their address.";
 
@@ -503,8 +523,8 @@ function SendForm() {
 
   // The options are known once the balance has loaded. Until then (the store
   // gives undefined while it loads, or after a failed load) nothing is
-  // selected, and Send reports a generic selection error rather than "Not
-  // available".
+  // selected: Send says an asset is still loading, and reports a generic
+  // selection error for the native token, never "Not available".
   const optionsBuildFinished = !!storeBalance;
 
   // With no balance in the store yet (Send opened from a link at launch, or
@@ -916,8 +936,14 @@ function SendForm() {
   // While the asset is still loading its decimals and type are unknown, so the
   // estimate waits. An asset that joins the options later, from a load or a
   // refresh, is priced when it does.
+  // Every run discards an estimate still in flight. A new request can change
+  // the options in the render before its reset lands, and the estimate that
+  // starts then, for the previous amount, must not outlive the reset. An NFT
+  // send has its own estimate below.
   const hasAssetOption = !!getCurrentAssetOption();
   useEffect(() => {
+    if (contextNftToken) return;
+    feeEstimateSeq.current += 1;
     if (amount && parseFloat(amount) > 0 && !assetStillLoading) {
       // eslint-disable-next-line react-hooks/immutability -- updateFeeEstimate is declared later (see note above); the effect runs post-commit when the binding exists.
       updateFeeEstimate();
@@ -1403,7 +1429,7 @@ function SendForm() {
           );
           return;
         }
-        const validationErrors = await TransactionService.validateTransaction(
+        const { errors: validationErrors, fee } = await validateAndPrice(
           {
             from: activeAccount.address,
             to: recipientAddress.trim(),
@@ -1431,7 +1457,7 @@ function SendForm() {
           ...nftAsset(contextNftToken),
           assetDecimals: 0, // NFTs have 0 decimals
           note: note || undefined,
-          estimatedFee: estimatedFee,
+          estimatedFee: fee,
           fromAccount: activeAccount as unknown as WalletAccount,
           nftToken: contextNftToken,
           networkId: contextNftToken.networkId as NetworkId,
@@ -1455,7 +1481,8 @@ function SendForm() {
       }
 
       if (!selectedAsset) {
-        if (storeBalance?.unresolvedAssets && effectiveAssetId) {
+        const listIncomplete = !storeBalance || !!storeBalance.unresolvedAssets;
+        if (effectiveAssetId && listIncomplete) {
           // Load again, so another try can find it. The store runs one load at
           // a time: this one shares a load in progress or follows it.
           void loadAccountBalance(activeAccount.id, true);
@@ -1508,28 +1535,19 @@ function SendForm() {
           : 'asa';
       const contractId = assetOption.contractId;
 
-      const transfer = {
-        from: activeAccount.address,
-        to: recipientAddress.trim(),
-        amount: amountInBaseUnits,
-        note: note || undefined,
-        assetId: assetType === 'asa' ? assetOption.assetId : undefined,
-        assetType,
-        contractId,
-        networkId: effectiveNetworkId,
-      } as const;
-      // The fee is priced again for exactly what is confirmed: the form's
-      // estimate may still be running, or be for an earlier state of the form.
-      const [validationErrors, confirmedFee] = await Promise.all([
-        TransactionService.validateTransaction(
-          transfer,
-          activeAccount as unknown as WalletAccount
-        ),
-        TransactionService.estimateTransactionCost(transfer).then(
-          (cost) => cost.fee,
-          () => estimatedFee
-        ),
-      ]);
+      const { errors: validationErrors, fee } = await validateAndPrice(
+        {
+          from: activeAccount.address,
+          to: recipientAddress.trim(),
+          amount: amountInBaseUnits,
+          note: note || undefined,
+          assetId: assetType === 'asa' ? assetOption.assetId : undefined,
+          assetType,
+          contractId,
+          networkId: effectiveNetworkId,
+        },
+        activeAccount as unknown as WalletAccount
+      );
 
       if (validationErrors.length > 0) {
         Alert.alert('Transaction Error', validationErrors.join('\n'));
@@ -1547,7 +1565,7 @@ function SendForm() {
         contractId: contractId,
         assetDecimals: getAssetDecimals(),
         note: note || undefined,
-        estimatedFee: confirmedFee,
+        estimatedFee: fee,
         fromAccount: activeAccount as unknown as WalletAccount,
         networkId: effectiveNetworkId,
         ...requestParams,
