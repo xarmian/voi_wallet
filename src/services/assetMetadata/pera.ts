@@ -160,11 +160,16 @@ export class PeraAssetMetadataService {
     return this.tiers;
   }
 
+  /** The details still fresh in memory; null for an asset Pera does not know. */
+  getCachedAssetDetails(assetId: number): PeraAssetDetails | null | undefined {
+    const cached = this.details.get(assetId);
+    return cached && Date.now() < cached.expiresAt ? cached.value : undefined;
+  }
+
   getAssetDetails(assetId: number): Promise<PeraAssetDetails | null> {
     if (!validId(assetId)) return Promise.resolve(null);
-    const cached = this.details.get(assetId);
-    if (cached && Date.now() < cached.expiresAt)
-      return Promise.resolve(cached.value);
+    const cached = this.getCachedAssetDetails(assetId);
+    if (cached !== undefined) return Promise.resolve(cached);
     if (Date.now() < (this.retryAt.get(assetId) ?? 0))
       return Promise.resolve(null);
     const pending = this.pendingDetails.get(assetId);

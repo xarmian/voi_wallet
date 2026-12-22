@@ -11,30 +11,35 @@ export function usePeraAssetDetails(
   enabled: boolean
 ): PeraAssetDetails | null | undefined {
   const service = enabled ? getPeraAssetMetadata(networkId) : undefined;
-  const [result, setResult] = useState<{
-    networkId: NetworkId;
-    assetId: number;
-    details: PeraAssetDetails | null;
-  }>();
+  // A list row mounts again each time it is scrolled back: start from the
+  // details already known, so its badge and logo do not flash.
+  const readCached = () => ({
+    service,
+    assetId,
+    details: service?.getCachedAssetDetails(assetId),
+  });
+  const [result, setResult] = useState(readCached);
 
-  // Clear the previous badge before a recycled row can display it.
-  if (
-    result &&
-    (!service || result.networkId !== networkId || result.assetId !== assetId)
-  ) {
-    setResult(undefined);
+  // Never show the previous asset's badge in a recycled row.
+  let current = result;
+  if (result.service !== service || result.assetId !== assetId) {
+    current = readCached();
+    setResult(current);
   }
 
   useEffect(() => {
     if (!service) return;
     let active = true;
     service.getAssetDetails(assetId).then((details) => {
-      if (active) setResult({ networkId, assetId, details });
+      if (!active) return;
+      setResult((previous) =>
+        previous.details === details ? previous : { service, assetId, details }
+      );
     });
     return () => {
       active = false;
     };
-  }, [service, networkId, assetId]);
+  }, [service, assetId]);
 
-  return result?.details;
+  return current.details;
 }

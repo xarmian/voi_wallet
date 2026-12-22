@@ -14,9 +14,12 @@ jest.mock('@/contexts/ThemeContext', () => ({
 jest.mock('@/store/walletStore', () => ({
   useWalletStore: { getState: () => ({}) },
 }));
+let mockRenders = 0;
 jest.mock('@/store/networkStore', () => ({
-  useCurrentNetworkConfig: () =>
-    require('@/services/network/config').getNetworkConfig(mockNetwork),
+  useCurrentNetworkConfig: () => {
+    mockRenders++;
+    return require('@/services/network/config').getNetworkConfig(mockNetwork);
+  },
 }));
 jest.mock('@/components/common/Ionicons', () => ({ Ionicons: () => null }));
 
@@ -40,8 +43,22 @@ it('keeps the spoken name, formatted amounts and press action without blur', asy
   for (const part of parts) expect(view.getByText(part)).toBeTruthy();
   await fireEvent.press(view.getByRole('none', { name: parts.join(' ') }));
   expect(onPress).toHaveBeenCalledTimes(1);
+  expect(onPress).toHaveBeenCalledWith(asset);
   expect(BlurView).not.toHaveBeenCalled();
   expect(view.getByText(asset.symbol)).toHaveStyle({ fontWeight: '600' });
+});
+
+it('renders again only when its props change', async () => {
+  const onPress = jest.fn();
+  const gold = { assetId: 9, name: 'Gold Token', amount: 1n, decimals: 0 };
+  const view = await render(<AssetItem asset={gold} onPress={onPress} />);
+  const before = mockRenders;
+  await view.rerender(<AssetItem asset={gold} onPress={onPress} />);
+  expect(mockRenders).toBe(before);
+  await view.rerender(
+    <AssetItem asset={{ ...gold, amount: 5n }} onPress={onPress} />
+  );
+  expect(view.getByText('5')).toBeTruthy();
 });
 
 it('labels the dash for an unpriced native holding', async () => {
