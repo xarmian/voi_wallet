@@ -51,7 +51,8 @@ export default function AboutScreen() {
   const labelStyle = useWallpaperLabelStyle();
   const colors = useThemeColors();
   const updateInfo = getUpdateInfo();
-  const { checkForUpdate, isChecking } = useUpdateStore();
+  const checkForUpdate = useUpdateStore((state) => state.checkForUpdate);
+  const isChecking = useUpdateStore((state) => state.isChecking);
 
   const handleCheckForUpdates = async () => {
     if (__DEV__) {

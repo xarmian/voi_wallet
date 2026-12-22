@@ -1535,7 +1535,7 @@ export default function AppNavigator() {
   // skips re-init) so a boot that finishes while the component is LIVE is never
   // mistaken for one that finished after unmount. See TASK-243.
   const disposedRef = useRef<boolean>(false);
-  const { initializeNetwork } = useNetworkStore();
+  const initializeNetwork = useNetworkStore((state) => state.initializeNetwork);
 
   // For extensions, don't use any linking config - this completely disables URL-based navigation
   // which prevents full page reloads when switching tabs

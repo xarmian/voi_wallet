@@ -109,16 +109,18 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
     multiRemove: jest.fn(async () => {}),
   },
 }));
+const mockUpdateState = {
+  isUpdateAvailable: false,
+  isDownloading: false,
+  isInstalling: false,
+  downloadAndInstall: jest.fn(),
+  dismissUpdate: jest.fn(),
+  setUpdateAvailable: jest.fn(),
+  checkForUpdate: jest.fn(),
+};
 jest.mock('@/store/updateStore', () => ({
-  useUpdateStore: () => ({
-    isUpdateAvailable: false,
-    isDownloading: false,
-    isInstalling: false,
-    downloadAndInstall: jest.fn(),
-    dismissUpdate: jest.fn(),
-    setUpdateAvailable: jest.fn(),
-    checkForUpdate: jest.fn(),
-  }),
+  useUpdateStore: (selector: (state: unknown) => unknown) =>
+    selector(mockUpdateState),
 }));
 jest.mock('expo-updates', () => ({
   useUpdates: () => ({ isUpdatePending: false, downloadedUpdate: null }),

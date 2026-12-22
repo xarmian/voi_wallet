@@ -109,13 +109,11 @@ function ClaimableTokens() {
     opacity: pulseOpacity.value,
   }));
 
-  const {
-    fetchApprovals,
-    hideApproval,
-    unhideApproval,
-    toggleShowHidden,
-    hiddenApprovals,
-  } = useClaimableStore();
+  const fetchApprovals = useClaimableStore((state) => state.fetchApprovals);
+  const hideApproval = useClaimableStore((state) => state.hideApproval);
+  const unhideApproval = useClaimableStore((state) => state.unhideApproval);
+  const toggleShowHidden = useClaimableStore((state) => state.toggleShowHidden);
+  const hiddenApprovals = useClaimableStore((state) => state.hiddenApprovals);
 
   // Rendering is bound to the active account: items held for any other account
   // read as an empty list rather than being shown under this account's name.

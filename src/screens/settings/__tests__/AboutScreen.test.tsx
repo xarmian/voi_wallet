@@ -20,8 +20,10 @@ jest.mock('expo-image', () => ({ Image: 'Image' }));
 jest.mock('expo-updates', () => ({ isEmbeddedLaunch: true }));
 jest.mock('expo-application', () => ({ nativeBuildVersion: '1' }));
 jest.mock('expo-constants', () => ({ expoConfig: { version: '0.2.0' } }));
+const mockUpdateState = { checkForUpdate: jest.fn(), isChecking: false };
 jest.mock('@/store/updateStore', () => ({
-  useUpdateStore: () => ({ checkForUpdate: jest.fn(), isChecking: false }),
+  useUpdateStore: (selector: (state: unknown) => unknown) =>
+    selector(mockUpdateState),
 }));
 
 describe('AboutScreen', () => {
