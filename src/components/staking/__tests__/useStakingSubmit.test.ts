@@ -7,10 +7,13 @@
  */
 import { act, renderHook } from '@testing-library/react-native';
 import { Alert } from 'react-native';
+import Toast from 'react-native-toast-message';
+import { AppLockSignal } from '@/services/secure/appLockState';
 import {
   TransactionMaybeSubmittedError,
   TransactionPendingError,
 } from '@/types/network';
+import { PENDING_TRANSACTION_ALERT } from '@/utils/errorMapping';
 
 const mockLoadMyStakes = jest.fn();
 const mockLoadValidators = jest.fn();
@@ -108,6 +111,7 @@ describe('useStakingSubmit', () => {
   beforeEach(() => {
     jest.useFakeTimers();
     jest.clearAllMocks();
+    AppLockSignal.setUnlocked(true);
     alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   });
   afterEach(() => {
@@ -145,6 +149,30 @@ describe('useStakingSubmit', () => {
         jest.advanceTimersByTime(5000);
       });
       expectRefreshed(2);
+    }
+  );
+
+  it.each([
+    [true, 'Stake confirmed'],
+    [false, PENDING_TRANSACTION_ALERT.title],
+  ])(
+    'an outcome that arrives after a lock waits for the unlock: confirmed=%s',
+    async (confirmed, text1) => {
+      mockSubmitTransaction.mockImplementationOnce(async () => {
+        AppLockSignal.setUnlocked(false);
+        return { txId: 'TXID', confirmed };
+      });
+      expect(await submitOnce()).toBe(true);
+      expect(mockDispatch).toHaveBeenCalledTimes(1);
+      expect(Toast.show).not.toHaveBeenCalled();
+      await act(async () => AppLockSignal.setUnlocked(true));
+      expect(Toast.show).toHaveBeenCalledTimes(1);
+      expect(Toast.show).toHaveBeenCalledWith(
+        expect.objectContaining({
+          text1,
+          text2: expect.stringContaining('Transaction TXID'),
+        })
+      );
     }
   );
 

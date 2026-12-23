@@ -7,7 +7,6 @@ import {
 } from 'react';
 import { Alert } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
-import Toast from 'react-native-toast-message';
 import algosdk from 'algosdk';
 import { create } from 'zustand';
 import {
@@ -48,6 +47,7 @@ import {
   toErrorAlert,
   toUnsettledTransactionAlert,
 } from '@/utils/errorMapping';
+import { showOutcomeToast } from '@/utils/outcomeToast';
 import type { GroupNavigation } from './GroupRoute';
 
 const failed = "Group wasn't created";
@@ -103,7 +103,7 @@ async function submitCreation(result: unknown, built: BuiltGroupCreation) {
     const sent = await network.submitTransaction(signed);
     hold.txId = sent.txId;
     if (sent.confirmed) {
-      Toast.show({
+      showOutcomeToast({
         type: 'success',
         text1: 'Group created',
         text2: `Account ${formatAddress(account)}`,

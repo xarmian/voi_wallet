@@ -9,7 +9,6 @@
  */
 import { useCallback } from 'react';
 import { Alert } from 'react-native';
-import Toast from 'react-native-toast-message';
 import { CommonActions, useNavigation } from '@react-navigation/native';
 import { Buffer } from 'buffer';
 import { NetworkService } from '@/services/network';
@@ -31,6 +30,7 @@ import {
   toUnsettledTransactionAlert,
 } from '@/utils/errorMapping';
 import { redactError } from '@/utils/logRedaction';
+import { showOutcomeToast } from '@/utils/outcomeToast';
 
 const REFRESH_AGAIN_MS = 5000;
 let laterRefresh: ReturnType<typeof setTimeout> | null = null;
@@ -135,7 +135,7 @@ export function useStakingSubmit(target: StakingSubmitTarget) {
 
       const short =
         txId.length > 12 ? `${txId.slice(0, 6)}...${txId.slice(-6)}` : txId;
-      Toast.show(
+      showOutcomeToast(
         confirmed
           ? {
               type: 'success',
