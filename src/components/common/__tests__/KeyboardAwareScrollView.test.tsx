@@ -15,11 +15,19 @@ import KeyboardAwareScrollView, {
 
 jest.mock('@/hooks/useThemedStyles', () => ({ useThemeColors: () => ({}) }));
 const mockScrollIntoView = jest.fn();
+// The scroll content's top in the window: `parent` scrolled by `offset`.
+const mockContentY = 70;
 jest.mock('react-native-keyboard-aware-scroll-view', () => {
   const React = require('react');
   const { ScrollView } = require('react-native');
   class KeyboardAwareScrollView extends React.Component {
     scrollIntoView = mockScrollIntoView;
+    getScrollResponder = () => ({
+      getInnerViewRef: () => ({
+        measureInWindow: (done: (x: number, y: number) => void) =>
+          done(0, mockContentY),
+      }),
+    });
     render() {
       return <ScrollView {...this.props} />;
     }
@@ -140,6 +148,16 @@ describe('focused input scrolling', () => {
       y: 130,
       animated: true,
     });
+  });
+
+  it('uses the measured offset when the last scroll event is ahead of it', async () => {
+    const { input } = await form();
+    await fireEvent(input, 'focus');
+    await keyboard('keyboardDidShow');
+    const [, options] = mockScrollIntoView.mock.calls[0];
+    expect(
+      options.getScrollPosition(parent, field, { x: 0, y: offset.y + 136 })
+    ).toEqual({ x: 0, y: 130, animated: true });
   });
 
   it('scrolls once when keyboardDidShow arrives before focus', async () => {

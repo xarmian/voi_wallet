@@ -58,15 +58,19 @@ export function getFocusedInputScrollPosition(
   };
 }
 
-// The library exposes scrollIntoView but omits it from its TypeScript types.
-type ScrollViewInstance = KeyboardAwareScrollViewLib & {
+// The library exposes scrollIntoView but omits it from its TypeScript types, and
+// types getScrollResponder as returning nothing.
+type ScrollViewInstance = Omit<
+  KeyboardAwareScrollViewLib,
+  'getScrollResponder'
+> & {
+  getScrollResponder(): { getInnerViewRef(): HostInstance | null } | undefined;
   scrollIntoView(
     input: HostInstance,
     options: {
       getScrollPosition: (
         parent: LayoutRectangle,
-        child: LayoutRectangle,
-        offset: ContentOffset
+        child: LayoutRectangle
       ) => ReturnType<typeof getFocusedInputScrollPosition>;
     }
   ): Promise<void>;
@@ -153,9 +157,22 @@ const KeyboardAwareScrollView = forwardRef<
     if (!input || top == null) return;
     // A field can lose focus or unmount without its blur reaching this view.
     if (TextInput.State.currentlyFocusedInput() !== input) return;
-    void scrollRef.current?.scrollIntoView(input, {
-      getScrollPosition: (parent, child, offset) =>
-        getFocusedInputScrollPosition(parent, child, offset, top, margin),
+    const scroll = scrollRef.current;
+    const content = scroll?.getScrollResponder()?.getInnerViewRef();
+    // While the view is scrolling, the library's own offset, from the last
+    // scroll event, can be ahead of what is measured here. Measuring the content
+    // together with the field keeps the two consistent.
+    content?.measureInWindow((_x, contentY) => {
+      void scroll?.scrollIntoView(input, {
+        getScrollPosition: (parent, child) =>
+          getFocusedInputScrollPosition(
+            parent,
+            child,
+            { x: 0, y: parent.y - contentY },
+            top,
+            margin
+          ),
+      });
     });
   }, [margin]);
 
