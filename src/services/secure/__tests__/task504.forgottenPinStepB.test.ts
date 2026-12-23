@@ -86,7 +86,13 @@ jest.mock('@/store/walletStore', () => ({
 import algosdk from 'algosdk';
 import * as platform from '@/platform';
 import { AccountSecureStorage } from '../AccountSecureStorage';
+import { PinRemovedSignal } from '../pinRemoved';
 import { SessionKeyVault } from '../SessionKeyVault';
+import {
+  WRITE_TIMEOUT_MS,
+  WriteFailedError,
+  WriteOutcomeUnknownError,
+} from '../boundedWrites';
 import { AccountType } from '@/types/wallet';
 import { restoreAccounts } from '@/services/backup/restorers';
 import type { BackupAccountData } from '@/services/backup/types';
@@ -102,6 +108,11 @@ const mockPlatform = platform as unknown as {
   __ops: string[];
   __flags: { failAtOp: number };
   __reset: () => void;
+  secureStorage: {
+    getItem: (key: string) => Promise<string | null>;
+    deleteItem: (key: string) => Promise<void>;
+  };
+  storage: { removeItem: (key: string) => Promise<void> };
 };
 
 function standard(id: string) {
@@ -303,5 +314,194 @@ describe('TASK-504 step B: setupPin clears a stale throttle only when it finds n
     );
     expect(clear).toBeGreaterThanOrEqual(0);
     expect(write).toBeGreaterThan(clear);
+  });
+});
+
+describe('removeCredentialForForgottenPin reports that the PIN is gone', () => {
+  // The order of the deletes: the credential's two copies, the salt's two
+  // copies, the throttle record.
+  const SECURE_PIN_DELETE = 0;
+  const STORAGE_PIN_DELETE = 1;
+  const SALT_DELETE = 2;
+  const THROTTLE_DELETE = 4;
+
+  let unregister: () => void = () => {};
+  /** What was left on the device at each report. */
+  let reports: { credential: boolean; throttle: boolean; ops: number }[];
+
+  beforeEach(() => {
+    reports = [];
+    unregister = PinRemovedSignal.setListener(() => {
+      reports.push({
+        credential:
+          mockPlatform.__secure.has(PIN_ITEM) ||
+          mockPlatform.__kv.has(PIN_ITEM),
+        throttle: mockPlatform.__secure.has(THROTTLE),
+        ops: mockPlatform.__ops.length,
+      });
+    });
+  });
+  afterEach(() => unregister());
+
+  /** The old PIN with a copy in each store, so both deletes have work to do. */
+  async function deviceWithBothCopies() {
+    await reinstalledDevice();
+    mockPlatform.__kv.set(PIN_ITEM, mockPlatform.__secure.get(PIN_ITEM)!);
+  }
+
+  it('once, after both copies of the credential are deleted and before the salt', async () => {
+    await deviceWithBothCopies();
+    await AccountSecureStorage.removeCredentialForForgottenPin();
+    expect(reports).toEqual([
+      { credential: false, throttle: true, ops: SALT_DELETE },
+    ]);
+  });
+
+  it('not when it refuses', async () => {
+    await restoreAccounts([standard('a-1')]);
+    await AccountSecureStorage.setupPin(OLD_PIN, 'pin');
+    await expect(
+      AccountSecureStorage.removeCredentialForForgottenPin()
+    ).rejects.toThrow(/accounts are listed/);
+    expect(reports).toEqual([]);
+  });
+
+  it('when there is no PIN to remove', async () => {
+    await expect(
+      AccountSecureStorage.removeCredentialForForgottenPin()
+    ).rejects.toThrow(/no PIN to remove/);
+    expect(reports).toEqual([{ credential: false, throttle: false, ops: 0 }]);
+  });
+
+  it('when the app storage delete fails and no copy was there', async () => {
+    await reinstalledDevice();
+    mockPlatform.__flags.failAtOp = STORAGE_PIN_DELETE;
+    await expect(
+      AccountSecureStorage.removeCredentialForForgottenPin()
+    ).rejects.toBeInstanceOf(WriteFailedError);
+    expect(await AccountSecureStorage.hasPinStrict()).toBe(false);
+    // Reported once, and the removal still stops at the failed delete.
+    expect(reports).toEqual([
+      { credential: false, throttle: true, ops: STORAGE_PIN_DELETE + 1 },
+    ]);
+  });
+
+  it.each<[string, () => Promise<string | null>]>([
+    [
+      'fails',
+      async () => {
+        throw new Error('keychain unavailable');
+      },
+    ],
+    ['never settles', () => new Promise<string | null>(() => {})],
+  ])(
+    'not when a credential delete fails and the read after it %s',
+    async (_outcome, readAfter) => {
+      await reinstalledDevice();
+      const getItem = jest.spyOn(mockPlatform.secureStorage, 'getItem');
+      jest
+        .spyOn(mockPlatform.storage, 'removeItem')
+        .mockImplementationOnce(async () => {
+          getItem.mockClear().mockImplementation(readAfter);
+          throw new Error('killed');
+        });
+      jest.useFakeTimers();
+      try {
+        const failed = expect(
+          AccountSecureStorage.removeCredentialForForgottenPin()
+        ).rejects.toBeInstanceOf(WriteFailedError);
+        await jest.advanceTimersByTimeAsync(WRITE_TIMEOUT_MS);
+        await failed;
+      } finally {
+        jest.useRealTimers();
+      }
+      expect(getItem.mock.calls).toEqual([[PIN_ITEM]]);
+      expect(reports).toEqual([]);
+    }
+  );
+
+  it('on the retry, when a delete that timed out has landed since', async () => {
+    await reinstalledDevice();
+    let land: () => void = () => {};
+    jest.spyOn(mockPlatform.secureStorage, 'deleteItem').mockImplementationOnce(
+      (key) =>
+        new Promise<void>((resolve) => {
+          land = () => {
+            mockPlatform.__secure.delete(key);
+            resolve();
+          };
+        })
+    );
+    jest.useFakeTimers();
+    try {
+      const timedOut = expect(
+        AccountSecureStorage.removeCredentialForForgottenPin()
+      ).rejects.toBeInstanceOf(WriteOutcomeUnknownError);
+      await jest.advanceTimersByTimeAsync(WRITE_TIMEOUT_MS);
+      await timedOut;
+      expect(reports).toEqual([]);
+
+      land();
+      await jest.advanceTimersByTimeAsync(0);
+    } finally {
+      jest.useRealTimers();
+    }
+    await expect(
+      AccountSecureStorage.removeCredentialForForgottenPin()
+    ).rejects.toThrow(/no PIN to remove/);
+    expect(reports).toHaveLength(1);
+  });
+
+  it.each([
+    ['secure store', SECURE_PIN_DELETE],
+    ['app storage', STORAGE_PIN_DELETE],
+  ])(
+    'not when the %s copy of the credential fails to delete',
+    async (_store, failAtOp) => {
+      await deviceWithBothCopies();
+      mockPlatform.__flags.failAtOp = failAtOp;
+      await expect(
+        AccountSecureStorage.removeCredentialForForgottenPin()
+      ).rejects.toThrow();
+      expect(await AccountSecureStorage.hasPinStrict()).toBe(true);
+      expect(reports).toEqual([]);
+    }
+  );
+
+  it.each([
+    ['salt', SALT_DELETE],
+    ['throttle', THROTTLE_DELETE],
+  ])('also when the %s delete then fails', async (_item, failAtOp) => {
+    await deviceWithBothCopies();
+    mockPlatform.__flags.failAtOp = failAtOp;
+    await expect(
+      AccountSecureStorage.removeCredentialForForgottenPin()
+    ).rejects.toThrow();
+    expect(await AccountSecureStorage.hasPinStrict()).toBe(false);
+    expect(reports).toHaveLength(1);
+  });
+
+  it('a throwing listener does not fail the removal, and only its error kind is logged', async () => {
+    await deviceWithBothCopies();
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    unregister();
+    unregister = PinRemovedSignal.setListener(() => {
+      throw new TypeError('listener detail');
+    });
+
+    await AccountSecureStorage.removeCredentialForForgottenPin();
+
+    expect(await AccountSecureStorage.hasPinStrict()).toBe(false);
+    expect(mockPlatform.__secure.has(THROTTLE)).toBe(false);
+    expect(warn.mock.calls).toEqual([
+      ['[PinRemovedSignal] listener failed', 'TypeError'],
+    ]);
+  });
+
+  it('deletePin does not report', async () => {
+    await AccountSecureStorage.setupPin(OLD_PIN, 'pin');
+    await AccountSecureStorage.deletePin();
+    expect(await AccountSecureStorage.hasPinStrict()).toBe(false);
+    expect(reports).toEqual([]);
   });
 });

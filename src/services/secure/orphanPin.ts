@@ -3,6 +3,7 @@ import {
   FoundKeyNeedsPinError,
   PinRemovalRefusedError,
 } from './AccountSecureStorage';
+import { PinRemovedSignal } from './pinRemoved';
 import { clearSessionSecurity } from './sessionTeardown';
 import { SessionKeyVault } from './SessionKeyVault';
 import { MultiAccountWalletService } from '@/services/wallet';
@@ -107,6 +108,10 @@ export async function clearOrphanPin(): Promise<void> {
     if (error instanceof FoundKeyNeedsPinError) throw error;
     throw new Error(ORPHAN_PIN_UNVERIFIABLE_MESSAGE);
   }
+
+  // Reported before the cleanup, whatever becomes of it: the new PIN can be
+  // minutes away, and until then a lock must not ask for the deleted one.
+  PinRemovedSignal.notify();
 
   // TASK-605: the PIN is gone, so the session vault must not keep its secret.
   // Nothing trusts it while no PIN exists, and the next credential commit

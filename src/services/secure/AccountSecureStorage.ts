@@ -67,6 +67,7 @@ import {
   markPinSetupPending,
   readPinSetupPendingStrict,
 } from './pinSetupPending';
+import { PinRemovedSignal } from './pinRemoved';
 import { SECURITY_CONFIG } from '../../config/security';
 import { forgetAllLedgerChatKeys } from '@/services/messaging/ledgerChatKeyCache';
 import { invalidateAccountSubscribePasses } from '@/services/notifications/subscribePass';
@@ -6936,6 +6937,12 @@ export class AccountSecureStorage {
    * remove" and the step is not offered. A salt or throttle record left by a kill
    * after the credential is gone is harmless: the salt is overwritten by the next
    * setupPin, and setupPin clears the throttle when it finds no credential.
+   *
+   * PinRemovedSignal reports the removal as soon as both copies of the
+   * credential are gone, before (2), so AuthContext stops locking for that PIN.
+   * It reports as well when a credential delete throws but a strict read then
+   * finds no copy, and when there was no PIN to remove (an earlier delete can
+   * land after its deadline). A read that fails or times out reports nothing.
    */
   static async removeCredentialForForgottenPin(opts?: {
     allowQuarantinedListed?: boolean;
@@ -6949,6 +6956,7 @@ export class AccountSecureStorage {
     }
     return this.runKeyMutationExclusive(async () => {
       if (!(await this.hasPinStrict())) {
+        PinRemovedSignal.notify();
         throw new AccountStorageError('There is no PIN to remove');
       }
       const listed = await this.readAccountListStrict();
@@ -6968,8 +6976,22 @@ export class AccountSecureStorage {
         if (unlist.length > 0) await this.unlistIdsLocked(unlist);
       }
       // (1) the PIN credential: both copies.
-      await this.boundedSecureDelete(this.PIN_KEY);
-      await this.boundedStorageRemove(this.PIN_KEY);
+      try {
+        await this.boundedSecureDelete(this.PIN_KEY);
+        await this.boundedStorageRemove(this.PIN_KEY);
+      } catch (error) {
+        // The PIN can be gone all the same: the copy that failed to delete may
+        // never have existed.
+        const mayRemain = await this.withTimeout(
+          this.hasPinStrict(),
+          this.KEYCHAIN_READ_TIMEOUT_MS,
+          'PIN read after a failed removal'
+        ).catch(() => true);
+        if (!mayRemain) PinRemovedSignal.notify();
+        throw error;
+      }
+      // Reported here, not at the end: the PIN is gone even if a later delete fails.
+      PinRemovedSignal.notify();
       // (2) SALT_KEY: both copies.
       await this.boundedSecureDelete(this.SALT_KEY);
       await this.boundedStorageRemove(this.SALT_KEY);

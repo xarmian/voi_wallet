@@ -7,6 +7,7 @@ import {
 import { MultiAccountWalletService } from '@/services/wallet';
 import { reconcileCrossStoreHalfState } from '@/services/wallet/crossStoreReconcile';
 import { clearSessionSecurity } from '../sessionTeardown';
+import { PinRemovedSignal } from '../pinRemoved';
 import {
   clearOrphanPin,
   foundAccountsNeedExistingPin,
@@ -820,6 +821,77 @@ describe('a PIN-wrapped quarantined key', () => {
       AccountSecureStorage.dropPendingCreateEntries
     ).not.toHaveBeenCalled();
     expect(AccountSecureStorage.deletePin).not.toHaveBeenCalled();
+  });
+});
+
+describe('clearOrphanPin reports that the PIN is gone', () => {
+  const report = jest.fn();
+  let unregister: () => void = () => {};
+  beforeEach(() => {
+    unregister = PinRemovedSignal.setListener(report);
+  });
+  afterEach(() => unregister());
+
+  it('once, after the delete and before the cleanup', async () => {
+    await clearOrphanPin();
+    expect(report).toHaveBeenCalledTimes(1);
+    const calls = [
+      AccountSecureStorage.deletePin,
+      report,
+      clearSessionSecurity,
+      AccountSecureStorage.clearBiometricSecret,
+    ].map((fn) => jest.mocked(fn as jest.Mock).mock.invocationCallOrder[0]);
+    expect(calls.every((c) => typeof c === 'number')).toBe(true);
+    expect(calls).toEqual([...calls].sort((a, b) => a - b));
+  });
+
+  it('also when every cleanup step then throws', async () => {
+    jest.mocked(clearSessionSecurity).mockImplementation(() => {
+      throw new Error('teardown failed');
+    });
+    jest
+      .mocked(AccountSecureStorage.clearBiometricSecret)
+      .mockRejectedValue(new Error('keychain'));
+    jest
+      .mocked(AccountSecureStorage.setBiometricEnabled)
+      .mockRejectedValue(new Error('storage'));
+    await clearOrphanPin();
+    expect(report).toHaveBeenCalledTimes(1);
+  });
+
+  it.each<[string, () => void]>([
+    [
+      'it refuses',
+      () =>
+        jest
+          .mocked(MultiAccountWalletService.hasKeyBearingAccountStrict)
+          .mockResolvedValue(true),
+    ],
+    [
+      'a found key keeps the PIN',
+      () =>
+        jest
+          .mocked(AccountSecureStorage.hasPinWrappedQuarantinedKeyStrict)
+          .mockResolvedValue(true),
+    ],
+    [
+      'the delete fails',
+      () =>
+        jest
+          .mocked(AccountSecureStorage.deletePin)
+          .mockRejectedValue(new Error('delete failed')),
+    ],
+    [
+      'the delete is not confirmed',
+      () =>
+        jest
+          .mocked(AccountSecureStorage.deletePin)
+          .mockResolvedValue(false as never),
+    ],
+  ])('not when %s', async (_label, setup) => {
+    setup();
+    await expect(clearOrphanPin()).rejects.toThrow();
+    expect(report).not.toHaveBeenCalled();
   });
 });
 
