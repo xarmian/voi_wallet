@@ -44,8 +44,10 @@ jest.mock('@/services/names', () => ({
 }));
 jest.mock('@/services/network', () => ({}));
 jest.mock('@/services/transactions/arc200', () => ({}));
+jest.mock('@/services/transactions/arc72', () => ({}));
+let mockGroup: unknown;
 jest.mock('@/hooks/useArc200Confirmation', () => ({
-  useArc200Confirmation: () => ({}),
+  useArc200Confirmation: () => ({ group: mockGroup }),
 }));
 jest.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({ authState: { biometricEnabled: false } }),
@@ -97,6 +99,7 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 
 beforeEach(() => {
   mockParams = params;
+  mockGroup = undefined;
   mockGetNameProvider.mockReturnValue(null);
 });
 async function confirm() {
@@ -124,6 +127,8 @@ it('returns to the NFT tab after an ASA NFT send', async () => {
   );
 });
 it('an ARC-72 send still signs an arc72_transfer', async () => {
+  // Confirm is held until the group of an ARC-72 send is built.
+  mockGroup = { transactions: [], txnBytes: [], needsMbrPayment: false };
   mockParams = {
     ...params,
     networkId: VOI,
@@ -135,6 +140,12 @@ it('an ARC-72 send still signs an arc72_transfer', async () => {
   };
   expect((await confirm()).request).toMatchObject({
     type: 'arc72_transfer',
-    transferParams: { networkId: VOI, amount: 0, contractId: 7, tokenId: '9' },
+    transferParams: {
+      networkId: VOI,
+      amount: 0,
+      contractId: 7,
+      tokenId: '9',
+      preparedGroup: mockGroup,
+    },
   });
 });

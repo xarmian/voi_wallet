@@ -59,6 +59,7 @@ jest.mock('@/store/walletStore', () => ({
 jest.mock('@/services/names', () => ({ getNameProvider: () => null }));
 jest.mock('@/services/network', () => ({}));
 jest.mock('@/services/transactions/arc200', () => ({}));
+jest.mock('@/services/transactions/arc72', () => ({}));
 jest.mock('@/hooks/useArc200Confirmation', () => ({
   useArc200Confirmation: () => ({}),
 }));

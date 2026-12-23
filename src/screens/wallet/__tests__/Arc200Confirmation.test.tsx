@@ -254,7 +254,7 @@ it.each([
           await TransactionService.getCachedUnsignedTransaction(params)
         ).toBe(group);
         // Without a retained group, the next build must still consult current state.
-        const { preparedArc200Group, ...fresh } = params;
+        const { preparedGroup, ...fresh } = params;
         expect(
           await TransactionService.getCachedUnsignedTransaction(fresh)
         ).toBeNull();
@@ -571,9 +571,7 @@ it.each(['send', 'claim', 'all'] as const)(
           await confirm();
           expect(mockReplace).not.toHaveBeenCalled();
           if (flow === 'send')
-            expect(mockRequest.transferParams.preparedArc200Group).toBe(
-              rebuilt
-            );
+            expect(mockRequest.transferParams.preparedGroup).toBe(rebuilt);
           else
             expect(mockNavigate.mock.calls.at(-1)![1].transactions).toEqual(
               rebuilt.txnBytes.map((bytes) =>
@@ -971,4 +969,29 @@ it('blocks approval while the ARC-200 group is being built', async () => {
     nativeEvent: { actionName: 'activate' },
   });
   expect(mockAuthProps.visible).toBe(false);
+});
+
+it('a send shows no fee until its group is built', async () => {
+  let finish!: (group: ReturnType<typeof makeGroup>) => void;
+  (Arc.buildArc200TransferGroup as jest.Mock).mockReturnValueOnce(
+    new Promise((resolve) => (finish = resolve))
+  );
+  mockParams = {
+    fromAccount: mockAccount,
+    recipient: makeAddress(2),
+    amount: '1',
+    assetType: 'arc200',
+    assetDecimals: 0,
+    contractId: 123,
+    estimatedFee: 999999,
+    assetSymbol: 'T',
+  };
+  const view = await render(<Send />);
+  await act(async () => {});
+  expect(mockVerificationProps.fee).toBeUndefined();
+
+  const group = makeGroup(true);
+  await act(async () => finish(group));
+  expect(mockVerificationProps.fee).toBe(Arc.groupCost(group));
+  await view.unmount();
 });

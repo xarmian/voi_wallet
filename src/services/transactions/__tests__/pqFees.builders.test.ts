@@ -19,8 +19,6 @@ const mockMinFee = { value: 1000n };
 const mockFalconSenders = new Set<string>();
 const mockSubmit = jest.fn(async () => ({ txId: 'TXID', confirmed: true }));
 const mockAccountInfo = jest.fn();
-const mockGetAccountBalance = jest.fn();
-const mockGetAllAccountAssets = jest.fn();
 const mockCreator = () => makeAddress('pq:creator');
 
 jest.mock('@/services/network', () => {
@@ -47,7 +45,6 @@ jest.mock('@/services/network', () => {
         do: async () => mockAccountInfo(addr),
       }),
     }),
-    getAccountBalance: (addr: string) => mockGetAccountBalance(addr),
     submitTransaction: (...args: unknown[]) => mockSubmit(...(args as [])),
     estimateTransactionFee: async () => 1000,
   });
@@ -57,13 +54,6 @@ jest.mock('@/services/network', () => {
     NetworkService: { getInstance: (id?: string) => svc(id) },
   };
 });
-jest.mock('@/services/mimir', () => ({
-  __esModule: true,
-  default: {
-    getAllAccountAssets: (...args: unknown[]) =>
-      mockGetAllAccountAssets(...args),
-  },
-}));
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
 );
@@ -278,6 +268,7 @@ const builders: Row[] = [
           tokenId: '1',
           contractId: APP_ID,
           networkId: NetworkId.VOI_MAINNET,
+          forceMbrPayment: true,
         })
       ).transactions,
   ],
@@ -336,9 +327,6 @@ beforeEach(() => {
   mockAccountInfo.mockImplementation(async () => ({
     assets: [{ assetId: BigInt(ASSET_ID), amount: 5n }],
   }));
-  // No ARC-72 tokens yet, so the group carries an MBR payment.
-  mockGetAccountBalance.mockResolvedValue({ assets: [] });
-  mockGetAllAccountAssets.mockResolvedValue([]);
   mockSignTransaction.mockReset();
 });
 

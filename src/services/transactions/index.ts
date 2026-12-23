@@ -49,7 +49,7 @@ import {
 } from '@/services/wallet/ownKeyCustody';
 import { TransactionTracker } from '@/services/security/transactionTracker';
 import { Arc200TransactionService, Arc200TransactionGroup } from './arc200';
-import { Arc72TransactionService } from './arc72';
+import { Arc72TransactionService, Arc72TransactionGroup } from './arc72';
 import {
   toLedgerFriendlyError,
   buildUserFacingLedgerMessage,
@@ -120,7 +120,8 @@ function isPostQuantumRefusal(error: unknown): boolean {
 }
 
 export interface TransactionParams {
-  preparedArc200Group?: Arc200TransactionGroup;
+  /** The ARC-200 or ARC-72 group to sign, instead of building one. */
+  preparedGroup?: Arc200TransactionGroup | Arc72TransactionGroup;
   from: string;
   to: string;
   amount: number | bigint;
@@ -322,9 +323,11 @@ export class TransactionService {
   static async getCachedUnsignedTransaction(
     params: TransactionParams
   ): Promise<UnsignedTransaction | UnsignedTransactionGroup | null> {
-    // ARC-200 decisions depend on current escrow state; never reuse the cache.
-    if (TransactionService.determineAssetType(params) === 'arc200') {
-      return params.preparedArc200Group ?? null;
+    // ARC-200 and ARC-72 decisions depend on current escrow state; never reuse
+    // the cache.
+    const assetType = TransactionService.determineAssetType(params);
+    if (assetType === 'arc200' || assetType === 'arc72') {
+      return params.preparedGroup ?? null;
     }
     const cacheKey = await TransactionService.transactionCacheKeyFor(params);
     const cached = TransactionService.getCachedTransaction(cacheKey);
@@ -382,16 +385,18 @@ export class TransactionService {
       throw new Error(CHAT_REGISTRATION_REFUSED);
     }
     const epoch = wipeEpoch();
-    if (TransactionService.determineAssetType(params) === 'arc200') {
+    const assetType = TransactionService.determineAssetType(params);
+    if (assetType === 'arc200') {
       return TransactionService.buildArc200Transaction(params);
+    }
+    if (assetType === 'arc72') {
+      return TransactionService.buildArc72Transaction(params);
     }
     const cacheKey = await TransactionService.transactionCacheKeyFor(params);
     const cached = TransactionService.getCachedTransaction(cacheKey);
     if (cached) {
       return cached;
     }
-
-    const assetType = TransactionService.determineAssetType(params);
 
     switch (assetType) {
       case 'voi':
@@ -404,18 +409,6 @@ export class TransactionService {
         return TransactionService.cacheAndReturn(
           cacheKey,
           await TransactionService.buildAsaTransaction(params),
-          epoch
-        );
-      case 'arc200':
-        return TransactionService.cacheAndReturn(
-          cacheKey,
-          await TransactionService.buildArc200Transaction(params),
-          epoch
-        );
-      case 'arc72':
-        return TransactionService.cacheAndReturn(
-          cacheKey,
-          await TransactionService.buildArc72Transaction(params),
           epoch
         );
       default:
@@ -584,7 +577,7 @@ export class TransactionService {
       };
 
       const result =
-        params.preparedArc200Group ??
+        params.preparedGroup ??
         (await Arc200TransactionService.buildArc200TransferGroup(arc200Params));
 
       return {
@@ -622,7 +615,8 @@ export class TransactionService {
       };
 
       const result =
-        await Arc72TransactionService.buildArc72TransferGroup(arc72Params);
+        params.preparedGroup ??
+        (await Arc72TransactionService.buildArc72TransferGroup(arc72Params));
 
       return {
         transactions: result.transactions,
@@ -1125,89 +1119,90 @@ export class TransactionService {
       // Check account balance based on asset type
       const assetType = TransactionService.determineAssetType(params);
 
-      if (assetType === 'arc200' || assetType === 'arc72') {
+      if (assetType === 'arc200') {
         const accountBalance = await networkService.getAccountBalance(
           params.from
         );
         // Only for its failure: a fee that can't be read refuses the send.
         await networkService.estimateTransactionFee(params.from);
 
-        if (assetType === 'arc200') {
-          // ARC-200 validation
-          if (!params.contractId) {
-            errors.push('Contract ID is required for ARC-200 transfers');
-          } else {
-            const arc200Asset = accountBalance.assets.find(
-              (a) =>
-                a.assetType === 'arc200' && a.contractId === params.contractId
-            );
-            if (!arc200Asset) {
-              errors.push('ARC-200 token not found in account');
-            } else if (compareBigInt(arc200Asset.amount, params.amount) < 0) {
-              errors.push('Insufficient ARC-200 token balance');
-            }
+        // ARC-200 validation
+        if (!params.contractId) {
+          errors.push('Contract ID is required for ARC-200 transfers');
+        } else {
+          const arc200Asset = accountBalance.assets.find(
+            (a) =>
+              a.assetType === 'arc200' && a.contractId === params.contractId
+          );
+          if (!arc200Asset) {
+            errors.push('ARC-200 token not found in account');
+          } else if (compareBigInt(arc200Asset.amount, params.amount) < 0) {
+            errors.push('Insufficient ARC-200 token balance');
           }
+        }
 
-          // Check if account has enough VOI for fees (and potentially MBR)
-          try {
+        // Check if account has enough VOI for fees (and potentially MBR)
+        try {
+          const costEstimate =
+            await Arc200TransactionService.estimateArc200TransferCost({
+              from: params.from,
+              to: params.to,
+              amount: params.amount,
+              contractId: params.contractId || 0,
+              networkId: params.networkId,
+            });
+
+          if (
+            compareBigIntSafe(accountBalance.amount, costEstimate.total) < 0
+          ) {
+            errors.push(
+              'Insufficient VOI balance for ARC-200 transfer fees and MBR'
+            );
+          }
+        } catch {
+          errors.push('Failed to estimate ARC-200 transfer cost');
+        }
+      } else if (assetType === 'arc72') {
+        const funds = await networkService.getAccountFunds(params.from);
+        // Only for its failure: a fee that can't be read refuses the send.
+        await networkService.estimateTransactionFee(params.from);
+
+        // ARC-72 validation
+        if (!params.contractId) {
+          errors.push('Contract ID is required for ARC-72 transfers');
+        }
+        if (!params.tokenId) {
+          errors.push('Token ID is required for ARC-72 transfers');
+        }
+
+        // For ARC-72, we need to verify the user owns this specific NFT
+        // This would typically involve checking with MimirAPI or similar
+        // For now, we'll do a basic contractId check
+        if (params.contractId && params.tokenId) {
+          // TODO: Add specific NFT ownership validation here
+          // This could involve calling MimirAPI to verify ownership
+        }
+
+        // Check if account has enough VOI for fees (and potentially MBR)
+        try {
+          if (params.contractId && params.tokenId) {
             const costEstimate =
-              await Arc200TransactionService.estimateArc200TransferCost({
+              await Arc72TransactionService.estimateArc72TransferCost({
                 from: params.from,
                 to: params.to,
-                amount: params.amount,
-                contractId: params.contractId || 0,
+                tokenId: params.tokenId,
+                contractId: params.contractId,
                 networkId: params.networkId,
               });
 
-            if (
-              compareBigIntSafe(accountBalance.amount, costEstimate.total) < 0
-            ) {
+            if (compareBigIntSafe(funds.amount, costEstimate.total) < 0) {
               errors.push(
-                'Insufficient VOI balance for ARC-200 transfer fees and MBR'
+                'Insufficient VOI balance for ARC-72 transfer fees and MBR'
               );
             }
-          } catch {
-            errors.push('Failed to estimate ARC-200 transfer cost');
           }
-        } else if (assetType === 'arc72') {
-          // ARC-72 validation
-          if (!params.contractId) {
-            errors.push('Contract ID is required for ARC-72 transfers');
-          }
-          if (!params.tokenId) {
-            errors.push('Token ID is required for ARC-72 transfers');
-          }
-
-          // For ARC-72, we need to verify the user owns this specific NFT
-          // This would typically involve checking with MimirAPI or similar
-          // For now, we'll do a basic contractId check
-          if (params.contractId && params.tokenId) {
-            // TODO: Add specific NFT ownership validation here
-            // This could involve calling MimirAPI to verify ownership
-          }
-
-          // Check if account has enough VOI for fees (and potentially MBR)
-          try {
-            if (params.contractId && params.tokenId) {
-              const costEstimate =
-                await Arc72TransactionService.estimateArc72TransferCost({
-                  from: params.from,
-                  to: params.to,
-                  tokenId: params.tokenId,
-                  contractId: params.contractId,
-                });
-
-              if (
-                compareBigIntSafe(accountBalance.amount, costEstimate.total) < 0
-              ) {
-                errors.push(
-                  'Insufficient VOI balance for ARC-72 transfer fees and MBR'
-                );
-              }
-            }
-          } catch {
-            errors.push('Failed to estimate ARC-72 transfer cost');
-          }
+        } catch {
+          errors.push('Failed to estimate ARC-72 transfer cost');
         }
       } else {
         await TransactionService.appendFundsValidation(

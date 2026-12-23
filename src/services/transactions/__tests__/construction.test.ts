@@ -12,8 +12,8 @@
  * DR-3 / CLAUDE.md: this is TEST-ONLY. It uses REAL algosdk-v3 crypto (accounts are
  * derived by algosdk from deterministic fixture seeds — see fixtures/algorand.ts)
  * and NEVER mocks a key or a signature. The only things mocked are the network I/O
- * boundaries (`getSuggestedParams`, the algod simulate client, and the recipient
- * balance lookup) so the builders run deterministically offline; the transaction
+ * boundaries (`getSuggestedParams`, the algod simulate client, and the account
+ * reads) so the builders run deterministically offline; the transaction
  * construction itself is entirely real. No key/mnemonic is ever logged.
  *
  * The danger-bearing fields (`closeRemainderTo` = account/asset drain, `rekeyTo` =
@@ -41,7 +41,6 @@ import {
 const mockGetSuggestedParams = jest.fn();
 const mockGetAlgodClient = jest.fn();
 const mockGetAccountBalance = jest.fn();
-const mockGetAllAccountAssets = jest.fn();
 
 jest.mock('@/services/network', () => {
   const svc = {
@@ -58,15 +57,6 @@ jest.mock('@/services/network', () => {
     NetworkService: { getInstance: () => svc },
   };
 });
-
-// ARC-200's recipient-balance check goes through MimirApiService (default import).
-jest.mock('@/services/mimir', () => ({
-  __esModule: true,
-  default: {
-    getAllAccountAssets: (...args: unknown[]) =>
-      mockGetAllAccountAssets(...args),
-  },
-}));
 
 // TransactionService's module graph transitively pulls the wallet store, which
 // imports AsyncStorage's native module (unavailable under jest). Swap in the
@@ -191,21 +181,15 @@ beforeEach(() => {
   mockGetSuggestedParams.mockImplementation(async () => ({
     ...SUGGESTED_PARAMS,
   }));
-  // Simulate client returns no unnamed resources / boxes by default.
+  // By default a transfer simulates cleanly alone, with no unnamed resources /
+  // boxes, so no MBR payment is prepended - tests that want the MBR branch
+  // override this explicitly.
   mockGetAlgodClient.mockReturnValue({
     simulateTransactions: () => ({
       do: async () => ({ txnGroups: [{ txnResults: [{ txnResult: {} }] }] }),
     }),
   });
-  // ARC-72 balance path (network) and ARC-200 balance path (mimir) default to
-  // "recipient already opted in" so no MBR payment is prepended — tests that
-  // want the MBR branch override these explicitly.
-  mockGetAccountBalance.mockResolvedValue({
-    assets: [{ assetType: 'arc72', contractId: FIXTURE_APP_ID }],
-  });
-  mockGetAllAccountAssets.mockResolvedValue([
-    { assetType: 'arc200', contractId: FIXTURE_APP_ID, balance: '1' },
-  ]);
+  mockGetAccountBalance.mockResolvedValue({ assets: [] });
 });
 
 // ===========================================================================
@@ -623,7 +607,7 @@ describe('ARC-72 transfer construction', () => {
   const addressType = algosdk.ABIType.from('address');
   const uint256Type = algosdk.ABIType.from('uint256');
 
-  it('encodes arc72_transferFrom(from,to,tokenId) with correct selector + args (no MBR when opted in)', async () => {
+  it('encodes arc72_transferFrom(from,to,tokenId) with correct selector + args (no MBR when it simulates alone)', async () => {
     const result = (await TransactionService.buildTransaction({
       from: SENDER,
       to: RECIPIENT,
@@ -633,7 +617,7 @@ describe('ARC-72 transfer construction', () => {
       assetType: 'arc72',
     })) as { transactions: algosdk.Transaction[]; txnBytes: Uint8Array[] };
 
-    // Recipient already holds a token from this contract -> single app-call.
+    // The contract accepts the transfer as it is -> single app-call.
     expect(result.txnBytes).toHaveLength(1);
     const d = decodeBytes(result.txnBytes[0]);
 
@@ -654,9 +638,14 @@ describe('ARC-72 transfer construction', () => {
     expect(d.rekeyTo).toBeUndefined();
   });
 
-  it('prepends an MBR payment to the app escrow when the recipient holds no token', async () => {
-    // No ARC-72 asset for this contract -> needsMbrPayment.
-    mockGetAccountBalance.mockResolvedValueOnce({ assets: [] });
+  it('prepends an MBR payment to the app escrow when the transfer alone is refused', async () => {
+    mockGetAlgodClient.mockReturnValueOnce({
+      simulateTransactions: () => ({
+        do: async () => ({
+          txnGroups: [{ failureMessage: 'balance below min' }],
+        }),
+      }),
+    });
 
     const result = (await TransactionService.buildTransaction({
       from: SENDER,
@@ -703,6 +692,7 @@ describe('ARC-72 transfer construction', () => {
             {
               txnResults: [
                 {
+                  txnResult: {},
                   unnamedResourcesAccessed: {
                     boxes: [{ app: FIXTURE_APP_ID, name: boxName }],
                   },
@@ -723,7 +713,7 @@ describe('ARC-72 transfer construction', () => {
       assetType: 'arc72',
     })) as { transactions: algosdk.Transaction[]; txnBytes: Uint8Array[] };
 
-    // Recipient already holds a token (default mock) -> single app-call.
+    // The transfer simulated cleanly alone -> single app-call.
     const d = decodeBytes(result.txnBytes[0]);
     const boxes = d.applicationCall?.boxes ?? [];
     expect(boxes).toHaveLength(1);
