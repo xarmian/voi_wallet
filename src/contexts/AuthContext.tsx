@@ -22,6 +22,7 @@ import type { SecretSource } from '@/services/secure/SessionKeyVault';
 import { unlockVaultWithBiometrics } from '@/services/secure/biometricUnlock';
 import { enterLockedState } from '@/services/secure/sessionTeardown';
 import { AppLockSignal } from '@/services/secure/appLockState';
+import { PinRemovedSignal } from '@/services/secure/pinRemoved';
 import { UserActivitySignal } from '@/services/secure/userActivity';
 import { SecurityUtils } from '@/utils/security';
 import { DeepLinkService } from '@/services/deeplink';
@@ -1146,6 +1147,34 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }),
     []
   );
+
+  // The forgotten-PIN step deleted the PIN credential, so nothing can unlock
+  // with it any more. The ref is written in the same call: a lock() that runs
+  // before the next render must already see no PIN, or it would tear the
+  // session down while its state update declines to lock.
+  useEffect(
+    () =>
+      PinRemovedSignal.setListener(() => {
+        authStateRef.current = { ...authStateRef.current, hasPin: false };
+        setAuthState((prev) => ({ ...prev, hasPin: false }));
+      }),
+    []
+  );
+
+  // A lock can land before the removal finishes (a restore runs on under the
+  // lock cover). Locked with no PIN, the cover has neither a PIN pad nor PIN
+  // setup to show, so the auth check decides, as it would at the next launch.
+  // None of its verdicts is this combination, so it runs once.
+  const lockedWithoutPin =
+    authState.authChecked &&
+    authState.isLocked &&
+    !authState.hasPin &&
+    !authState.pinSetupResume &&
+    !authState.securityUnavailable;
+  useEffect(() => {
+    if (lockedWithoutPin) void checkInitialAuthState();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the combination appears, not on every render: checkInitialAuthState is a new function each render and reads the live state through refs.
+  }, [lockedWithoutPin]);
 
   // TASK-469: a pending wipe request blocks EVERY unlock. Without this the user
   // could unlock the half-wiped wallet a failed Delete Everything leaves behind,

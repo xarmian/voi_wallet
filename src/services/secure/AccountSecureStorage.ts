@@ -67,6 +67,7 @@ import {
   markPinSetupPending,
   readPinSetupPendingStrict,
 } from './pinSetupPending';
+import { PinRemovedSignal } from './pinRemoved';
 import { SECURITY_CONFIG } from '../../config/security';
 import { forgetAllLedgerChatKeys } from '@/services/messaging/ledgerChatKeyCache';
 import { invalidateAccountSubscribePasses } from '@/services/notifications/subscribePass';
@@ -6936,6 +6937,9 @@ export class AccountSecureStorage {
    * remove" and the step is not offered. A salt or throttle record left by a kill
    * after the credential is gone is harmless: the salt is overwritten by the next
    * setupPin, and setupPin clears the throttle when it finds no credential.
+   *
+   * PinRemovedSignal reports the removal as soon as both copies of the
+   * credential are gone, before (2), so AuthContext stops locking for that PIN.
    */
   static async removeCredentialForForgottenPin(opts?: {
     allowQuarantinedListed?: boolean;
@@ -6970,6 +6974,8 @@ export class AccountSecureStorage {
       // (1) the PIN credential: both copies.
       await this.boundedSecureDelete(this.PIN_KEY);
       await this.boundedStorageRemove(this.PIN_KEY);
+      // Reported here, not at the end: the PIN is gone even if a later delete fails.
+      PinRemovedSignal.notify();
       // (2) SALT_KEY: both copies.
       await this.boundedSecureDelete(this.SALT_KEY);
       await this.boundedStorageRemove(this.SALT_KEY);

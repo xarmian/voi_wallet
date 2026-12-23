@@ -86,6 +86,7 @@ jest.mock('@/store/walletStore', () => ({
 import algosdk from 'algosdk';
 import * as platform from '@/platform';
 import { AccountSecureStorage } from '../AccountSecureStorage';
+import { PinRemovedSignal } from '../pinRemoved';
 import { SessionKeyVault } from '../SessionKeyVault';
 import { AccountType } from '@/types/wallet';
 import { restoreAccounts } from '@/services/backup/restorers';
@@ -303,5 +304,113 @@ describe('TASK-504 step B: setupPin clears a stale throttle only when it finds n
     );
     expect(clear).toBeGreaterThanOrEqual(0);
     expect(write).toBeGreaterThan(clear);
+  });
+});
+
+describe('removeCredentialForForgottenPin reports that the PIN is gone', () => {
+  // The order of the deletes: the credential's two copies, the salt's two
+  // copies, the throttle record.
+  const SECURE_PIN_DELETE = 0;
+  const STORAGE_PIN_DELETE = 1;
+  const SALT_DELETE = 2;
+  const THROTTLE_DELETE = 4;
+
+  let unregister: () => void = () => {};
+  /** What was left on the device at each report. */
+  let reports: { credential: boolean; throttle: boolean; ops: number }[];
+
+  beforeEach(() => {
+    reports = [];
+    unregister = PinRemovedSignal.setListener(() => {
+      reports.push({
+        credential:
+          mockPlatform.__secure.has(PIN_ITEM) ||
+          mockPlatform.__kv.has(PIN_ITEM),
+        throttle: mockPlatform.__secure.has(THROTTLE),
+        ops: mockPlatform.__ops.length,
+      });
+    });
+  });
+  afterEach(() => unregister());
+
+  /** The old PIN with a copy in each store, so both deletes have work to do. */
+  async function deviceWithBothCopies() {
+    await reinstalledDevice();
+    mockPlatform.__kv.set(PIN_ITEM, mockPlatform.__secure.get(PIN_ITEM)!);
+  }
+
+  it('once, after both copies of the credential are deleted and before the salt', async () => {
+    await deviceWithBothCopies();
+    await AccountSecureStorage.removeCredentialForForgottenPin();
+    expect(reports).toEqual([
+      { credential: false, throttle: true, ops: SALT_DELETE },
+    ]);
+  });
+
+  it('not when it refuses, and not when there is no PIN', async () => {
+    await restoreAccounts([standard('a-1')]);
+    await AccountSecureStorage.setupPin(OLD_PIN, 'pin');
+    await expect(
+      AccountSecureStorage.removeCredentialForForgottenPin()
+    ).rejects.toThrow(/accounts are listed/);
+
+    mockPlatform.__reset();
+    await expect(
+      AccountSecureStorage.removeCredentialForForgottenPin()
+    ).rejects.toThrow(/no PIN to remove/);
+    expect(reports).toEqual([]);
+  });
+
+  it.each([
+    ['secure store', SECURE_PIN_DELETE],
+    ['app storage', STORAGE_PIN_DELETE],
+  ])(
+    'not when the %s copy of the credential fails to delete',
+    async (_store, failAtOp) => {
+      await deviceWithBothCopies();
+      mockPlatform.__flags.failAtOp = failAtOp;
+      await expect(
+        AccountSecureStorage.removeCredentialForForgottenPin()
+      ).rejects.toThrow();
+      expect(await AccountSecureStorage.hasPinStrict()).toBe(true);
+      expect(reports).toEqual([]);
+    }
+  );
+
+  it.each([
+    ['salt', SALT_DELETE],
+    ['throttle', THROTTLE_DELETE],
+  ])('also when the %s delete then fails', async (_item, failAtOp) => {
+    await deviceWithBothCopies();
+    mockPlatform.__flags.failAtOp = failAtOp;
+    await expect(
+      AccountSecureStorage.removeCredentialForForgottenPin()
+    ).rejects.toThrow();
+    expect(await AccountSecureStorage.hasPinStrict()).toBe(false);
+    expect(reports).toHaveLength(1);
+  });
+
+  it('a throwing listener does not fail the removal, and only its error kind is logged', async () => {
+    await deviceWithBothCopies();
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    unregister();
+    unregister = PinRemovedSignal.setListener(() => {
+      throw new TypeError('listener detail');
+    });
+
+    await AccountSecureStorage.removeCredentialForForgottenPin();
+
+    expect(await AccountSecureStorage.hasPinStrict()).toBe(false);
+    expect(mockPlatform.__secure.has(THROTTLE)).toBe(false);
+    expect(warn.mock.calls).toEqual([
+      ['[PinRemovedSignal] listener failed', 'TypeError'],
+    ]);
+  });
+
+  it('deletePin does not report', async () => {
+    await AccountSecureStorage.setupPin(OLD_PIN, 'pin');
+    await AccountSecureStorage.deletePin();
+    expect(await AccountSecureStorage.hasPinStrict()).toBe(false);
+    expect(reports).toEqual([]);
   });
 });
