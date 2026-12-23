@@ -500,11 +500,7 @@ export default function TransactionConfirmationScreen() {
             amount={params.amount}
             assetSymbol={params.assetSymbol}
             assetId={params.assetId}
-            fee={
-              params.assetType === 'arc72' && !group
-                ? undefined
-                : confirmationFee
-            }
+            fee={isPreparedGroup && !group ? undefined : confirmationFee}
             total={getTotalAmount()}
             note={params.note}
             networkToken={networkConfig.nativeToken}

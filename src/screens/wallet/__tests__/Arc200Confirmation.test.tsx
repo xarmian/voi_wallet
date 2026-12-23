@@ -970,3 +970,28 @@ it('blocks approval while the ARC-200 group is being built', async () => {
   });
   expect(mockAuthProps.visible).toBe(false);
 });
+
+it('a send shows no fee until its group is built', async () => {
+  let finish!: (group: ReturnType<typeof makeGroup>) => void;
+  (Arc.buildArc200TransferGroup as jest.Mock).mockReturnValueOnce(
+    new Promise((resolve) => (finish = resolve))
+  );
+  mockParams = {
+    fromAccount: mockAccount,
+    recipient: makeAddress(2),
+    amount: '1',
+    assetType: 'arc200',
+    assetDecimals: 0,
+    contractId: 123,
+    estimatedFee: 999999,
+    assetSymbol: 'T',
+  };
+  const view = await render(<Send />);
+  await act(async () => {});
+  expect(mockVerificationProps.fee).toBeUndefined();
+
+  const group = makeGroup(true);
+  await act(async () => finish(group));
+  expect(mockVerificationProps.fee).toBe(Arc.groupCost(group));
+  await view.unmount();
+});
