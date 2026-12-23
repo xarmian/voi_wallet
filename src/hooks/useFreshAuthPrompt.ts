@@ -6,50 +6,73 @@ import {
   registerFreshAuthPrompter,
 } from '@/services/secure/freshAuth';
 
-const copy: Record<FreshAuthReason, { title: string; message: string }> = {
+/**
+ * What each reason asks for. The group reasons sign, so they keep the modal's
+ * signing purpose and its Confirm step; the others go straight on, and the
+ * system prompt shows the same message as the modal.
+ */
+const prompts: Record<
+  FreshAuthReason,
+  {
+    purpose: 'sign_transaction' | 'export_keys';
+    title: string;
+    message: string;
+  }
+> = {
   propose_group_change: {
+    purpose: 'sign_transaction',
     title: 'Propose Member Change',
     message: "Authenticate to propose this change to the group's members.",
   },
   approve_group_change: {
+    purpose: 'sign_transaction',
     title: 'Approve Member Change',
     message: "Authenticate to approve this change to the group's members.",
   },
   approve_group_payment: {
+    purpose: 'sign_transaction',
     title: 'Approve Payment',
     message: 'Authenticate to approve this payment from the group.',
   },
   propose_group_payment: {
+    purpose: 'sign_transaction',
     title: 'Propose Payment',
     message: 'Authenticate to propose this payment from the group.',
   },
   reveal_recovery_phrase: {
-    title: 'Show Recovery Phrase',
-    message: 'Authenticate to view your recovery phrase.',
+    purpose: 'export_keys',
+    title: 'Your recovery phrase',
+    message: 'Unlock to show your recovery phrase',
   },
   verify_backup: {
-    title: 'Verify Backup',
-    message: 'Authenticate to verify your recovery phrase.',
+    purpose: 'export_keys',
+    title: 'Quick check',
+    message: 'Unlock to check your recovery phrase',
   },
   export_backup: {
-    title: 'Create Backup',
-    message: 'Authenticate to create an encrypted wallet backup.',
+    purpose: 'export_keys',
+    title: 'Back up your wallet',
+    message: 'Unlock to create your backup file',
   },
   export_private_key: {
-    title: 'Export Private Key',
-    message: 'Authenticate to export this private key.',
+    purpose: 'export_keys',
+    title: 'Transfer to Airgap',
+    message: "Unlock to show this account's key as a QR code",
   },
   scan_found_accounts: {
-    title: 'Accounts Found on This Device',
-    message: 'Authenticate to check the accounts found on this device.',
+    purpose: 'export_keys',
+    title: 'Accounts found on this device',
+    message: 'Unlock to check the accounts found on this device',
   },
   restore_found_account: {
-    title: 'Restore Account',
-    message: 'Authenticate to restore this account.',
+    purpose: 'export_keys',
+    title: 'Restore account',
+    message: 'Unlock to restore this account',
   },
   remove_found_account: {
-    title: 'Remove Key',
-    message: 'Authenticate to remove this key from the device.',
+    purpose: 'export_keys',
+    title: 'Remove key',
+    message: 'Unlock to remove this key from the device',
   },
 };
 
@@ -104,16 +127,16 @@ export function useFreshAuthPrompt() {
     };
   }, []);
 
-  const promptCopy = active ? copy[active.reason] : undefined;
+  const prompt = active ? prompts[active.reason] : undefined;
   const cancel = () => active?.resolve(false);
   return {
     open: !!active,
     cancel,
     props: {
       visible: !!active,
-      purpose: 'export_keys' as const,
-      title: promptCopy?.title,
-      message: promptCopy?.message,
+      purpose: prompt?.purpose ?? ('export_keys' as const),
+      title: prompt?.title,
+      message: prompt?.message,
       onSuccess: () => active?.resolve(true),
       onCancel: cancel,
     },

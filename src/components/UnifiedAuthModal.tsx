@@ -104,7 +104,8 @@ export default function UnifiedAuthModal({
   const [isAuthenticating, setIsAuthenticating] = useState(false);
   const [biometricAttempted, setBiometricAttempted] = useState(false);
   const [biometricAuthenticated, setBiometricAuthenticated] = useState(false);
-  // Bumped every time the modal closes. A biometric result that resolves after
+  // Bumped every time the modal closes, and when a biometric success is handed
+  // on without a Confirm step. A biometric result that resolves after
   // the modal was closed (an aborted prompt, then a new one) is stale and must
   // not mark the NEW prompt as biometrically authenticated.
   const biometricRunRef = useRef(0);
@@ -174,21 +175,6 @@ export default function UnifiedAuthModal({
       cancelled = true;
     };
   }, []);
-
-  const getAuthMessage = (authPurpose: string): string => {
-    switch (authPurpose) {
-      case 'sign_transaction':
-        return 'Authenticate to sign transaction';
-      case 'export_keys':
-        return 'Authenticate to export private keys';
-      case 'delete_account':
-        return 'Authenticate to delete account';
-      case 'access_private_key':
-        return 'Authenticate to access private key';
-      default:
-        return 'Authenticate to continue';
-    }
-  };
 
   const getLedgerStatusMessage = (
     status: LedgerStatus
@@ -270,7 +256,10 @@ export default function UnifiedAuthModal({
         return;
       }
       const result = await LocalAuthentication.authenticateAsync({
-        promptMessage: getAuthMessage(purpose),
+        promptMessage:
+          purpose === 'sign_transaction'
+            ? 'Authenticate to sign transaction'
+            : message,
         fallbackLabel: 'Use PIN',
         cancelLabel: 'Cancel',
         requireConfirmation: true,
@@ -284,7 +273,14 @@ export default function UnifiedAuthModal({
       if (run !== biometricRunRef.current) return; // stale: the modal was reset
       if (result.success) {
         setIsAuthenticating(false);
-        setBiometricAuthenticated(true);
+        if (purpose === 'sign_transaction') {
+          setBiometricAuthenticated(true);
+        } else {
+          // Nothing to confirm: go straight on. The bump makes any other result
+          // still pending for this prompt stale, so this runs once.
+          biometricRunRef.current += 1;
+          onSuccess();
+        }
       } else {
         console.log(
           'Biometric authentication failed or cancelled, showing PIN input'
