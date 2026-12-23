@@ -71,6 +71,7 @@ const mockReadMember = jest.fn();
 const mockProposeChange = jest.fn();
 const mockPropose = jest.fn();
 let mockRoute: object | undefined;
+let mockFocus = 0;
 jest.mock('@/services/messaging/groups/create', () => ({
   ...jest.requireActual('@/services/messaging/groups/create'),
   readMember: (account: string) => mockReadMember(account),
@@ -102,7 +103,7 @@ jest.mock('@react-navigation/native', () => ({
     },
   }),
   useFocusEffect: (effect: () => void) =>
-    require('react').useEffect(effect, [effect]),
+    require('react').useEffect(effect, [effect, mockFocus]),
 }));
 jest.mock('../GroupRoute', () => ({
   GroupRoute: ({ screen: Screen }: any) => (
@@ -1358,6 +1359,18 @@ describe('checking the signing key again on the review screen', () => {
     expect(v.getByLabelText('Approve')).toBeDisabled();
     await read.answer(sameKey);
     expect(v.queryByText(approvalCopy.checking)).toBeNull();
+    expect(v.getByLabelText('Approve')).toBeEnabled();
+  });
+
+  it('starts over when the screen is shown again', async () => {
+    const v = await render(reviewScreen());
+    expect(v.getByLabelText('Approve')).toBeEnabled();
+    const read = holdRead();
+    mockFocus++;
+    await v.rerender(reviewScreen());
+    expect(v.getByText(approvalCopy.checking)).toBeTruthy();
+    expect(v.getByLabelText('Approve')).toBeDisabled();
+    await read.answer(sameKey);
     expect(v.getByLabelText('Approve')).toBeEnabled();
   });
 
