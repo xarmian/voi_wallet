@@ -1,19 +1,23 @@
 import React, {
+  useEffectEvent,
   useLayoutEffect,
   useSyncExternalStore,
   type PropsWithChildren,
+  type ReactNode,
   type Ref,
 } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { BackHandler, StyleSheet, View } from 'react-native';
 import {
   BottomSheetModal,
+  useBottomSheet,
   type BottomSheetModalProps,
 } from '@gorhom/bottom-sheet';
+import { isCovered } from '@/utils/lockCover';
 
 let openSheets = 0;
 const listeners = new Set<() => void>();
 
-const isSheetOpen = () => openSheets > 0;
+export const isSheetOpen = () => openSheets > 0;
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
@@ -36,24 +40,50 @@ function OpenSheet({ children }: PropsWithChildren) {
   return <>{children}</>;
 }
 
+/**
+ * Closes the sheet it is drawn in on Android's Back, and keeps Back from the
+ * screen behind until the close has finished.
+ */
+function CloseOnBack() {
+  const { close } = useBottomSheet();
+  const onBack = useEffectEvent(() => {
+    // Nobody can see the sheet under the lock cover.
+    if (!isCovered()) close();
+    return true;
+  });
+  // Registered once: Back asks the newest listener first, so registering again
+  // would put a lower sheet ahead of the one above it. A layout effect, so
+  // there is a listener whenever isSheetOpen() is true.
+  useLayoutEffect(() => {
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () =>
+      onBack()
+    );
+    return () => subscription.remove();
+  }, []);
+  return null;
+}
+
 type SheetModalProps = Omit<
   BottomSheetModalProps,
-  'accessible' | 'containerComponent'
-> & { ref?: Ref<BottomSheetModal> };
+  'accessible' | 'containerComponent' | 'children'
+> & { ref?: Ref<BottomSheetModal>; children: ReactNode };
 
 /**
- * The library's BottomSheetModal, usable with a screen reader. The library
- * marks a sheet's content as one accessible element, which on iOS hides
- * everything inside it.
+ * The library's BottomSheetModal, usable with a screen reader and closed by
+ * Android's Back. The library marks a sheet's content as one accessible
+ * element, which on iOS hides everything inside it.
  */
-export function SheetModal({ ref, ...props }: SheetModalProps) {
+export function SheetModal({ ref, children, ...props }: SheetModalProps) {
   return (
     <BottomSheetModal
       {...props}
       ref={ref}
       accessible={false}
       containerComponent={OpenSheet}
-    />
+    >
+      {children}
+      <CloseOnBack />
+    </BottomSheetModal>
   );
 }
 

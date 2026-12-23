@@ -1,4 +1,5 @@
 import { NFTBackground } from '@/components/common/NFTBackground';
+import { isSheetOpen } from '@/components/common/SheetModal';
 import React, { useEffect, useLayoutEffect, useSyncExternalStore } from 'react';
 import {
   ActivityIndicator,
@@ -99,13 +100,16 @@ export default function WalletConnectHost() {
   const showing = mayDraw && (!!snapshot.head || !!snapshot.result);
   // While anything is shown, hardware back must not act on the app stack
   // beneath it. It does what the screen's own back or the card's button does;
-  // under the lock cover it does nothing, as the cover's own handler does.
+  // under the lock cover it does nothing, as the cover's own handler does. An
+  // open sheet draws above the host, so back is left to the sheet's listener,
+  // which is older than this one if the request arrived after the sheet opened.
   useEffect(() => {
     if (!showing) return;
     const subscription = BackHandler.addEventListener(
       'hardwareBackPress',
       () => {
         if (locked) return true;
+        if (isSheetOpen()) return false;
         const current = queue.getSnapshot();
         if (current.result) dismissResultCard(queue);
         else if (current.head)

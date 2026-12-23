@@ -85,6 +85,7 @@ jest.mock('@gorhom/bottom-sheet', () => {
       return children;
     },
     BottomSheetFlatList: require('react-native').FlatList,
+    useBottomSheet: () => ({ close: () => {} }),
   };
 });
 jest.mock('react-native-safe-area-context', () => ({

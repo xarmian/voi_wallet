@@ -665,21 +665,8 @@ function SendForm() {
     const backHandler = BackHandler.addEventListener(
       'hardwareBackPress',
       () => {
-        // Close modals in order of priority (most recently likely opened first)
         if (showAssetSelector) {
           setShowAssetSelector(false);
-          return true;
-        }
-        if (isAddAccountModalVisible) {
-          setIsAddAccountModalVisible(false);
-          return true;
-        }
-        if (isAccountRecipientModalVisible) {
-          setIsAccountRecipientModalVisible(false);
-          return true;
-        }
-        if (isAccountModalVisible) {
-          setIsAccountModalVisible(false);
           return true;
         }
         return false; // Let default back behavior happen
@@ -687,12 +674,7 @@ function SendForm() {
     );
 
     return () => backHandler.remove();
-  }, [
-    isAccountModalVisible,
-    isAddAccountModalVisible,
-    isAccountRecipientModalVisible,
-    showAssetSelector,
-  ]);
+  }, [showAssetSelector]);
 
   // Determine how the active WATCH account would sign on the send network.
   // TASK-425: this asks the same route resolution the signer runs, so the

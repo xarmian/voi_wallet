@@ -21,6 +21,7 @@ import {
 const mockApprove = jest.fn();
 const mockV1Approve = jest.fn();
 const mockDirectReject = jest.fn();
+jest.mock('@gorhom/bottom-sheet', () => ({}));
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
 );

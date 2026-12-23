@@ -235,10 +235,6 @@ function SwapForm() {
           setShowInputTokenSelector(false);
           return true;
         }
-        if (isAccountModalVisible) {
-          setIsAccountModalVisible(false);
-          return true;
-        }
         return false; // Let default back behavior happen
       }
     );
@@ -249,7 +245,6 @@ function SwapForm() {
     showSlippageModal,
     showOutputTokenSelector,
     showInputTokenSelector,
-    isAccountModalVisible,
   ]);
 
   const loadInitialTokens = async () => {

@@ -54,6 +54,10 @@ jest.mock('@/contexts/AuthContext', () => ({
     },
   }),
 }));
+let mockSheetOpen = false;
+jest.mock('@/components/common/SheetModal', () => ({
+  isSheetOpen: () => mockSheetOpen,
+}));
 const mockMount = jest.fn();
 const mockUnmount = jest.fn();
 const mockLeave = jest.fn();
@@ -99,6 +103,7 @@ let queue: RequestQueue;
 const coordinator = { isOpen: () => true, subscribe: () => () => {} };
 beforeEach(() => {
   mockLocked = false;
+  mockSheetOpen = false;
   mockDraw = {
     authChecked: true,
     securityUnavailable: false,
@@ -365,6 +370,51 @@ describe('hardware back', () => {
     const view = await render(<WalletConnectHost />);
     mockLocked = true;
     await view.rerender(<WalletConnectHost />);
+    const snapshot = queue.getSnapshot();
+    expect(press()).toBe(true);
+    expect(queue.getSnapshot()).toBe(snapshot);
+    expect(mockLeave).not.toHaveBeenCalled();
+  });
+  it('leaves back to an open sheet, which draws above the review and the card', async () => {
+    const session = push('proposal');
+    await render(<WalletConnectHost />);
+    mockSheetOpen = true;
+    const live = queue.getSnapshot();
+    await act(async () => {
+      expect(press()).toBe(false);
+    });
+    expect(queue.getSnapshot()).toBe(live);
+    expect(mockLeave).not.toHaveBeenCalled();
+
+    await act(async () => {
+      queue.closeHead(session.item.ref, 'declined');
+    });
+    const card = queue.getSnapshot();
+    expect(card.result).not.toBeNull();
+    await act(async () => {
+      expect(press()).toBe(false);
+    });
+    expect(queue.getSnapshot()).toBe(card);
+  });
+  it('acts on the review again once the sheet has closed', async () => {
+    push('proposal');
+    await render(<WalletConnectHost />);
+    mockSheetOpen = true;
+    await act(async () => {
+      expect(press()).toBe(false);
+    });
+    mockSheetOpen = false;
+    await act(async () => {
+      expect(press()).toBe(true);
+    });
+    expect(mockLeave).toHaveBeenCalledTimes(1);
+    expect(queue.getSnapshot().head).toBeNull();
+  });
+  it('consumes back while locked even with a sheet open', async () => {
+    push('proposal');
+    mockLocked = true;
+    mockSheetOpen = true;
+    await render(<WalletConnectHost />);
     const snapshot = queue.getSnapshot();
     expect(press()).toBe(true);
     expect(queue.getSnapshot()).toBe(snapshot);
