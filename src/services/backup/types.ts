@@ -574,8 +574,9 @@ export interface RestoreResult {
   duplicateAccountsDropped: number;
   /**
    * The device held no PIN and no accounts when the restore began, and none
-   * were added before its commit, so the file's settings and friends were taken
-   * too. The restored keys have no PIN yet.
+   * were added before its commit, so the restore tried to save the file's
+   * settings and friends too; settingsRestored and friendsNotRestored say
+   * whether that worked. The restored keys have no PIN yet.
    */
   freshDevice: boolean;
   /**
