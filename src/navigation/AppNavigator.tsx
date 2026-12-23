@@ -37,7 +37,6 @@ import NFTScreen from '@/screens/wallet/NFTScreen';
 import NFTDetailScreen from '@/screens/wallet/NFTDetailScreen';
 import CollectionDetailScreen from '@/screens/wallet/CollectionDetailScreen';
 import SettingsScreen from '@/screens/settings/SettingsScreen';
-import ShowRecoveryPhraseScreen from '@/screens/settings/ShowRecoveryPhraseScreen';
 import FoundAccountsScreen from '@/screens/settings/FoundAccountsScreen';
 import ChangePinScreen from '@/screens/settings/ChangePinScreen';
 import SecuritySettingsScreen from '@/screens/settings/SecuritySettingsScreen';
@@ -102,7 +101,7 @@ import { useRemoteSignerReady } from './useRemoteSignerReady';
 // Import TransactionHistoryScreen directly to avoid async-require issues in EAS builds
 import TransactionHistoryScreen from '@/screens/wallet/TransactionHistoryScreen';
 import AccountInfoScreen from '@/screens/wallet/AccountInfoScreen';
-import VerifyBackupScreen from '@/screens/wallet/VerifyBackupScreen';
+import RecoveryPhraseScreen from '@/screens/wallet/RecoveryPhraseScreen';
 import FriendsScreen from '@/screens/social/FriendsScreen';
 import AddFriendScreen from '@/screens/social/AddFriendScreen';
 import FriendProfileScreen from '@/screens/social/FriendProfileScreen';
@@ -533,12 +532,12 @@ export type WalletStackParamList = {
     recipient?: string;
   };
   /**
-   * TASK-45 — confirm an existing account's recovery phrase, clearing the Home
-   * un-backed-up warning. Carries the ADDRESS only; the screen loads the phrase
-   * itself through the PIN/biometric-gated SecureKeyManager, so no key material
-   * enters navigation state (DR-9).
+   * Show an account's recovery phrase and check the written copy, clearing the
+   * Home un-backed-up warning. Carries the ADDRESS only; the screen loads the
+   * phrase itself through the PIN/biometric-gated SecureKeyManager, so no key
+   * material enters navigation state (DR-9).
    */
-  VerifyBackup: { accountAddress?: string } | undefined;
+  RecoveryPhrase: { accountAddress?: string } | undefined;
 };
 
 export type NFTStackParamList = {
@@ -601,9 +600,8 @@ export type NFTStackParamList = {
 export type SettingsStackParamList = {
   SettingsMain: undefined;
   SecuritySettings: undefined;
-  ShowRecoveryPhrase: {
-    accountAddress: string;
-  };
+  /** The same screen as WalletStackParamList's; carries the ADDRESS only. */
+  RecoveryPhrase: { accountAddress?: string } | undefined;
   FoundAccounts: undefined;
   ChangePin: undefined;
   WalletConnectSessions: undefined;
@@ -760,8 +758,8 @@ function WalletStackNavigator() {
         />
         <WalletStack.Screen name="AccountInfo" component={AccountInfoScreen} />
         <WalletStack.Screen
-          name="VerifyBackup"
-          component={VerifyBackupScreen}
+          name="RecoveryPhrase"
+          component={RecoveryPhraseScreen}
         />
       </WalletStack.Navigator>
     </NFTBackground>
@@ -821,8 +819,8 @@ function SettingsStackNavigator() {
           component={SecuritySettingsScreen}
         />
         <SettingsStack.Screen
-          name="ShowRecoveryPhrase"
-          component={ShowRecoveryPhraseScreen}
+          name="RecoveryPhrase"
+          component={RecoveryPhraseScreen}
         />
         <SettingsStack.Screen
           name="FoundAccounts"

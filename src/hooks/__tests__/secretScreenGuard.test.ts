@@ -43,8 +43,7 @@ const KNOWN_SECRET_SURFACES = [
   'screens/remoteSigner/ExportAccountsScreen.tsx',
   'screens/remoteSigner/ImportFromOnlineWalletScreen.tsx',
   'screens/remoteSigner/SignatureDisplayScreen.tsx',
-  'screens/settings/ShowRecoveryPhraseScreen.tsx',
-  'screens/wallet/VerifyBackupScreen.tsx',
+  'screens/wallet/RecoveryPhraseScreen.tsx',
 ];
 
 function sources(dir: string): string[] {

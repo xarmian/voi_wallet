@@ -207,8 +207,7 @@ it('offers the existing phrase handler with the pinned address', async () => {
   mockActive = account({ id: 'other', address: 'OTHER' });
   await view.rerender(<SettingsScreen />);
   await pressAlert(alert, 'Show recovery phrase');
-  await pressAlert(alert, 'Continue');
-  expect(mockNavigate).toHaveBeenCalledWith('ShowRecoveryPhrase', {
+  expect(mockNavigate).toHaveBeenCalledWith('RecoveryPhrase', {
     accountAddress: 'ORIGINAL_ADDRESS',
   });
   expect(mockDelete).not.toHaveBeenCalled();

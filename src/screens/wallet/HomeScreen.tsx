@@ -1015,7 +1015,7 @@ export default function HomeScreen() {
     if (!activeAccount) return;
     // Address only — the phrase is loaded on the target screen behind the
     // existing PIN/biometric gate, never carried through navigation (DR-9).
-    navigation.navigate('VerifyBackup', {
+    navigation.navigate('RecoveryPhrase', {
       accountAddress: activeAccount.address,
     });
   }, [activeAccount, navigation]);

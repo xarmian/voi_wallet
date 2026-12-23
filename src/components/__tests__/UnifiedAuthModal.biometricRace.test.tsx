@@ -42,12 +42,15 @@ import UnifiedAuthModal from '../UnifiedAuthModal';
 
 const mockOnSuccess = jest.fn();
 const mockOnCancel = jest.fn();
-const element = (visible: boolean) => (
+const element = (
+  visible: boolean,
+  purpose: 'export_keys' | 'sign_transaction' = 'sign_transaction'
+) => (
   <UnifiedAuthModal
     visible={visible}
     onSuccess={mockOnSuccess}
     onCancel={mockOnCancel}
-    purpose="export_keys"
+    purpose={purpose}
   />
 );
 
@@ -68,6 +71,15 @@ describe('UnifiedAuthModal biometric result vs a reset modal', () => {
     await fireEvent.press(view.getByText('Confirm'));
     expect(mockOnSuccess).toHaveBeenCalledTimes(1);
     expect(mockOnSuccess).toHaveBeenCalledWith();
+  });
+
+  it('a biometric success that signs nothing calls onSuccess once, with no Confirm and no PIN', async () => {
+    const view = await render(element(true, 'export_keys'));
+    await act(async () => {});
+    await act(async () => mockPending[0].resolve({ success: true }));
+    expect(mockOnSuccess).toHaveBeenCalledTimes(1);
+    expect(mockOnSuccess).toHaveBeenCalledWith();
+    expect(view.queryByText('Confirm')).toBeNull();
   });
 
   it('a cancelled biometric then a valid PIN authenticates with that PIN', async () => {

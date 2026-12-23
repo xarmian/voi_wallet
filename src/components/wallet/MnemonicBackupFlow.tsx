@@ -1,5 +1,6 @@
-import { useContentWidth } from '@/hooks/useContentWidth';
+import { GlassButton } from '@/components/common/GlassButton';
 import { GlassSurface } from '@/components/common/GlassSurface';
+import { NoticeSurface } from '@/components/common/NoticeSurface';
 import { CoastSafeArea } from '@/components/common/CoastSafeArea';
 import React, { useState, useRef, useEffect } from 'react';
 import {
@@ -9,14 +10,16 @@ import {
   TouchableOpacity,
   ScrollView,
   Alert,
+  Share,
 } from 'react-native';
 
 import { Ionicons } from '@/components/common/Ionicons';
 import * as Clipboard from 'expo-clipboard';
+import BackupFlowHeader from './BackupFlowHeader';
 import MnemonicDisplay from './MnemonicDisplay';
 import MnemonicVerification from './MnemonicVerification';
 import { useTheme } from '@/contexts/ThemeContext';
-import { useEnlargedText, wordFitMultiplier } from '@/hooks/useEnlargedText';
+import { WRAPPED_ROW_ITEM, useEnlargedText } from '@/hooks/useEnlargedText';
 import { useSecureScreen } from '@/hooks/useSecureScreen';
 import {
   scheduleClipboardClear,
@@ -48,6 +51,29 @@ interface MnemonicBackupFlowProps {
    */
   allowSkipVerification?: boolean;
   onBack?: () => void;
+  /** Open on the word check instead of the phrase. */
+  startAtCheck?: boolean;
+  /** Shown above the words. */
+  notices?: React.ReactNode;
+  /** The label of the button that leaves the phrase. */
+  continueLabel?: string;
+  /** The header title of the word check. */
+  checkTitle?: string;
+  /**
+   * Let the word check go back to the phrase with a "Show it again" button, and
+   * say why when too many wrong answers led back there.
+   */
+  showAgain?: boolean;
+  /** False reports a passed check at once, for a host that says so itself. */
+  successAlert?: boolean;
+  /** Offer Share. Copy, when offered too, moves beside it. */
+  showShareOption?: boolean;
+  /** False leaves out the warning and the security tips below the words. */
+  showTips?: boolean;
+  /** How the words are laid out; the grid adapts to the text size. */
+  wordLayout?: 'compact' | 'grid';
+  /** Extra space below the content, for a host inside the tab bar. */
+  bottomInset?: number;
 }
 
 export default function MnemonicBackupFlow({
@@ -59,12 +85,25 @@ export default function MnemonicBackupFlow({
   requireVerification = false,
   allowSkipVerification = true,
   onBack,
+  startAtCheck = false,
+  notices,
+  continueLabel,
+  checkTitle,
+  showAgain = false,
+  successAlert = true,
+  showShareOption = false,
+  showTips = true,
+  wordLayout = 'compact',
+  bottomInset = 0,
 }: MnemonicBackupFlowProps) {
   const [hasCopied, setHasCopied] = useState(false);
-  const [isVerificationStep, setIsVerificationStep] = useState(false);
+  const [isVerificationStep, setIsVerificationStep] = useState(startAtCheck);
+  // Back leaves a check the flow opened on; once the phrase has been shown, it
+  // returns there instead.
+  const [phraseShown, setPhraseShown] = useState(!startAtCheck);
+  const [checkFailed, setCheckFailed] = useState(false);
   const { theme } = useTheme();
   const enlarged = useEnlargedText();
-  const width = useContentWidth();
   const clipboardClearRef = useRef<ClipboardClearHandle | null>(null);
   const mountedRef = useRef(true);
   // Monotonic per-copy token: only the latest tap's continuation is allowed to
@@ -161,7 +200,58 @@ export default function MnemonicBackupFlow({
     await clipboardOpLock.current;
   };
 
+  const handleShare = () => {
+    Alert.alert(
+      'Security Warning',
+      'Sharing your recovery phrase through system sharing may not be secure. This could expose your phrase to other apps or cloud services. Are you sure you want to continue?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Share Anyway',
+          style: 'destructive',
+          onPress: async () => {
+            // The alert can outlive the phrase, for example across a lock.
+            if (!mountedRef.current) return;
+            try {
+              await Share.share({
+                message: `Voi Wallet Recovery Phrase:\n\n${mnemonic}\n\nKeep this phrase safe and never share it with anyone you don't trust.`,
+                title: 'Voi Wallet Recovery Phrase',
+              });
+            } catch {
+              // A fixed string only: the error could echo the shared message.
+              console.error('Failed to share');
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  // A copied phrase does not outlive the step that offers the copy. Chained onto
+  // the op-lock, so a copy still running is wiped too, once it has landed.
+  const openCheck = () => {
+    setIsVerificationStep(true);
+    setHasCopied(false);
+    clipboardOpLock.current = clipboardOpLock.current
+      .catch(() => {})
+      .then(async () => {
+        await clipboardClearRef.current?.clearNow();
+        clipboardClearRef.current = null;
+        setHasCopied(false);
+      });
+  };
+
+  const openPhrase = (failed: boolean) => {
+    setCheckFailed(failed);
+    setPhraseShown(true);
+    setIsVerificationStep(false);
+  };
+
   const handleVerified = () => {
+    if (!successAlert) {
+      onBackupConfirmed({ verified: true });
+      return;
+    }
     Alert.alert(
       'Verification Successful!',
       'You have successfully backed up your recovery phrase.',
@@ -191,7 +281,7 @@ export default function MnemonicBackupFlow({
 
   const handleContinue = () => {
     if (requireVerification) {
-      setIsVerificationStep(true);
+      openCheck();
     } else {
       Alert.alert(
         'Backup Confirmation',
@@ -208,50 +298,38 @@ export default function MnemonicBackupFlow({
     }
   };
 
+  const content = bottomInset
+    ? [
+        styles.content,
+        { paddingBottom: styles.content.paddingBottom + bottomInset },
+      ]
+    : styles.content;
+  // Each step starts at its top, where the line about a failed check is.
+  const stepKey = showAgain
+    ? isVerificationStep
+      ? 'check'
+      : 'phrase'
+    : undefined;
+
   if (isVerificationStep) {
+    const leavesFlow = !phraseShown && onBack !== undefined;
     // The challenge body lives in MnemonicVerification: one directed question at
     // a time ("which word is #7?") answered from BIP-39 decoys, so a wrong pick
     // is a real failure (TASK-226). DR-12 still holds — a repeated word is
     // answerable at every one of its positions.
     return (
       <CoastSafeArea style={styles.container} edges={['top']}>
-        <View
-          style={[
-            styles.header,
-            {
-              backgroundColor: theme.glassLevels[2].fill,
-              borderBottomColor: theme.colors.border,
-            },
-          ]}
-        >
-          <TouchableOpacity
-            style={[
-              styles.backButton,
-              {
-                backgroundColor: theme.glassLevels[1].fill,
-                borderRadius: theme.borderRadius.pill,
-              },
-            ]}
-            hitSlop={4}
-            accessibilityRole="button"
-            accessibilityLabel="Back to recovery phrase"
-            testID="backup-verification-back"
-            onPress={() => setIsVerificationStep(false)}
-          >
-            <Ionicons
-              name="arrow-back"
-              size={24}
-              color={theme.colors.primaryDark}
-            />
-          </TouchableOpacity>
-          <Text style={[styles.headerTitle, { color: theme.colors.text }]}>
-            Verify Backup
-          </Text>
-          <View style={styles.placeholder} />
-        </View>
+        <BackupFlowHeader
+          title={checkTitle ?? 'Verify Backup'}
+          fitTitle={checkTitle !== undefined}
+          onBack={leavesFlow ? onBack : () => openPhrase(false)}
+          backLabel={leavesFlow ? 'Go back' : 'Back to recovery phrase'}
+          backTestID="backup-verification-back"
+        />
 
         <ScrollView
-          contentContainerStyle={styles.content}
+          key={stepKey}
+          contentContainerStyle={content}
           showsVerticalScrollIndicator={false}
         >
           <GlassSurface
@@ -265,148 +343,162 @@ export default function MnemonicBackupFlow({
               mnemonic={mnemonic}
               onVerified={handleVerified}
               // Return to the phrase when the challenge restarts.
-              onFailed={() => setIsVerificationStep(false)}
+              onFailed={() => openPhrase(true)}
               onSkip={
                 allowSkipVerification ? handleSkipVerification : undefined
               }
               testIDPrefix="backup-verification"
             />
           </GlassSurface>
+          {showAgain && (
+            <GlassButton
+              variant="secondary"
+              label="Show it again"
+              onPress={() => openPhrase(false)}
+              fullWidth
+              style={styles.showAgain}
+            />
+          )}
         </ScrollView>
       </CoastSafeArea>
     );
   }
 
   // Main backup flow UI
-  const titleWidth =
-    width -
-    2 * styles.header.paddingHorizontal -
-    styles.placeholder.width -
-    (onBack ? 24 + 2 * styles.backButton.padding : 0);
   return (
     <CoastSafeArea style={styles.container} edges={['top']}>
-      <View
-        style={[
-          styles.header,
-          {
-            backgroundColor: theme.glassLevels[2].fill,
-            borderBottomColor: theme.colors.border,
-          },
-        ]}
+      <BackupFlowHeader title={title} onBack={onBack} />
+
+      <ScrollView
+        key={stepKey}
+        contentContainerStyle={content}
+        showsVerticalScrollIndicator={false}
       >
-        {onBack && (
-          <TouchableOpacity
-            style={[
-              styles.backButton,
-              {
-                backgroundColor: theme.glassLevels[1].fill,
-                borderRadius: theme.borderRadius.pill,
-              },
-            ]}
-            hitSlop={4}
-            onPress={onBack}
-            accessibilityRole="button"
-            accessibilityLabel="Go back"
-          >
-            <Ionicons
-              name="arrow-back"
-              size={24}
-              color={theme.colors.primaryDark}
-            />
-          </TouchableOpacity>
+        {showAgain && checkFailed && (
+          <NoticeSurface tone="error" style={styles.checkFailed}>
+            <Text
+              accessibilityRole="alert"
+              style={[styles.checkFailedText, { color: theme.colors.error }]}
+            >
+              {"That didn't match. Compare your copy with these words."}
+            </Text>
+          </NoticeSurface>
         )}
         <Text
           style={[
-            enlarged
-              ? [styles.headerTitle, styles.shrinkTitle]
-              : styles.headerTitle,
-            { color: theme.colors.text },
+            styles.subtitle,
+            !showTips && styles.closer,
+            { color: theme.colors.textSecondary },
           ]}
-          maxFontSizeMultiplier={
-            enlarged
-              ? wordFitMultiplier(
-                  title,
-                  styles.headerTitle.fontSize,
-                  titleWidth
-                )
-              : undefined
-          }
         >
-          {title}
-        </Text>
-        <View style={styles.placeholder} />
-      </View>
-
-      <ScrollView
-        contentContainerStyle={styles.content}
-        showsVerticalScrollIndicator={false}
-      >
-        <Text style={[styles.subtitle, { color: theme.colors.textSecondary }]}>
           {subtitle}
         </Text>
+        {notices}
 
         <MnemonicDisplay
           mnemonic={mnemonic}
-          layout="compact"
-          showCopyButton={showCopyOption}
+          layout={wordLayout}
+          showCopyButton={showCopyOption && !showShareOption}
           onCopy={handleCopy}
           hasCopied={hasCopied}
         />
 
-        <View
-          style={[
-            styles.warningContainer,
-            {
-              backgroundColor: theme.colors.warningLight,
-              borderColor: theme.colors.warning,
-            },
-          ]}
-        >
-          <Ionicons name="warning" size={24} color={theme.colors.warning} />
-          <Text style={[styles.warningText, { color: theme.colors.warning }]}>
-            Write down your recovery phrase and store it in a safe place. Never
-            share it with anyone.
-          </Text>
-        </View>
+        {showShareOption && (
+          <View style={styles.secondaryActions}>
+            {showCopyOption && (
+              <GlassButton
+                variant="secondary"
+                size="action"
+                icon={hasCopied ? 'checkmark' : 'copy'}
+                label={hasCopied ? 'Copied!' : 'Copy'}
+                onPress={handleCopy}
+                style={enlarged ? WRAPPED_ROW_ITEM : styles.secondaryAction}
+              />
+            )}
+            <GlassButton
+              variant="secondary"
+              size="action"
+              icon="share"
+              label="Share"
+              onPress={handleShare}
+              style={enlarged ? WRAPPED_ROW_ITEM : styles.secondaryAction}
+            />
+          </View>
+        )}
 
-        <View
-          style={[
-            styles.securityTipsContainer,
-            { backgroundColor: theme.glassLevels[2].fill },
-          ]}
-        >
-          <Text
-            style={[styles.securityTipsTitle, { color: theme.colors.text }]}
-          >
-            Security Tips:
-          </Text>
-          <Text
-            style={[styles.securityTip, { color: theme.colors.textSecondary }]}
-          >
-            • Write down your phrase on paper and store it safely
-          </Text>
-          <Text
-            style={[styles.securityTip, { color: theme.colors.textSecondary }]}
-          >
-            • Never store it digitally or take screenshots
-          </Text>
-          <Text
-            style={[styles.securityTip, { color: theme.colors.textSecondary }]}
-          >
-            • Keep multiple copies in separate secure locations
-          </Text>
-          <Text
-            style={[styles.securityTip, { color: theme.colors.textSecondary }]}
-          >
-            • Never share your phrase with anyone
-          </Text>
-        </View>
+        {showTips && (
+          <>
+            <View
+              style={[
+                styles.warningContainer,
+                {
+                  backgroundColor: theme.colors.warningLight,
+                  borderColor: theme.colors.warning,
+                },
+              ]}
+            >
+              <Ionicons name="warning" size={24} color={theme.colors.warning} />
+              <Text
+                style={[styles.warningText, { color: theme.colors.warning }]}
+              >
+                Write down your recovery phrase and store it in a safe place.
+                Never share it with anyone.
+              </Text>
+            </View>
+
+            <View
+              style={[
+                styles.securityTipsContainer,
+                { backgroundColor: theme.glassLevels[2].fill },
+              ]}
+            >
+              <Text
+                style={[styles.securityTipsTitle, { color: theme.colors.text }]}
+              >
+                Security Tips:
+              </Text>
+              <Text
+                style={[
+                  styles.securityTip,
+                  { color: theme.colors.textSecondary },
+                ]}
+              >
+                • Write down your phrase on paper and store it safely
+              </Text>
+              <Text
+                style={[
+                  styles.securityTip,
+                  { color: theme.colors.textSecondary },
+                ]}
+              >
+                • Never store it digitally or take screenshots
+              </Text>
+              <Text
+                style={[
+                  styles.securityTip,
+                  { color: theme.colors.textSecondary },
+                ]}
+              >
+                • Keep multiple copies in separate secure locations
+              </Text>
+              <Text
+                style={[
+                  styles.securityTip,
+                  { color: theme.colors.textSecondary },
+                ]}
+              >
+                • Never share your phrase with anyone
+              </Text>
+            </View>
+          </>
+        )}
 
         <TouchableOpacity
           testID="backup-continue"
           accessibilityRole="button"
           style={[
             styles.continueButton,
+            !showTips && styles.closer,
             { backgroundColor: theme.colors.primary, ...theme.glowShadows.md },
           ]}
           onPress={handleContinue}
@@ -417,9 +509,10 @@ export default function MnemonicBackupFlow({
               { color: theme.colors.buttonText },
             ]}
           >
-            {requireVerification
-              ? 'Continue to Verification'
-              : "I've Saved My Recovery Phrase"}
+            {continueLabel ??
+              (requireVerification
+                ? 'Continue to Verification'
+                : "I've Saved My Recovery Phrase")}
           </Text>
         </TouchableOpacity>
       </ScrollView>
@@ -431,30 +524,36 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingVertical: 15,
-    borderBottomWidth: 1,
-  },
-  backButton: {
-    padding: 8,
-  },
-  headerTitle: {
-    fontSize: 18,
-    fontWeight: '600',
-  },
-  shrinkTitle: {
-    flexShrink: 1,
-  },
-  placeholder: {
-    width: 40,
-  },
   content: {
     padding: 20,
     paddingBottom: 60,
+  },
+  checkFailed: {
+    padding: 12,
+    borderRadius: 16,
+    marginBottom: 16,
+  },
+  checkFailedText: {
+    fontSize: 16,
+    textAlign: 'center',
+    lineHeight: 22,
+  },
+  showAgain: {
+    marginTop: 16,
+  },
+  // Without the tips, the words and the button fit one screen.
+  closer: {
+    marginTop: 16,
+    marginBottom: 16,
+  },
+  secondaryActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+    marginTop: 16,
+  },
+  secondaryAction: {
+    flex: 1,
   },
   subtitle: {
     fontSize: 16,

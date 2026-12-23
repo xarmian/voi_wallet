@@ -96,7 +96,7 @@ const app = (flow: boolean) => (
 );
 type View = Awaited<ReturnType<typeof render>>;
 
-const PROMPT = 'Export Private Key';
+const PROMPT = "Unlock to show this account's key as a QR code";
 const CONTINUE = 'I Understand, Continue';
 const ANYWHERE = { includeHiddenElements: true };
 
@@ -155,8 +155,9 @@ it('shows one prompt, inside the flow, and hides the sheet behind it', async () 
   expect(within(flowModal(view)).getByText(PROMPT)).toBeTruthy();
   expect(view.getAllByText(PROMPT, ANYWHERE)).toHaveLength(1);
   expect(view.getByText('1')).toBeTruthy();
-  expect(view.queryByText('Transfer to Airgap')).toBeNull();
-  expect(view.getByText('Transfer to Airgap', ANYWHERE)).toBeTruthy();
+  // The prompt and the hidden sheet have the same title.
+  expect(view.getAllByText('Transfer to Airgap')).toHaveLength(1);
+  expect(view.getAllByText('Transfer to Airgap', ANYWHERE)).toHaveLength(2);
   expectNothingRead(view);
 });
 
@@ -222,14 +223,18 @@ it('drops a PIN check that settles after a close request', async () => {
   expectNothingRead(view);
 });
 
-it('reads nothing on a successful scan until Confirm', async () => {
+it('reads the key once, straight after a successful scan', async () => {
   mockBiometricEnabled = true;
-  authenticate.mockResolvedValue({ success: true });
+  let settle!: (result: { success: true }) => void;
+  authenticate.mockReturnValue(new Promise((resolve) => (settle = resolve)));
   const view = await openPrompt();
   expect(authenticate).toHaveBeenCalledTimes(1);
-  expect(within(flowModal(view)).getByText('Confirm')).toBeTruthy();
+  expect(authenticate).toHaveBeenCalledWith(
+    expect.objectContaining({ promptMessage: PROMPT })
+  );
   expectNothingRead(view);
-  await fireEvent.press(view.getByText('Confirm'));
+  await act(async () => settle({ success: true }));
+  expect(view.queryByText('Confirm')).toBeNull();
   expect(mockReveal).toHaveBeenCalledTimes(1);
   expect(view.getByText('QR:arc0300://fixture-qr-payload')).toBeTruthy();
 });
@@ -296,7 +301,7 @@ it('leaves requests from elsewhere to the app-wide host after the flow unmounts'
   const [host, ...others] = modals(view);
   expect(others).toEqual([]);
   expect(host.props.transparent).toBe(true);
-  expect(within(host).getByText('Show Recovery Phrase')).toBeTruthy();
+  expect(within(host).getByText('Your recovery phrase')).toBeTruthy();
   await enterPin(view);
   await expect(result).resolves.toBe('revealed');
   expect(read).toHaveBeenCalledTimes(1);

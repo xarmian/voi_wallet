@@ -3,10 +3,10 @@
  * (TASK-45, strengthened by TASK-226).
  *
  * Renders CONTENT ONLY (no SafeAreaView / header / background) so it can be
- * embedded by all three hosts:
+ * embedded by both hosts:
  *   - `CreateWalletScreen` (first-wallet onboarding), inside NFTBackground
- *   - `MnemonicBackupFlow` (add-account), inside its own header + ScrollView
- *   - `VerifyBackupScreen` (post-hoc "verify my backup"), from the Home banner
+ *   - `MnemonicBackupFlow` (add-account, and `RecoveryPhraseScreen` for an
+ *     existing account), inside its own header + ScrollView
  *
  * ## The challenge
  *
@@ -245,11 +245,10 @@ export default function MnemonicVerification({
   return (
     <View testID={`${testIDPrefix}-root`}>
       <Text style={[styles.title, { color: theme.colors.text }]}>
-        Confirm your recovery phrase
+        Check your written copy
       </Text>
       <Text style={[styles.subtitle, { color: theme.colors.textSecondary }]}>
-        Using your written copy, pick the word that belongs at each position. A
-        wrong answer does not count.
+        Pick the right word for each number, using the copy you wrote down.
       </Text>
 
       <View

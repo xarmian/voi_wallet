@@ -1,8 +1,8 @@
 import React from 'react';
-import { Alert, AppState, AppStateStatus } from 'react-native';
-import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import { Alert } from 'react-native';
+import { act, fireEvent, render } from '@testing-library/react-native';
 import SettingsScreen from '../SettingsScreen';
-import ShowRecoveryPhraseScreen from '../ShowRecoveryPhraseScreen';
+import RecoveryPhraseScreen from '@/screens/wallet/RecoveryPhraseScreen';
 import { AccountMetadata, AccountType } from '@/types/wallet';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { SecureKeyManager } from '@/services/secure/keyManager';
@@ -13,7 +13,11 @@ let mockParams: { accountAddress?: string };
 const mockNavigate = jest.fn();
 const mockGoBack = jest.fn();
 const mockSecureScreen = jest.fn();
-const mockNavigation = { navigate: mockNavigate, goBack: mockGoBack };
+const mockNavigation = {
+  navigate: mockNavigate,
+  goBack: mockGoBack,
+  addListener: () => () => {},
+};
 // TASK-478: the found-accounts row reads storage on focus; not under test here.
 jest.mock('@/hooks/useFoundAccountsSummary', () => ({
   useFoundAccountsSummary: () => ({
@@ -30,7 +34,8 @@ jest.mock('@/store/walletStore', () => ({
   useActiveAccount: () => mockActive,
   useAccounts: () => mockAccounts,
   useWalletSettings: () => ({}),
-  useWalletStore: (selector: (state: object) => unknown) => selector({}),
+  useWalletStore: (selector: (state: object) => unknown) =>
+    selector({ wallet: { accounts: mockAccounts } }),
 }));
 let mockAllSelf: boolean;
 let mockHintDelegated: boolean;
@@ -53,31 +58,10 @@ jest.mock('@/services/secure/AccountSecureStorage', () => ({
 jest.mock('@/services/secure/keyManager', () => ({
   SecureKeyManager: { revealMnemonic: jest.fn() },
 }));
-const mockAuthSignals: (AbortSignal | undefined)[] = [];
-let mockAuthFailure: string | null = null;
-jest.mock('@/services/secure/freshAuth', () => {
-  class FreshAuthError extends Error {
-    code: string;
-    constructor(code: string) {
-      super(code);
-      this.code = code;
-    }
-  }
-  return {
-    FreshAuthError,
-    withFreshAuth: (
-      _reason: string,
-      fn: (cap: object) => unknown,
-      opts?: { signal?: AbortSignal }
-    ) => {
-      mockAuthSignals.push(opts?.signal);
-      if (mockAuthFailure) {
-        return Promise.reject(new FreshAuthError(mockAuthFailure));
-      }
-      return Promise.resolve(fn({}));
-    },
-  };
-});
+jest.mock('@/services/secure/freshAuth', () => ({
+  withFreshAuth: async (_reason: string, fn: (cap: object) => unknown) =>
+    fn({}),
+}));
 jest.mock('@/hooks/useSecureScreen', () => ({
   useSecureScreen: () => mockSecureScreen(),
 }));
@@ -98,22 +82,8 @@ jest.mock('@/components/common/GlassCard', () => ({
 }));
 jest.mock('@/components/wallet/MnemonicDisplay', () => {
   const { Text } = require('react-native');
-  return function MockMnemonicDisplay({
-    isBlurred,
-    mnemonic,
-  }: {
-    isBlurred: boolean;
-    mnemonic: string;
-  }) {
-    return (
-      <Text>
-        {isBlurred
-          ? mnemonic
-            ? 'phrase blurred with phrase'
-            : 'phrase blurred'
-          : `phrase visible ${mnemonic}`}
-      </Text>
-    );
+  return function MockMnemonicDisplay({ mnemonic }: { mnemonic: string }) {
+    return <Text>{`phrase visible ${mnemonic}`}</Text>;
   };
 });
 
@@ -131,82 +101,25 @@ const account = (overrides: object = {}): AccountMetadata =>
   }) as AccountMetadata;
 
 beforeEach(() => {
-  mockAuthFailure = null;
-  mockAuthSignals.length = 0;
   mockActive = account();
   mockAccounts = [mockActive];
   mockParams = {};
-  mockGoBack.mockReset();
   mockAllSelf = true;
   mockHintDelegated = false;
   mockFreshCheck.mockReset();
   probe.mockReset();
   probe.mockResolvedValue(false);
-  jest.mocked(SecureKeyManager.revealMnemonic).mockResolvedValue('');
-});
-
-it('a cancelled prompt shows nothing and returns', async () => {
-  mockAuthFailure = 'cancelled';
-  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
-  const view = await render(<ShowRecoveryPhraseScreen />);
-  await waitFor(() => expect(mockGoBack).toHaveBeenCalled());
-  expect(alert).not.toHaveBeenCalled();
-  expect(SecureKeyManager.revealMnemonic).not.toHaveBeenCalled();
-  expect(view.queryByText('phrase blurred with phrase')).toBeNull();
-  expect(view.queryByText(/phrase visible/)).toBeNull();
-});
-
-it('cancels the pending prompt when the screen unmounts', async () => {
-  const view = await render(<ShowRecoveryPhraseScreen />);
-  await waitFor(() => expect(mockAuthSignals.length).toBe(1));
-  expect(mockAuthSignals[0]?.aborted).toBe(false);
-  await view.unmount();
-  expect(mockAuthSignals[0]?.aborted).toBe(true);
-});
-
-it('keeps the specific message for a non-authentication failure', async () => {
   jest
     .mocked(SecureKeyManager.revealMnemonic)
-    .mockRejectedValue(
-      new Error('This account type does not have a recovery phrase')
-    );
-  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
-  await render(<ShowRecoveryPhraseScreen />);
-  await waitFor(() =>
-    expect(alert).toHaveBeenCalledWith(
-      'Error',
-      'This account type does not have a recovery phrase.',
-      expect.any(Array)
-    )
-  );
+    .mockResolvedValue('fixture phrase');
 });
 
-it('clears the loaded phrase and returns after the app backgrounds', async () => {
-  jest
-    .mocked(SecureKeyManager.revealMnemonic)
-    .mockResolvedValue('phrase-secret');
-  const listeners: ((state: AppStateStatus) => void)[] = [];
-  const listenerSpy = jest
-    .spyOn(AppState, 'addEventListener')
-    .mockImplementation((_event, listener) => {
-      listeners.push(listener as (state: AppStateStatus) => void);
-      return { remove: jest.fn() } as never;
-    });
-  const view = await render(<ShowRecoveryPhraseScreen />);
-  await waitFor(() =>
-    expect(view.getByText('phrase blurred with phrase')).toBeTruthy()
-  );
-  const readsBeforeBackground = jest.mocked(SecureKeyManager.revealMnemonic)
-    .mock.calls.length;
-  await act(async () => listeners[listeners.length - 1]('background'));
-  expect(view.queryByText(/phrase visible phrase-secret/)).toBeNull();
-  expect(view.queryByText('phrase blurred with phrase')).toBeNull();
-  expect(mockGoBack).toHaveBeenCalled();
-  expect(jest.mocked(SecureKeyManager.revealMnemonic)).toHaveBeenCalledTimes(
-    readsBeforeBackground
-  );
-  listenerSpy.mockRestore();
-});
+const openPhrase = async () => {
+  const view = await render(<RecoveryPhraseScreen />);
+  await fireEvent.press(view.getByLabelText('Show my phrase'));
+  expect(view.getByText(/phrase visible/)).toBeTruthy();
+  return view;
+};
 afterEach(() => jest.restoreAllMocks());
 
 // originalOwner can outlive the key and a probe error is not custody, so
@@ -226,14 +139,14 @@ it.each([
     else probe.mockResolvedValue(result);
     const alert = jest.spyOn(Alert, 'alert');
     const view = await render(<SettingsScreen />);
-    await fireEvent.press(view.getByText('Show Recovery Phrase'));
-    expect(alert.mock.calls.length > 0).toBe(available);
-    if (available) {
-      await act(async () => alert.mock.calls[0][2]?.[1].onPress?.());
-      expect(mockNavigate).toHaveBeenCalledWith('ShowRecoveryPhrase', {
-        accountAddress: mockActive.address,
-      });
-    }
+    await fireEvent.press(view.getByText('Recovery Phrase'));
+    expect(mockNavigate.mock.calls).toEqual(
+      available
+        ? [['RecoveryPhrase', { accountAddress: mockActive.address }]]
+        : []
+    );
+    // The screen itself says to find a private spot, so nothing asks first.
+    expect(alert).not.toHaveBeenCalled();
     expect(probe).toHaveBeenCalledWith(mockActive.id);
   }
 );
@@ -245,10 +158,9 @@ it.each([
   [AccountType.REMOTE_SIGNER, false],
 ])('Settings keeps %s phrase access unchanged', async (type, available) => {
   mockActive = account({ type });
-  const alert = jest.spyOn(Alert, 'alert');
   const view = await render(<SettingsScreen />);
-  await fireEvent.press(view.getByText('Show Recovery Phrase'));
-  expect(alert.mock.calls.length > 0).toBe(available);
+  await fireEvent.press(view.getByText('Recovery Phrase'));
+  expect(mockNavigate).toHaveBeenCalledTimes(available ? 1 : 0);
 });
 
 it('Settings ignores a stale key probe after switching accounts', async () => {
@@ -258,9 +170,8 @@ it('Settings ignores a stale key probe after switching accounts', async () => {
   mockActive = account({ id: 'keyless' });
   await view.rerender(<SettingsScreen />);
   await act(async () => resolve(true));
-  const alert = jest.spyOn(Alert, 'alert');
-  await fireEvent.press(view.getByText('Show Recovery Phrase'));
-  expect(alert).not.toHaveBeenCalled();
+  await fireEvent.press(view.getByText('Recovery Phrase'));
+  expect(mockNavigate).not.toHaveBeenCalled();
 });
 
 it.each([AccountType.REKEYED, AccountType.STANDARD])(
@@ -275,13 +186,13 @@ it.each([AccountType.REKEYED, AccountType.STANDARD])(
     });
     mockAccounts = [mockActive, account({ address: 'TARGET_ADDRESS', type })];
     mockParams = { accountAddress: 'TARGET_ADDRESS' };
-    const view = await render(<ShowRecoveryPhraseScreen />);
+    const view = await openPhrase();
     expect(Boolean(view.queryByText(note))).toBe(type === AccountType.REKEYED);
     expect(SecureKeyManager.revealMnemonic).toHaveBeenCalledWith(
       'TARGET_ADDRESS',
-      expect.anything()
+      expect.anything(),
+      'reveal_recovery_phrase'
     );
-    expect(view.getByText('phrase blurred')).toBeTruthy();
     expect(mockSecureScreen).toHaveBeenCalled();
   }
 );
@@ -317,9 +228,17 @@ it.each([
     mockAccounts = [mockActive];
     mockAllSelf = allSelf;
     mockHintDelegated = hint;
-    const view = await render(<ShowRecoveryPhraseScreen />);
-    expect(Boolean(view.queryByText(note))).toBe(shown);
+    const view = await render(<RecoveryPhraseScreen />);
+    // The check starts with the unlock, so each one reads again.
+    expect(mockFreshCheck).not.toHaveBeenCalledWith('ORIGINAL_ADDRESS');
+    await fireEvent.press(view.getByLabelText('Show my phrase'));
     expect(mockFreshCheck).toHaveBeenCalledWith('ORIGINAL_ADDRESS');
+    expect(Boolean(view.queryByText(note))).toBe(shown);
+    const order = JSON.stringify(view.toJSON());
+    if (shown)
+      expect(order.indexOf('original key')).toBeLessThan(
+        order.indexOf('phrase visible')
+      );
   }
 );
 
@@ -330,7 +249,7 @@ it('checks the routed target, not the active account', async () => {
     account({ address: 'TARGET_ADDRESS', type: AccountType.STANDARD }),
   ];
   mockParams = { accountAddress: 'TARGET_ADDRESS' };
-  await render(<ShowRecoveryPhraseScreen />);
+  await openPhrase();
   expect(mockFreshCheck).toHaveBeenCalledWith('TARGET_ADDRESS');
   expect(mockFreshCheck).not.toHaveBeenCalledWith('ORIGINAL_ADDRESS');
 });
@@ -345,14 +264,20 @@ it('pins the target for the screen lifetime', async () => {
     account({ address: 'B_ADDRESS', type: AccountType.STANDARD }),
   ];
   mockParams = { accountAddress: 'A_ADDRESS' };
-  const view = await render(<ShowRecoveryPhraseScreen />);
+  const view = await render(<RecoveryPhraseScreen />);
   mockParams = { accountAddress: 'B_ADDRESS' };
-  await view.rerender(<ShowRecoveryPhraseScreen />);
+  await view.rerender(<RecoveryPhraseScreen />);
+  await fireEvent.press(view.getByLabelText('Show my phrase'));
   expect(mockFreshCheck).not.toHaveBeenCalledWith('B_ADDRESS');
-  expect(SecureKeyManager.revealMnemonic).not.toHaveBeenCalledWith('B_ADDRESS');
+  expect(SecureKeyManager.revealMnemonic).not.toHaveBeenCalledWith(
+    'B_ADDRESS',
+    expect.anything(),
+    expect.anything()
+  );
   expect(SecureKeyManager.revealMnemonic).toHaveBeenCalledWith(
     'A_ADDRESS',
-    expect.anything()
+    expect.anything(),
+    'reveal_recovery_phrase'
   );
 });
 
@@ -361,12 +286,9 @@ const postQuantumNote =
 
 it('Settings offers the recovery phrase of a post-quantum account without a key probe', async () => {
   mockActive = account({ type: AccountType.FALCON, authAddress: undefined });
-  const alert = jest.spyOn(Alert, 'alert');
   const view = await render(<SettingsScreen />);
-  await fireEvent.press(view.getByText('Show Recovery Phrase'));
-  expect(alert).toHaveBeenCalledTimes(1);
-  await act(async () => alert.mock.calls[0][2]?.[1].onPress?.());
-  expect(mockNavigate).toHaveBeenCalledWith('ShowRecoveryPhrase', {
+  await fireEvent.press(view.getByText('Recovery Phrase'));
+  expect(mockNavigate).toHaveBeenCalledWith('RecoveryPhrase', {
     accountAddress: mockActive.address,
   });
   expect(probe).not.toHaveBeenCalled();
@@ -380,11 +302,17 @@ it.each([
   async (type, shown) => {
     mockActive = account({ type, authAddress: undefined });
     mockAccounts = [mockActive];
-    const view = await render(<ShowRecoveryPhraseScreen />);
+    const view = await openPhrase();
     expect(Boolean(view.queryByText(postQuantumNote))).toBe(shown);
+    const order = JSON.stringify(view.toJSON());
+    if (shown)
+      expect(order.indexOf(postQuantumNote)).toBeLessThan(
+        order.indexOf('phrase visible')
+      );
     expect(SecureKeyManager.revealMnemonic).toHaveBeenCalledWith(
       'ORIGINAL_ADDRESS',
-      expect.anything()
+      expect.anything(),
+      'reveal_recovery_phrase'
     );
   }
 );

@@ -60,7 +60,7 @@ export interface BackupMetadata {
    *   quiz (including the "Skip for now" escape) all leave it `false`. Import
    *   flows that set it derive it with `backupVerifiedAtImport()`; flows that
    *   never verify write `false` or omit it. After import, only passing the
-   *   verification quiz (VerifyBackup) sets it true.
+   *   verification quiz (RecoveryPhraseScreen) sets it true.
    * - Pre-existing accounts (persisted before this field existed) migrate to
    *   `false`; it is NOT derived from `hasBackup`, which means something else.
    * - Deliberately EXCLUDED from the encrypted backup format: verification is a

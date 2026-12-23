@@ -428,7 +428,7 @@ export default function SettingsScreen() {
     }
   };
 
-  const handleShowRecoveryPhrase = (account = activeAccount) => {
+  const handleRecoveryPhrase = (account = activeAccount) => {
     if (!account) {
       Alert.alert(
         'Error',
@@ -437,22 +437,7 @@ export default function SettingsScreen() {
       return;
     }
 
-    // Show a confirmation before navigating
-    Alert.alert(
-      'Show Recovery Phrase',
-      'Your 25-word recovery phrase will be displayed. Make sure you are in a private location.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Continue',
-          onPress: () => {
-            navigation.navigate('ShowRecoveryPhrase', {
-              accountAddress: account.address,
-            });
-          },
-        },
-      ]
-    );
+    navigation.navigate('RecoveryPhrase', { accountAddress: account.address });
   };
 
   const handleSecuritySettings = () => {
@@ -590,7 +575,7 @@ export default function SettingsScreen() {
                   text: 'Show recovery phrase',
                   onPress: () => {
                     cancelDeletion();
-                    handleShowRecoveryPhrase(target);
+                    handleRecoveryPhrase(target);
                   },
                 },
               ]
@@ -710,8 +695,8 @@ export default function SettingsScreen() {
             />
             <SettingsRow
               icon="document-text-outline"
-              label="Show Recovery Phrase"
-              onPress={() => handleShowRecoveryPhrase()}
+              label="Recovery Phrase"
+              onPress={() => handleRecoveryPhrase()}
               disabled={!canShowPhrase}
               subtitle={
                 !canShowPhrase
