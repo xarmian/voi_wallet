@@ -4,10 +4,23 @@
 // PIN it has and ends with the accounts-only line.
 
 import React from 'react';
-import { Alert, AppState, StyleSheet } from 'react-native';
+import {
+  Alert,
+  AppState,
+  DeviceEventEmitter,
+  Platform,
+  StyleSheet,
+  TextInput,
+  View,
+  type HostInstance,
+  type MeasureInWindowOnSuccessCallback,
+} from 'react-native';
 import algosdk from 'algosdk';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import RestoreWalletScreen from '../RestoreWalletScreen';
+import OldPinStep from '@/components/backup/OldPinStep';
+import { TabBarInsets } from '@/components/navigation/TabBarInsets';
+import { formScroll } from '@/__tests__/fixtures/mockKeyboardAwareScrollView';
 import { lightTheme } from '@/constants/themes';
 import * as DocumentPicker from 'expo-document-picker';
 import { BackupError, BackupService } from '@/services/backup';
@@ -32,6 +45,8 @@ jest.mock('@react-navigation/native', () => ({
   CommonActions: {
     reset: (state: object) => ({ type: 'RESET', ...state }),
   },
+  // The Android backdrop reads screen focus from this context (none here).
+  NavigationContext: require('react').createContext(undefined),
 }));
 jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({
@@ -117,6 +132,17 @@ jest.mock('@/components/common/GlassCard', () => ({
   GlassCard: ({ children }: { children: React.ReactNode }) => children,
 }));
 jest.mock('@/components/backup/BackupProgressModal', () => () => null);
+// The real library component, except that it records scrollIntoView.
+const mockScrollIntoView = jest.fn();
+jest.mock('react-native-keyboard-aware-scroll-view', () => {
+  const { KeyboardAwareScrollView: Actual } = jest.requireActual(
+    'react-native-keyboard-aware-scroll-view'
+  );
+  class KeyboardAwareScrollView extends Actual {
+    scrollIntoView = mockScrollIntoView;
+  }
+  return { KeyboardAwareScrollView };
+});
 jest.mock('@/components/backup/PasswordInputModal', () => {
   const { Button, Text, View } = require('react-native');
   return function Password({
@@ -1762,4 +1788,78 @@ it('selects a file from Restore from Backup before requesting a password', async
   await fireEvent.press(await view.findByText('Select Backup File'));
   expect(await view.findByText('Confirm password')).toBeTruthy();
   expect(BackupService.restoreBackup).not.toHaveBeenCalled();
+});
+
+describe('restore screen scrolling', () => {
+  // The keyboard state outlives a test, and an open keyboard hides the tab bar.
+  afterEach(() =>
+    act(async () => {
+      DeviceEventEmitter.emit('keyboardDidHide', {});
+    })
+  );
+
+  const parent = { x: 0, y: 100, width: 400, height: 700 };
+  const field = { x: 10, y: 500, width: 300, height: 40 };
+
+  it('keeps the whole old-PIN step above the keyboard with its field', async () => {
+    mockParams = { isOnboarding: true };
+    mockHasPin = true;
+    const view = await render(<RestoreWalletScreen />);
+    const input = await view.findByLabelText('Old PIN');
+    // The focused field ends at 540 and every other view at 620.
+    const focused = {
+      measureInWindow: (answer: MeasureInWindowOnSuccessCallback) =>
+        answer(10, 500, 300, 40),
+    } as HostInstance;
+    jest
+      .spyOn(TextInput.State, 'currentlyFocusedInput')
+      .mockReturnValue(focused);
+    const measure = jest
+      .spyOn(View.prototype, 'measureInWindow')
+      .mockImplementationOnce((answer) =>
+        (answer as MeasureInWindowOnSuccessCallback)(10, 560, 300, 60)
+      );
+    await fireEvent(input, 'focus');
+    await act(async () => {
+      DeviceEventEmitter.emit('keyboardDidShow', {
+        endCoordinates: { screenY: 480, height: 320 },
+      });
+    });
+    expect(measure).toHaveBeenCalledTimes(1);
+    expect(measure.mock.contexts[0]).toMatchObject({
+      props: { collapsable: false, children: { type: OldPinStep } },
+    });
+    expect(mockScrollIntoView).toHaveBeenCalledTimes(1);
+    const [target, { getScrollPosition }] = mockScrollIntoView.mock.calls[0];
+    expect(target).toBe(focused);
+    // 100 for the field and 80 for the rest of the step.
+    expect(getScrollPosition(parent, field, { x: 0, y: 0 }).y).toBe(180);
+    expect(formScroll(input).props).toMatchObject({
+      keyboardShouldPersistTaps: 'handled',
+      showsVerticalScrollIndicator: true,
+    });
+  });
+
+  it.each([
+    // The content's own 48, and the 110 of the tab bar.
+    ['in the tabs', true, 158],
+    ['in onboarding', false, 48],
+  ])(
+    'keeps the bottom padding on Android %s',
+    async (_name, inTabs, padding) => {
+      jest.replaceProperty(Platform, 'OS', 'android');
+      mockParams = inTabs ? undefined : { isOnboarding: true };
+      const screen = <RestoreWalletScreen />;
+      const view = await render(
+        inTabs ? <TabBarInsets bottom={34}>{screen}</TabBarInsets> : screen
+      );
+      const { contentContainerStyle } = formScroll(
+        view.getByText('How to Restore')
+      ).props;
+      expect(StyleSheet.flatten(contentContainerStyle)).toMatchObject({
+        padding: 24,
+        paddingBottom: padding,
+      });
+    }
+  );
 });

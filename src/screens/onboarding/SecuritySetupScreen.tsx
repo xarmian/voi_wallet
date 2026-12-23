@@ -162,6 +162,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
   // before the re-render; this ref is checked and set in the same tick.
   const submittingRef = useRef(false);
   const mountedRef = useRef(true);
+  const submitButtonRef = useRef<React.ComponentRef<typeof View>>(null);
   const lockedDuringSetupRef = useRef(false);
   const createCommitted = useRef(false);
   const createFinished = useRef(false);
@@ -950,6 +951,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
           onScroll={(event) => scrollY.set(event.nativeEvent.contentOffset.y)}
           style={styles.scrollView}
           contentContainerStyle={styles.content}
+          keepVisibleRef={submitButtonRef}
         >
           <LockTile />
           <Text
@@ -1133,25 +1135,27 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
             )}
           </GlassCard>
 
-          <GlassButton
-            variant="primary"
-            label={
-              submitting
-                ? setupStep || 'Setting up...'
-                : existingSecretSource
-                  ? 'Continue'
-                  : 'Complete Setup'
-            }
-            icon={submitting ? undefined : 'checkmark-circle'}
-            loading={submitting}
-            disabled={
-              !pin || (!existingSecretSource && !confirmPin) || submitting
-            }
-            onPress={handleComplete}
-            fullWidth
-            glow
-            size="lg"
-          />
+          <View ref={submitButtonRef} collapsable={false}>
+            <GlassButton
+              variant="primary"
+              label={
+                submitting
+                  ? setupStep || 'Setting up...'
+                  : existingSecretSource
+                    ? 'Continue'
+                    : 'Complete Setup'
+              }
+              icon={submitting ? undefined : 'checkmark-circle'}
+              loading={submitting}
+              disabled={
+                !pin || (!existingSecretSource && !confirmPin) || submitting
+              }
+              onPress={handleComplete}
+              fullWidth
+              glow
+              size="lg"
+            />
+          </View>
 
           {existingSecretSource && (
             <Pressable

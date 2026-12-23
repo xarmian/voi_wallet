@@ -5,6 +5,8 @@ import {
   Platform,
   Text,
   TextInput,
+  View,
+  type MeasureInWindowOnSuccessCallback,
 } from 'react-native';
 import { act, fireEvent, render } from '@testing-library/react-native';
 import { KeyboardAwareScrollView as KeyboardAwareScrollViewLib } from 'react-native-keyboard-aware-scroll-view';
@@ -59,6 +61,33 @@ describe('getFocusedInputScrollPosition', () => {
       getFocusedInputScrollPosition(parent, field, overscroll, top, 40).y
     ).toBe(0);
   });
+
+  it.each([
+    ['scrolls far enough to show the extent', 480, 80, 210, true],
+    ['shows a covered extent below a visible field', 600, 80, 90, true],
+    ['keeps the offset when the extent is visible', 700, 80, 30, false],
+    ['keeps the top of the field at the margin', 480, 400, 390, true],
+  ])('%s', (_name, top, extent, y, animated) => {
+    expect(
+      getFocusedInputScrollPosition(parent, field, offset, top, 40, extent)
+    ).toEqual({ x: 0, y, animated });
+  });
+
+  it('scrolls a tall field by its own overflow even past the margin', () => {
+    const tall = { ...field, y: 150, height: 400 };
+    expect(
+      getFocusedInputScrollPosition(parent, tall, offset, 480, 40, 80)
+    ).toEqual({ x: 0, y: 140, animated: true });
+  });
+
+  it.each([480, 580])(
+    'an extent of 0 changes nothing with keyboard top %i',
+    (top) => {
+      expect(
+        getFocusedInputScrollPosition(parent, field, offset, top, 40, 0)
+      ).toEqual(getFocusedInputScrollPosition(parent, field, offset, top, 40));
+    }
+  );
 });
 
 describe('focused input scrolling', () => {
@@ -86,12 +115,14 @@ describe('focused input scrolling', () => {
   });
 
   async function form(
-    props: React.ComponentProps<typeof KeyboardAwareScrollView> = {}
+    props: React.ComponentProps<typeof KeyboardAwareScrollView> = {},
+    action?: React.ReactNode
   ) {
     const inputRef = React.createRef<React.ComponentRef<typeof TextInput>>();
     const view = await render(
       <KeyboardAwareScrollView testID="form" {...props}>
         <TextInput ref={inputRef} testID="input" />
+        {action}
       </KeyboardAwareScrollView>
     );
     const input = view.getByTestId('input');
@@ -292,6 +323,130 @@ describe('focused input scrolling', () => {
     );
     await second.unmount();
     expect(callback.mock.lastCall?.[0]).toBeNull();
+  });
+
+  describe('with a view to keep visible', () => {
+    async function formWithAction() {
+      const keepVisibleRef = React.createRef<React.ComponentRef<typeof View>>();
+      const view = await form(
+        { keepVisibleRef },
+        <View ref={keepVisibleRef} collapsable={false} />
+      );
+      // The measurements stay unanswered until a test answers them. The preset
+      // shares one mock between all views, so each view gets its own.
+      const measureInput = jest.fn<void, [MeasureInWindowOnSuccessCallback]>();
+      const measureAction = jest.fn<void, [MeasureInWindowOnSuccessCallback]>();
+      view.inputRef.current!.measureInWindow = measureInput;
+      keepVisibleRef.current!.measureInWindow = measureAction;
+      const answer = (y = 560, height = 60) =>
+        act(async () => {
+          measureInput.mock.calls[0][0](10, 500, 300, 40);
+          measureAction.mock.calls[0][0](10, y, 300, height);
+        });
+      return { ...view, measureInput, measureAction, answer };
+    }
+
+    const scrollPosition = () =>
+      mockScrollIntoView.mock.calls[0][1].getScrollPosition(
+        parent,
+        field,
+        offset
+      );
+
+    it('scrolls once by the measured distance below the field', async () => {
+      const { input, inputRef, measureInput, measureAction, answer } =
+        await formWithAction();
+      await fireEvent(input, 'focus');
+      expect(measureAction).not.toHaveBeenCalled();
+      await keyboard('keyboardDidShow');
+      expect(measureInput).toHaveBeenCalledTimes(1);
+      expect(measureAction).toHaveBeenCalledTimes(1);
+      expect(mockScrollIntoView).not.toHaveBeenCalled();
+      await answer();
+      expect(mockScrollIntoView).toHaveBeenCalledTimes(1);
+      expect(mockScrollIntoView.mock.calls[0][0]).toBe(inputRef.current);
+      expect(scrollPosition()).toEqual({ x: 0, y: 210, animated: true });
+    });
+
+    it.each([
+      ['cannot be measured', 0, 0],
+      ['is above the field', 300, 60],
+    ])('scrolls the field alone when the view %s', async (_name, y, height) => {
+      const { input, answer } = await formWithAction();
+      await fireEvent(input, 'focus');
+      await keyboard('keyboardDidShow');
+      await answer(y, height);
+      expect(mockScrollIntoView).toHaveBeenCalledTimes(1);
+      expect(scrollPosition()).toEqual({ x: 0, y: 130, animated: true });
+    });
+
+    it('does not scroll when the field loses focus while measuring', async () => {
+      const { input, focused, measureAction, answer } = await formWithAction();
+      await fireEvent(input, 'focus');
+      await keyboard('keyboardDidShow');
+      expect(measureAction).toHaveBeenCalledTimes(1);
+      focused.mockReturnValue(undefined);
+      await answer();
+      expect(mockScrollIntoView).not.toHaveBeenCalled();
+    });
+
+    it('does not scroll when the keyboard hides while measuring', async () => {
+      const { input, measureAction, answer } = await formWithAction();
+      await fireEvent(input, 'focus');
+      await keyboard('keyboardDidShow');
+      expect(measureAction).toHaveBeenCalledTimes(1);
+      await keyboard('keyboardDidHide');
+      await answer();
+      expect(mockScrollIntoView).not.toHaveBeenCalled();
+    });
+
+    it('uses the keyboard top of the moment the measurements return', async () => {
+      const { input, answer } = await formWithAction();
+      await fireEvent(input, 'focus');
+      await keyboard('keyboardDidShow');
+      await keyboard('keyboardDidShow', 450);
+      await answer();
+      expect(scrollPosition()).toEqual({ x: 0, y: 240, animated: true });
+    });
+
+    it.each([
+      ['no prop', undefined],
+      ['an empty ref', { current: null }],
+    ])('scrolls synchronously with %s', async (_name, keepVisibleRef) => {
+      const { input, inputRef } = await form({ keepVisibleRef });
+      const measureInput = jest.spyOn(inputRef.current!, 'measureInWindow');
+      await fireEvent(input, 'focus');
+      await act(async () => {
+        DeviceEventEmitter.emit('keyboardDidShow', {
+          endCoordinates: { screenY: 480, height: 320 },
+        });
+        expect(mockScrollIntoView).toHaveBeenCalledTimes(1);
+      });
+      expect(measureInput).not.toHaveBeenCalled();
+      expect(scrollPosition()).toEqual({ x: 0, y: 130, animated: true });
+    });
+
+    it.each(['ios', 'android'] as const)(
+      'keeps the ref from the library component on %s',
+      async (os) => {
+        jest.replaceProperty(Platform, 'OS', os);
+        const { scroll } = await formWithAction();
+        expect(scroll.props).not.toHaveProperty('keepVisibleRef');
+      }
+    );
+
+    it('changes nothing on Android', async () => {
+      jest.replaceProperty(Platform, 'OS', 'android');
+      const { input, scroll, measureInput, measureAction } =
+        await formWithAction();
+      expect(scroll.props.enableAutomaticScroll).toBe(true);
+      await fireEvent(input, 'focus');
+      await keyboard('keyboardDidShow');
+      expect(measureInput).not.toHaveBeenCalled();
+      expect(measureAction).not.toHaveBeenCalled();
+      expect(mockScrollIntoView).not.toHaveBeenCalled();
+      expect(scroll.props.contentInset).toBeUndefined();
+    });
   });
 });
 
