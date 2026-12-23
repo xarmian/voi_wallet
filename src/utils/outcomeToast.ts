@@ -51,7 +51,8 @@ export function showOutcomeToast(params: ToastShowParams): void {
   };
 }
 
-// Nothing from a deleted wallet may appear at onboarding.
+// A wipe drops the outcome that is waiting. A send still running then can report
+// its outcome afterward.
 registerWipeReset('outcome-toast', dropHeld);
 
 export function resetOutcomeToastForTests(): void {
