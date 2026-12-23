@@ -239,6 +239,7 @@ jest.mock('@gorhom/bottom-sheet', () => {
       <>{children}</>
     ),
     BottomSheetBackdrop: () => null,
+    useBottomSheet: () => ({ close: () => {} }),
   };
 });
 // Memoized as the real row is (see AssetItem.test.tsx), so what is counted is

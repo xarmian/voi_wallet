@@ -654,25 +654,12 @@ export default function HomeScreen() {
           setIsAssetOptInModalVisible(false);
           return true;
         }
-        if (isAddAccountModalVisible) {
-          setIsAddAccountModalVisible(false);
-          return true;
-        }
-        if (isAccountModalVisible) {
-          setIsAccountModalVisible(false);
-          return true;
-        }
         return false; // Let default back behavior happen
       }
     );
 
     return () => backHandler.remove();
-  }, [
-    isAccountModalVisible,
-    isAddAccountModalVisible,
-    isAssetOptInModalVisible,
-    isAssetFilterModalVisible,
-  ]);
+  }, [isAssetOptInModalVisible, isAssetFilterModalVisible]);
 
   // Track the current network and account to prevent race conditions
   const networkRef = React.useRef(currentNetwork);

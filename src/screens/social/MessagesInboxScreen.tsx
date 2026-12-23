@@ -16,7 +16,6 @@ import {
   TextInput,
   TouchableOpacity,
   RefreshControl,
-  BackHandler,
   ActivityIndicator,
   ActionSheetIOS,
   Platform,
@@ -246,22 +245,6 @@ function MessagesInbox() {
     activeAccount,
     startRun
   );
-
-  // Handle back button for modals
-  useEffect(() => {
-    const backHandler = BackHandler.addEventListener(
-      'hardwareBackPress',
-      () => {
-        if (isAccountModalVisible) {
-          setIsAccountModalVisible(false);
-          return true;
-        }
-        return false;
-      }
-    );
-
-    return () => backHandler.remove();
-  }, [isAccountModalVisible]);
 
   // Account modal handlers
   const handleAccountSelectorPress = useCallback(() => {

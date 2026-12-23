@@ -1,5 +1,6 @@
 import { activateApproval } from '@/screens/wallet/__tests__/helpers/activateApproval';
 import { chainIdFor, NETWORK_CONFIGURATIONS } from '@/services/network/config';
+jest.mock('@gorhom/bottom-sheet', () => ({}));
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
 );

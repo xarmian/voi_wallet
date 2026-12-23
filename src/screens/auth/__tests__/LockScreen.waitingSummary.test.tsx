@@ -57,6 +57,7 @@ jest.mock('@/utils/haptics', () => ({
   hapticNotify: (...args: unknown[]) => mockHaptic(...args),
 }));
 
+jest.mock('@gorhom/bottom-sheet', () => ({}));
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
 );
