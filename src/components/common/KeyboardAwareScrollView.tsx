@@ -181,6 +181,12 @@ const KeyboardAwareScrollView = forwardRef<
     };
   }, [iosAutoScroll, scrollToInput]);
 
+  // A footer that grows while typing, for example with a message, takes its
+  // space from the scroll view and can cover the field.
+  useEffect(() => {
+    scrollToInput();
+  }, [footerHeight, scrollToInput]);
+
   const handleFocus: KeyboardAwareScrollViewProps['onFocus'] = (event) => {
     const input = TextInput.State.currentlyFocusedInput();
     if (input) {

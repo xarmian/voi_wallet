@@ -196,6 +196,31 @@ describe('focused input scrolling', () => {
     });
   });
 
+  it('scrolls the focused field again when the footer grows while typing', async () => {
+    const { input, inputRef, getByTestId } = await form({
+      inTabScreen: true,
+      footer: <Text>Submit</Text>,
+      footerTestID: 'footer',
+    });
+    const footerLayout = (height: number) =>
+      fireEvent(getByTestId('footer'), 'layout', {
+        nativeEvent: { layout: { height } },
+      });
+    await footerLayout(72);
+    expect(mockScrollIntoView).not.toHaveBeenCalled();
+    await fireEvent(input, 'focus');
+    await keyboard('keyboardDidShow');
+    expect(mockScrollIntoView).toHaveBeenCalledTimes(1);
+    await footerLayout(72);
+    expect(mockScrollIntoView).toHaveBeenCalledTimes(1);
+    await footerLayout(140);
+    expect(mockScrollIntoView).toHaveBeenCalledTimes(2);
+    expect(mockScrollIntoView.mock.calls[1][0]).toBe(inputRef.current);
+    await keyboard('keyboardDidHide');
+    await footerLayout(72);
+    expect(mockScrollIntoView).toHaveBeenCalledTimes(2);
+  });
+
   it('skips scrolling and insets when automatic scrolling is disabled', async () => {
     const { input, scroll } = await form({ enableAutomaticScroll: false });
     await fireEvent(input, 'focus');

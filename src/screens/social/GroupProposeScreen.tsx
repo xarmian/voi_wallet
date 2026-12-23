@@ -304,9 +304,6 @@ function Propose({ group, address, ready }: GroupProps) {
       <KeyboardAwareScrollView
         inTabScreen
         keyboardVerticalOffset={top}
-        // Leaves room for a two-line message to appear in the footer while
-        // typing without covering the input.
-        extraScrollHeight={50}
         contentContainerStyle={styles.content}
         footerTestID="propose-footer"
         footerStyle={styles.footer}
