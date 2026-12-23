@@ -197,6 +197,7 @@ describe('TASK-504 forgotten-PIN step: B, then the add-only restore', () => {
     await removeOldPinForRestore(file);
     const result = await performFullRestore(file, SETTINGS, [], {} as never);
 
+    expect(result.freshDevice).toBe(true);
     expect(result.settingsRestored).toBe(true);
     expect(result.records[0].outcome).toBe('added');
     expect(await AccountSecureStorage.hasPinStrict()).toBe(false);
@@ -225,6 +226,7 @@ describe('TASK-504 forgotten-PIN step: B, then the add-only restore', () => {
 
     const result = await performFullRestore(file, SETTINGS, [], {} as never);
 
+    expect(result.freshDevice).toBe(false);
     expect(result.settingsRestored).toBe(false);
   });
 

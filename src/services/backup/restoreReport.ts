@@ -23,6 +23,14 @@ export const SETTINGS_STAY_TEXT = 'Your settings stay as they are.';
 export const NOT_FRESH_LINE =
   "Only accounts were restored. This phone's settings and friends weren't changed.";
 
+/** A fresh device on which some of the file's settings could not be saved. */
+export const SETTINGS_NOT_RESTORED_LINE =
+  "Some settings from this backup couldn't be restored. You can set them again in Settings.";
+
+/** A fresh device on which the file's friends could not be saved. */
+export const FRIENDS_NOT_RESTORED_LINE =
+  "The friends in this backup couldn't be restored. You can add them again in Friends.";
+
 export const PAIRINGS_LINE =
   "Airgap signer pairings in this backup weren't restored. To sign with one, pair it again.";
 
@@ -93,8 +101,6 @@ export const OUTCOME_TEXT: Record<RestoreRecordOutcome, string> = {
     'Not added. It conflicts with another account on this device.',
   'rejected-slot-occupied':
     'Not added. A stored key is already in its place on this device.',
-  'rejected-no-safe-slot':
-    'Not added. There was no safe place to store its key on this device.',
   'rejected-invalid':
     'Not added. The backup is missing details this account needs.',
 };
@@ -212,10 +218,18 @@ export function buildRestoreReport(result: RestoreResult): RestoreReport {
   if (result.pairedSignersNotRestored > 0) {
     notes.push(PAIRINGS_LINE);
   }
+  // Only a fresh device takes the file's settings and friends, so neither line
+  // ever shows with the accounts-only line below.
+  if (result.freshDevice && !result.settingsRestored) {
+    notes.push(SETTINGS_NOT_RESTORED_LINE);
+  }
+  if (result.friendsNotRestored > 0) {
+    notes.push(FRIENDS_NOT_RESTORED_LINE);
+  }
   // Every restore that is not fresh ends with this line, a repeat after a crash
   // included; a fresh first run never shows it. Nothing in the report claims
   // settings or friends came across in that case.
-  if (!result.settingsRestored) {
+  if (!result.freshDevice) {
     notes.push(NOT_FRESH_LINE);
   }
 

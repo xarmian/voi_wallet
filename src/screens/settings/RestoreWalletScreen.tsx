@@ -421,8 +421,10 @@ export default function RestoreWalletScreen() {
       // Reload theme to reflect restored settings
       await reloadTheme();
       // A fresh device also took the file's network, which the running store
-      // read only at launch. It never fails or holds up the restore.
-      if (result.settingsRestored) {
+      // read only at launch. It may be saved even when another setting was not;
+      // if it was not saved, nothing changes. It never fails or holds up the
+      // restore.
+      if (result.freshDevice) {
         void useNetworkStore.getState().applySavedNetwork();
       }
 
@@ -441,7 +443,7 @@ export default function RestoreWalletScreen() {
             // from onboarding the auth state is re-read and the person lands on
             // Home, under the lock cover if there is a PIN and they have not
             // just unlocked (DOC-507 3.6).
-            if (result.settingsRestored) {
+            if (result.freshDevice) {
               const toSecuritySetup = () =>
                 navigation.dispatch(
                   CommonActions.reset({
