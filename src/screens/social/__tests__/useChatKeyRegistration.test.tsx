@@ -540,6 +540,22 @@ describe('after the review', () => {
     expect(checks).toEqual([`Chat:${ME.addr}`, `Chat:${ME.addr}`]);
   });
 
+  it('says so after the unlock when the app locked while it was sent', async () => {
+    const sending = deferred<{ txId: string; confirmed: boolean }>();
+    mockSubmit.mockReturnValue(sending.promise);
+    await finish(signed());
+    expect(mockSubmit).toHaveBeenCalledTimes(1);
+    await act(async () => AppLockSignal.setUnlocked(false));
+    await act(async () => sending.resolve({ txId: 'TX', confirmed: true }));
+    expect(mockStore.recordKeyRegistration.mock.calls).toEqual([[ME.addr]]);
+    expect(Toast.show).not.toHaveBeenCalled();
+    await act(async () => AppLockSignal.setUnlocked(true));
+    expect(Toast.show).toHaveBeenCalledTimes(1);
+    expect(Toast.show).toHaveBeenCalledWith(
+      expect.objectContaining({ text1: 'Chat key published' })
+    );
+  });
+
   it('holds it as sent, with no wait before the submit', async () => {
     let held: unknown;
     mockSubmit.mockImplementation(async () => {

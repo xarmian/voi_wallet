@@ -22,7 +22,6 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import Toast from 'react-native-toast-message';
 import { Ionicons } from '@/components/common/Ionicons';
 import {
   useRoute,
@@ -79,6 +78,7 @@ import { useIsSwapEnabled } from '@/store/experimentalStore';
 import { registerNavigationCallbacks } from '@/services/navigation/callbackRegistry';
 import { ErrorStateView } from '@/components/common/ErrorStateView';
 import { redactError } from '@/utils/logRedaction';
+import { showOutcomeToast } from '@/utils/outcomeToast';
 import { unresolvedAssetAmount } from '@/utils/unresolvedAssets';
 import {
   FLOW_LAPSE_TITLE,
@@ -578,7 +578,7 @@ function SwapForm() {
           ? `${txId.slice(0, 6)}...${txId.slice(-6)}`
           : txId;
 
-      Toast.show(
+      showOutcomeToast(
         confirmed
           ? {
               type: 'success',

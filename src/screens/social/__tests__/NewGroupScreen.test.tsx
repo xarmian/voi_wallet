@@ -812,6 +812,29 @@ describe.each(['lock', 'leave'])('%s while waiting', (action) => {
   );
 });
 
+it('says that the group was created after the unlock when the app locked while it was sent', async () => {
+  const p = paused();
+  mockSubmit.mockReturnValueOnce(p.wait.then(() => confirmed));
+  await draft();
+  await press('Create group');
+  let job!: Promise<void>;
+  await act(async () => {
+    job = submit();
+  });
+  expect(mockSubmit).toHaveBeenCalledTimes(1);
+  await act(async () => AppLockSignal.setUnlocked(false));
+  await act(async () => {
+    p.finish();
+    await job;
+  });
+  expect(Toast.show).not.toHaveBeenCalled();
+  await act(async () => AppLockSignal.setUnlocked(true));
+  expect(Toast.show).toHaveBeenCalledTimes(1);
+  expect(Toast.show).toHaveBeenCalledWith(
+    expect.objectContaining({ text1: 'Group created' })
+  );
+});
+
 it('lets other groups be sent while it looks for the new one', async () => {
   const p = paused();
   mockSeen.mockReturnValueOnce(p.wait);

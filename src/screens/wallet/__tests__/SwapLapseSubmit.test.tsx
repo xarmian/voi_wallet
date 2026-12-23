@@ -244,6 +244,7 @@ it.each(
     });
     expect(mockSubmit).toHaveBeenCalledTimes(1);
     expect(alert).not.toHaveBeenCalled();
+    AppLockSignal.setUnlocked(true);
     expect(toast).toHaveBeenCalledTimes(1);
     expect(toast.mock.calls[0][0].text1).toBe(
       confirmedOnChain
@@ -251,6 +252,42 @@ it.each(
         : PENDING_TRANSACTION_ALERT.title
     );
     expect(mockDispatch).toHaveBeenCalledTimes(1);
+    await view.unmount();
+  }
+);
+
+it.each([true, false])(
+  'swap:outcomeAfterLockWaitsForUnlock:confirmed=%s',
+  async (confirmedOnChain) => {
+    const { view, onSuccess } = await reviewed();
+    let answer!: (value: { txId: string; confirmed: boolean }) => void;
+    mockSubmit.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        })
+    );
+    let delivered!: Promise<void>;
+    await act(async () => {
+      delivered = Promise.resolve(onSuccess(signedWith(lapseEpoch())));
+    });
+    lapse('lock');
+    await act(async () => {
+      answer({ txId: 'TXID', confirmed: confirmedOnChain });
+      await delivered;
+    });
+    expect(mockDispatch).toHaveBeenCalledTimes(1);
+    expect(toast).not.toHaveBeenCalled();
+    await act(async () => AppLockSignal.setUnlocked(true));
+    expect(toast).toHaveBeenCalledTimes(1);
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text1: confirmedOnChain
+          ? 'Swap submitted successfully'
+          : PENDING_TRANSACTION_ALERT.title,
+        text2: expect.stringContaining('Transaction TXID'),
+      })
+    );
     await view.unmount();
   }
 );

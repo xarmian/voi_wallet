@@ -5,7 +5,6 @@
  */
 import { useCallback, useLayoutEffect, useRef } from 'react';
 import { Alert } from 'react-native';
-import Toast from 'react-native-toast-message';
 import algosdk from 'algosdk';
 import { useNavigation } from '@react-navigation/native';
 import { create } from 'zustand';
@@ -47,6 +46,7 @@ import {
   toUnsettledTransactionAlert,
 } from '@/utils/errorMapping';
 import { redactError } from '@/utils/logRedaction';
+import { showOutcomeToast } from '@/utils/outcomeToast';
 
 const FAILED_TITLE = "Chat key wasn't published";
 const UNAVAILABLE_MESSAGE =
@@ -127,7 +127,7 @@ async function sendRegistration(
   }
   confirmPendingRegistration(pending, sent.txId);
   useMessagesStore.getState().recordKeyRegistration(account);
-  Toast.show({
+  showOutcomeToast({
     type: 'success',
     text1: 'Chat key published',
     // Another account may be active by now.

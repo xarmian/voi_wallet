@@ -636,7 +636,7 @@ describe('remote batch submission ownership (TASK-418)', () => {
       // real one: netId is the active network here).
       assertActiveNetwork: activeNetworkScope.assertActiveNetwork,
       NetworkChangedError: activeNetworkScope.NetworkChangedError,
-      Toast: { show: noop },
+      showOutcomeToast: noop,
       redactError: (e: unknown) => e,
       setIsSwapping: noop,
       setIsWaitingForConfirmation: noop,
