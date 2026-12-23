@@ -24,7 +24,7 @@ import React, {
   useMemo,
   useLayoutEffect,
 } from 'react';
-import { Text } from 'react-native';
+import { Alert, Text } from 'react-native';
 import {
   useFocusEffect,
   useRoute,
@@ -65,7 +65,7 @@ import {
   paymentAmount,
   paymentError,
   readDraft,
-  useApprovalReason,
+  useApprovalCheck,
   useGroupBalance,
   usePaymentSignal,
   useProposalWindow,
@@ -121,7 +121,7 @@ function Review({ group, address, ready }: GroupProps) {
         !row?.localApprovals?.includes(id) &&
         !row?.failed));
   const { balance, failed, retry: retryBalance } = useGroupBalance(row, ready);
-  const reason = useApprovalReason(row, address, ready);
+  const { reason, check } = useApprovalCheck(row, address, ready);
   const signal = usePaymentSignal();
   const [details, setDetails] = useState<Details>();
   const [error, setError] = useState<string>();
@@ -274,6 +274,14 @@ function Review({ group, address, ready }: GroupProps) {
       signal: active,
     };
     try {
+      // A read that is still running may find a changed key. Know that before
+      // asking the user to authenticate.
+      const problem = await check();
+      if (active.aborted) return;
+      if (problem) {
+        Alert.alert('Group payment', approvalCopy[problem]);
+        return;
+      }
       const { view } = details;
       if (view.kind === 'change') {
         if (proposing) {

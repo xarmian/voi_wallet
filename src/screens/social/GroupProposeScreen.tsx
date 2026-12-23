@@ -71,11 +71,7 @@ function Propose({ group, address, ready }: GroupProps) {
   const row = useGroupThread(group);
   const { finished, retry } = useGroupRead(group, ready);
   const { balance, failed, retry: retryBalance } = useGroupBalance(row, ready);
-  // Each new round checks the key again. Saying so every time would push the form
-  // down and back while the user types.
-  const reason = useApprovalReason(row, address, ready, {
-    backgroundRefresh: true,
-  });
+  const reason = useApprovalReason(row, address, ready);
   const signal = usePaymentSignal();
   const styles = useThemedStyles(createStyles);
   const navigation = useNavigation<GroupNavigation>();

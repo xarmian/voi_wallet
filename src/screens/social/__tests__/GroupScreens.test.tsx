@@ -42,6 +42,13 @@ import { MessageFeeChangedError } from '@/services/messaging/types';
 import { TransactionMaybeSubmittedError } from '@/types/network';
 import { toUnsettledTransactionAlert } from '@/utils/errorMapping';
 import type { LocalGroup } from '@/services/messaging/groups/storage';
+import {
+  bodies,
+  ctx,
+  pay,
+} from '@/services/messaging/groups/__tests__/proposalFixtures';
+import { classifyProposal } from '@/services/messaging/groups/proposalShape';
+import type { ProposalState } from '@/services/messaging/groups/proposals';
 
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
@@ -1294,6 +1301,8 @@ it.each(['checking', 'unavailable', 'changed', 'unsupported'] as const)(
   'explains why Propose payment is disabled for %s',
   async (reason) => {
     const read = jest.spyOn(chatKeys, 'readAuthAddress');
+    // Enough for a member change, so that only the key keeps it off.
+    mockBalance = 4000000n;
     if (reason === 'checking') read.mockReturnValue(new Promise(() => {}));
     if (reason === 'unavailable') read.mockRejectedValue(Error());
     if (reason === 'changed') read.mockResolvedValue('NEW');
@@ -1309,6 +1318,7 @@ it.each(['checking', 'unavailable', 'changed', 'unsupported'] as const)(
     const info = await mount('info');
     expect(info.getByLabelText('Propose payment')).toBeDisabled();
     expect(info.getByText(approvalCopy[reason])).toBeTruthy();
+    expect(info.getByLabelText('Change members')).toBeDisabled();
     expect(info.getByLabelText('Add funds')).toBeEnabled();
   }
 );
@@ -1437,6 +1447,52 @@ it('disables proposing while Group info rechecks the signing key on focus', asyn
   await v.rerender(tree('info'));
   expect(v.getByLabelText('Propose payment')).toBeDisabled();
   expect(v.getByText(approvalCopy.checking)).toBeTruthy();
+});
+
+async function heldKeyCheckInNewRound() {
+  const { promise, resolve } = Promise.withResolvers<string>();
+  const read = jest.spyOn(chatKeys, 'readAuthAddress').mockReturnValue(promise);
+  await patch({ proposalRound: 21 });
+  expect(read).toHaveBeenCalledTimes(1);
+  return (auth: string) => act(async () => resolve(auth));
+}
+
+it('keeps the Group info buttons in place while a new round checks the signing key again', async () => {
+  mockBalance = 4000000n;
+  const v = await mount('info');
+  const answer = await heldKeyCheckInNewRound();
+  expect(v.queryByText(approvalCopy.checking)).toBeNull();
+  expect(v.getByLabelText('Propose payment')).toBeEnabled();
+  expect(v.getByLabelText('Change members')).toBeEnabled();
+  await answer('NEW');
+  expect(v.getByText(approvalCopy.changed)).toBeTruthy();
+  expect(v.getByLabelText('Propose payment')).toBeDisabled();
+  expect(v.getByLabelText('Change members')).toBeDisabled();
+});
+
+it('keeps Approve on a proposal card in the chat while a new round checks the signing key again', async () => {
+  const txns = [pay()];
+  const view = classifyProposal(txns, ctx);
+  if (view.kind === 'unsupported') throw Error('Invalid fixture');
+  const proposal: ProposalState = {
+    view,
+    proposal: bodies(txns)[0].proposal,
+    proposer: 'A',
+    note: { ...note(20), receiver: 'G', note: '' },
+    status: 'waiting',
+    approvals: new Map([['A', { signatures: [], oldKey: false }]]),
+    rejects: new Map(),
+    withdrawn: false,
+  };
+  const v = await mount('chat');
+  await patch({ proposals: [proposal], proposalRound: 20 });
+  expect(v.getByLabelText('Approve')).toBeEnabled();
+  const answer = await heldKeyCheckInNewRound();
+  expect(v.queryByText(approvalCopy.checking)).toBeNull();
+  expect(v.getByLabelText('Approve')).toBeEnabled();
+  await answer('NEW');
+  expect(v.getByText(approvalCopy.changed)).toBeTruthy();
+  expect(v.queryByLabelText('Approve')).toBeNull();
 });
 
 it.each([

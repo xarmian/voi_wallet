@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import { Alert } from 'react-native';
 import algosdk from 'algosdk';
@@ -23,6 +30,7 @@ import {
   AccountType,
   LedgerAccountError,
   type AccountBalance,
+  type AccountMetadata,
   type AssetBalance,
   type AssetParams,
 } from '@/types/wallet';
@@ -168,44 +176,21 @@ export const approvalCopy = {
   unavailable: "Couldn't check your signing key.",
 };
 export type ApprovalReason = keyof typeof approvalCopy;
-export function useApprovalReason(
-  row: GroupRow | null,
-  address: string,
-  ready: boolean,
-  { backgroundRefresh = false } = {}
+interface KeyCheck {
+  address: string;
+  signer: string;
+  auth: string | null;
+}
+interface ApprovalInputs {
+  row: GroupRow | null;
+  address: string;
+  signer?: string;
+  record?: AccountMetadata;
+}
+function approvalReason(
+  { row, address, signer, record }: ApprovalInputs,
+  checked: KeyCheck | undefined
 ): ApprovalReason | undefined {
-  const signer =
-    ready && row?.membership === 'member' && row.historyStatus === 'ok'
-      ? row?.members?.find((m) => m.account === address)?.signer
-      : undefined;
-  const accounts = useWalletStore((s) => s.wallet?.accounts);
-  const record = accounts?.find((a) => a.address === signer);
-  const [checked, setChecked] = useState<{
-    address: string;
-    signer: string;
-    auth: string | null;
-  }>();
-  const round = row?.proposalRound;
-  const request = useMemo(
-    () => ({ signer, round, address }),
-    [signer, round, address]
-  );
-  useFocusEffect(
-    useCallback(() => {
-      const { address, signer } = request;
-      if (!backgroundRefresh || !signer) setChecked(undefined);
-      if (!signer) return;
-      let active = true;
-      void readAuthAddress(address, { fresh: true })
-        .catch(() => null)
-        .then((auth) => {
-          if (active) setChecked({ address, signer, auth });
-        });
-      return () => {
-        active = false;
-      };
-    }, [request, backgroundRefresh])
-  );
   const auth =
     checked?.address === address && checked.signer === signer
       ? checked.auth
@@ -221,6 +206,71 @@ export function useApprovalReason(
     isPostQuantumRecord(record)
   )
     return 'unsupported';
+}
+
+export function useApprovalCheck(
+  row: GroupRow | null,
+  address: string,
+  ready: boolean
+) {
+  const signer =
+    ready && row?.membership === 'member' && row.historyStatus === 'ok'
+      ? row?.members?.find((m) => m.account === address)?.signer
+      : undefined;
+  const accounts = useWalletStore((s) => s.wallet?.accounts);
+  const record = accounts?.find((a) => a.address === signer);
+  const [checked, setChecked] = useState<KeyCheck>();
+  const read = useRef<Promise<KeyCheck> | undefined>(undefined);
+  const inputs = useRef<ApprovalInputs>({ row, address, signer, record });
+  useLayoutEffect(() => {
+    inputs.current = { row, address, signer, record };
+  }, [row, address, signer, record]);
+  const round = row?.proposalRound;
+  const request = useMemo(
+    () => ({ signer, round, address }),
+    [signer, round, address]
+  );
+  // Every round reads the key again, every few seconds. The last answer stays
+  // until the new one is in, so that buttons and text don't move each time.
+  useFocusEffect(
+    useCallback(() => {
+      const { address, signer } = request;
+      if (!signer) {
+        setChecked(undefined);
+        return;
+      }
+      let active = true;
+      const current = readAuthAddress(address, { fresh: true })
+        .catch(() => null)
+        .then((auth) => ({ address, signer, auth }));
+      read.current = current;
+      void current.then((answer) => {
+        if (active) setChecked(answer);
+      });
+      return () => {
+        active = false;
+        read.current = undefined;
+      };
+    }, [request])
+  );
+  useFocusEffect(useCallback(() => () => setChecked(undefined), []));
+  /** Waits for the newest read, where `reason` may still show the last one. */
+  const check = useCallback(async () => {
+    const answer = await read.current;
+    return approvalReason(inputs.current, answer);
+  }, []);
+  return {
+    reason: approvalReason({ row, address, signer, record }, checked),
+    check,
+  };
+}
+
+export function useApprovalReason(
+  row: GroupRow | null,
+  address: string,
+  ready: boolean
+) {
+  return useApprovalCheck(row, address, ready).reason;
 }
 
 export function usePaymentSignal() {
