@@ -1,5 +1,11 @@
 import React from 'react';
-import { DeviceEventEmitter, Platform, Text, TextInput } from 'react-native';
+import {
+  DeviceEventEmitter,
+  KeyboardAvoidingView,
+  Platform,
+  Text,
+  TextInput,
+} from 'react-native';
 import { act, fireEvent, render } from '@testing-library/react-native';
 import { KeyboardAwareScrollView as KeyboardAwareScrollViewLib } from 'react-native-keyboard-aware-scroll-view';
 import { TabBarInsets } from '@/components/navigation/TabBarInsets';
@@ -188,6 +194,31 @@ describe('focused input scrolling', () => {
       y: 70,
       animated: true,
     });
+  });
+
+  it('scrolls the focused field again when the footer grows while typing', async () => {
+    const { input, inputRef, getByTestId } = await form({
+      inTabScreen: true,
+      footer: <Text>Submit</Text>,
+      footerTestID: 'footer',
+    });
+    const footerLayout = (height: number) =>
+      fireEvent(getByTestId('footer'), 'layout', {
+        nativeEvent: { layout: { height } },
+      });
+    await footerLayout(72);
+    expect(mockScrollIntoView).not.toHaveBeenCalled();
+    await fireEvent(input, 'focus');
+    await keyboard('keyboardDidShow');
+    expect(mockScrollIntoView).toHaveBeenCalledTimes(1);
+    await footerLayout(72);
+    expect(mockScrollIntoView).toHaveBeenCalledTimes(1);
+    await footerLayout(140);
+    expect(mockScrollIntoView).toHaveBeenCalledTimes(2);
+    expect(mockScrollIntoView.mock.calls[1][0]).toBe(inputRef.current);
+    await keyboard('keyboardDidHide');
+    await footerLayout(72);
+    expect(mockScrollIntoView).toHaveBeenCalledTimes(2);
   });
 
   it('skips scrolling and insets when automatic scrolling is disabled', async () => {
@@ -382,6 +413,17 @@ describe.each(['ios', 'android'] as const)('footer on %s', (os) => {
         );
       });
     }
+  });
+
+  it('gives the vertical offset to the keyboard avoiding view only', async () => {
+    const avoiding = jest.spyOn(KeyboardAvoidingView.prototype, 'render');
+    const view = await pinned({ keyboardVerticalOffset: 40 });
+    expect(avoiding.mock.contexts.at(-1)?.props.keyboardVerticalOffset).toBe(
+      40
+    );
+    expect(view.getByTestId('form').props).not.toHaveProperty(
+      'keyboardVerticalOffset'
+    );
   });
 
   it('adds the measured footer to the platform extra height', async () => {

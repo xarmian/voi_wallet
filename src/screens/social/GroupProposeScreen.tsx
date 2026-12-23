@@ -1,20 +1,17 @@
-import { TabBarKeyboardSpacer } from '@/components/navigation/TabBarInsets';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { ProposalFields } from './GroupProposalFields';
 import type algosdk from 'algosdk';
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  KeyboardAvoidingView,
-  Platform,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
-  View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
+import KeyboardAwareScrollView from '@/components/common/KeyboardAwareScrollView';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import NetworkBadge from '@/components/network/NetworkBadge';
 import { GlassButton } from '@/components/common/GlassButton';
@@ -74,7 +71,11 @@ function Propose({ group, address, ready }: GroupProps) {
   const row = useGroupThread(group);
   const { finished, retry } = useGroupRead(group, ready);
   const { balance, failed, retry: retryBalance } = useGroupBalance(row, ready);
-  const reason = useApprovalReason(row, address, ready);
+  // Each new round checks the key again. Saying so every time would push the form
+  // down and back while the user types.
+  const reason = useApprovalReason(row, address, ready, {
+    backgroundRefresh: true,
+  });
   const signal = usePaymentSignal();
   const styles = useThemedStyles(createStyles);
   const navigation = useNavigation<GroupNavigation>();
@@ -174,6 +175,9 @@ function Propose({ group, address, ready }: GroupProps) {
     (optIn
       ? !!optInAsset && validId
       : !!recipient && units > 0n && (native || !!asset));
+  const feeUnread = fee === undefined;
+  // The fields that validation refers to are shown only with a balance.
+  const message = (balance && validation) || (feeUnread ? '' : error);
   async function review() {
     const active = signal.current;
     if (!active || active.aborted || !valid || building.current) return;
@@ -301,173 +305,171 @@ function Propose({ group, address, ready }: GroupProps) {
         onBackPress={() => navigation.goBack()}
         rightAction={<NetworkBadge compact />}
       />
-      <KeyboardAvoidingView
-        style={styles.expand}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      <KeyboardAwareScrollView
+        inTabScreen
         keyboardVerticalOffset={top}
-      >
-        <ScrollView
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={styles.content}
-        >
-          {row?.proposals.some(
-            (p) => p.view.kind !== 'change' && p.status === 'waiting'
-          ) && (
-            <Text style={styles.warning}>
-              Another proposal is waiting. If both are approved, both are sent.
-            </Text>
-          )}
-          {reason && <Text style={styles.warning}>{approvalCopy[reason]}</Text>}
-          {balance && (
-            <>
-              <Text style={styles.title}>Asset</Text>
-              <GlassSurface level={2} style={styles.card}>
-                {option('voi', voi(balance.amount))}
-                {balance.assets.map((a) =>
-                  option(
-                    assetKey(a),
-                    `${formatBaseUnitsToAmount(a.amount, a.decimals)} ${assetName(a)} · ${a.assetType === 'arc200' ? 'ARC-200' : 'ASA'} #${a.contractId ?? a.assetId}`
-                  )
-                )}
-                {option('optIn', 'Add an asset to the group')}
-              </GlassSurface>
-              {/* These can't be chosen to send, and nothing else here loads
-                  them again. */}
-              {unresolvedText && (
-                <>
-                  <Text style={styles.muted}>{unresolvedText}</Text>
-                  <GlassButton
-                    label="Load again"
-                    variant="ghost"
-                    onPress={retryBalance}
-                  />
-                </>
-              )}
-              {optIn ? (
-                <GlassSurface level={2} style={styles.section}>
-                  <Text style={styles.name}>Asset ID</Text>
-                  <TextInput
-                    style={styles.input}
-                    accessibilityLabel="Asset ID"
-                    keyboardType="number-pad"
-                    value={assetId}
-                    onChangeText={(s) => {
-                      if (/^\d*$/.test(s)) {
-                        setOptInAsset(undefined);
-                        setAssetId(s);
-                      }
-                    }}
-                  />
-                  {optInAsset && (
-                    <Text style={styles.name}>
-                      {assetName(optInAsset)} (ASA #{id})
-                    </Text>
-                  )}
-                  <Text style={styles.muted}>
-                    Adding an asset locks 0.1 VOI in the group.
-                  </Text>
-                </GlassSurface>
-              ) : (
-                <GlassSurface level={2} style={styles.section}>
-                  <Text style={styles.name}>Recipient</Text>
-                  {recipient ? (
-                    <>
-                      <RecipientRow
-                        group
-                        recipient={recipient}
-                        disabled
-                        status="Ready"
-                        onPress={() => {}}
-                      />
-                      <GlassButton
-                        label="Change recipient"
-                        variant="ghost"
-                        onPress={() => setRecipient(undefined)}
-                      />
-                    </>
-                  ) : (
-                    <>
-                      <RecipientSearchField search={search} />
-                      <ScrollView
-                        style={styles.recipients}
-                        nestedScrollEnabled
-                        keyboardShouldPersistTaps="handled"
-                      >
-                        {search.searchResults.map((person, index) => (
-                          <RecipientRow
-                            group
-                            first={index === 0}
-                            last={index === search.searchResults.length - 1}
-                            key={person.address}
-                            recipient={person}
-                            disabled={
-                              search.searchPending || person.address === group
-                            }
-                            onPress={() => setRecipient(person)}
-                          />
-                        ))}
-                      </ScrollView>
-                      {search.searchFailed && (
-                        <GlassButton
-                          label="Retry search"
-                          onPress={() => void search.retrySearch()}
-                        />
-                      )}
-                    </>
-                  )}
-                  <Text style={styles.name}>Amount</Text>
-                  <TextInput
-                    style={[styles.input, styles.amount]}
-                    accessibilityLabel="Amount"
-                    keyboardType="decimal-pad"
-                    value={amount}
-                    onChangeText={(t) =>
-                      setAmount((prev) => sanitizeAmountInput(t) ?? prev)
-                    }
-                  />
-                  {native && fee !== undefined && (
-                    <Text style={styles.muted}>
-                      Spendable: {voi(spendable > 0n ? spendable : 0n)}
-                    </Text>
-                  )}
-                </GlassSurface>
-              )}
-              {!!validation && <Text style={styles.warning}>{validation}</Text>}
-              <ProposalFields
-                until={until}
-                setUntil={setUntil}
-                description={description}
-                setDescription={setDescription}
-              />
-            </>
-          )}
-          {!!error && <Text style={styles.warning}>{error}</Text>}
-          {failed ||
-          (finished && !row?.members) ||
-          (!!error && fee === undefined) ? (
+        contentContainerStyle={styles.content}
+        footerTestID="propose-footer"
+        footerStyle={styles.footer}
+        footer={
+          <>
+            {!!message && (
+              <Text style={[styles.warning, styles.message]}>{message}</Text>
+            )}
             <GlassButton
-              label="Retry"
-              onPress={() => {
-                setError('');
-                setAttempt((n) => n + 1);
-                retry();
-                retryBalance();
-              }}
+              label="Review"
+              disabled={!valid || busy}
+              loading={busy}
+              onPress={() => void review()}
             />
-          ) : !balance ? (
-            <Text style={styles.muted}>Loading...</Text>
-          ) : null}
-        </ScrollView>
-        <View testID="propose-footer" style={styles.footer}>
+          </>
+        }
+      >
+        {row?.proposals.some(
+          (p) => p.view.kind !== 'change' && p.status === 'waiting'
+        ) && (
+          <Text style={styles.warning}>
+            Another proposal is waiting. If both are approved, both are sent.
+          </Text>
+        )}
+        {reason && <Text style={styles.warning}>{approvalCopy[reason]}</Text>}
+        {balance && (
+          <>
+            <Text style={styles.title}>Asset</Text>
+            <GlassSurface level={2} style={styles.card}>
+              {option('voi', voi(balance.amount))}
+              {balance.assets.map((a) =>
+                option(
+                  assetKey(a),
+                  `${formatBaseUnitsToAmount(a.amount, a.decimals)} ${assetName(a)} · ${a.assetType === 'arc200' ? 'ARC-200' : 'ASA'} #${a.contractId ?? a.assetId}`
+                )
+              )}
+              {option('optIn', 'Add an asset to the group')}
+            </GlassSurface>
+            {/* These can't be chosen to send, and nothing else here loads
+                  them again. */}
+            {unresolvedText && (
+              <>
+                <Text style={styles.muted}>{unresolvedText}</Text>
+                <GlassButton
+                  label="Load again"
+                  variant="ghost"
+                  onPress={retryBalance}
+                />
+              </>
+            )}
+            {optIn ? (
+              <GlassSurface level={2} style={styles.section}>
+                <Text style={styles.name}>Asset ID</Text>
+                <TextInput
+                  style={styles.input}
+                  accessibilityLabel="Asset ID"
+                  keyboardType="number-pad"
+                  value={assetId}
+                  onChangeText={(s) => {
+                    if (/^\d*$/.test(s)) {
+                      setOptInAsset(undefined);
+                      setAssetId(s);
+                    }
+                  }}
+                />
+                {optInAsset && (
+                  <Text style={styles.name}>
+                    {assetName(optInAsset)} (ASA #{id})
+                  </Text>
+                )}
+                <Text style={styles.muted}>
+                  Adding an asset locks 0.1 VOI in the group.
+                </Text>
+              </GlassSurface>
+            ) : (
+              <GlassSurface level={2} style={styles.section}>
+                <Text style={styles.name}>Recipient</Text>
+                {recipient ? (
+                  <>
+                    <RecipientRow
+                      group
+                      recipient={recipient}
+                      disabled
+                      status="Ready"
+                      onPress={() => {}}
+                    />
+                    <GlassButton
+                      label="Change recipient"
+                      variant="ghost"
+                      onPress={() => setRecipient(undefined)}
+                    />
+                  </>
+                ) : (
+                  <>
+                    <RecipientSearchField search={search} />
+                    <ScrollView
+                      style={styles.recipients}
+                      nestedScrollEnabled
+                      keyboardShouldPersistTaps="handled"
+                    >
+                      {search.searchResults.map((person, index) => (
+                        <RecipientRow
+                          group
+                          first={index === 0}
+                          last={index === search.searchResults.length - 1}
+                          key={person.address}
+                          recipient={person}
+                          disabled={
+                            search.searchPending || person.address === group
+                          }
+                          onPress={() => setRecipient(person)}
+                        />
+                      ))}
+                    </ScrollView>
+                    {search.searchFailed && (
+                      <GlassButton
+                        label="Retry search"
+                        onPress={() => void search.retrySearch()}
+                      />
+                    )}
+                  </>
+                )}
+                <Text style={styles.name}>Amount</Text>
+                <TextInput
+                  style={[styles.input, styles.amount]}
+                  accessibilityLabel="Amount"
+                  keyboardType="decimal-pad"
+                  value={amount}
+                  onChangeText={(t) =>
+                    setAmount((prev) => sanitizeAmountInput(t) ?? prev)
+                  }
+                />
+                {native && fee !== undefined && (
+                  <Text style={styles.muted}>
+                    Spendable: {voi(spendable > 0n ? spendable : 0n)}
+                  </Text>
+                )}
+              </GlassSurface>
+            )}
+            <ProposalFields
+              until={until}
+              setUntil={setUntil}
+              description={description}
+              setDescription={setDescription}
+            />
+          </>
+        )}
+        {!!error && feeUnread && <Text style={styles.warning}>{error}</Text>}
+        {failed || (finished && !row?.members) || (!!error && feeUnread) ? (
           <GlassButton
-            label="Review"
-            disabled={!valid || busy}
-            loading={busy}
-            onPress={() => void review()}
+            label="Retry"
+            onPress={() => {
+              setError('');
+              setAttempt((n) => n + 1);
+              retry();
+              retryBalance();
+            }}
           />
-        </View>
-        <TabBarKeyboardSpacer />
-      </KeyboardAvoidingView>
+        ) : !balance ? (
+          <Text style={styles.muted}>Loading...</Text>
+        ) : null}
+      </KeyboardAwareScrollView>
     </>
   );
 }
@@ -480,5 +482,7 @@ const createStyles = (theme: Theme) =>
       borderTopColor: theme.colors.border,
       paddingHorizontal: theme.spacing.md,
       paddingVertical: theme.spacing.sm,
+      gap: theme.spacing.sm,
     },
+    message: { paddingVertical: theme.spacing.sm },
   });
