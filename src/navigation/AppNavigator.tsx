@@ -1448,14 +1448,9 @@ function AppStack() {
       <Stack.Screen
         name="RestoreWallet"
         component={RestoreWalletScreen}
-        options={{
-          ...fullWidthScreen,
-          headerShown: false,
-          presentation: 'modal',
-          animation: modal,
-          gestureEnabled: true,
-          gestureDirection: 'vertical',
-        }}
+        // Not a modal: iOS presents a modal route above the lock cover, and a
+        // lock can land while a backup is being restored.
+        options={fullWidthScreen}
       />
       <Stack.Screen
         name="SignRequestScanner"

@@ -4,8 +4,8 @@
 // What it does not prove: that a route is hidden by the lock cover. The cover
 // is a sibling View over the navigator, so it hides what the navigator draws
 // inside the React Native root view. Routes with `presentation: 'modal'` are
-// presented by the platform on iOS, possibly outside that view, and are not
-// shown to be covered (TASK-540; a device check is pending).
+// presented by the platform on iOS, outside that view: seen on the iOS 27
+// simulator, RestoreWallet stayed above the cover while it was one (TASK-540).
 // In S2 (PIN setup resumed, no PIN) only SecuritySetup is exempt. Every other
 // route covers, but with no PIN the boundary never mounts a PIN pad and sends
 // the person back to SecuritySetup (RootLockBoundary.tsx).

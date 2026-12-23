@@ -334,3 +334,34 @@ it('a finished restore drops the file: a later cover does not reopen the passwor
   await view.rerender(<RestoreWalletScreen />);
   expect(view.queryByText('Confirm password')).toBeNull();
 });
+
+it.each(['chosen', 'password confirmed'] as const)(
+  'a cover on a verified old PIN with the file %s returns to the PIN step and drops the file',
+  async (stage) => {
+    mockParams = { isOnboarding: true };
+    mockHasPin = true;
+    const view = await render(<RestoreWalletScreen />);
+    await fireEvent.press(view.getByText('Verify old PIN'));
+    await fireEvent.press(view.getByText('Select Backup File'));
+    if (stage === 'password confirmed') {
+      await fireEvent.press(view.getByText('Confirm password'));
+      expect(view.getByText('Confirm restore')).toBeTruthy();
+    } else {
+      expect(view.getByText('Confirm password')).toBeTruthy();
+    }
+    mockCovered = true;
+    await view.rerender(<RestoreWalletScreen />);
+    mockCovered = false;
+    await view.rerender(<RestoreWalletScreen />);
+    expect(view.queryByText('Confirm password')).toBeNull();
+    expect(view.queryByText('Confirm restore')).toBeNull();
+    expect(view.queryByText('Select Backup File')).toBeNull();
+    expect(mockBackupInfo).toBeNull();
+    await act(async () => mockConfirmRestore());
+    expect(BackupService.restoreBackup).not.toHaveBeenCalled();
+    // The PIN again: the chooser is back, with no file and no password step.
+    await fireEvent.press(view.getByText('Verify old PIN'));
+    expect(view.getByText('Select Backup File')).toBeTruthy();
+    expect(view.queryByText('Confirm password')).toBeNull();
+  }
+);
