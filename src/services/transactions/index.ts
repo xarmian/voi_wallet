@@ -1095,7 +1095,7 @@ export class TransactionService {
           `Minimum asset transaction amount is ${SECURITY_CONFIG.MIN_ASSET_TRANSACTION} units`
         );
       }
-    } else if (params.assetType !== 'arc72') {
+    } else if (TransactionService.determineAssetType(params) === 'voi') {
       if (BigInt(params.amount) < BigInt(SECURITY_CONFIG.MIN_VOI_TRANSACTION)) {
         errors.push(SECURITY_MESSAGES.DUST_ATTACK);
       }

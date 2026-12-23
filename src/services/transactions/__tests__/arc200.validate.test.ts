@@ -171,3 +171,13 @@ describe("the sender's minimum balance", () => {
     ]);
   });
 });
+
+describe('the smallest amount', () => {
+  it('is one base unit, not the least a native send may be', async () => {
+    await expect(validate(1n)).resolves.toEqual([]);
+    await expect(validate(999n)).resolves.toEqual([]);
+    await expect(validate(0n)).resolves.toContain(
+      'Amount must be greater than 0'
+    );
+  });
+});
