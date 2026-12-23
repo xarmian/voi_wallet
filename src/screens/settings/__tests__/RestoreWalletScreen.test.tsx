@@ -9,6 +9,7 @@ import algosdk from 'algosdk';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import RestoreWalletScreen from '../RestoreWalletScreen';
 import { lightTheme } from '@/constants/themes';
+import * as DocumentPicker from 'expo-document-picker';
 import { BackupError, BackupService } from '@/services/backup';
 import {
   NOT_FRESH_LINE,
@@ -661,6 +662,157 @@ describe('restore screen: the old-PIN step (onboarding, the device still has a P
       await fireEvent.press(await view.findByText('Confirm restore'));
     }
 
+    describe('a file picker still open', () => {
+      const PICKED = {
+        canceled: false,
+        assets: [{ uri: 'file:///b.voibackup', name: 'b.voibackup' }],
+      };
+      const cover = (up: boolean) => act(async () => setCovered(up));
+      beforeEach(() => {
+        jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+        jest.mocked(BackupService.restoreBackup).mockClear();
+      });
+      afterEach(() => cover(false));
+
+      /** Tap the chooser and leave its picker open. */
+      async function openPicker(view: Awaited<ReturnType<typeof render>>) {
+        let settle!: { pick: () => void; cancel: () => void; fail: () => void };
+        jest.mocked(DocumentPicker.getDocumentAsync).mockImplementationOnce(
+          () =>
+            new Promise((resolve, reject) => {
+              settle = {
+                pick: () => resolve(PICKED as never),
+                cancel: () => resolve({ canceled: true, assets: null }),
+                fail: () => reject(new Error('picker failed')),
+              };
+            })
+        );
+        // 'click', not press: press waits for the handler, which stays pending
+        // for as long as the picker is open.
+        await fireEvent(await view.findByText('Select Backup File'), 'click');
+        return {
+          pick: () => act(async () => settle.pick()),
+          cancel: () => act(async () => settle.cancel()),
+          fail: () => act(async () => settle.fail()),
+        };
+      }
+
+      async function expectDropped(view: Awaited<ReturnType<typeof verified>>) {
+        expect(view.queryByText('Confirm password')).toBeNull();
+        expect(view.queryByText('Confirm restore')).toBeNull();
+        expect(view.queryByText(/b\.voibackup/)).toBeNull();
+        await act(async () => mockConfirmRestore());
+        expect(BackupService.restoreBackup).not.toHaveBeenCalled();
+      }
+
+      it('a lock while it is open: the file picked after it is dropped', async () => {
+        const view = await verified();
+        const picker = await openPicker(view);
+        await cover(true);
+        await picker.pick();
+        await cover(false);
+        expect(view.getByText(NORMAL)).toBeTruthy();
+        await expectDropped(view);
+      });
+
+      it('the session timing out while it is open: the file picked after it is dropped', async () => {
+        jest.useFakeTimers();
+        try {
+          const view = await verified();
+          const picker = await openPicker(view);
+          await act(async () => {
+            jest.advanceTimersByTime(5 * 60 * 1000 + 1);
+          });
+          expect(mockClearRestoreVault).toHaveBeenCalledTimes(1);
+          await picker.pick();
+          expect(view.getByText(NORMAL)).toBeTruthy();
+          await expectDropped(view);
+        } finally {
+          jest.useRealTimers();
+        }
+      });
+
+      it('a file picked in an ended session is not taken into the next one', async () => {
+        const view = await verified();
+        const picker = await openPicker(view);
+        await cover(true);
+        await cover(false);
+        mockUnlockForRestore.mockResolvedValue({
+          status: 'verified',
+          epoch: 9,
+        });
+        await fireEvent.changeText(view.getByLabelText('Old PIN'), '123456');
+        await fireEvent.press(view.getByText('Continue'));
+        await picker.pick();
+        expect(view.getByText('Select Backup File')).toBeTruthy();
+        await expectDropped(view);
+      });
+
+      it.each(['background', 'inactive'])(
+        'going %s and back under it keeps the session, and the restore carries its epoch',
+        async (state) => {
+          const view = await verified();
+          jest
+            .mocked(BackupService.validateBackupFile)
+            .mockResolvedValue({ accountCount: 1 } as never);
+          jest
+            .mocked(BackupService.restoreBackup)
+            .mockResolvedValue(restoreResult(false) as never);
+          const picker = await openPicker(view);
+          await act(async () => handler(state));
+          expect(mockClearRestoreVault).not.toHaveBeenCalled();
+          await picker.pick();
+          await act(async () => handler('active'));
+          await fireEvent.press(view.getByText('Confirm password'));
+          await fireEvent.press(await view.findByText('Confirm restore'));
+          expect(BackupService.restoreBackup).toHaveBeenCalledTimes(1);
+          expect(BackupService.restoreBackup).toHaveBeenCalledWith(
+            'file:///b.voibackup',
+            'pw',
+            { oldPinSession: { epoch: 1 } }
+          );
+        }
+      );
+
+      it.each(['pick', 'cancel', 'fail'] as const)(
+        'once it has closed (%s), going to the background ends the session as before',
+        async (how) => {
+          const view = await verified();
+          const picker = await openPicker(view);
+          await act(async () => handler('background'));
+          await picker[how]();
+          await act(async () => handler('active'));
+          expect(mockClearRestoreVault).not.toHaveBeenCalled();
+          await act(async () => handler('background'));
+          expect(mockClearRestoreVault).toHaveBeenCalledTimes(1);
+          expect(view.getByText(NORMAL)).toBeTruthy();
+          await expectDropped(view);
+        }
+      );
+
+      it('a second tap refused while it is open does not count as its closing', async () => {
+        const view = await verified();
+        const picker = await openPicker(view);
+        const second = await openPicker(view);
+        await second.fail();
+        await act(async () => handler('background'));
+        expect(mockClearRestoreVault).not.toHaveBeenCalled();
+        await picker.pick();
+        expect(view.getByText('Confirm password')).toBeTruthy();
+      });
+
+      it('from Settings, a lock while it is open still opens the password step for the file', async () => {
+        mockHasPin = true;
+        mockAccountCount = 2;
+        const view = await render(<RestoreWalletScreen />);
+        const picker = await openPicker(view);
+        await cover(true);
+        await picker.pick();
+        await cover(false);
+        expect(view.getByText('Confirm password')).toBeTruthy();
+      });
+    });
+
     // The real cover store, as RootLockBoundary drives it.
     describe('the lock cover', () => {
       const cover = (up: boolean) => act(async () => setCovered(up));
@@ -842,12 +994,36 @@ describe('restore screen: the old-PIN step (onboarding, the device still has a P
         expect(mockGoBack).not.toHaveBeenCalled();
       });
 
+      it('lands on Home with no PIN when no account holds a key', async () => {
+        const { ok } = await finished();
+        mockHasPin = false;
+        mockKeyBearing.mockResolvedValue(false);
+        await act(async () => ok());
+        expect(mockRecheck).toHaveBeenCalledTimes(1);
+        expect(mockDispatch).toHaveBeenCalledTimes(1);
+        expect(mockDispatch).toHaveBeenCalledWith(HOME_RESET);
+      });
+
       it.each([
         ['no account', () => (mockAccountCount = 0)],
-        ['no PIN', () => (mockHasPin = false)],
+        [
+          'no PIN and an account that holds a key',
+          () => {
+            mockHasPin = false;
+            mockKeyBearing.mockResolvedValue(true);
+          },
+        ],
+        [
+          'no PIN and a key-bearing read that fails',
+          () => {
+            mockHasPin = false;
+            mockKeyBearing.mockRejectedValue(new Error('storage unavailable'));
+          },
+        ],
         ['a PIN read that fails', () => (mockHasPinFails = true)],
       ])('goes nowhere with %s', async (_case, arrange) => {
         const { ok } = await finished();
+        mockKeyBearing.mockResolvedValue(false);
         arrange();
         await act(async () => ok());
         expect(mockRecheck).toHaveBeenCalledTimes(1);

@@ -155,13 +155,17 @@ export default function RestoreWalletScreen() {
       setShowPasswordModal(!!selectedFile && !restoreInFlight.current);
     }
   }, [covered, selectedFile]);
-  // Bumped whenever the screen is left or the app leaves the foreground, except
-  // for 'inactive' while the step's biometric check runs (the OS prompt itself
-  // causes it; see the AppState listener). A PIN check that started before the
-  // bump must not fill the vault when it ends.
+  // Bumped whenever the screen is left, a lock comes or the app leaves the
+  // foreground, except for 'inactive' while the step's biometric check runs and
+  // for any change while this screen's file picker is open (the OS prompt and
+  // the picker cause those themselves; see the AppState listener). A PIN check
+  // that started before the bump must not fill the vault when it ends.
   const oldPinGeneration = useRef(0);
   // True while the old-PIN step's biometric check runs (its OS prompt is up).
   const biometricPromptActive = useRef(false);
+  // The file picker calls not yet settled. A count: a second tap is refused at
+  // once, and that must not read as the first picker closing.
+  const openPickers = useRef(0);
   const sessionTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const endOldPinSession = useCallback(
@@ -240,14 +244,19 @@ export default function RestoreWalletScreen() {
   }, [inForgottenStep]);
 
   // The vault is cleared when the user leaves, the app leaves the foreground,
-  // or the session times out; the step returns. One exception: the OS
+  // or the session times out; the step returns. Two exceptions. The OS
   // biometric prompt moves iOS to 'inactive' while it is up, so 'inactive'
   // during the step's own biometric check does not end the session (that would
-  // cancel the check the person is authenticating). 'background' always does.
+  // cancel the check the person is authenticating); 'background' does. And the
+  // file picker is another activity on Android, which reports 'background' for
+  // every pick, so no change ends the session while this screen's picker is
+  // open. The session timer and the lock still do, and AuthContext locks an app
+  // that was in the background for more than its grace period.
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'active') return;
       if (state === 'inactive' && biometricPromptActive.current) return;
+      if (openPickers.current > 0) return;
       endOldPinSession('needed');
     });
     return () => {
@@ -286,11 +295,17 @@ export default function RestoreWalletScreen() {
   }, []);
 
   const handleSelectFile = useCallback(async () => {
+    const epoch = oldPinEpoch.current;
+    openPickers.current += 1;
     try {
       const result = await DocumentPicker.getDocumentAsync({
         type: '*/*',
         copyToCacheDirectory: true,
       });
+
+      // The old-PIN session the picker was opened in has ended: the PIN step is
+      // back, and a file must not open its password step over it.
+      if (oldPinEpoch.current !== epoch) return;
 
       if (result.canceled || !result.assets || result.assets.length === 0) {
         return;
@@ -321,6 +336,8 @@ export default function RestoreWalletScreen() {
       Alert.alert('Error', 'Failed to select file. Please try again.', [
         { text: 'OK' },
       ]);
+    } finally {
+      openPickers.current -= 1;
     }
   }, []);
 
@@ -420,8 +437,8 @@ export default function RestoreWalletScreen() {
             // where the restored keys still have no PIN. Anything else keeps
             // the PIN it has: from Settings the session simply carries on, and
             // from onboarding the auth state is re-read and the person lands on
-            // Home, under the lock cover unless they have just unlocked
-            // (DOC-507 3.6).
+            // Home, under the lock cover if there is a PIN and they have not
+            // just unlocked (DOC-507 3.6).
             if (result.settingsRestored) {
               const toSecuritySetup = () =>
                 navigation.dispatch(
@@ -484,13 +501,18 @@ export default function RestoreWalletScreen() {
               await useWalletStore.getState().refresh();
               // Home must not be drawn before the recheck has ruled.
               await recheckAuthState();
-              // With no account or no PIN, or a PIN that cannot be read, setup,
-              // the pending-PIN resume or the recovery screen owns what is next.
+              // Stay put with no account (setup), a key-bearing account with no
+              // PIN (the pending-PIN resume) or a read that fails (the recovery
+              // screen). Accounts that hold no key need no PIN.
               if (!useWalletStore.getState().wallet?.accounts.length) return;
-              const pinSet = await AccountSecureStorage.hasPinStrict().catch(
-                () => false
-              );
-              if (!pinSet) return;
+              try {
+                const needsPin =
+                  !(await AccountSecureStorage.hasPinStrict()) &&
+                  (await MultiAccountWalletService.hasKeyBearingAccountStrict());
+                if (needsPin) return;
+              } catch {
+                return;
+              }
               navigation.dispatch(
                 CommonActions.reset({
                   index: 0,
