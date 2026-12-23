@@ -27,6 +27,7 @@ function jsxTree() {
     name: string;
     inBoundary: boolean;
     inProvider: boolean;
+    inHidden: boolean;
     wrapsBoundary: boolean;
   }[] = [];
   const visit = (node: ts.Node) => {
@@ -40,6 +41,7 @@ function jsxTree() {
         name: tag,
         inBoundary: ancestors(node, 'RootLockBoundary'),
         inProvider: ancestors(node, 'BottomSheetModalProvider'),
+        inHidden: ancestors(node, 'HiddenBehindSheet'),
         wrapsBoundary:
           tag === 'BottomSheetModalProvider' &&
           ts.isJsxElement(node) &&
@@ -71,4 +73,12 @@ it('DEFECT the navigator and the host are inside both the lock boundary and the 
     expect(rows[0].inBoundary).toBe(true);
     expect(rows[0].inProvider).toBe(true);
   }
+});
+// A sheet draws above both, so neither may be reachable behind it.
+it('hides the navigator and the host from screen readers behind a sheet', () => {
+  const tree = jsxTree();
+  expect(tree.filter((row) => row.inHidden).map((row) => row.name)).toEqual([
+    'NavigationActivityWrapper',
+    'WalletConnectHost',
+  ]);
 });

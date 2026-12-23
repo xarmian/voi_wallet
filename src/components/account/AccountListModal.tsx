@@ -9,6 +9,7 @@ import {
   Alert,
 } from 'react-native';
 import { Ionicons } from '@/components/common/Ionicons';
+import { SheetModal } from '@/components/common/SheetModal';
 import {
   useThemedStyles,
   useThemeColors,
@@ -16,11 +17,8 @@ import {
 } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { useBottomSheetModalVisibility } from '@/hooks/useBottomSheetModalVisibility';
-import {
-  BottomSheetModal,
-  BottomSheetBackdrop,
-  BottomSheetFlatList,
-} from '@gorhom/bottom-sheet';
+import { BottomSheetBackdrop, BottomSheetFlatList } from '@gorhom/bottom-sheet';
+import type { BottomSheetModal } from '@gorhom/bottom-sheet';
 import { BottomSheetDefaultBackdropProps } from '@gorhom/bottom-sheet/lib/typescript/components/bottomSheetBackdrop/types';
 import {
   useAccounts,
@@ -266,7 +264,7 @@ export default function AccountListModal({
   );
 
   return (
-    <BottomSheetModal
+    <SheetModal
       containerStyle={bottomSheetColumnStyle}
       ref={bottomSheetRef}
       snapPoints={snapPoints}
@@ -307,7 +305,7 @@ export default function AccountListModal({
         stickyHeaderIndices={[0]}
         style={styles.list}
       />
-    </BottomSheetModal>
+    </SheetModal>
   );
 }
 

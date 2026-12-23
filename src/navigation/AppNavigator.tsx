@@ -85,6 +85,7 @@ import { NFTToken, ARC72Collection } from '@/types/nft';
 import { SerializableClaimableItem } from '@/types/claimable';
 import { contentColumnStyle } from '@/constants/layout';
 import { NFTBackground } from '@/components/common/NFTBackground';
+import { HiddenBehindSheet } from '@/components/common/SheetModal';
 import { GlassTabBar } from '@/components/navigation/GlassTabBar';
 import { useStackAnimation } from './useStackAnimation';
 import { settingsTabListeners } from './settingsTabListeners';
@@ -1607,8 +1608,10 @@ export default function AppNavigator() {
             {/* Inside the boundary: a portalled bottom sheet renders in this
                 provider's host, so it must sit under the cover's hiding. */}
             <BottomSheetModalProvider>
-              <NavigationActivityWrapper />
-              <WalletConnectHost />
+              <HiddenBehindSheet>
+                <NavigationActivityWrapper />
+                <WalletConnectHost />
+              </HiddenBehindSheet>
             </BottomSheetModalProvider>
           </RootLockBoundary>
         </NavigationContainer>

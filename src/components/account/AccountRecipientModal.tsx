@@ -20,6 +20,7 @@ import {
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { Image } from 'expo-image';
 import { Ionicons } from '@/components/common/Ionicons';
+import { SheetModal } from '@/components/common/SheetModal';
 import {
   useThemedStyles,
   useThemeColors,
@@ -32,11 +33,8 @@ import {
   useEnlargedText,
   wordFitMultiplier,
 } from '@/hooks/useEnlargedText';
-import {
-  BottomSheetModal,
-  BottomSheetBackdrop,
-  BottomSheetFlatList,
-} from '@gorhom/bottom-sheet';
+import { BottomSheetBackdrop, BottomSheetFlatList } from '@gorhom/bottom-sheet';
+import type { BottomSheetModal } from '@gorhom/bottom-sheet';
 import { BottomSheetDefaultBackdropProps } from '@gorhom/bottom-sheet/lib/typescript/components/bottomSheetBackdrop/types';
 import { useAccounts, useActiveAccount } from '@/store/walletStore';
 import { AccountMetadata } from '@/types/wallet';
@@ -444,7 +442,7 @@ export default function AccountRecipientModal({
   }[activeTab.id];
 
   return (
-    <BottomSheetModal
+    <SheetModal
       containerStyle={bottomSheetColumnStyle}
       ref={bottomSheetRef}
       snapPoints={snapPoints}
@@ -604,7 +602,7 @@ export default function AccountRecipientModal({
         stickyHeaderIndices={[0]}
         style={styles.list}
       />
-    </BottomSheetModal>
+    </SheetModal>
   );
 }
 
