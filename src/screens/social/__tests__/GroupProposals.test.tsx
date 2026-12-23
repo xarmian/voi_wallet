@@ -1502,6 +1502,21 @@ describe('checking the signing key again on the review screen', () => {
     }
   );
 
+  it('does not ask once the group balance cannot be read', async () => {
+    const { v, read } = await pressWhileReading();
+    mockGetAccountBalance.mockImplementationOnce(() => {
+      throw Error('offline');
+    });
+    // Another payment that was sent makes the screen read the balance again.
+    const other = proposal([pay({ amount: 2n })]);
+    mockRow.proposals = [proposal(), { ...other, status: 'sent' }];
+    await v.rerender(reviewScreen());
+    expect(v.getByText("Couldn't read the group balance.")).toBeTruthy();
+    expect(v.queryByLabelText('Approve')).toBeNull();
+    await read.answer(sameKey);
+    expectNotAsked();
+  });
+
   it('drops the press when the proposal is unavailable for a moment', async () => {
     const { v, read } = await pressWhileReading();
     mockRow.proposals = [{ ...proposal(), status: 'checking' }];

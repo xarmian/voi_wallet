@@ -352,14 +352,26 @@ function Review({ group, address, ready }: GroupProps) {
       setBusy(false);
     }
   }
+  const canConfirm =
+    finished &&
+    canReview &&
+    !!source &&
+    !!details &&
+    !!balance &&
+    !error &&
+    !failed &&
+    !reason &&
+    !details.changedKey &&
+    !funding;
   // A key read that is still running may find a changed key, so a press waits for
   // it before asking the user to authenticate. The press is only for the details
-  // the user saw, and goes ahead from the render that has the answer.
-  const keepWaiting =
-    details === waiting && !settled && !reason && canReview && !funding;
+  // the user saw, and goes ahead from the render that has the answer. It ends
+  // when the button would be off or gone.
+  const pressStands = canConfirm && details === waiting;
+  const keepWaiting = pressStands && !settled;
   const endWait = useEffectEvent(() => {
     setWaiting(undefined);
-    if (details === waiting) void confirm();
+    if (pressStands) void confirm();
   });
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- A press goes ahead or ends as soon as the render it waits for is in.
@@ -486,14 +498,7 @@ function Review({ group, address, ready }: GroupProps) {
                     ? 'Send approval again'
                     : 'Approve'
               }
-              disabled={
-                !finished ||
-                !!reason ||
-                !!details.changedKey ||
-                !!funding ||
-                busy ||
-                !!waiting
-              }
+              disabled={!canConfirm || busy || !!waiting}
               loading={busy || !!waiting}
               onPress={() => void confirm()}
             />
