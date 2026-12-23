@@ -69,7 +69,9 @@ const mockNav = {
 const mockApproveChange = jest.fn();
 const mockReadMember = jest.fn();
 const mockProposeChange = jest.fn();
+const mockPropose = jest.fn();
 let mockRoute: object | undefined;
+let mockFocused = true;
 jest.mock('@/services/messaging/groups/create', () => ({
   ...jest.requireActual('@/services/messaging/groups/create'),
   readMember: (account: string) => mockReadMember(account),
@@ -82,6 +84,7 @@ jest.mock('@/services/messaging/groups/approve', () => ({
   ...jest.requireActual('@/services/messaging/groups/approve'),
   approveChange: (...args: unknown[]) => mockApproveChange(...args),
   proposeChange: (...args: unknown[]) => mockProposeChange(...args),
+  proposeToGroup: (...args: unknown[]) => mockPropose(...args),
   rejectProposal: (...args: unknown[]) => mockReject(...args),
   approveProposal: (...args: unknown[]) => mockApprove(...args),
 }));
@@ -100,7 +103,10 @@ jest.mock('@react-navigation/native', () => ({
     },
   }),
   useFocusEffect: (effect: () => void) =>
-    require('react').useEffect(effect, [effect]),
+    require('react').useEffect(
+      () => (mockFocused ? effect() : undefined),
+      [effect, mockFocused]
+    ),
 }));
 jest.mock('../GroupRoute', () => ({
   GroupRoute: ({ screen: Screen }: any) => (
@@ -213,6 +219,7 @@ const mockRow = {
 };
 beforeEach(() => {
   mockRoute = undefined;
+  mockFocused = true;
   mockRow.list = list;
   mockRow.rawList = undefined;
   mockRow.members = list.members;
@@ -235,7 +242,9 @@ beforeEach(() => {
   mockProposeChange
     .mockReset()
     .mockResolvedValue({ confirmed: false, txId: 'note' });
+  mockPropose.mockReset().mockResolvedValue({ confirmed: true });
   mockRow.proposals = [proposal()];
+  mockRow.proposalRound = 20;
   mockNav.navigate.mockClear();
   mockReject.mockReset();
   mockCheckSend.mockReset().mockResolvedValue({ quote: { total: 1000n } });
@@ -1301,5 +1310,327 @@ describe.each(['close button', 'scrim'])('rejection sheet %s', (control) => {
     expect(v.queryByText('Reject proposal')).toBeTruthy();
     await act(async () => resolve({ confirmed: true }));
     expect(v.queryByText('Reject proposal')).toBeNull();
+  });
+});
+
+describe('checking the signing key again on the review screen', () => {
+  const { approvalCopy, holdDraft } =
+    require('../useGroupProposals') as typeof import('../useGroupProposals');
+  const sameKey = { isRekeyed: false };
+  const changedKey = { isRekeyed: true, authAddress: c.addr };
+  const prompt = jest.fn();
+  let alert: jest.SpyInstance;
+  let unregister: () => void;
+  beforeEach(() => {
+    prompt.mockReset().mockResolvedValue(true);
+    unregister = registerFreshAuthPrompter(prompt);
+    alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    unregister();
+    alert.mockRestore();
+  });
+
+  const reviewScreen = () => {
+    const Screen = require('../GroupProposalReviewScreen').default;
+    return inProviders(<Screen />);
+  };
+  function holdRead() {
+    const { promise, resolve, reject } = Promise.withResolvers<object>();
+    mockGetRekeyInfo.mockReturnValueOnce(promise);
+    return {
+      answer: (info: object) => act(async () => resolve(info)),
+      fail: () => act(async () => reject(Error('offline'))),
+    };
+  }
+  type Screen = Awaited<ReturnType<typeof render>>;
+  async function setFocused(v: Screen, focused: boolean) {
+    mockFocused = focused;
+    await v.rerender(reviewScreen());
+  }
+  async function nextRound(v: Screen) {
+    const read = holdRead();
+    const reads = mockGetRekeyInfo.mock.calls.length;
+    mockRow.proposalRound++;
+    await v.rerender(reviewScreen());
+    expect(mockGetRekeyInfo).toHaveBeenCalledTimes(reads + 1);
+    return read;
+  }
+  async function reviewInNewRound() {
+    const v = await render(reviewScreen());
+    return { v, read: await nextRound(v) };
+  }
+  async function pressWhileReading() {
+    const { v, read } = await reviewInNewRound();
+    await fireEvent.press(v.getByLabelText('Approve'));
+    expect(v.getByLabelText('Approve')).toBeBusy();
+    expect(v.getByLabelText('Approve')).toBeDisabled();
+    return { v, read };
+  }
+  function expectNotAsked() {
+    expect(prompt).not.toHaveBeenCalled();
+    expect(mockApprove).not.toHaveBeenCalled();
+    expect(alert).not.toHaveBeenCalled();
+  }
+  async function expectNewPressWorks(v: Screen) {
+    expect(v.getByLabelText('Approve')).not.toBeBusy();
+    expect(v.getByLabelText('Approve')).toBeEnabled();
+    await fireEvent.press(v.getByLabelText('Approve'));
+    expect(prompt).toHaveBeenCalledTimes(1);
+    expect(mockApprove).toHaveBeenCalledTimes(1);
+  }
+
+  it('keeps the button off until the first answer', async () => {
+    const read = holdRead();
+    const v = await render(reviewScreen());
+    expect(v.getByText(approvalCopy.checking)).toBeTruthy();
+    expect(v.getByLabelText('Approve')).toBeDisabled();
+    await read.answer(sameKey);
+    expect(v.queryByText(approvalCopy.checking)).toBeNull();
+    expect(v.getByLabelText('Approve')).toBeEnabled();
+  });
+
+  it('starts over when the screen is shown again', async () => {
+    const v = await render(reviewScreen());
+    expect(v.getByLabelText('Approve')).toBeEnabled();
+    const read = holdRead();
+    await setFocused(v, false);
+    await setFocused(v, true);
+    expect(v.getByText(approvalCopy.checking)).toBeTruthy();
+    expect(v.getByLabelText('Approve')).toBeDisabled();
+    await read.answer(sameKey);
+    expect(v.getByLabelText('Approve')).toBeEnabled();
+  });
+
+  it.each(['changed', 'unavailable'] as const)(
+    'keeps Approve in place until the read of a new round says %s',
+    async (reason) => {
+      const { v, read } = await reviewInNewRound();
+      expect(v.queryByText(approvalCopy.checking)).toBeNull();
+      expect(v.getByLabelText('Approve')).toBeEnabled();
+      await (reason === 'changed' ? read.answer(changedKey) : read.fail());
+      expect(v.getByText(approvalCopy[reason])).toBeTruthy();
+      expect(v.getByLabelText('Approve')).toBeDisabled();
+    }
+  );
+
+  it('ignores an older read that answers after a newer one', async () => {
+    const { v, read: older } = await reviewInNewRound();
+    const newer = await nextRound(v);
+    await newer.answer(changedKey);
+    await older.answer(sameKey);
+    expect(v.getByText(approvalCopy.changed)).toBeTruthy();
+    expect(v.getByLabelText('Approve')).toBeDisabled();
+  });
+
+  it('waits for the running read, then asks and approves once', async () => {
+    const { v, read } = await reviewInNewRound();
+    const button = v.getByLabelText('Approve');
+    await act(async () => {
+      await fireEvent.press(button);
+      await fireEvent.press(button);
+    });
+    expect(v.getByLabelText('Approve')).toBeBusy();
+    expect(prompt).not.toHaveBeenCalled();
+    expect(mockApprove).not.toHaveBeenCalled();
+    await read.answer(sameKey);
+    expect(prompt).toHaveBeenCalledTimes(1);
+    expect(prompt).toHaveBeenCalledWith(
+      'approve_group_payment',
+      expect.anything()
+    );
+    expect(mockApprove.mock.calls).toEqual([
+      [
+        {
+          account: b.addr,
+          group,
+          id: pay().txID(),
+          maxFee: 1000n,
+          signal: expect.any(AbortSignal),
+        },
+        expect.anything(),
+      ],
+    ]);
+    expect(alert).not.toHaveBeenCalled();
+  });
+
+  it.each(['changed', 'unavailable'] as const)(
+    'neither asks nor approves when the running read says %s',
+    async (reason) => {
+      const { v, read } = await pressWhileReading();
+      await (reason === 'changed' ? read.answer(changedKey) : read.fail());
+      expectNotAsked();
+      expect(v.getByText(approvalCopy[reason])).toBeTruthy();
+      expect(v.getByLabelText('Approve')).toBeDisabled();
+      expect(v.getByLabelText('Approve')).not.toBeBusy();
+    }
+  );
+
+  it('follows a newer read that finds a changed key, not the one running at the press', async () => {
+    const { v, read: older } = await pressWhileReading();
+    const newer = await nextRound(v);
+    expect(v.getByLabelText('Approve')).toBeBusy();
+    await newer.answer(changedKey);
+    expect(v.getByLabelText('Approve')).not.toBeBusy();
+    await older.answer(sameKey);
+    expectNotAsked();
+    expect(v.getByText(approvalCopy.changed)).toBeTruthy();
+    expect(v.getByLabelText('Approve')).toBeDisabled();
+    expect(v.getByLabelText('Approve')).not.toBeBusy();
+  });
+
+  it('goes ahead from a newer read while the one running at the press never answers', async () => {
+    const { v } = await pressWhileReading();
+    const newer = await nextRound(v);
+    expectNotAsked();
+    await newer.answer(sameKey);
+    expect(prompt).toHaveBeenCalledTimes(1);
+    expect(mockApprove).toHaveBeenCalledTimes(1);
+    expect(alert).not.toHaveBeenCalled();
+  });
+
+  it.each(['withdrawn', 'sent'] as const)(
+    'does not ask when the proposal is %s before the read answers',
+    async (status) => {
+      const { v, read } = await pressWhileReading();
+      mockRow.proposals = [{ ...proposal(), status }];
+      await v.rerender(reviewScreen());
+      await read.answer(sameKey);
+      expectNotAsked();
+      expect(v.getByText('This proposal is no longer available.')).toBeTruthy();
+      expect(v.queryByLabelText('Approve')).toBeNull();
+    }
+  );
+
+  it('does not ask once the group balance cannot be read', async () => {
+    const { v, read } = await pressWhileReading();
+    mockGetAccountBalance.mockImplementationOnce(() => {
+      throw Error('offline');
+    });
+    // Another payment that was sent makes the screen read the balance again.
+    const other = proposal([pay({ amount: 2n })]);
+    mockRow.proposals = [proposal(), { ...other, status: 'sent' }];
+    await v.rerender(reviewScreen());
+    expect(v.getByText("Couldn't read the group balance.")).toBeTruthy();
+    expect(v.queryByLabelText('Approve')).toBeNull();
+    await read.answer(sameKey);
+    expectNotAsked();
+  });
+
+  it('drops the press when the proposal is unavailable for a moment', async () => {
+    const { v, read } = await pressWhileReading();
+    mockRow.proposals = [{ ...proposal(), status: 'checking' }];
+    await v.rerender(reviewScreen());
+    // Available again in the same render as the answer.
+    await act(async () => {
+      await read.answer(sameKey);
+      mockRow.proposals = [proposal()];
+      await v.rerender(reviewScreen());
+    });
+    expectNotAsked();
+    await expectNewPressWorks(v);
+  });
+
+  it.each([
+    [
+      'the proposal is read again',
+      async (v: Screen) => {
+        const state = proposal();
+        mockRow.proposals = [
+          { ...state, note: { ...state.note, txId: 'newer note' } },
+        ];
+        await v.rerender(reviewScreen());
+      },
+    ],
+    [
+      'Retry',
+      async (v: Screen) => {
+        mockGetAccountBalance.mockImplementationOnce(() => {
+          throw Error('offline');
+        });
+        const other = proposal([pay({ amount: 2n })]);
+        mockRow.proposals = [proposal(), { ...other, status: 'sent' }];
+        await v.rerender(reviewScreen());
+        await fireEvent.press(v.getByLabelText('Retry'));
+      },
+    ],
+  ])(
+    'needs a new press for details loaded again after %s',
+    async (_, loadAgain) => {
+      const { v, read } = await pressWhileReading();
+      const loads = mockGetSuggestedParams.mock.calls.length;
+      await loadAgain(v);
+      expect(mockGetSuggestedParams).toHaveBeenCalledTimes(loads + 1);
+      expect(v.getByLabelText('Approve')).not.toBeBusy();
+      await read.answer(sameKey);
+      expectNotAsked();
+      await expectNewPressWorks(v);
+    }
+  );
+
+  it.each([
+    ['membership', 'removed'],
+    ['historyStatus', 'unchecked'],
+  ] as const)(
+    'neither asks nor alerts when the signer goes away with %s %s',
+    async (field, value) => {
+      const { v, read } = await pressWhileReading();
+      mockRow[field] = value;
+      await v.rerender(reviewScreen());
+      await read.answer(sameKey);
+      expectNotAsked();
+      expect(v.queryByLabelText('Approve')).toBeNull();
+    }
+  );
+
+  it('needs a new press after the screen is left and shown again', async () => {
+    const { v, read: older } = await pressWhileReading();
+    await setFocused(v, false);
+    expect(v.getByLabelText('Approve')).not.toBeBusy();
+    const newer = holdRead();
+    await setFocused(v, true);
+    await older.answer(sameKey);
+    await newer.answer(sameKey);
+    expectNotAsked();
+    await expectNewPressWorks(v);
+  });
+
+  it.each([
+    ['the same key', sameKey],
+    ['a changed key', changedKey],
+  ])(
+    'does nothing when the screen is left before the read answers with %s',
+    async (_, info) => {
+      const { v, read } = await pressWhileReading();
+      await v.unmount();
+      await read.answer(info);
+      expectNotAsked();
+    }
+  );
+
+  it('does not propose when the running read finds a changed key', async () => {
+    const txns = [pay()];
+    const release = holdDraft({
+      account: b.addr,
+      group,
+      txns,
+      description: 'Trip fare',
+      window: 1,
+    });
+    mockRoute = { mode: 'propose', proposalId: txns[0].txID() };
+    try {
+      const { v, read } = await reviewInNewRound();
+      await fireEvent.press(v.getByLabelText('Propose'));
+      expect(v.getByLabelText('Propose')).toBeBusy();
+      expect(prompt).not.toHaveBeenCalled();
+      await read.answer(changedKey);
+      expectNotAsked();
+      expect(mockPropose).not.toHaveBeenCalled();
+      expect(v.getByText(approvalCopy.changed)).toBeTruthy();
+      expect(v.getByLabelText('Propose')).toBeDisabled();
+      expect(v.getByLabelText('Propose')).not.toBeBusy();
+    } finally {
+      release();
+    }
   });
 });

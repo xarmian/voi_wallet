@@ -168,12 +168,17 @@ export const approvalCopy = {
   unavailable: "Couldn't check your signing key.",
 };
 export type ApprovalReason = keyof typeof approvalCopy;
-export function useApprovalReason(
+interface KeyRequest {
+  signer?: string;
+  round?: number;
+  address: string;
+}
+
+export function useApprovalCheck(
   row: GroupRow | null,
   address: string,
-  ready: boolean,
-  { backgroundRefresh = false } = {}
-): ApprovalReason | undefined {
+  ready: boolean
+): { reason?: ApprovalReason; settled: boolean } {
   const signer =
     ready && row?.membership === 'member' && row.historyStatus === 'ok'
       ? row?.members?.find((m) => m.account === address)?.signer
@@ -181,46 +186,62 @@ export function useApprovalReason(
   const accounts = useWalletStore((s) => s.wallet?.accounts);
   const record = accounts?.find((a) => a.address === signer);
   const [checked, setChecked] = useState<{
-    address: string;
-    signer: string;
+    request: KeyRequest;
     auth: string | null;
   }>();
   const round = row?.proposalRound;
-  const request = useMemo(
+  const request = useMemo<KeyRequest>(
     () => ({ signer, round, address }),
     [signer, round, address]
   );
+  // Every round reads the key again, every few seconds. The last answer stays
+  // until the new one is in, so that buttons and text don't move each time.
   useFocusEffect(
     useCallback(() => {
       const { address, signer } = request;
-      if (!backgroundRefresh || !signer) setChecked(undefined);
-      if (!signer) return;
+      if (!signer) {
+        setChecked(undefined);
+        return;
+      }
       let active = true;
       void readAuthAddress(address, { fresh: true })
         .catch(() => null)
         .then((auth) => {
-          if (active) setChecked({ address, signer, auth });
+          if (active) setChecked({ request, auth });
         });
       return () => {
         active = false;
       };
-    }, [request, backgroundRefresh])
+    }, [request])
   );
+  useFocusEffect(useCallback(() => () => setChecked(undefined), []));
   const auth =
-    checked?.address === address && checked.signer === signer
+    checked?.request.address === address && checked.request.signer === signer
       ? checked.auth
       : undefined;
-  if (row?.alerts.some((a) => a.kind === 'self')) return 'changed';
-  if (!signer || auth === undefined) return 'checking';
-  if (!auth) return 'unavailable';
-  if (auth !== signer) return 'changed';
-  if (
-    !record ||
-    (record.type !== AccountType.STANDARD &&
-      record.type !== AccountType.LEDGER) ||
-    isPostQuantumRecord(record)
-  )
-    return 'unsupported';
+  function findReason(): ApprovalReason | undefined {
+    if (row?.alerts.some((a) => a.kind === 'self')) return 'changed';
+    if (!signer || auth === undefined) return 'checking';
+    if (!auth) return 'unavailable';
+    if (auth !== signer) return 'changed';
+    if (
+      !record ||
+      (record.type !== AccountType.STANDARD &&
+        record.type !== AccountType.LEDGER) ||
+      isPostQuantumRecord(record)
+    )
+      return 'unsupported';
+  }
+  // `reason` may still come from the last answer while a newer read runs.
+  return { reason: findReason(), settled: checked?.request === request };
+}
+
+export function useApprovalReason(
+  row: GroupRow | null,
+  address: string,
+  ready: boolean
+) {
+  return useApprovalCheck(row, address, ready).reason;
 }
 
 export function usePaymentSignal() {

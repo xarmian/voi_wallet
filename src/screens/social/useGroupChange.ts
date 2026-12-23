@@ -121,9 +121,7 @@ export function useGroupChange({ group, address, ready }: GroupProps) {
     () => (raw ? parseList(raw) : current),
     [raw, current]
   );
-  const reason = useApprovalReason(row, address, ready, {
-    backgroundRefresh: true,
-  });
+  const reason = useApprovalReason(row, address, ready);
   const { balance, failed, retry: retryBalance } = useGroupBalance(row, ready);
   const { fee, retryFee } = useChangeFee(ready);
   const signal = usePaymentSignal();
