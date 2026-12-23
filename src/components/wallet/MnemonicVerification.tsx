@@ -3,10 +3,10 @@
  * (TASK-45, strengthened by TASK-226).
  *
  * Renders CONTENT ONLY (no SafeAreaView / header / background) so it can be
- * embedded by all three hosts:
+ * embedded by both hosts:
  *   - `CreateWalletScreen` (first-wallet onboarding), inside NFTBackground
- *   - `MnemonicBackupFlow` (add-account), inside its own header + ScrollView
- *   - `VerifyBackupScreen` (post-hoc "verify my backup"), from the Home banner
+ *   - `MnemonicBackupFlow` (add-account, and `RecoveryPhraseScreen` for an
+ *     existing account), inside its own header + ScrollView
  *
  * ## The challenge
  *

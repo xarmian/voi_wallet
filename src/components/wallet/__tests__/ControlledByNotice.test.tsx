@@ -36,7 +36,7 @@ it('links to the auth backup with address only and copies its full address', asy
       name: "This account is controlled by AUTHAD...RESS, and that key hasn't been backed up yet.",
     })
   );
-  expect(mockNavigate).toHaveBeenCalledWith('VerifyBackup', {
+  expect(mockNavigate).toHaveBeenCalledWith('RecoveryPhrase', {
     accountAddress: address,
   });
   await fireEvent.press(

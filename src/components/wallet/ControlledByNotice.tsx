@@ -43,7 +43,9 @@ export default function ControlledByNotice() {
               accessibilityLabel={message}
               accessibilityHint="Back up the controlling account"
               onPress={() =>
-                navigation.navigate('VerifyBackup', { accountAddress: address })
+                navigation.navigate('RecoveryPhrase', {
+                  accountAddress: address,
+                })
               }
             >
               <Text style={styles.message}>{message}</Text>

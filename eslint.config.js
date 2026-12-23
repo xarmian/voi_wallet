@@ -138,7 +138,7 @@ module.exports = [
       // `error` (each disable carries its full rationale at the site):
       //   refs (2): AuthContext.tsx:204 — render-body ref mirror, the inactivity-
       //     lock source of truth; deferring it into an effect reopens a suspend-
-      //     before-commit lock-BYPASS window. VerifyBackupScreen.tsx:80 —
+      //     before-commit lock-BYPASS window. RecoveryPhraseScreen.tsx:86 —
       //     account-guard write-then-read latch pinned on first render, backed by a
       //     real test.
       //   purity (3): SignerAuthModal.tsx:182 — `Date.now()` inside an async submit

@@ -46,8 +46,7 @@ it('keeps secret reveal APIs and direct key reads within the reviewed population
   if (unchecked.join() !== 'services/secure/keyManager.ts')
     problems.push(`readMnemonicUnchecked found in: ${unchecked.join(', ')}`);
   const expectedMnemonic = [
-    'screens/settings/ShowRecoveryPhraseScreen.tsx',
-    'screens/wallet/VerifyBackupScreen.tsx',
+    'screens/wallet/RecoveryPhraseScreen.tsx',
     'services/secure/keyManager.ts',
   ].sort();
   const revealMnemonic = hits(/\brevealMnemonic\s*\(/g);
@@ -89,8 +88,7 @@ it('keeps secret reveal APIs and direct key reads within the reviewed population
 it('keeps every reveal caller behind withFreshAuth', () => {
   const read = (rel: string) => fs.readFileSync(path.join(root, rel), 'utf8');
   const gated = [
-    'screens/settings/ShowRecoveryPhraseScreen.tsx',
-    'screens/wallet/VerifyBackupScreen.tsx',
+    'screens/wallet/RecoveryPhraseScreen.tsx',
     'components/remoteSigner/TransferToAirgapFlow.tsx',
   ];
   for (const rel of gated) {
