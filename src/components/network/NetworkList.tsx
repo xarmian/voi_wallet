@@ -93,7 +93,7 @@ export default function NetworkList({
                 {config.capabilities.mimir && (
                   <Text style={styles.feature}>ARC-200</Text>
                 )}
-                {config.capabilities.envoi && (
+                {(config.capabilities.envoi || config.capabilities.names) && (
                   <Text style={styles.feature}>Names</Text>
                 )}
                 {config.capabilities.pricing && (

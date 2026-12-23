@@ -5,7 +5,7 @@
  */
 import React from 'react';
 import { StyleSheet } from 'react-native';
-import { render } from '@testing-library/react-native';
+import { render, within } from '@testing-library/react-native';
 import { lightTheme } from '@/constants/themes';
 import { useNetworkStore } from '@/store/networkStore';
 import { NetworkId, type NetworkStatus } from '@/types/network';
@@ -103,4 +103,40 @@ it('lists a custom network after the built-ins, marked UNVERIFIED and not TESTNE
   expect(view.getByLabelText('Fixture (Unverified)')).toBeTruthy();
   expect(view.getByText('UNVERIFIED')).toBeTruthy();
   expect(view.queryByText('TESTNET')).toBeNull();
+});
+
+describe('the Names chip', () => {
+  const renderRow = async (name: string) => {
+    const custom = customConfig();
+    setCustomNetworks([custom]);
+    useNetworkStore.setState({
+      currentNetwork: VOI,
+      availableNetworks: [VOI, ALGO, TESTNET],
+      selectableNetworks: [VOI, ALGO, TESTNET, custom.id],
+    });
+    const view = await render(<NetworkList onSelect={jest.fn()} />);
+    return within(view.getByLabelText(name));
+  };
+
+  it('shows once on Voi Mainnet, whose name service is Envoi', async () => {
+    const row = await renderRow('Voi Network');
+    expect(row.getAllByText('Names')).toHaveLength(1);
+  });
+
+  it('shows once on Algorand Mainnet, whose name service is NFD, beside Pricing', async () => {
+    const row = await renderRow('Algorand');
+    expect(row.getAllByText('Names')).toHaveLength(1);
+    expect(row.getAllByText('Pricing')).toHaveLength(1);
+  });
+
+  it('shows once on Algorand Testnet, whose name service is NFD', async () => {
+    const row = await renderRow('Algorand Testnet');
+    expect(row.getAllByText('Names')).toHaveLength(1);
+  });
+
+  it('does not show on a custom network, which has no name service', async () => {
+    const row = await renderRow('Fixture (Unverified)');
+    expect(row.getByText('UNVERIFIED')).toBeTruthy();
+    expect(row.queryByText('Names')).toBeNull();
+  });
 });
