@@ -1,7 +1,7 @@
 import { columnStyle } from '@/constants/layout';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { useCoverPaused } from '@/hooks/useCoverPaused';
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import {
   Modal,
   View,
@@ -50,6 +50,7 @@ export default function PasswordInputModal({
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [hasEdited, setHasEdited] = useState(false);
+  const buttonsRef = useRef<React.ComponentRef<typeof View>>(null);
 
   useEffect(() => {
     if (covered) {
@@ -126,6 +127,7 @@ export default function PasswordInputModal({
         <KeyboardAwareScrollView
           contentContainerStyle={styles.keyboardScrollContainer}
           extraScrollHeight={50}
+          keepVisibleRef={buttonsRef}
         >
           <GlassSurface level={3} style={styles.modal}>
             <Text style={styles.title}>
@@ -265,7 +267,7 @@ export default function PasswordInputModal({
             )}
 
             {/* Buttons */}
-            <View style={styles.buttons}>
+            <View ref={buttonsRef} collapsable={false} style={styles.buttons}>
               <TouchableOpacity
                 style={[styles.button, styles.cancelButton]}
                 onPress={onCancel}
