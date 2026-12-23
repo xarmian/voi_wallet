@@ -880,6 +880,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           STRICT_READ_TIMEOUT_MS,
           'pin_setup_pending read'
         ).catch(() => false);
+        // Covers both verdicts below. setupPin clears the breadcrumb, so without
+        // this a PIN set meanwhile would read as a keystore break.
+        if (pinChangedSinceStart()) {
+          await checkInitialAuthState();
+          return;
+        }
         if (
           isSetupResumeState({
             pending: restoreInProgress,
@@ -887,10 +893,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             hasPin,
           })
         ) {
-          if (pinChangedSinceStart()) {
-            await checkInitialAuthState();
-            return;
-          }
           // Resume PIN setup. isLocked/isAuthenticated are set to the FAIL-CLOSED
           // pair (locked, not authenticated) as defense in depth: the navigator
           // routes the initial route to SecuritySetup (never Main) off

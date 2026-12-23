@@ -379,38 +379,45 @@ describe('an auth check overlaps a PIN change', () => {
     expect(AppLockSignal.isUnlocked()).toBe(false);
   });
 
-  it('setupPin completes while the check waits for the pending-PIN marker: the PIN stays known and lock() locks', async () => {
-    const rendered = await mountSetupWithOldPin();
-    await lockFirst(rendered);
-    hasWallet.mockResolvedValue(true);
-    hasKeyBearing.mockResolvedValue(true);
-    const releaseMarkerRead = holdNext(jest.mocked(isPinSetupPending));
-    await act(async () => removePin());
-    await flush();
-    expect(isPinSetupPending).toHaveBeenCalledTimes(1);
+  // setupPin clears the marker, so the held read can end either way.
+  it.each([
+    ['still set', true],
+    ['already cleared', false],
+  ])(
+    'setupPin completes while the check waits for the pending-PIN marker, %s: the PIN stays known and lock() locks',
+    async (_label, marker) => {
+      const rendered = await mountSetupWithOldPin();
+      await lockFirst(rendered);
+      hasWallet.mockResolvedValue(true);
+      hasKeyBearing.mockResolvedValue(true);
+      const releaseMarkerRead = holdNext(jest.mocked(isPinSetupPending));
+      await act(async () => removePin());
+      await flush();
+      expect(isPinSetupPending).toHaveBeenCalledTimes(1);
 
-    await setNewPin(rendered);
-    await releaseMarkerRead(true);
+      await setNewPin(rendered);
+      await releaseMarkerRead(marker);
 
-    expect(rendered.result.current.authState).toMatchObject({
-      hasPin: true,
-      hasWallet: true,
-      isLocked: true,
-      pinSetupResume: false,
-      securityUnavailable: false,
-    });
-    expect(readWipeIntent).toHaveBeenCalledTimes(2);
-    await act(async () => {
-      expect(await rendered.result.current.unlock(FIXTURE_PIN)).toBe(true);
-    });
-    expect(rendered.result.current.authState.isLocked).toBe(false);
-    await act(async () => rendered.result.current.lock());
-    expect(rendered.result.current.authState).toMatchObject({
-      hasPin: true,
-      isLocked: true,
-      isAuthenticated: false,
-    });
-  });
+      expect(rendered.result.current.authState).toMatchObject({
+        hasPin: true,
+        hasWallet: true,
+        isLocked: true,
+        pinSetupResume: false,
+        securityUnavailable: false,
+      });
+      expect(readWipeIntent).toHaveBeenCalledTimes(2);
+      await act(async () => {
+        expect(await rendered.result.current.unlock(FIXTURE_PIN)).toBe(true);
+      });
+      expect(rendered.result.current.authState.isLocked).toBe(false);
+      await act(async () => rendered.result.current.lock());
+      expect(rendered.result.current.authState).toMatchObject({
+        hasPin: true,
+        isLocked: true,
+        isAuthenticated: false,
+      });
+    }
+  );
 
   // The two places a check can wait after it has read the PIN, each ending in
   // a different verdict: setup without a wallet, locked with a key-less one.
