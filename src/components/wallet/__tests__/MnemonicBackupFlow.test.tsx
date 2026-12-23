@@ -6,7 +6,6 @@
  */
 import React from 'react';
 import { Alert, Share, StyleSheet, Text } from 'react-native';
-import * as Clipboard from 'expo-clipboard';
 import { act, fireEvent, render } from '@testing-library/react-native';
 import {
   completeQuiz,
@@ -27,13 +26,6 @@ jest.mock('react-native-reanimated', () => {
   const mock = jest.requireActual('react-native-reanimated/mock');
   return { ...mock, __esModule: true, default: mock.default ?? mock };
 });
-const mockClearNow = jest.fn(async () => {});
-jest.mock('@/utils/clipboardAutoClear', () => ({
-  scheduleClipboardClear: jest.fn(() => ({
-    cancel: jest.fn(),
-    clearNow: mockClearNow,
-  })),
-}));
 
 const PHRASE = 'abandon ability able abandon absent absorb abandon abstract';
 const WORDS = PHRASE.split(' ');
@@ -81,7 +73,7 @@ describe('with none of the optional wording props', () => {
     expect(view.getByText('Continue to Verification')).toBeTruthy();
     expect(view.getByText('absorb')).toBeTruthy();
     expect(view.queryByTestId('mnemonic-grid')).toBeNull();
-    expect(view.queryByText('Copy to Clipboard')).toBeNull();
+    expect(view.queryByText(/^cop(y|ied)/i)).toBeNull();
     expect(view.queryByText('Share')).toBeNull();
     expect(view.getByText('Security Tips:')).toBeTruthy();
     expect(view.getByText(/Never share it with anyone/)).toBeTruthy();
@@ -173,6 +165,15 @@ describe('with the optional props', () => {
     expect(bottomPadding(view)).toBe(160);
   });
 
+  it('offers Share as one full-width button, and no Copy', async () => {
+    const view = await open({ showShareOption: true });
+    expect(
+      StyleSheet.flatten(view.getByLabelText('Share').props.style)
+    ).toMatchObject({ width: '100%', marginTop: 16 });
+    expect(view.queryByLabelText(/^cop(y|ied)/i)).toBeNull();
+    expect(view.queryByText(/^cop(y|ied)/i)).toBeNull();
+  });
+
   it('shares only after the warning, and not once the phrase is gone', async () => {
     const share = jest.spyOn(Share, 'share').mockResolvedValue({
       action: Share.dismissedAction,
@@ -200,48 +201,5 @@ describe('with the optional props', () => {
     await fireEvent.press(view.getByText('Share'));
     await act(async () => alert.mock.calls[0][2][1].onPress());
     expect(JSON.stringify(log.mock.calls)).not.toContain('abandon');
-  });
-
-  it('wipes a copied phrase on the way to the check, a copy still running included', async () => {
-    let finishCopy!: (copied: boolean) => void;
-    const copy = jest
-      .spyOn(Clipboard, 'setStringAsync')
-      .mockResolvedValueOnce(true)
-      .mockReturnValueOnce(new Promise((resolve) => (finishCopy = resolve)));
-    const view = await open({
-      showShareOption: true,
-      showCopyOption: true,
-      showAgain: true,
-    });
-    await fireEvent.press(view.getByText('Copy'));
-    expect(mockClearNow).not.toHaveBeenCalled();
-    await fireEvent.press(view.getByTestId('backup-continue'));
-    expect(view.getByText('Show it again')).toBeTruthy();
-    expect(mockClearNow).toHaveBeenCalledTimes(1);
-
-    await fireEvent.press(view.getByText('Show it again'));
-    expect(view.getByText('Copy')).toBeTruthy();
-    await act(async () => {
-      void fireEvent.press(view.getByText('Copy'));
-    });
-    await fireEvent.press(view.getByTestId('backup-continue'));
-    expect(copy).toHaveBeenCalledTimes(2);
-    expect(mockClearNow).toHaveBeenCalledTimes(1);
-    await act(async () => finishCopy(true));
-    expect(mockClearNow).toHaveBeenCalledTimes(2);
-  });
-
-  it('copies once and wipes the clipboard when it unmounts', async () => {
-    const copy = jest
-      .spyOn(Clipboard, 'setStringAsync')
-      .mockResolvedValue(true);
-    const view = await open({ showShareOption: true, showCopyOption: true });
-    await fireEvent.press(view.getByText('Copy'));
-    expect(copy).toHaveBeenCalledWith(PHRASE);
-    expect(view.getByText('Copied!')).toBeTruthy();
-    expect(view.queryByText('Copy to Clipboard')).toBeNull();
-    expect(mockClearNow).not.toHaveBeenCalled();
-    await view.unmount();
-    expect(mockClearNow).toHaveBeenCalledTimes(1);
   });
 });

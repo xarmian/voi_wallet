@@ -275,7 +275,6 @@ export default function RecoveryPhraseScreen() {
         allowSkipVerification={false}
         showAgain
         successAlert={false}
-        showCopyOption
         showShareOption
         showTips={false}
         wordLayout="grid"

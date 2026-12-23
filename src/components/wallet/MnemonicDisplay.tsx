@@ -28,9 +28,6 @@ interface MnemonicDisplayProps {
   isBlurred?: boolean;
   onToggleReveal?: () => void;
   showRevealButton?: boolean;
-  showCopyButton?: boolean;
-  onCopy?: () => void;
-  hasCopied?: boolean;
   layout?: 'compact' | 'grid';
 }
 
@@ -39,9 +36,6 @@ export default function MnemonicDisplay({
   isBlurred = false,
   onToggleReveal,
   showRevealButton = false,
-  showCopyButton = false,
-  onCopy,
-  hasCopied = false,
   layout = 'compact',
 }: MnemonicDisplayProps) {
   const { theme } = useTheme();
@@ -166,27 +160,6 @@ export default function MnemonicDisplay({
           </View>
         )}
       </GlassSurface>
-
-      {showCopyButton && !isBlurred && (
-        <TouchableOpacity
-          style={[styles.copyButton, hasCopied && styles.copiedButton]}
-          onPress={onCopy}
-        >
-          <Ionicons
-            name={hasCopied ? 'checkmark' : 'copy'}
-            size={20}
-            color={hasCopied ? theme.colors.onSuccess : theme.colors.buttonText}
-          />
-          <Text
-            style={[
-              styles.copyButtonText,
-              hasCopied && styles.copiedButtonText,
-            ]}
-          >
-            {hasCopied ? 'Copied!' : 'Copy to Clipboard'}
-          </Text>
-        </TouchableOpacity>
-      )}
     </View>
   );
 }
@@ -300,26 +273,5 @@ const createStyles = (theme: Theme) =>
       fontSize: 16,
       color: theme.colors.textMuted,
       textAlign: 'center',
-    },
-    copyButton: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      backgroundColor: theme.colors.primary,
-      paddingVertical: theme.spacing.md,
-      borderRadius: theme.borderRadius.lg,
-      marginTop: theme.spacing.md,
-    },
-    copiedButton: {
-      backgroundColor: theme.colors.success,
-    },
-    copiedButtonText: {
-      color: theme.colors.onSuccess,
-    },
-    copyButtonText: {
-      marginLeft: theme.spacing.sm,
-      fontSize: 16,
-      fontWeight: '600',
-      color: theme.colors.buttonText,
     },
   });

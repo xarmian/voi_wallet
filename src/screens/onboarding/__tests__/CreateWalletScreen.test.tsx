@@ -48,19 +48,8 @@ jest.mock('@/components/wallet/MnemonicDisplay', () => {
   const { Text } = require('react-native');
   return {
     __esModule: true,
-    default: ({
-      mnemonic,
-      showCopyButton,
-    }: {
-      mnemonic: string;
-      showCopyButton?: boolean;
-    }) => (
-      <Text
-        testID="mnemonic-display"
-        accessibilityHint={String(showCopyButton)}
-      >
-        {mnemonic}
-      </Text>
+    default: ({ mnemonic }: { mnemonic: string }) => (
+      <Text testID="mnemonic-display">{mnemonic}</Text>
     ),
   };
 });
@@ -399,16 +388,6 @@ it.each(['phrase', 'quiz'])(
     expect(navigation.dispatch).toHaveBeenCalledTimes(1);
   }
 );
-
-it('does not offer copying the uncommitted onboarding phrase', async () => {
-  const navigation = makeNavigation();
-  const screen = await render(
-    <CreateWalletScreen navigation={navigation as never} />
-  );
-  expect(screen.getByTestId('mnemonic-display').props.accessibilityHint).toBe(
-    'false'
-  );
-});
 
 const mockQuizVerified: { current?: () => void } = {};
 jest.mock('@/components/wallet/MnemonicVerification', () => {

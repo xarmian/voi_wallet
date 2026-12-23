@@ -191,11 +191,7 @@ export default function CreateWalletScreen({ navigation }: Props) {
 
               {mnemonic ? (
                 <>
-                  <MnemonicDisplay
-                    mnemonic={mnemonic}
-                    layout="grid"
-                    showCopyButton={false}
-                  />
+                  <MnemonicDisplay mnemonic={mnemonic} layout="grid" />
 
                   <GlassBanner style={styles.warningContainer}>
                     <View
