@@ -95,8 +95,17 @@ describe('v1 session answers across a replacing link', () => {
     ).toBe('topic-s2');
   });
 
-  it('rejectSession on an unchanged session publishes to its handshake topic and disconnects it', async () => {
+  it('rejectSession on an unchanged session publishes to its peer and disconnects it', async () => {
     const only = installSession(client, 'topic-s1', 'peer-s1');
+    await client.rejectSession();
+    expect(only.publishToTopic).toHaveBeenCalledTimes(1);
+    expect(only.publishToTopic.mock.calls[0][0]).toBe('peer-s1');
+    expect(only.destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejectSession without session data publishes to the handshake topic and disconnects', async () => {
+    const only = installSession(client, 'topic-s1', 'peer-s1');
+    (client as unknown as Record<string, unknown>).sessionData = null;
     await client.rejectSession();
     expect(only.publishToTopic).toHaveBeenCalledTimes(1);
     expect(only.publishToTopic.mock.calls[0][0]).toBe('topic-s1');

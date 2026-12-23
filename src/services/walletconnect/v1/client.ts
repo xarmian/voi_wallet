@@ -341,6 +341,9 @@ export class WalletConnectV1Client extends EventEmitter {
     // current session, which must be the one that was rejected.
     const config = this.config;
     const socket = this.socket;
+    // The dApp listens on its own client id (peerId) only, never on the
+    // handshake topic, which is used just when there is no session data.
+    const responseTopic = this.sessionData?.peerId || config.topic;
 
     try {
       // Create rejection response
@@ -356,7 +359,7 @@ export class WalletConnectV1Client extends EventEmitter {
       // Encrypt and send response
       const encryptedResponse = await encryptResponse(response, config.key);
       this.assertSessionUnchanged(config, socket);
-      socket.publishToTopic(config.topic, encryptedResponse);
+      socket.publishToTopic(responseTopic, encryptedResponse);
 
       // Disconnect
       await this.disconnect();
