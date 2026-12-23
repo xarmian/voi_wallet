@@ -106,7 +106,7 @@ jest.mock('../GroupRoute', () => ({
   GroupRoute: ({ screen: Screen }: any) => (
     <Screen group={mockRow.group} address={mockAccount} ready />
   ),
-  useGroupRead: () => ({ finished: true }),
+  useGroupRead: () => ({ finished: true, retry: () => {} }),
 }));
 jest.mock('../useMemberNames', () => ({ useMemberNames: () => mockNames }));
 jest.mock('@/store/groupsStore', () => ({
@@ -120,7 +120,7 @@ jest.mock('@/store/groupsStore', () => ({
 jest.mock('@/services/network', () => ({
   NetworkService: {
     getInstance: () => ({
-      getSuggestedParams: async () => mockParams,
+      getSuggestedParams: async () => mockGetSuggestedParams(),
       getLastRound: async () => 20n,
       getAlgodClient: () => ({
         simulateTransactions: (request: algosdk.modelsv2.SimulateRequest) => ({
@@ -157,6 +157,7 @@ const mockNames = (address: string) =>
       ? 'Me'
       : formatAddress(address);
 const mockGetAccountBalance = jest.fn();
+const mockGetSuggestedParams = jest.fn();
 const mockBalance = {
   address: group,
   amount: 200000000n,
@@ -220,6 +221,7 @@ beforeEach(() => {
   mockBalance.amount = 200000000n;
   mockBalance.minBalance = 100000n;
   mockGetAccountBalance.mockReset().mockReturnValue(mockBalance);
+  mockGetSuggestedParams.mockReset().mockReturnValue(mockParams);
   mockReadMember
     .mockReset()
     .mockImplementation(async (address) =>
@@ -237,8 +239,8 @@ beforeEach(() => {
   mockCheckSend.mockReset().mockResolvedValue({ quote: { total: 1000n } });
   mockApprove.mockResolvedValue({ confirmed: true });
 });
-function mount(child: React.ReactNode, top = 0) {
-  return render(
+function inProviders(child: React.ReactNode, top = 0) {
+  return (
     <SafeAreaProvider
       initialMetrics={{
         frame: { x: 0, y: 0, width: 375, height: 800 },
@@ -248,6 +250,9 @@ function mount(child: React.ReactNode, top = 0) {
       <ThemeProvider>{child}</ThemeProvider>
     </SafeAreaProvider>
   );
+}
+function mount(child: React.ReactNode, top = 0) {
+  return render(inProviders(child, top));
 }
 function card(reason?: string) {
   const { ProposalCard } = require('@/components/social/ProposalCard');
@@ -458,6 +463,17 @@ it('shows storage and both fees for a two-transaction token payment', async () =
   expect(v.getByText(/Group fee.*0\.002 VOI/)).toBeTruthy();
   expect(v.getByText(/199\.9695 VOI/)).toBeTruthy();
 });
+function formScrollView() {
+  let scroll = screen.getByText('Window');
+  while (scroll.type !== 'RCTScrollView') scroll = scroll.parent!;
+  return scroll;
+}
+function expectInProposeFooter(message: string | RegExp) {
+  // A single match also proves the message is not repeated in the form.
+  const text = screen.getByText(message);
+  expect(screen.getByTestId('propose-footer')).toContainElement(text);
+  expect(formScrollView()).not.toContainElement(text);
+}
 it('includes the group container top inset when avoiding the keyboard in the proposal form', async () => {
   const Screen = require('../GroupProposeScreen').default;
   const view = jest.spyOn(KeyboardAvoidingView.prototype, 'render');
@@ -482,7 +498,8 @@ it('builds a payment against spendable funds and routes only its ID to review', 
   await fireEvent.changeText(v.getByLabelText('Address or Envoi name'), c.addr);
   await fireEvent.press(v.getByText(formatAddress(c.addr)));
   await fireEvent.changeText(v.getByLabelText('Amount'), '199.9');
-  expect(v.getByText(/exceeds spendable/)).toBeTruthy();
+  expectInProposeFooter(/exceeds spendable/);
+  expect(v.getByLabelText('Review')).toBeDisabled();
   await fireEvent.changeText(v.getByLabelText('Amount'), '1');
   await fireEvent.press(v.getByLabelText('Review'));
   expect(mockNav.navigate).toHaveBeenCalledWith('GroupProposalReview', {
@@ -502,8 +519,63 @@ it('knows the group holds an asset whose details are still loading', async () =>
   const v = await mount(<Screen />);
   await fireEvent.press(v.getByText('Add an asset to the group'));
   await fireEvent.changeText(v.getByLabelText('Asset ID'), '77');
-  expect(v.getByText('The group already has this asset.')).toBeTruthy();
+  expectInProposeFooter('The group already has this asset.');
   expect(v.getByLabelText('Review')).toBeDisabled();
+});
+
+it('keeps only Review in the proposal footer when there is no message', async () => {
+  const Screen = require('../GroupProposeScreen').default;
+  const v = await mount(<Screen />);
+  const footer = v.getByTestId('propose-footer');
+  expect(footer.children).toHaveLength(1);
+  expect(footer).toHaveTextContent('Review');
+});
+
+it('shows a failed review in the footer and lets Review be pressed again', async () => {
+  const Screen = require('../GroupProposeScreen').default;
+  const v = await mount(<Screen />);
+  await fireEvent.changeText(v.getByLabelText('Address or Envoi name'), c.addr);
+  await fireEvent.press(v.getByText(formatAddress(c.addr)));
+  await fireEvent.changeText(v.getByLabelText('Amount'), '1');
+  mockGetSuggestedParams.mockImplementationOnce(() => {
+    throw Error('offline');
+  });
+  await fireEvent.press(v.getByLabelText('Review'));
+  expectInProposeFooter(/Couldn't build this payment/);
+  expect(v.queryByLabelText('Retry')).toBeNull();
+  expect(mockNav.navigate).not.toHaveBeenCalled();
+  expect(v.getByLabelText('Review')).toBeEnabled();
+  await fireEvent.press(v.getByLabelText('Review'));
+  expect(mockNav.navigate).toHaveBeenCalledTimes(1);
+  expect(v.queryByText(/Couldn't build this payment/)).toBeNull();
+});
+
+it('keeps an unreadable fee next to its Retry button in the form', async () => {
+  const Screen = require('../GroupProposeScreen').default;
+  mockGetSuggestedParams.mockImplementationOnce(() => {
+    throw Error('offline');
+  });
+  const v = await mount(<Screen />);
+  const text = v.getByText("Couldn't read the fee. Try again.");
+  const retry = v.getByLabelText('Retry');
+  expect(formScrollView()).toContainElement(text);
+  expect(formScrollView()).toContainElement(retry);
+  expect(v.getByTestId('propose-footer')).toHaveTextContent('Review');
+  await fireEvent.press(retry);
+  expect(v.queryByText("Couldn't read the fee. Try again.")).toBeNull();
+  expect(v.queryByLabelText('Retry')).toBeNull();
+});
+
+it('drops the validation message while the payment form is not shown', async () => {
+  const Screen = require('../GroupProposeScreen').default;
+  const v = await mount(<Screen />);
+  await fireEvent.changeText(v.getByLabelText('Amount'), '0');
+  expectInProposeFooter('Enter an amount greater than 0');
+  // Without members there is no balance, so the fields are hidden.
+  mockRow.members = undefined as unknown as typeof mockRow.members;
+  await v.rerender(inProviders(<Screen />));
+  expect(v.queryByLabelText('Amount')).toBeNull();
+  expect(v.getByTestId('propose-footer')).toHaveTextContent('Review');
 });
 
 it('offers to load the group assets again only while some are missing', async () => {
@@ -734,11 +806,6 @@ describe.each([
   },
   { footerId: 'change-footer', open: () => editMembers(true) },
 ])('$footerId in tabs', ({ footerId, open }) => {
-  function formScrollView() {
-    let scroll = screen.getByText('Window');
-    while (scroll.type !== 'RCTScrollView') scroll = scroll.parent!;
-    return scroll;
-  }
   it('keeps Review in a footer after the form scroll view', async () => {
     await open();
     const scroll = formScrollView();

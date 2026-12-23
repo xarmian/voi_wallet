@@ -30,6 +30,8 @@ type KeyboardAwareScrollViewProps = React.ComponentProps<
 > & {
   /** The scroll view is a direct child of a full-screen tab's safe area. */
   inTabScreen?: boolean;
+  /** For a parent that does not start at the top of the screen. */
+  keyboardVerticalOffset?: number;
   /** Pinned above the tab bar in tabs and appended to the scroll elsewhere. */
   footer?: React.ReactNode;
   footerStyle?: StyleProp<ViewStyle>;
@@ -106,6 +108,7 @@ const KeyboardAwareScrollView = forwardRef<
     showsVerticalScrollIndicator = false,
     enableOnAndroid = true,
     inTabScreen = false,
+    keyboardVerticalOffset,
     footer,
     footerStyle,
     footerTestID,
@@ -237,6 +240,7 @@ const KeyboardAwareScrollView = forwardRef<
     <KeyboardAvoidingView
       style={styles.fill}
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      keyboardVerticalOffset={keyboardVerticalOffset}
     >
       {scrollView}
       {pinned && (

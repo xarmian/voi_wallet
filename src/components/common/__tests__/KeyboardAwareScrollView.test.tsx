@@ -1,5 +1,11 @@
 import React from 'react';
-import { DeviceEventEmitter, Platform, Text, TextInput } from 'react-native';
+import {
+  DeviceEventEmitter,
+  KeyboardAvoidingView,
+  Platform,
+  Text,
+  TextInput,
+} from 'react-native';
 import { act, fireEvent, render } from '@testing-library/react-native';
 import { KeyboardAwareScrollView as KeyboardAwareScrollViewLib } from 'react-native-keyboard-aware-scroll-view';
 import { TabBarInsets } from '@/components/navigation/TabBarInsets';
@@ -382,6 +388,17 @@ describe.each(['ios', 'android'] as const)('footer on %s', (os) => {
         );
       });
     }
+  });
+
+  it('gives the vertical offset to the keyboard avoiding view only', async () => {
+    const avoiding = jest.spyOn(KeyboardAvoidingView.prototype, 'render');
+    const view = await pinned({ keyboardVerticalOffset: 40 });
+    expect(avoiding.mock.contexts.at(-1)?.props.keyboardVerticalOffset).toBe(
+      40
+    );
+    expect(view.getByTestId('form').props).not.toHaveProperty(
+      'keyboardVerticalOffset'
+    );
   });
 
   it('adds the measured footer to the platform extra height', async () => {
