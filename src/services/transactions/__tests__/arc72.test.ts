@@ -65,6 +65,10 @@ const AIRGAP = makeAddress('arc72:airgap-signer');
 const APP_ID = 67890;
 const ESCROW = algosdk.getApplicationAddress(APP_ID).toString();
 const STORAGE = 28500;
+const MIN_BALANCE = 100_000n;
+const COST_SHORT = 'Insufficient VOI balance for ARC-72 transfer fees and MBR';
+const MIN_BALANCE_ERROR =
+  'Transaction would violate minimum balance requirement';
 
 type Simulation = Record<string, unknown>;
 const boxes = (name: string) => ({
@@ -108,7 +112,7 @@ function fakeAlgod(id: NetworkId) {
     accountInformation: jest.fn((_address: string) => ({
       do: async () => ({
         amount: node.funds,
-        minBalance: 100_000n,
+        minBalance: MIN_BALANCE,
         assets: [],
       }),
     })),
@@ -318,12 +322,10 @@ describe('what an NFT send asks of the node', () => {
   it('is asked on the network of the request', async () => {
     // Only the request's network needs the payment.
     algo.spare = false;
-    algo.funds = BigInt(2000 + STORAGE - 1);
+    algo.funds = BigInt(2000 + STORAGE) + MIN_BALANCE - 1n;
     await expect(
       validate({ networkId: NetworkId.ALGORAND_MAINNET })
-    ).resolves.toEqual([
-      'Insufficient VOI balance for ARC-72 transfer fees and MBR',
-    ]);
+    ).resolves.toEqual([MIN_BALANCE_ERROR]);
     algo.funds += 1n;
     await expect(
       validate({ networkId: NetworkId.ALGORAND_MAINNET })
@@ -344,6 +346,32 @@ describe('what an NFT send asks of the node', () => {
     });
     await expect(validate()).resolves.toEqual([
       'Failed to validate account balance',
+    ]);
+  });
+});
+
+describe("the sender's minimum balance", () => {
+  it.each([
+    ['without the storage payment', SENDER, true, 1000n],
+    ['with the storage payment', SENDER, false, 2000n + BigInt(STORAGE)],
+    [
+      'for a post-quantum sender, whose fee is higher',
+      FALCON,
+      false,
+      6000n + BigInt(STORAGE),
+    ],
+  ])('is kept back %s', async (_label, from, spare, cost) => {
+    voi.spare = spare;
+    voi.funds = cost + MIN_BALANCE;
+    await expect(validate({ from })).resolves.toEqual([]);
+    voi.funds -= 1n;
+    await expect(validate({ from })).resolves.toEqual([MIN_BALANCE_ERROR]);
+    voi.funds = cost;
+    await expect(validate({ from })).resolves.toEqual([MIN_BALANCE_ERROR]);
+    voi.funds = cost - 1n;
+    await expect(validate({ from })).resolves.toEqual([
+      COST_SHORT,
+      MIN_BALANCE_ERROR,
     ]);
   });
 });

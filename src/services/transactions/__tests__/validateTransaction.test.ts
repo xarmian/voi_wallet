@@ -306,6 +306,13 @@ describe('a native send', () => {
       MIN_BALANCE_ERROR,
     ]);
   });
+
+  it('is refused below 1000 base units', async () => {
+    await expect(validateNative(1_000n)).resolves.toEqual([]);
+    await expect(validateNative(999n)).resolves.toEqual([
+      'Minimum transaction amount is 0.001 VOI',
+    ]);
+  });
 });
 
 describe('what a send asks of the node', () => {

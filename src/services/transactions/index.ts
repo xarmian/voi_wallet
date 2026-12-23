@@ -9,6 +9,7 @@ import {
 import { NetworkId } from '@/types/network';
 import { isUserRejection } from '@/services/auth/userRejection';
 import {
+  type AccountBalance,
   WalletAccount,
   LedgerSigningInfo,
   LedgerAccountError,
@@ -1094,7 +1095,7 @@ export class TransactionService {
           `Minimum asset transaction amount is ${SECURITY_CONFIG.MIN_ASSET_TRANSACTION} units`
         );
       }
-    } else if (params.assetType !== 'arc72') {
+    } else if (TransactionService.determineAssetType(params) === 'voi') {
       if (BigInt(params.amount) < BigInt(SECURITY_CONFIG.MIN_VOI_TRANSACTION)) {
         errors.push(SECURITY_MESSAGES.DUST_ATTACK);
       }
@@ -1152,13 +1153,12 @@ export class TransactionService {
               networkId: params.networkId,
             });
 
-          if (
-            compareBigIntSafe(accountBalance.amount, costEstimate.total) < 0
-          ) {
-            errors.push(
-              'Insufficient VOI balance for ARC-200 transfer fees and MBR'
-            );
-          }
+          TransactionService.appendNativeCostErrors(
+            errors,
+            accountBalance,
+            BigInt(costEstimate.total),
+            'Insufficient VOI balance for ARC-200 transfer fees and MBR'
+          );
         } catch {
           errors.push('Failed to estimate ARC-200 transfer cost');
         }
@@ -1195,11 +1195,12 @@ export class TransactionService {
                 networkId: params.networkId,
               });
 
-            if (compareBigIntSafe(funds.amount, costEstimate.total) < 0) {
-              errors.push(
-                'Insufficient VOI balance for ARC-72 transfer fees and MBR'
-              );
-            }
+            TransactionService.appendNativeCostErrors(
+              errors,
+              funds,
+              BigInt(costEstimate.total),
+              'Insufficient VOI balance for ARC-72 transfer fees and MBR'
+            );
           }
         } catch {
           errors.push('Failed to estimate ARC-72 transfer cost');
@@ -1254,18 +1255,12 @@ export class TransactionService {
     const fee = BigInt(Math.trunc(estimatedFee));
 
     if (assetType === 'voi') {
-      // Keep the entire balance check in bigint so large balances/amounts are
-      // never downcast to Number.
-      const totalRequired = BigInt(params.amount) + fee;
-      if (compareBigInt(funds.amount, totalRequired) < 0) {
-        errors.push('Insufficient VOI balance');
-      }
-
-      // Check minimum balance requirement
-      const remainingBalance = BigInt(funds.amount) - totalRequired;
-      if (compareBigInt(remainingBalance, funds.minBalance) < 0) {
-        errors.push('Transaction would violate minimum balance requirement');
-      }
+      TransactionService.appendNativeCostErrors(
+        errors,
+        funds,
+        BigInt(params.amount) + fee,
+        'Insufficient VOI balance'
+      );
       return;
     }
 
@@ -1291,14 +1286,30 @@ export class TransactionService {
       }
     }
 
-    // Check if account has enough VOI for fees
-    if (compareBigInt(funds.amount, estimatedFee) < 0) {
-      errors.push('Insufficient VOI balance for transaction fee');
-    }
+    TransactionService.appendNativeCostErrors(
+      errors,
+      funds,
+      fee,
+      'Insufficient VOI balance for transaction fee'
+    );
+  }
 
-    // Paying the fee must not drop the native balance below the account's MBR.
-    const remainingAfterFee = BigInt(funds.amount) - fee;
-    if (compareBigInt(remainingAfterFee, funds.minBalance) < 0) {
+  /**
+   * The network refuses a send that leaves its sender below the account's
+   * minimum balance, so the cost has to fit above it. In bigint throughout:
+   * a large balance is never rounded.
+   */
+  private static appendNativeCostErrors(
+    errors: string[],
+    funds: Pick<AccountBalance, 'amount' | 'minBalance'>,
+    cost: bigint,
+    belowCostMessage: string
+  ): void {
+    const remaining = BigInt(funds.amount) - cost;
+    if (remaining < 0n) {
+      errors.push(belowCostMessage);
+    }
+    if (remaining < BigInt(funds.minBalance)) {
       errors.push('Transaction would violate minimum balance requirement');
     }
   }

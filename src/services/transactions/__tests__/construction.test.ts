@@ -793,6 +793,7 @@ it('passes validation cost estimation the request network', async () => {
   const estimate = jest.spyOn(Arc, 'estimateArc200TransferCost');
   mockGetAccountBalance.mockResolvedValue({
     amount: 1000000,
+    minBalance: 100000,
     assets: [{ assetType: 'arc200', contractId: FIXTURE_APP_ID, amount: 10 }],
   });
   try {
