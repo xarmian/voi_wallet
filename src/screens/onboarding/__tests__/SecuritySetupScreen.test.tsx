@@ -36,7 +36,14 @@ import {
 } from './SecuritySetupScreen.harness';
 import { render, fireEvent, act, waitFor } from '@testing-library/react-native';
 
-import { Alert } from 'react-native';
+import {
+  Alert,
+  DeviceEventEmitter,
+  TextInput,
+  View,
+  type HostInstance,
+  type MeasureInWindowOnSuccessCallback,
+} from 'react-native';
 import { AccountSecureStorage } from '@/services/secure';
 import { FoundKeyNeedsPinError } from '@/services/secure/AccountSecureStorage';
 import { MultiAccountWalletService } from '@/services/wallet';
@@ -52,6 +59,18 @@ import {
   clearAccountSecret,
   ScannedAccount,
 } from '@/utils/accountQRParser';
+
+// The real library component, except that it records scrollIntoView.
+const mockScrollIntoView = jest.fn();
+jest.mock('react-native-keyboard-aware-scroll-view', () => {
+  const { KeyboardAwareScrollView: Actual } = jest.requireActual(
+    'react-native-keyboard-aware-scroll-view'
+  );
+  class KeyboardAwareScrollView extends Actual {
+    scrollIntoView = mockScrollIntoView;
+  }
+  return { KeyboardAwareScrollView };
+});
 
 const UNAVAILABLE = /recovery phrase is no longer available/;
 
@@ -1935,3 +1954,65 @@ it.each(['new', 'pin', 'passphrase'] as const)(
     }
   }
 );
+
+it('keeps the submit button above the keyboard with the focused field', async () => {
+  const { default: KeyboardAwareScrollView } = jest.requireActual<
+    typeof import('@/components/common/KeyboardAwareScrollView')
+  >('@/components/common/KeyboardAwareScrollView');
+  const wrapper = jest
+    .spyOn(
+      jest.requireMock('@/components/common/KeyboardAwareScrollView'),
+      'default'
+    )
+    .mockImplementation((props) => (
+      <KeyboardAwareScrollView {...(props as object)} />
+    ));
+  try {
+    const { screen } = await renderScreen({
+      source: 'create',
+      mnemonicSecretId: storeMnemonicSecret(FAKE_MNEMONIC),
+    });
+    // The focused field ends at 540 and every other view at 620.
+    const focused = {
+      measureInWindow: (answer: MeasureInWindowOnSuccessCallback) =>
+        answer(10, 500, 300, 40),
+    } as HostInstance;
+    jest
+      .spyOn(TextInput.State, 'currentlyFocusedInput')
+      .mockReturnValue(focused);
+    const measure = jest
+      .spyOn(View.prototype, 'measureInWindow')
+      .mockImplementationOnce((answer) =>
+        (answer as MeasureInWindowOnSuccessCallback)(10, 560, 300, 60)
+      );
+    await fireEvent(screen.getByPlaceholderText('Confirm PIN'), 'focus');
+    await act(async () => {
+      DeviceEventEmitter.emit('keyboardDidShow', {
+        endCoordinates: { screenY: 480, height: 320 },
+      });
+    });
+    expect(measure).toHaveBeenCalledTimes(1);
+    expect(measure.mock.contexts[0]).toMatchObject({
+      props: {
+        collapsable: false,
+        children: { props: { label: 'Complete Setup' } },
+      },
+    });
+    expect(mockScrollIntoView).toHaveBeenCalledTimes(1);
+    const [target, { getScrollPosition }] = mockScrollIntoView.mock.calls[0];
+    expect(target).toBe(focused);
+    // 100 for the field and 80 for the button.
+    expect(
+      getScrollPosition(
+        { x: 0, y: 100, width: 400, height: 700 },
+        { x: 10, y: 500, width: 300, height: 40 },
+        { x: 0, y: 0 }
+      ).y
+    ).toBe(180);
+  } finally {
+    await act(async () => {
+      DeviceEventEmitter.emit('keyboardDidHide', {});
+    });
+    wrapper.mockRestore();
+  }
+});

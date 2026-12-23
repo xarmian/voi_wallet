@@ -2,6 +2,7 @@ import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import { GlassBanner } from '@/components/common/GlassBanner';
 import { GlassButton } from '@/components/common/GlassButton';
 import { CoastSafeArea } from '@/components/common/CoastSafeArea';
+import KeyboardAwareScrollView from '@/components/common/KeyboardAwareScrollView';
 import { useCoverPaused } from '@/hooks/useCoverPaused';
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import {
@@ -10,7 +11,6 @@ import {
   StyleSheet,
   TouchableOpacity,
   Alert,
-  ScrollView,
   AppState,
 } from 'react-native';
 
@@ -166,6 +166,7 @@ export default function RestoreWalletScreen() {
   // The file picker calls not yet settled. A count: the picker module refuses a
   // second call while one is open, and that must not read as the first closing.
   const openPickers = useRef(0);
+  const oldPinStepRef = useRef<React.ComponentRef<typeof View>>(null);
   const sessionTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const endOldPinSession = useCallback(
@@ -658,9 +659,15 @@ export default function RestoreWalletScreen() {
         <View style={styles.placeholder} />
       </View>
 
-      <ScrollView
+      <KeyboardAwareScrollView
         style={styles.scrollView}
-        contentContainerStyle={tabBar.content(styles.content)}
+        // On Android the library reads paddingBottom from this object. Given the
+        // array that the tabs return, it would replace the tab bar padding by 0.
+        contentContainerStyle={StyleSheet.flatten(
+          tabBar.content(styles.content)
+        )}
+        showsVerticalScrollIndicator
+        keepVisibleRef={oldPinStepRef}
       >
         {/* Info Section */}
         <GlassCard variant="medium" style={styles.infoCard}>
@@ -759,32 +766,34 @@ export default function RestoreWalletScreen() {
         </GlassCard>
 
         {oldPin === 'needed' && (
-          <OldPinStep
-            unlock={(secret) => {
-              const generation = oldPinGeneration.current;
-              return unlockForRestore(
-                secret,
-                () => oldPinGeneration.current === generation
-              );
-            }}
-            readLockedUntil={readLockedUntil}
-            onVerified={handleOldPinVerified}
-            onForgotten={handleForgotten}
-            canOfferBiometric={canOfferBiometricForRestore}
-            unlockWithBiometric={async () => {
-              // The same guard as the PIN: a check that outlives the step
-              // (left, backgrounded, the forgotten link) fills nothing.
-              const generation = oldPinGeneration.current;
-              biometricPromptActive.current = true;
-              try {
-                return await unlockForRestoreWithBiometrics(
+          <View ref={oldPinStepRef} collapsable={false}>
+            <OldPinStep
+              unlock={(secret) => {
+                const generation = oldPinGeneration.current;
+                return unlockForRestore(
+                  secret,
                   () => oldPinGeneration.current === generation
                 );
-              } finally {
-                biometricPromptActive.current = false;
-              }
-            }}
-          />
+              }}
+              readLockedUntil={readLockedUntil}
+              onVerified={handleOldPinVerified}
+              onForgotten={handleForgotten}
+              canOfferBiometric={canOfferBiometricForRestore}
+              unlockWithBiometric={async () => {
+                // The same guard as the PIN: a check that outlives the step
+                // (left, backgrounded, the forgotten link) fills nothing.
+                const generation = oldPinGeneration.current;
+                biometricPromptActive.current = true;
+                try {
+                  return await unlockForRestoreWithBiometrics(
+                    () => oldPinGeneration.current === generation
+                  );
+                } finally {
+                  biometricPromptActive.current = false;
+                }
+              }}
+            />
+          </View>
         )}
 
         {oldPin === 'forgotten' &&
@@ -821,7 +830,7 @@ export default function RestoreWalletScreen() {
             onPress={handleSelectFile}
           />
         )}
-      </ScrollView>
+      </KeyboardAwareScrollView>
 
       {/* Password Modal */}
       <PasswordInputModal
