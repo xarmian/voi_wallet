@@ -254,7 +254,7 @@ it.each([
           await TransactionService.getCachedUnsignedTransaction(params)
         ).toBe(group);
         // Without a retained group, the next build must still consult current state.
-        const { preparedArc200Group, ...fresh } = params;
+        const { preparedGroup, ...fresh } = params;
         expect(
           await TransactionService.getCachedUnsignedTransaction(fresh)
         ).toBeNull();
@@ -571,9 +571,7 @@ it.each(['send', 'claim', 'all'] as const)(
           await confirm();
           expect(mockReplace).not.toHaveBeenCalled();
           if (flow === 'send')
-            expect(mockRequest.transferParams.preparedArc200Group).toBe(
-              rebuilt
-            );
+            expect(mockRequest.transferParams.preparedGroup).toBe(rebuilt);
           else
             expect(mockNavigate.mock.calls.at(-1)![1].transactions).toEqual(
               rebuilt.txnBytes.map((bytes) =>

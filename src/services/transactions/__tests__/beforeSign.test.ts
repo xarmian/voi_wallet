@@ -146,7 +146,7 @@ it('is given every transaction of a group', async () => {
       ...payment(),
       assetType: 'arc200',
       contractId: 7,
-      preparedArc200Group: { transactions, txnBytes: [] } as never,
+      preparedGroup: { transactions, txnBytes: [] } as never,
     },
     beforeSign
   );

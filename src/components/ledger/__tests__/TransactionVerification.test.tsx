@@ -93,3 +93,17 @@ it('shows 1 NFT with its Asset ID for an ASA NFT', async () => {
   for (const text of ['1 NFT', 'Ocean', 'Asset ID: 2001'])
     expect(view.getByText(text)).toBeVisible();
 });
+
+it('shows no amount for a fee that is not known yet', async () => {
+  const view = await render(
+    <TransactionVerification
+      fromAddress={sender}
+      recipient={recipient}
+      amount="1"
+      assetSymbol="Ocean"
+      isNftTransfer
+    />
+  );
+  expect(view.getByText('—')).toBeVisible();
+  expect(view.queryByText(/VOI/)).toBeNull();
+});

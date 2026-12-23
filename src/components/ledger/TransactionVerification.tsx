@@ -19,7 +19,8 @@ interface TransactionVerificationProps {
   amount: string;
   assetSymbol: string;
   assetId?: number;
-  fee: number;
+  /** Left out while it is not known. */
+  fee?: number;
   total?: string;
   note?: string;
   networkToken?: string;
@@ -202,7 +203,9 @@ const TransactionVerification: React.FC<TransactionVerificationProps> = ({
       <View style={styles.row}>
         <Text style={styles.label}>Fee</Text>
         <Text style={styles.value}>
-          {(fee / 1_000_000).toFixed(6)} {networkToken || 'VOI'}
+          {fee === undefined
+            ? '—'
+            : `${(fee / 1_000_000).toFixed(6)} ${networkToken || 'VOI'}`}
         </Text>
       </View>
 

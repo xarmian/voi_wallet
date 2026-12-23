@@ -1,10 +1,14 @@
-import { networkWithCapability } from '@/services/network/config';
 import algosdk from 'algosdk';
 import { NetworkService } from '@/services/network';
-import { MimirApiService } from '@/services/mimir';
 import { redactError } from '@/utils/logRedaction';
 import type { NetworkId } from '@/types/network';
+import { Arc200TransactionService } from './arc200';
 import { applyFalconPerByteFee, senderFeeParams } from './pqFees';
+import {
+  requiresMbr,
+  simulateTransfer,
+  STORAGE_PAYMENT_AMOUNT,
+} from './storagePayment';
 
 // ARC-72 transfer ABI definition
 const ARC72_TRANSFER_FROM_ABI = {
@@ -31,15 +35,14 @@ const ARC72_TRANSFER_FROM_ABI = {
   returns: { type: 'void', desc: 'No return value' },
 };
 
-// Minimum Balance Requirement for ARC-72 opt-in (28500 microVOI)
-const ARC72_MBR_AMOUNT = 28500;
-
 export interface Arc72TransferParams {
   from: string;
   to: string;
   tokenId: string;
   contractId: number;
   note?: string;
+  /** Force funding when rebuilding after a submit race. */
+  forceMbrPayment?: boolean;
   networkId?: string;
 }
 
@@ -51,61 +54,9 @@ export interface Arc72TransactionGroup {
 
 export class Arc72TransactionService {
   /**
-   * Check if recipient has any ARC-72 tokens for the contract
-   * If they do, no MBR payment is needed
-   */
-  static async checkRecipientBalance(
-    recipientAddress: string,
-    contractId: number,
-    networkService?: any
-  ): Promise<boolean> {
-    try {
-      // Use network service if provided to get account balance (includes ARC-72)
-      if (networkService) {
-        const accountBalance =
-          await networkService.getAccountBalance(recipientAddress);
-        const arc72Asset = accountBalance.assets?.find(
-          (asset: any) =>
-            asset.assetType === 'arc72' && asset.contractId === contractId
-        );
-        return !!arc72Asset;
-      }
-
-      // Fallback to MimirApiService for backwards compatibility
-      const mimirService = MimirApiService.forNetwork(
-        networkWithCapability('mimir')
-      );
-      if (!mimirService)
-        throw new Error('Mimir is unavailable on this network');
-      const assets = await mimirService.getAllAccountAssets(recipientAddress);
-
-      // Find any ARC-72 token for this contract.
-      // Note: MimirAsset.assetType is statically typed as 'arc200' | 'asa',
-      // but this legacy backwards-compat fallback also handles older Mimir
-      // responses that tagged ARC-72 holdings; widen the compare so the
-      // intended 'arc72' branch is reachable without altering runtime behavior.
-      const arc72Asset = assets.find(
-        (asset) =>
-          (asset.assetType as string) === 'arc72' &&
-          asset.contractId === contractId
-      );
-
-      // If any ARC-72 token exists for this contract, recipient is already opted in
-      return !!arc72Asset;
-    } catch (error) {
-      console.warn(
-        'Failed to check recipient balance, assuming MBR payment needed:',
-        redactError(error)
-      );
-      // If we can't check, assume MBR payment is needed for safety
-      return false;
-    }
-  }
-
-  /**
    * Build ARC-72 transfer transaction group
    * This creates an atomic transaction group with:
-   * 1. Optional payment transaction for MBR (if recipient has no tokens from this contract)
+   * 1. Optional payment transaction for MBR (if the contract can't cover the recipient's storage)
    * 2. Application call transaction for arc72_transferFrom
    */
   static async buildArc72TransferGroup(
@@ -138,13 +89,18 @@ export class Arc72TransactionService {
 
       const transactions: algosdk.Transaction[] = [];
 
-      // Check if recipient needs MBR payment
-      const hasTokens = await this.checkRecipientBalance(
-        params.to,
-        params.contractId,
-        networkService
+      const { transaction: arc72TransferTxn, simulated } =
+        await this.buildArc72TransferCall(
+          params,
+          suggestedParams,
+          networkService
+        );
+      const needsMbrPayment = await requiresMbr(
+        params.from,
+        simulated,
+        params.forceMbrPayment,
+        params.networkId
       );
-      const needsMbrPayment = !hasTokens;
 
       // 1. Add MBR payment transaction if needed
       if (needsMbrPayment) {
@@ -157,7 +113,7 @@ export class Arc72TransactionService {
           algosdk.makePaymentTxnWithSuggestedParamsFromObject({
             sender: params.from,
             receiver: appEscrowAddress,
-            amount: ARC72_MBR_AMOUNT,
+            amount: STORAGE_PAYMENT_AMOUNT,
             note: params.note
               ? new Uint8Array(Buffer.from(`MBR for ARC-72: ${params.note}`))
               : new Uint8Array(Buffer.from('MBR for ARC-72 transfer')),
@@ -167,11 +123,6 @@ export class Arc72TransactionService {
       }
 
       // 2. Build ARC-72 transfer application call
-      const arc72TransferTxn = await this.buildArc72TransferCall(
-        params,
-        suggestedParams,
-        networkService
-      );
       transactions.push(arc72TransferTxn);
       transactions.forEach((txn) => applyFalconPerByteFee(txn, fee));
 
@@ -209,7 +160,7 @@ export class Arc72TransactionService {
     params: Arc72TransferParams,
     suggestedParams: algosdk.SuggestedParams,
     networkService: any
-  ): Promise<algosdk.Transaction> {
+  ): Promise<{ transaction: algosdk.Transaction; simulated: boolean }> {
     try {
       // Validate the recipient address
       if (!algosdk.isValidAddress(params.to)) {
@@ -252,9 +203,6 @@ export class Arc72TransactionService {
         suggestedParams: simulationParams,
       });
 
-      // Simulate the transaction to get box references
-      const algodClient = networkService.getAlgodClient();
-
       // Create a mock signed transaction with a 64-byte signature
       const mockSignedTxn = new algosdk.SignedTransaction({
         txn: simulationTxn,
@@ -273,18 +221,27 @@ export class Arc72TransactionService {
         fixSigners: true,
       });
 
+      let simulated = false;
       let boxes: { appIndex: number; name: Uint8Array }[] = [];
 
       try {
-        const simulateResponse = await algodClient
-          .simulateTransactions(simulateRequest)
-          .do();
+        const result = await simulateTransfer(
+          simulateRequest,
+          simulationTxn,
+          simulationParams,
+          params.contractId,
+          networkService
+        );
+        // With no answer the call's box references are unknown.
+        if (result.failure) throw result.failure;
+        const simulateResponse = result.response;
+        simulated = result.simulated;
 
         // Extract box references from simulation
         const unnamedResources =
           simulateResponse.txnGroups?.[0]?.unnamedResourcesAccessed;
         const txnBoxes =
-          simulateResponse.txnGroups?.[0]?.txnResults?.[0]
+          simulateResponse.txnGroups?.[0]?.txnResults?.at(-1)
             ?.unnamedResourcesAccessed?.boxes;
 
         if (unnamedResources?.boxes || txnBoxes) {
@@ -322,7 +279,7 @@ export class Arc72TransactionService {
         suggestedParams,
       });
 
-      return appCallTxn;
+      return { transaction: appCallTxn, simulated };
     } catch (error) {
       console.error(
         'Failed to build ARC-72 application call:',
@@ -345,26 +302,13 @@ export class Arc72TransactionService {
     needsMbrPayment: boolean;
   }> {
     try {
-      // Use the networkId from params, or default to NetworkService.getInstance() for backwards compatibility
-      const networkService = params.networkId
-        ? NetworkService.getInstance(params.networkId as any)
-        : NetworkService.getInstance();
-
-      const baseFee = await networkService.estimateTransactionFee(params.from);
-      const hasTokens = await this.checkRecipientBalance(
-        params.to,
-        params.contractId,
-        networkService
-      );
-      const needsMbrPayment = !hasTokens;
-
-      // For atomic groups, each transaction has a fee
-      const totalFee = needsMbrPayment ? baseFee * 2 : baseFee;
-      const mbrAmount = needsMbrPayment ? ARC72_MBR_AMOUNT : 0;
-      const total = totalFee + mbrAmount;
+      const group = await this.buildArc72TransferGroup(params);
+      const needsMbrPayment = group.needsMbrPayment;
+      const mbrAmount = needsMbrPayment ? STORAGE_PAYMENT_AMOUNT : 0;
+      const total = Arc200TransactionService.groupCost(group);
 
       return {
-        fee: totalFee,
+        fee: total - mbrAmount,
         mbrAmount,
         total,
         needsMbrPayment,

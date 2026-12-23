@@ -14,6 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRoute, useNavigation, RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Arc200TransactionService } from '@/services/transactions/arc200';
+import { Arc72TransactionService } from '@/services/transactions/arc72';
 import {
   ARC200_RECONFIRM_MESSAGE,
   isArc200MbrRace,
@@ -156,23 +157,35 @@ export default function TransactionConfirmationScreen() {
   const [currentRequest, setCurrentRequest] =
     useState<UnifiedTransactionRequest | null>(null);
 
+  // A contract transfer is built here, so the group priced on this screen is
+  // the one that is signed.
+  const isPreparedGroup =
+    params.assetType === 'arc200' || params.assetType === 'arc72';
   const buildTransfer = useCallback(
-    (forceMbrPayment = false) =>
-      params.assetType === 'arc200'
-        ? Arc200TransactionService.buildArc200TransferGroup({
-            from: params.fromAccount.address,
-            to: params.recipient.trim(),
+    (forceMbrPayment = false) => {
+      if (!isPreparedGroup) return undefined;
+      const transfer = {
+        from: params.fromAccount.address,
+        to: params.recipient.trim(),
+        contractId: params.contractId!,
+        note: params.note,
+        networkId: selectedNetworkId,
+        forceMbrPayment,
+      };
+      return params.assetType === 'arc72'
+        ? Arc72TransactionService.buildArc72TransferGroup({
+            ...transfer,
+            tokenId: params.tokenId!,
+          })
+        : Arc200TransactionService.buildArc200TransferGroup({
+            ...transfer,
             amount: parseAmountToBaseUnits(
               params.amount,
               params.assetDecimals ?? 0
             ),
-            contractId: params.contractId!,
-            note: params.note,
-            networkId: selectedNetworkId,
-            forceMbrPayment,
-          })
-        : undefined,
-    [params, selectedNetworkId]
+          });
+    },
+    [params, selectedNetworkId, isPreparedGroup]
   );
   const {
     group,
@@ -181,8 +194,7 @@ export default function TransactionConfirmationScreen() {
     buildError,
     retry,
   } = useArc200Confirmation(buildTransfer);
-  const confirmationFee =
-    params.assetType === 'arc200' ? builtFee : params.estimatedFee;
+  const confirmationFee = isPreparedGroup ? builtFee : params.estimatedFee;
 
   // Use the unified auth controller
   const authController = useTransactionAuthController();
@@ -226,7 +238,7 @@ export default function TransactionConfirmationScreen() {
   }, [authController]);
 
   const handleConfirm = () => {
-    if (params.assetType === 'arc200' && !group) return;
+    if (isPreparedGroup && !group) return;
     // Create unified transaction request
     const decimals =
       params.assetDecimals || (params.assetId === 0 || !params.assetId ? 6 : 0);
@@ -257,7 +269,7 @@ export default function TransactionConfirmationScreen() {
               : 'voi_transfer',
       account: params.fromAccount,
       transferParams: {
-        preparedArc200Group: group,
+        preparedGroup: group,
         from: params.fromAccount.address,
         to: params.recipient.trim(),
         amount: amountInBaseUnits,
@@ -286,7 +298,7 @@ export default function TransactionConfirmationScreen() {
       !success &&
       (await recover(
         result?.error ?? result,
-        currentRequest?.transferParams?.preparedArc200Group
+        currentRequest?.transferParams?.preparedGroup
       ));
     if (recoveryResult) {
       if (recoveryResult === 'rebuilt')
@@ -488,7 +500,11 @@ export default function TransactionConfirmationScreen() {
             amount={params.amount}
             assetSymbol={params.assetSymbol}
             assetId={params.assetId}
-            fee={confirmationFee}
+            fee={
+              params.assetType === 'arc72' && !group
+                ? undefined
+                : confirmationFee
+            }
             total={getTotalAmount()}
             note={params.note}
             networkToken={networkConfig.nativeToken}
@@ -524,7 +540,7 @@ export default function TransactionConfirmationScreen() {
             style={styles.confirmButton}
             onConfirm={handleConfirm}
             holdKey={params}
-            disabled={params.assetType === 'arc200' && !group}
+            disabled={isPreparedGroup && !group}
           >
             <Text style={styles.confirmButtonText}>Confirm & Send</Text>
           </HoldToApproveButton>

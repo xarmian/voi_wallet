@@ -294,7 +294,7 @@ it('takes nothing else from the request', async () => {
     assetId: 7,
     contractId: 7,
     networkId: 'algorand-mainnet',
-    preparedArc200Group: { transactions: [], txnBytes: [] },
+    preparedGroup: { transactions: [], txnBytes: [] },
     transaction: {},
     allowPostQuantum: false,
     beforeSign,

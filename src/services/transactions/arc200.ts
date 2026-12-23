@@ -1,9 +1,5 @@
-import { withTimeout } from '@/utils/withTimeout';
 import algosdk from 'algosdk';
 import { NetworkService } from '@/services/network';
-import { SecureKeyManager } from '@/services/secure/keyManager';
-import { MultiAccountWalletService } from '@/services/wallet';
-import { checkRemoteSigningRequired } from '@/services/remoteSigner/signingRouter';
 import { NetworkId } from '@/types/network';
 import { redactError } from '@/utils/logRedaction';
 import {
@@ -11,6 +7,11 @@ import {
   senderFeeParams,
   type SenderFeeParams,
 } from './pqFees';
+import {
+  requiresMbr,
+  simulateTransfer,
+  STORAGE_PAYMENT_AMOUNT,
+} from './storagePayment';
 
 // ARC-200 transfer ABI definition
 const ARC200_TRANSFER_ABI = {
@@ -56,9 +57,6 @@ const ARC200_TRANSFER_FROM_ABI = {
   ],
   returns: { type: 'bool', desc: 'Success' },
 };
-
-// Minimum Balance Requirement for ARC-200 opt-in (28500 microVOI)
-const ARC200_MBR_AMOUNT = 28500;
 
 export interface Arc200TransferParams {
   groupSender?: boolean;
@@ -122,86 +120,6 @@ export interface Arc200ClaimParams {
 }
 
 export class Arc200TransactionService {
-  private static async requiresMbr(
-    sender: string,
-    simulated: boolean,
-    force: boolean | undefined,
-    networkId: string | undefined,
-    groupSender = false
-  ) {
-    if (force || !simulated) return true;
-    if (groupSender) return false;
-    try {
-      const accounts = await MultiAccountWalletService.getAllAccounts();
-      const info = await SecureKeyManager.getSigningInfo(
-        sender,
-        networkId as NetworkId
-      );
-      const account = accounts.find((a) => a.address === sender);
-      const signer = accounts.find((a) => a.address === info.signingAddress);
-      if (!account || !signer) return true;
-      return (
-        checkRemoteSigningRequired(account).needsRemoteSigning ||
-        checkRemoteSigningRequired(signer).needsRemoteSigning
-      );
-    } catch {
-      return true;
-    }
-  }
-
-  private static async simulateTransfer(
-    request: algosdk.modelsv2.SimulateRequest,
-    transaction: algosdk.Transaction,
-    suggestedParams: algosdk.SuggestedParams,
-    contractId: number,
-    networkService: NetworkService
-  ) {
-    const simulate = async (txns: algosdk.Transaction[]) => {
-      request.txnGroups[0].txns = txns.map(
-        (txn) => new algosdk.SignedTransaction({ txn, sig: new Uint8Array(64) })
-      );
-      return withTimeout(
-        networkService.getAlgodClient().simulateTransactions(request).do(),
-        10000,
-        new Error('Simulation timed out')
-      );
-    };
-    let group;
-    let simulated = false;
-    try {
-      const response = await simulate([transaction]);
-      group = response.txnGroups?.[0];
-      // Success can also mean the contract's escrow surplus covered a new box.
-      // That is acceptable because the contract accepts the transfer as-is.
-      simulated =
-        !!group &&
-        !group.failureMessage &&
-        group.txnResults?.length === 1 &&
-        group.txnResults.every(
-          (result) => !!result.txnResult && !result.txnResult.poolError
-        );
-    } catch {
-      // Any simulation error keeps the MBR payment (fail-safe overpay).
-    }
-    if (!simulated) {
-      const payment = algosdk.makePaymentTxnWithSuggestedParamsFromObject({
-        sender: transaction.sender,
-        receiver: algosdk.getApplicationAddress(contractId),
-        amount: ARC200_MBR_AMOUNT,
-        suggestedParams,
-      });
-      const funded = [payment, transaction];
-      algosdk.assignGroupID(funded);
-      try {
-        // Discover resources with funding, without changing the MBR decision.
-        group = (await simulate(funded)).txnGroups?.[0];
-      } catch {
-        // Keep any resources discovered by the first attempt.
-      }
-    }
-    return { response: { txnGroups: group ? [group] : [] }, simulated };
-  }
-
   static groupCost(group: Arc200TransactionGroup): number {
     return group.transactions.reduce(
       (cost, txn) =>
@@ -265,7 +183,7 @@ export class Arc200TransactionService {
           suggestedParams,
           networkService
         );
-      const needsMbrPayment = await this.requiresMbr(
+      const needsMbrPayment = await requiresMbr(
         params.from,
         simulated,
         params.forceMbrPayment,
@@ -284,7 +202,7 @@ export class Arc200TransactionService {
           algosdk.makePaymentTxnWithSuggestedParamsFromObject({
             sender: params.from,
             receiver: appEscrowAddress,
-            amount: ARC200_MBR_AMOUNT,
+            amount: STORAGE_PAYMENT_AMOUNT,
             note: params.groupSender
               ? undefined
               : params.note
@@ -402,7 +320,7 @@ export class Arc200TransactionService {
       let boxes: { appIndex: number; name: Uint8Array }[] = [];
 
       try {
-        const result = await this.simulateTransfer(
+        const result = await simulateTransfer(
           simulateRequest,
           simulationTxn,
           simulationParams,
@@ -481,7 +399,7 @@ export class Arc200TransactionService {
     try {
       const group = await this.buildArc200TransferGroup(params);
       const needsMbrPayment = group.needsMbrPayment;
-      const mbrAmount = needsMbrPayment ? ARC200_MBR_AMOUNT : 0;
+      const mbrAmount = needsMbrPayment ? STORAGE_PAYMENT_AMOUNT : 0;
       const total = this.groupCost(group);
 
       return {
@@ -553,7 +471,7 @@ export class Arc200TransactionService {
           suggestedParams,
           networkService
         );
-      const needsMbrPayment = await this.requiresMbr(
+      const needsMbrPayment = await requiresMbr(
         params.sender,
         simulated,
         params.forceMbrPayment,
@@ -570,7 +488,7 @@ export class Arc200TransactionService {
           algosdk.makePaymentTxnWithSuggestedParamsFromObject({
             sender: params.sender,
             receiver: appEscrowAddress,
-            amount: ARC200_MBR_AMOUNT,
+            amount: STORAGE_PAYMENT_AMOUNT,
             note: new Uint8Array(Buffer.from('MBR for ARC-200 claim')),
             suggestedParams,
           });
@@ -674,7 +592,7 @@ export class Arc200TransactionService {
       let boxes: { appIndex: number; name: Uint8Array }[] = [];
 
       try {
-        const result = await this.simulateTransfer(
+        const result = await simulateTransfer(
           simulateRequest,
           simulationTxn,
           simulationParams,
@@ -828,7 +746,7 @@ export class Arc200TransactionService {
       // Check every sender so a later remote signer also gets the fail-safe.
       let needsMbrPayment = false;
       if (!fundedContracts.has(Number(claim.contractId))) {
-        needsMbrPayment = await this.requiresMbr(
+        needsMbrPayment = await requiresMbr(
           claim.sender,
           simulated,
           forceMbrPayment,
@@ -847,7 +765,7 @@ export class Arc200TransactionService {
           algosdk.makePaymentTxnWithSuggestedParamsFromObject({
             sender: claim.sender,
             receiver: appEscrowAddress,
-            amount: ARC200_MBR_AMOUNT,
+            amount: STORAGE_PAYMENT_AMOUNT,
             note: new Uint8Array(Buffer.from('MBR for ARC-200 claim')),
             suggestedParams,
           });
