@@ -83,6 +83,8 @@ describe('with none of the optional wording props', () => {
     expect(view.queryByTestId('mnemonic-grid')).toBeNull();
     expect(view.queryByText('Copy to Clipboard')).toBeNull();
     expect(view.queryByText('Share')).toBeNull();
+    expect(view.getByText('Security Tips:')).toBeTruthy();
+    expect(view.getByText(/Never share it with anyone/)).toBeTruthy();
     expect(bottomPadding(view)).toBe(60);
   });
 
@@ -153,8 +155,11 @@ describe('with the optional props', () => {
       continueLabel: "I've written it down",
       checkTitle: 'Quick check',
       wordLayout: 'grid',
+      showTips: false,
       bottomInset: 100,
     });
+    expect(view.queryByText('Security Tips:')).toBeNull();
+    expect(view.queryByText(/Never share it with anyone/)).toBeNull();
     const tree = JSON.stringify(view.toJSON());
     expect(tree.indexOf('Read this first')).toBeGreaterThan(-1);
     expect(tree.indexOf('Read this first')).toBeLessThan(

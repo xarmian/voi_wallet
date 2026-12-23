@@ -245,11 +245,10 @@ export default function MnemonicVerification({
   return (
     <View testID={`${testIDPrefix}-root`}>
       <Text style={[styles.title, { color: theme.colors.text }]}>
-        Confirm your recovery phrase
+        Check your written copy
       </Text>
       <Text style={[styles.subtitle, { color: theme.colors.textSecondary }]}>
-        Using your written copy, pick the word that belongs at each position. A
-        wrong answer does not count.
+        Pick the right word for each number, using the copy you wrote down.
       </Text>
 
       <View

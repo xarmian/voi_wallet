@@ -251,6 +251,7 @@ export default function RecoveryPhraseScreen() {
         successAlert={false}
         showCopyOption
         showShareOption
+        showTips={false}
         wordLayout="grid"
         bottomInset={tabBar.inset}
       />
@@ -310,8 +311,9 @@ export default function RecoveryPhraseScreen() {
             </Text>
           </View>
           <Text style={styles.body}>
-            These 25 words can bring this account back if you lose your phone.
-            Anyone who has them can use it too, so find a private spot first.
+            Your recovery phrase is 25 words that can bring this account back if
+            you lose your phone. Anyone who has them can use the account too, so
+            find a private spot first.
           </Text>
         </GlassSurface>
         {unlockFailed && (

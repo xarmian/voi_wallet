@@ -68,6 +68,8 @@ interface MnemonicBackupFlowProps {
   successAlert?: boolean;
   /** Offer Share. Copy, when offered too, moves beside it. */
   showShareOption?: boolean;
+  /** False leaves out the warning and the security tips below the words. */
+  showTips?: boolean;
   /** How the words are laid out; the grid adapts to the text size. */
   wordLayout?: 'compact' | 'grid';
   /** Extra space below the content, for a host inside the tab bar. */
@@ -90,6 +92,7 @@ export default function MnemonicBackupFlow({
   showAgain = false,
   successAlert = true,
   showShareOption = false,
+  showTips = true,
   wordLayout = 'compact',
   bottomInset = 0,
 }: MnemonicBackupFlowProps) {
@@ -403,54 +406,72 @@ export default function MnemonicBackupFlow({
           </View>
         )}
 
-        <View
-          style={[
-            styles.warningContainer,
-            {
-              backgroundColor: theme.colors.warningLight,
-              borderColor: theme.colors.warning,
-            },
-          ]}
-        >
-          <Ionicons name="warning" size={24} color={theme.colors.warning} />
-          <Text style={[styles.warningText, { color: theme.colors.warning }]}>
-            Write down your recovery phrase and store it in a safe place. Never
-            share it with anyone.
-          </Text>
-        </View>
+        {showTips && (
+          <>
+            <View
+              style={[
+                styles.warningContainer,
+                {
+                  backgroundColor: theme.colors.warningLight,
+                  borderColor: theme.colors.warning,
+                },
+              ]}
+            >
+              <Ionicons name="warning" size={24} color={theme.colors.warning} />
+              <Text
+                style={[styles.warningText, { color: theme.colors.warning }]}
+              >
+                Write down your recovery phrase and store it in a safe place.
+                Never share it with anyone.
+              </Text>
+            </View>
 
-        <View
-          style={[
-            styles.securityTipsContainer,
-            { backgroundColor: theme.glassLevels[2].fill },
-          ]}
-        >
-          <Text
-            style={[styles.securityTipsTitle, { color: theme.colors.text }]}
-          >
-            Security Tips:
-          </Text>
-          <Text
-            style={[styles.securityTip, { color: theme.colors.textSecondary }]}
-          >
-            • Write down your phrase on paper and store it safely
-          </Text>
-          <Text
-            style={[styles.securityTip, { color: theme.colors.textSecondary }]}
-          >
-            • Never store it digitally or take screenshots
-          </Text>
-          <Text
-            style={[styles.securityTip, { color: theme.colors.textSecondary }]}
-          >
-            • Keep multiple copies in separate secure locations
-          </Text>
-          <Text
-            style={[styles.securityTip, { color: theme.colors.textSecondary }]}
-          >
-            • Never share your phrase with anyone
-          </Text>
-        </View>
+            <View
+              style={[
+                styles.securityTipsContainer,
+                { backgroundColor: theme.glassLevels[2].fill },
+              ]}
+            >
+              <Text
+                style={[styles.securityTipsTitle, { color: theme.colors.text }]}
+              >
+                Security Tips:
+              </Text>
+              <Text
+                style={[
+                  styles.securityTip,
+                  { color: theme.colors.textSecondary },
+                ]}
+              >
+                • Write down your phrase on paper and store it safely
+              </Text>
+              <Text
+                style={[
+                  styles.securityTip,
+                  { color: theme.colors.textSecondary },
+                ]}
+              >
+                • Never store it digitally or take screenshots
+              </Text>
+              <Text
+                style={[
+                  styles.securityTip,
+                  { color: theme.colors.textSecondary },
+                ]}
+              >
+                • Keep multiple copies in separate secure locations
+              </Text>
+              <Text
+                style={[
+                  styles.securityTip,
+                  { color: theme.colors.textSecondary },
+                ]}
+              >
+                • Never share your phrase with anyone
+              </Text>
+            </View>
+          </>
+        )}
 
         <TouchableOpacity
           testID="backup-continue"

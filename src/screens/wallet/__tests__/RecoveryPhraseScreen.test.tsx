@@ -223,7 +223,7 @@ describe('the two choices', () => {
     expect(view.getByText('Back up your recovery phrase')).toBeTruthy();
     expect(
       view.getByText(
-        'These 25 words can bring this account back if you lose your phone. Anyone who has them can use it too, so find a private spot first.'
+        'Your recovery phrase is 25 words that can bring this account back if you lose your phone. Anyone who has them can use the account too, so find a private spot first.'
       )
     ).toBeTruthy();
     expect(view.getByText('Savings')).toBeTruthy();
@@ -263,6 +263,9 @@ describe('the two choices', () => {
         'Write these down in order and keep them somewhere safe.'
       )
     ).toBeTruthy();
+    // Said once: nothing stands between the words and the next step.
+    expect(phrase.queryByText('Security Tips:')).toBeNull();
+    expect(phrase.queryByText(/Never share/)).toBeNull();
     await phrase.unmount();
     const check = await openCheck();
     expect(check.queryByTestId('mnemonic-grid')).toBeNull();
