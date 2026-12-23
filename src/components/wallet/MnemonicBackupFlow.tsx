@@ -14,17 +14,11 @@ import {
 } from 'react-native';
 
 import { Ionicons } from '@/components/common/Ionicons';
-import * as Clipboard from 'expo-clipboard';
 import BackupFlowHeader from './BackupFlowHeader';
 import MnemonicDisplay from './MnemonicDisplay';
 import MnemonicVerification from './MnemonicVerification';
 import { useTheme } from '@/contexts/ThemeContext';
-import { WRAPPED_ROW_ITEM, useEnlargedText } from '@/hooks/useEnlargedText';
 import { useSecureScreen } from '@/hooks/useSecureScreen';
-import {
-  scheduleClipboardClear,
-  ClipboardClearHandle,
-} from '@/utils/clipboardAutoClear';
 
 /**
  * Outcome of the backup step, handed to the host so it can persist
@@ -43,7 +37,6 @@ interface MnemonicBackupFlowProps {
   onBackupConfirmed: (result: MnemonicBackupResult) => void;
   title?: string;
   subtitle?: string;
-  showCopyOption?: boolean;
   requireVerification?: boolean;
   /**
    * When verification is required, also offer a "Skip for now" escape (DR-2).
@@ -66,7 +59,7 @@ interface MnemonicBackupFlowProps {
   showAgain?: boolean;
   /** False reports a passed check at once, for a host that says so itself. */
   successAlert?: boolean;
-  /** Offer Share. Copy, when offered too, moves beside it. */
+  /** Offer Share, behind a warning, below the words. */
   showShareOption?: boolean;
   /** False leaves out the warning and the security tips below the words. */
   showTips?: boolean;
@@ -81,7 +74,6 @@ export default function MnemonicBackupFlow({
   onBackupConfirmed,
   title = 'Your Recovery Phrase',
   subtitle = 'Your recovery phrase is the key to your wallet. Keep it safe and secure.',
-  showCopyOption = false,
   requireVerification = false,
   allowSkipVerification = true,
   onBack,
@@ -96,26 +88,13 @@ export default function MnemonicBackupFlow({
   wordLayout = 'compact',
   bottomInset = 0,
 }: MnemonicBackupFlowProps) {
-  const [hasCopied, setHasCopied] = useState(false);
   const [isVerificationStep, setIsVerificationStep] = useState(startAtCheck);
   // Back leaves a check the flow opened on; once the phrase has been shown, it
   // returns there instead.
   const [phraseShown, setPhraseShown] = useState(!startAtCheck);
   const [checkFailed, setCheckFailed] = useState(false);
   const { theme } = useTheme();
-  const enlarged = useEnlargedText();
-  const clipboardClearRef = useRef<ClipboardClearHandle | null>(null);
   const mountedRef = useRef(true);
-  // Monotonic per-copy token: only the latest tap's continuation is allowed to
-  // install/keep a clear handle, so a superseded copy can't leak a timer.
-  const copyGenRef = useRef(0);
-  // Id of the ~3s "Copied!" UI reset timer, so we can clear it on unmount.
-  const hasCopiedTimeoutRef = useRef<ReturnType<typeof setTimeout> | undefined>(
-    undefined
-  );
-  // Serializes every clipboard read/write/clear for this component so native
-  // ops can't complete out of order. Each copy chains onto the previous.
-  const clipboardOpLock = useRef<Promise<void>>(Promise.resolve());
 
   // Block OS screenshots / screen recordings for as long as the recovery phrase
   // is displayed. This component-level guard covers every host screen that
@@ -123,82 +102,11 @@ export default function MnemonicBackupFlow({
   // applies (each guard uses a unique key — see useSecureScreen).
   useSecureScreen();
 
-  // On unmount, wipe the recovery phrase from the clipboard if it's still there
-  // (and cancel the pending auto-clear timer).
   useEffect(() => {
     return () => {
-      // Mark unmounted so an in-flight handleCopy wipes the clipboard itself
-      // instead of scheduling a timer that would outlive this component.
       mountedRef.current = false;
-      clipboardClearRef.current?.clearNow();
-      clipboardClearRef.current = null;
-      // Clear the pending "Copied!" UI reset timer so it can't fire after unmount.
-      if (hasCopiedTimeoutRef.current) {
-        clearTimeout(hasCopiedTimeoutRef.current);
-      }
     };
   }, []);
-
-  const handleCopy = async () => {
-    // Assign this tap's generation synchronously (before the serialized body
-    // runs) so rapid taps are ordered and a superseded tap bails without ever
-    // touching the clipboard or showing duplicate UI.
-    const gen = ++copyGenRef.current;
-
-    // Chain the whole copy onto the op-lock so clipboard writes for this
-    // component are strictly serialized (no out-of-order native writes).
-    clipboardOpLock.current = clipboardOpLock.current
-      .catch(() => {}) // a prior op's failure must not break the chain
-      .then(async () => {
-        // Superseded by a newer tap before we got our turn → do nothing.
-        if (gen !== copyGenRef.current) return;
-
-        // Cancel any previously scheduled clear before we overwrite the
-        // clipboard, so a stale handle can never wipe the fresh content.
-        clipboardClearRef.current?.cancel();
-        clipboardClearRef.current = null;
-
-        try {
-          await Clipboard.setStringAsync(mnemonic);
-
-          // A newer copy superseded this one while we awaited → do nothing (the
-          // newer tap owns the clipboard + its clear handle; bailing avoids a
-          // double-schedule / leaked timer).
-          if (gen !== copyGenRef.current) return;
-
-          if (!mountedRef.current) {
-            // Unmounted mid-copy: the phrase is on the clipboard but our unmount
-            // cleanup already ran. Wipe it now (check-then-clear) and don't
-            // schedule a timer that would outlive this component.
-            void scheduleClipboardClear(mnemonic, 0).clearNow();
-            return;
-          }
-
-          // Keep only ONE "Copied!" UI timer pending at a time.
-          if (hasCopiedTimeoutRef.current) {
-            clearTimeout(hasCopiedTimeoutRef.current);
-          }
-          setHasCopied(true);
-          Alert.alert('Copied!', 'Recovery phrase copied to clipboard');
-
-          // Auto-clear from the OS clipboard after 60s unless the user copied
-          // something else. The generation token guarantees this is the only
-          // live handle.
-          clipboardClearRef.current = scheduleClipboardClear(mnemonic);
-
-          hasCopiedTimeoutRef.current = setTimeout(
-            () => setHasCopied(false),
-            3000
-          );
-        } catch {
-          Alert.alert('Error', 'Failed to copy to clipboard');
-        }
-      });
-
-    // Await this copy's turn (the body handles its own errors, so this never
-    // rejects).
-    await clipboardOpLock.current;
-  };
 
   const handleShare = () => {
     Alert.alert(
@@ -225,20 +133,6 @@ export default function MnemonicBackupFlow({
         },
       ]
     );
-  };
-
-  // A copied phrase does not outlive the step that offers the copy. Chained onto
-  // the op-lock, so a copy still running is wiped too, once it has landed.
-  const openCheck = () => {
-    setIsVerificationStep(true);
-    setHasCopied(false);
-    clipboardOpLock.current = clipboardOpLock.current
-      .catch(() => {})
-      .then(async () => {
-        await clipboardClearRef.current?.clearNow();
-        clipboardClearRef.current = null;
-        setHasCopied(false);
-      });
   };
 
   const openPhrase = (failed: boolean) => {
@@ -281,7 +175,7 @@ export default function MnemonicBackupFlow({
 
   const handleContinue = () => {
     if (requireVerification) {
-      openCheck();
+      setIsVerificationStep(true);
     } else {
       Alert.alert(
         'Backup Confirmation',
@@ -395,35 +289,18 @@ export default function MnemonicBackupFlow({
         </Text>
         {notices}
 
-        <MnemonicDisplay
-          mnemonic={mnemonic}
-          layout={wordLayout}
-          showCopyButton={showCopyOption && !showShareOption}
-          onCopy={handleCopy}
-          hasCopied={hasCopied}
-        />
+        <MnemonicDisplay mnemonic={mnemonic} layout={wordLayout} />
 
         {showShareOption && (
-          <View style={styles.secondaryActions}>
-            {showCopyOption && (
-              <GlassButton
-                variant="secondary"
-                size="action"
-                icon={hasCopied ? 'checkmark' : 'copy'}
-                label={hasCopied ? 'Copied!' : 'Copy'}
-                onPress={handleCopy}
-                style={enlarged ? WRAPPED_ROW_ITEM : styles.secondaryAction}
-              />
-            )}
-            <GlassButton
-              variant="secondary"
-              size="action"
-              icon="share"
-              label="Share"
-              onPress={handleShare}
-              style={enlarged ? WRAPPED_ROW_ITEM : styles.secondaryAction}
-            />
-          </View>
+          <GlassButton
+            variant="secondary"
+            size="action"
+            icon="share"
+            label="Share"
+            onPress={handleShare}
+            fullWidth
+            style={styles.share}
+          />
         )}
 
         {showTips && (
@@ -546,14 +423,8 @@ const styles = StyleSheet.create({
     marginTop: 16,
     marginBottom: 16,
   },
-  secondaryActions: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 12,
+  share: {
     marginTop: 16,
-  },
-  secondaryAction: {
-    flex: 1,
   },
   subtitle: {
     fontSize: 16,

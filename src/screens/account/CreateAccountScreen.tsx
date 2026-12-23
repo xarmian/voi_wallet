@@ -318,7 +318,6 @@ export default function CreateAccountScreen() {
               ? `${BACKUP_SUBTITLE}\n\n${POST_QUANTUM_PHRASE_RESTORE_COPY}`
               : BACKUP_SUBTITLE
           }
-          showCopyOption={false}
           requireVerification={true}
           allowSkipVerification={false}
           onBack={handleBack}

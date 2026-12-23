@@ -115,13 +115,6 @@ jest.mock('react-native-reanimated', () => {
   const mock = jest.requireActual('react-native-reanimated/mock');
   return { ...mock, __esModule: true, default: mock.default ?? mock };
 });
-const mockClearNow = jest.fn(async () => {});
-jest.mock('@/utils/clipboardAutoClear', () => ({
-  scheduleClipboardClear: jest.fn(() => ({
-    cancel: jest.fn(),
-    clearNow: mockClearNow,
-  })),
-}));
 
 import { TabBarInsets } from '@/components/navigation/TabBarInsets';
 import { tabBarHeight } from '@/components/navigation/tabBarGeometry';
@@ -733,34 +726,6 @@ it('cancels the pending unlock when the screen unmounts', async () => {
   expect(mockMarkBackupVerified).not.toHaveBeenCalled();
 });
 
-it('offers copy and share only with the phrase, warns before sharing and wipes the clipboard on a lock', async () => {
-  const share = jest.spyOn(Share, 'share').mockResolvedValue({
-    action: Share.dismissedAction,
-    activityType: undefined,
-  });
-  const copy = jest.spyOn(Clipboard, 'setStringAsync').mockResolvedValue(true);
-  const view = await open();
-  expect(view.queryByLabelText('Copy')).toBeNull();
-  expect(view.queryByLabelText('Share')).toBeNull();
-  await fireEvent.press(view.getByLabelText(SHOW));
-  await fireEvent.press(view.getByLabelText('Copy'));
-  expect(copy).toHaveBeenCalledWith(PHRASE);
-  await fireEvent.press(view.getByLabelText('Share'));
-  expect(share).not.toHaveBeenCalled();
-  const warning = jest
-    .mocked(Alert.alert)
-    .mock.calls.find(([title]) => title === 'Security Warning');
-  await act(async () =>
-    warning?.[2]?.find(({ text }) => text === 'Share Anyway')?.onPress?.()
-  );
-  expect(share).toHaveBeenCalledWith(
-    expect.objectContaining({ message: expect.stringContaining(PHRASE) })
-  );
-  expect(mockClearNow).not.toHaveBeenCalled();
-  await lock(view);
-  expect(mockClearNow).toHaveBeenCalledTimes(1);
-});
-
 describe.each(['lightTheme', 'darkTheme'] as const)('in %s', (theme) => {
   it('clears the tab bar, names every button and uses plain words on each step', async () => {
     mockTheme = theme;
@@ -795,5 +760,45 @@ describe.each(['lightTheme', 'darkTheme'] as const)('in %s', (theme) => {
     await completeQuiz(view, PREFIX, WORDS);
     expect(view.getByText(DONE)).toBeTruthy();
     checkStep();
+  });
+
+  it('offers Share only with the phrase, after a warning, and never Copy', async () => {
+    mockTheme = theme;
+    const share = jest.spyOn(Share, 'share').mockResolvedValue({
+      action: Share.dismissedAction,
+      activityType: undefined,
+    });
+    const copy = jest
+      .spyOn(Clipboard, 'setStringAsync')
+      .mockResolvedValue(true);
+    const view = await open();
+    const expectNoCopy = () => {
+      expect(view.queryByLabelText(/^cop(y|ied)/i)).toBeNull();
+      expect(view.queryByText(/^cop(y|ied)/i)).toBeNull();
+    };
+    expectNoCopy();
+    expect(view.queryByLabelText('Share')).toBeNull();
+
+    await fireEvent.press(view.getByLabelText(SHOW));
+    expectNoCopy();
+    await fireEvent.press(view.getByLabelText('Share'));
+    expect(share).not.toHaveBeenCalled();
+    const warning = jest
+      .mocked(Alert.alert)
+      .mock.calls.find(([title]) => title === 'Security Warning');
+    await act(async () =>
+      warning?.[2]?.find(({ text }) => text === 'Share Anyway')?.onPress?.()
+    );
+    expect(share).toHaveBeenCalledTimes(1);
+    expect(share).toHaveBeenCalledWith(
+      expect.objectContaining({ message: expect.stringContaining(PHRASE) })
+    );
+
+    await fireEvent.press(view.getByText(WRITTEN));
+    expectNoCopy();
+    await completeQuiz(view, PREFIX, WORDS);
+    expect(view.getByText(DONE)).toBeTruthy();
+    expectNoCopy();
+    expect(copy).not.toHaveBeenCalled();
   });
 });

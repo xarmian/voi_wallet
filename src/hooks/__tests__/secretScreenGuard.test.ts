@@ -103,6 +103,19 @@ describe('secret screens are guarded by useSecureScreen (TASK-493)', () => {
     }
   });
 
+  it('no file that shows a secret mentions the clipboard', () => {
+    const offenders = [...text.entries()]
+      .filter(
+        ([file, source]) =>
+          SECRET_RENDER.test(source) || SELF_GUARDING_COMPONENTS.includes(file)
+      )
+      .filter(([file]) => !(file in NOT_SECRET))
+      .filter(([, source]) => /clipboard/i.test(source))
+      .map(([file]) => file)
+      .sort();
+    expect(offenders).toEqual([]);
+  });
+
   it('keeps NOT_SECRET honest: every exception still matches the scan', () => {
     for (const file of Object.keys(NOT_SECRET)) {
       expect(text.has(file)).toBe(true);

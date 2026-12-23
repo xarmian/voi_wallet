@@ -70,19 +70,8 @@ jest.mock('@/components/wallet/MnemonicDisplay', () => {
   const { Text } = require('react-native');
   return {
     __esModule: true,
-    default: ({
-      mnemonic,
-      showCopyButton,
-    }: {
-      mnemonic: string;
-      showCopyButton?: boolean;
-    }) => (
-      <Text
-        testID="mnemonic-display"
-        accessibilityHint={String(showCopyButton)}
-      >
-        {mnemonic}
-      </Text>
+    default: ({ mnemonic }: { mnemonic: string }) => (
+      <Text testID="mnemonic-display">{mnemonic}</Text>
     ),
   };
 });
@@ -420,13 +409,6 @@ it('returning to the screen during a write keeps the exit blocked until it settl
   await act(async () => {
     finishImport({ id: 'stored' });
   });
-});
-
-it('does not offer copying an uncommitted phrase to the system clipboard', async () => {
-  const screen = await renderAtBackupStep();
-  expect(screen.getByTestId('mnemonic-display').props.accessibilityHint).toBe(
-    'false'
-  );
 });
 
 it('guards the screen on mount', async () => {
