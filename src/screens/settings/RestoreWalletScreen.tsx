@@ -45,6 +45,7 @@ import {
   ORPHAN_PIN_UNVERIFIABLE_MESSAGE,
   withStrictReadTimeout,
 } from '@/services/secure/orphanPin';
+import { reportUserActivity } from '@/services/secure/userActivity';
 import { useFalconReadyState } from '@/hooks/useFalconReadyState';
 import { MultiAccountWalletService } from '@/services/wallet';
 import {
@@ -190,6 +191,15 @@ export default function RestoreWalletScreen() {
     },
     [clearRestoreVault]
   );
+
+  // A lock ends the verified old PIN as leaving the foreground does: it has
+  // emptied the vault, so the epoch is dead, and a timer left armed would later
+  // empty the vault of the session unlocked from the cover. After the cover
+  // effect above, so no password step reopens for the file dropped here.
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- A lock must end the old-PIN session and return its step.
+    if (covered) endOldPinSession('needed');
+  }, [covered, endOldPinSession]);
 
   useEffect(() => {
     if (!isOnboarding) return;
@@ -409,8 +419,9 @@ export default function RestoreWalletScreen() {
             // right ONLY for a fresh device (no PIN, no accounts before it),
             // where the restored keys still have no PIN. Anything else keeps
             // the PIN it has: from Settings the session simply carries on, and
-            // from onboarding the auth state is re-read, which now finds a
-            // wallet and a PIN and lands on the normal unlock (DOC-507 3.6).
+            // from onboarding the auth state is re-read and the person lands on
+            // Home, under the lock cover unless they have just unlocked
+            // (DOC-507 3.6).
             if (result.settingsRestored) {
               const toSecuritySetup = () =>
                 navigation.dispatch(
@@ -471,7 +482,21 @@ export default function RestoreWalletScreen() {
               // The accounts are committed; the store was hydrated empty at boot
               // and must see them before Home mounts (TASK-514).
               await useWalletStore.getState().refresh();
-              void recheckAuthState();
+              // Home must not be drawn before the recheck has ruled.
+              await recheckAuthState();
+              // With no account or no PIN, or a PIN that cannot be read, setup,
+              // the pending-PIN resume or the recovery screen owns what is next.
+              if (!useWalletStore.getState().wallet?.accounts.length) return;
+              const pinSet = await AccountSecureStorage.hasPinStrict().catch(
+                () => false
+              );
+              if (!pinSet) return;
+              navigation.dispatch(
+                CommonActions.reset({
+                  index: 0,
+                  routes: [{ name: 'Main', params: { screen: 'Home' } }],
+                })
+              );
             } else {
               await useWalletStore.getState().refresh();
               // TASK-522: a wallet with no PIN (its accounts all keyless)
@@ -588,7 +613,11 @@ export default function RestoreWalletScreen() {
   }, []);
 
   return (
-    <CoastSafeArea style={styles.container} edges={['top']}>
+    <CoastSafeArea
+      style={styles.container}
+      edges={['top']}
+      onTouchStart={reportUserActivity}
+    >
       {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity

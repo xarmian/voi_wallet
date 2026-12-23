@@ -15,6 +15,8 @@ import {
   RESTORE_ADDS_TEXT,
   SETTINGS_STAY_TEXT,
 } from '@/services/backup/restoreReport';
+import { UserActivitySignal } from '@/services/secure/userActivity';
+import { setCovered } from '@/utils/lockCover';
 
 const mockRefresh = jest.fn();
 const mockGoBack = jest.fn();
@@ -51,6 +53,7 @@ jest.mock('@/contexts/AuthContext', () => ({
   }),
 }));
 let mockHasPin = false;
+let mockHasPinFails = false;
 let mockLockedUntil: number | null = null;
 // Whether a quarantined key is wrapped under the PIN, read on the forgotten step.
 const mockFoundKeyRead = jest.fn(async () => false);
@@ -68,7 +71,10 @@ jest.mock('@/services/wallet/crossStoreReconcile', () => ({}));
 jest.mock('@/services/secure/AccountSecureStorage', () => ({
   AccountSecureStorage: {
     hasPin: () => mockHasPinAfterRestore(),
-    hasPinStrict: async () => mockHasPin,
+    hasPinStrict: async () => {
+      if (mockHasPinFails) throw new Error('keychain unavailable');
+      return mockHasPin;
+    },
     hasPinWrappedQuarantinedKeyStrict: () => mockFoundKeyRead(),
     getPinThrottleState: async () => ({
       lockedUntil: mockLockedUntil,
@@ -82,7 +88,12 @@ jest.mock('@/store/walletStore', () => ({
       selector({
         wallet: { accounts: new Array(mockAccountCount).fill({}) },
       }),
-    { getState: () => ({ refresh: mockRefresh }) }
+    {
+      getState: () => ({
+        refresh: mockRefresh,
+        wallet: { accounts: new Array(mockAccountCount).fill({}) },
+      }),
+    }
   ),
 }));
 // A fresh restore makes the running app follow the restored network and mode.
@@ -234,6 +245,7 @@ beforeEach(() => {
   mockParams = undefined;
   mockAccountCount = 0;
   mockHasPin = false;
+  mockHasPinFails = false;
   mockLockedUntil = null;
   mockUnlockForRestore.mockReset();
   mockClearRestoreVault.mockClear();
@@ -638,7 +650,225 @@ describe('restore screen: the old-PIN step (onboarding, the device still has a P
         jest.useRealTimers();
       }
     });
+
+    /** Choose a file, confirm its password and the restore. */
+    async function confirmRestore(view: Awaited<ReturnType<typeof verified>>) {
+      jest
+        .mocked(BackupService.validateBackupFile)
+        .mockResolvedValue({ accountCount: 1 } as never);
+      await fireEvent.press(await view.findByText('Select Backup File'));
+      await fireEvent.press(await view.findByText('Confirm password'));
+      await fireEvent.press(await view.findByText('Confirm restore'));
+    }
+
+    // The real cover store, as RootLockBoundary drives it.
+    describe('the lock cover', () => {
+      const cover = (up: boolean) => act(async () => setCovered(up));
+      afterEach(() => cover(false));
+
+      it('ends the verified session: the step is back after the unlock', async () => {
+        const view = await verified();
+        await cover(true);
+        expect(mockClearRestoreVault).toHaveBeenCalledTimes(1);
+        await cover(false);
+        expect(view.getByText(NORMAL)).toBeTruthy();
+        expect(view.queryByText('Select Backup File')).toBeNull();
+        expect(view.queryByText('Confirm password')).toBeNull();
+        expect(mockClearRestoreVault).toHaveBeenCalledTimes(1);
+      });
+
+      it('the old timer does not clear the vault of the session unlocked after it', async () => {
+        jest.useFakeTimers();
+        try {
+          await verified();
+          await cover(true);
+          const byCover = mockClearRestoreVault.mock.calls.length;
+          await cover(false);
+          await act(async () => {
+            jest.advanceTimersByTime(5 * 60 * 1000 + 1);
+          });
+          expect(mockClearRestoreVault).toHaveBeenCalledTimes(byCover);
+        } finally {
+          jest.useRealTimers();
+        }
+      });
+
+      it('a later background does not clear the vault of the session unlocked after it', async () => {
+        await verified();
+        await cover(true);
+        const byCover = mockClearRestoreVault.mock.calls.length;
+        await cover(false);
+        await act(async () => handler('background'));
+        expect(mockClearRestoreVault).toHaveBeenCalledTimes(byCover);
+      });
+
+      it('a PIN check still running when it comes up is no longer current', async () => {
+        let isCurrent: () => boolean = () => false;
+        mockUnlockForRestore.mockImplementation(
+          (_secret: string, current: () => boolean) => {
+            isCurrent = current;
+            return new Promise(() => {});
+          }
+        );
+        const view = await openOnboardingWithPin();
+        await view.findByText(NORMAL);
+        await fireEvent.changeText(view.getByLabelText('Old PIN'), '123456');
+        // The press handler awaits the check, which never settles here.
+        void fireEvent.press(view.getByText('Continue'));
+        await waitFor(() => expect(mockUnlockForRestore).toHaveBeenCalled());
+        expect(isCurrent()).toBe(true);
+        await cover(true);
+        expect(isCurrent()).toBe(false);
+        // No session was verified, so there is no vault to clear.
+        expect(mockClearRestoreVault).not.toHaveBeenCalled();
+      });
+
+      it('a restore running when it comes up, which then fails, opens no password step on OK', async () => {
+        const view = await verified();
+        let fail!: (error: Error) => void;
+        jest.mocked(BackupService.restoreBackup).mockImplementation(
+          () =>
+            new Promise((_resolve, reject) => {
+              fail = reject;
+            })
+        );
+        const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+        jest
+          .mocked(BackupService.validateBackupFile)
+          .mockResolvedValue({ accountCount: 1 } as never);
+        await fireEvent.press(await view.findByText('Select Backup File'));
+        await fireEvent.press(await view.findByText('Confirm password'));
+        await view.findByText('Confirm restore');
+        // Not returned: act would wait for the restore, which is still running.
+        await act(async () => {
+          mockConfirmRestore();
+        });
+        await cover(true);
+        await act(async () =>
+          fail(
+            new BackupError(
+              'Unlock the wallet to restore accounts',
+              'AUTHENTICATION_REQUIRED'
+            )
+          )
+        );
+        await cover(false);
+        expect(alert).toHaveBeenCalledTimes(1);
+        expect(alert.mock.calls[0][0]).toBe('Restore Failed');
+        const buttons = alert.mock.calls[0][2] as { onPress: () => void }[];
+        await act(async () => buttons[0].onPress());
+        expect(view.queryByText('Confirm password')).toBeNull();
+        expect(view.getByText(NORMAL)).toBeTruthy();
+      });
+
+      it('after a second PIN entry the restore carries the new epoch', async () => {
+        const view = await verified();
+        await cover(true);
+        await cover(false);
+        mockUnlockForRestore.mockResolvedValue({
+          status: 'verified',
+          epoch: 9,
+        });
+        await fireEvent.changeText(view.getByLabelText('Old PIN'), '123456');
+        await fireEvent.press(view.getByText('Continue'));
+        jest.mocked(BackupService.restoreBackup).mockClear();
+        jest
+          .mocked(BackupService.restoreBackup)
+          .mockResolvedValue(restoreResult(false) as never);
+        jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+        await confirmRestore(view);
+        expect(BackupService.restoreBackup).toHaveBeenCalledTimes(1);
+        expect(BackupService.restoreBackup).toHaveBeenCalledWith(
+          'file:///b.voibackup',
+          'pw',
+          { oldPinSession: { epoch: 9 } }
+        );
+      });
+
+      it('while the report is up: OK leaves the new session alone and still lands on Home', async () => {
+        const { ok } = await finished();
+        await cover(true);
+        expect(mockClearRestoreVault).toHaveBeenCalledTimes(1);
+        await cover(false);
+        await act(async () => ok());
+        expect(mockClearRestoreVault).toHaveBeenCalledTimes(1);
+        expect(mockRecheck).toHaveBeenCalledTimes(1);
+        expect(mockDispatch).toHaveBeenCalledTimes(1);
+        expect(mockDispatch).toHaveBeenCalledWith(HOME_RESET);
+      });
+    });
+
+    const HOME_RESET = {
+      type: 'RESET',
+      index: 0,
+      routes: [{ name: 'Main', params: { screen: 'Home' } }],
+    };
+
+    /** A finished restore that left one account; its report is up. */
+    async function finished() {
+      const view = await verified();
+      jest
+        .mocked(BackupService.restoreBackup)
+        .mockResolvedValue(restoreResult(false) as never);
+      const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+      await confirmRestore(view);
+      await waitFor(() => expect(alert).toHaveBeenCalledTimes(1));
+      mockAccountCount = 1;
+      const buttons = alert.mock.calls[0][2] as { onPress: () => void }[];
+      return { view, ok: () => buttons[0].onPress() };
+    }
+
+    describe('OK on the report of a finished restore', () => {
+      it('lands on Home, only after the auth recheck has ruled', async () => {
+        const { ok } = await finished();
+        let ruled!: () => void;
+        mockRecheck.mockReturnValueOnce(
+          new Promise<void>((resolve) => {
+            ruled = resolve;
+          })
+        );
+        let completion: unknown;
+        await act(async () => {
+          completion = ok();
+        });
+        expect(mockRecheck).toHaveBeenCalledTimes(1);
+        expect(mockDispatch).not.toHaveBeenCalled();
+        await act(async () => {
+          ruled();
+          await completion;
+        });
+        expect(mockDispatch).toHaveBeenCalledTimes(1);
+        expect(mockDispatch).toHaveBeenCalledWith(HOME_RESET);
+        expect(mockGoBack).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['no account', () => (mockAccountCount = 0)],
+        ['no PIN', () => (mockHasPin = false)],
+        ['a PIN read that fails', () => (mockHasPinFails = true)],
+      ])('goes nowhere with %s', async (_case, arrange) => {
+        const { ok } = await finished();
+        arrange();
+        await act(async () => ok());
+        expect(mockRecheck).toHaveBeenCalledTimes(1);
+        expect(mockDispatch).not.toHaveBeenCalled();
+        expect(mockGoBack).not.toHaveBeenCalled();
+      });
+    });
   });
+});
+
+it('a touch on the screen counts as activity', async () => {
+  const onActivity = jest.fn();
+  UserActivitySignal.resetForTests();
+  const unregister = UserActivitySignal.setListener(onActivity);
+  try {
+    const view = await render(<RestoreWalletScreen />);
+    await fireEvent(view.getByText(RESTORE_ADDS_TEXT), 'touchStart');
+    expect(onActivity).toHaveBeenCalledTimes(1);
+  } finally {
+    unregister();
+  }
 });
 
 // TASK-509: the biometric unlock on the old-PIN step, on the screen.
