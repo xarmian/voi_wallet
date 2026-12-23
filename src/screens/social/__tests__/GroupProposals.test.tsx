@@ -128,7 +128,7 @@ jest.mock('@/services/network', () => ({
         }),
       }),
       getAccountBalance: async () => mockGetAccountBalance(),
-      getAccountRekeyInfo: async () => ({ isRekeyed: false }),
+      getAccountRekeyInfo: async () => mockGetRekeyInfo(),
     }),
   },
 }));
@@ -158,6 +158,7 @@ const mockNames = (address: string) =>
       : formatAddress(address);
 const mockGetAccountBalance = jest.fn();
 const mockGetSuggestedParams = jest.fn();
+const mockGetRekeyInfo = jest.fn();
 const mockBalance = {
   address: group,
   amount: 200000000n,
@@ -222,6 +223,7 @@ beforeEach(() => {
   mockBalance.minBalance = 100000n;
   mockGetAccountBalance.mockReset().mockReturnValue(mockBalance);
   mockGetSuggestedParams.mockReset().mockReturnValue(mockParams);
+  mockGetRekeyInfo.mockReset().mockReturnValue({ isRekeyed: false });
   mockReadMember
     .mockReset()
     .mockImplementation(async (address) =>
@@ -564,6 +566,30 @@ it('keeps an unreadable fee next to its Retry button in the form', async () => {
   await fireEvent.press(retry);
   expect(v.queryByText("Couldn't read the fee. Try again.")).toBeNull();
   expect(v.queryByLabelText('Retry')).toBeNull();
+});
+
+it('keeps the proposal form still while a new round checks the signing key again', async () => {
+  const Screen = require('../GroupProposeScreen').default;
+  const v = await mount(<Screen />);
+  await fireEvent.changeText(v.getByLabelText('Address or Envoi name'), c.addr);
+  await fireEvent.press(v.getByText(formatAddress(c.addr)));
+  await fireEvent.changeText(v.getByLabelText('Amount'), '1');
+  expect(v.getByLabelText('Review')).toBeEnabled();
+  let answer!: (info: object) => void;
+  mockGetRekeyInfo.mockReturnValueOnce(new Promise((r) => (answer = r)));
+  const checks = mockGetRekeyInfo.mock.calls.length;
+  mockRow.proposalRound = 21;
+  try {
+    await v.rerender(inProviders(<Screen />));
+    expect(mockGetRekeyInfo).toHaveBeenCalledTimes(checks + 1);
+    expect(v.queryByText('Checking your signing key...')).toBeNull();
+    expect(v.getByLabelText('Review')).toBeEnabled();
+    await act(async () => answer({ isRekeyed: true, authAddress: c.addr }));
+    expect(v.getByText(/Your signing key has changed/)).toBeTruthy();
+    expect(v.getByLabelText('Review')).toBeDisabled();
+  } finally {
+    mockRow.proposalRound = 20;
+  }
 });
 
 it('drops the validation message while the payment form is not shown', async () => {
