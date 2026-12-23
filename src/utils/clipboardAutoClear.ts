@@ -10,7 +10,7 @@ export interface ClipboardClearHandle {
   cancel: () => void;
   /**
    * Cancel the timer and immediately run the check-then-clear now: clears the
-   * clipboard only if it still holds the scheduled secret. Safe to call after
+   * clipboard unless it is seen to hold something else. Safe to call after
    * the timer has already fired. Resolves once the (optional) clear completes.
    */
   clearNow: () => Promise<void>;
@@ -18,8 +18,8 @@ export interface ClipboardClearHandle {
 
 /**
  * Schedule the OS clipboard to be wiped `ms` after a secret (e.g. a recovery
- * phrase) was copied — but only if the clipboard STILL contains that exact
- * secret at clear time. This "check-then-clear" avoids nuking unrelated content
+ * phrase) was copied — but not if the clipboard is seen to hold something else
+ * at clear time. This "check-then-clear" avoids nuking unrelated content
  * the user copied in the meantime.
  *
  * Security notes:
@@ -60,7 +60,9 @@ export function scheduleClipboardClear(
   //    contents, so rather than abandon the clear (which would let a copied
   //    mnemonic linger indefinitely), we wipe unconditionally. Worst case we
   //    clear unrelated content the user copied — annoying but no leak.
-  // Both branches respect the `cancelled` flag so a superseded/re-copied handle
+  //  - An empty read says nothing either: Android answers an app that has lost
+  //    focus with an empty clipboard, whatever it holds. Wipe then too.
+  // Every branch respects the `cancelled` flag so a superseded/re-copied handle
   // never wipes newer content.
   const clearIfStillSecret = async (): Promise<void> => {
     let current: string;
@@ -75,8 +77,9 @@ export function scheduleClipboardClear(
     // Re-check after the await: the handle may have been cancelled while the
     // read was in flight.
     if (cancelled) return;
-    // Only clear when the clipboard hasn't changed since we copied the secret.
-    if (current === secret) {
+    // Only clear when the clipboard hasn't visibly changed since we copied the
+    // secret.
+    if (current === secret || current === '') {
       await wipe();
     }
   };

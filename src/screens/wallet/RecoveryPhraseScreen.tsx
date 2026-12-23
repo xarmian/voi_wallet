@@ -92,6 +92,12 @@ function usePinnedTarget(
   return targetRef.current;
 }
 
+/** Blocks screenshots and recordings of the whole app while it is mounted. */
+function ScreenshotBlock() {
+  useSecureScreen();
+  return null;
+}
+
 export default function RecoveryPhraseScreen() {
   const tabBar = useTabBarLayout();
   const covered = useCoverPaused();
@@ -99,9 +105,6 @@ export default function RecoveryPhraseScreen() {
   const route = useRoute();
   const { accountAddress } = (route.params as RouteParams | undefined) ?? {};
   const styles = useThemedStyles(createStyles);
-
-  // Block screenshots and recordings on every step, not only the phrase.
-  useSecureScreen();
 
   const activeAccount = useActiveAccount();
   const markBackupVerified = useWalletStore(
@@ -231,8 +234,18 @@ export default function RecoveryPhraseScreen() {
 
   const leave = () => navigation.goBack();
 
+  // On from the unlock, so before the words are drawn, until the visit ends. The
+  // screen can stay mounted under another tab, which must not be blocked. It
+  // keeps its place beside every step, so the block never lapses between two.
+  const withBlock = (content: React.ReactElement) => (
+    <>
+      {unlocking !== null || 'mnemonic' in step ? <ScreenshotBlock /> : null}
+      {content}
+    </>
+  );
+
   if ('mnemonic' in step) {
-    return (
+    return withBlock(
       <MnemonicBackupFlow
         mnemonic={step.mnemonic}
         onBackupConfirmed={handleChecked}
@@ -356,7 +369,7 @@ export default function RecoveryPhraseScreen() {
     );
   };
 
-  return (
+  return withBlock(
     <CoastSafeArea style={styles.container} edges={['top']}>
       <BackupFlowHeader title="Recovery Phrase" onBack={leave} />
       <ScrollView

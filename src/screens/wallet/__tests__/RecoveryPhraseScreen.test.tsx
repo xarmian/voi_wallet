@@ -89,7 +89,19 @@ let mockCovered = false;
 jest.mock('@/hooks/useCoverPaused', () => ({
   useCoverPaused: () => mockCovered,
 }));
-jest.mock('@/hooks/useSecureScreen', () => ({ useSecureScreen: jest.fn() }));
+// Counts the blocks in force, and how often the last one was lifted.
+let mockBlocks = 0;
+let mockBlockLapses = 0;
+jest.mock('@/hooks/useSecureScreen', () => ({
+  useSecureScreen: () =>
+    require('react').useEffect(() => {
+      mockBlocks += 1;
+      return () => {
+        mockBlocks -= 1;
+        if (mockBlocks === 0) mockBlockLapses += 1;
+      };
+    }, []),
+}));
 let mockTheme: 'lightTheme' | 'darkTheme' = 'lightTheme';
 jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: require('@/constants/themes')[mockTheme] }),
@@ -114,7 +126,6 @@ jest.mock('@/utils/clipboardAutoClear', () => ({
 import { TabBarInsets } from '@/components/navigation/TabBarInsets';
 import { tabBarHeight } from '@/components/navigation/tabBarGeometry';
 import { MAX_MISTAKES } from '@/components/wallet/mnemonicQuiz';
-import { useSecureScreen } from '@/hooks/useSecureScreen';
 import { resetCoverForTests, setCovered } from '@/utils/lockCover';
 import {
   completeQuiz,
@@ -195,6 +206,8 @@ const logs: jest.SpyInstance[] = [];
 beforeEach(() => {
   resetCoverForTests();
   mockCovered = false;
+  mockBlocks = 0;
+  mockBlockLapses = 0;
   mockTheme = 'lightTheme';
   mockWalletHydrated = true;
   mockAccounts = [
@@ -230,9 +243,8 @@ afterEach(() => {
 });
 
 describe('the two choices', () => {
-  it('blocks screenshots, names the account and asks for nothing yet', async () => {
+  it('names the account and asks for nothing yet', async () => {
     const view = await open();
-    expect(useSecureScreen).toHaveBeenCalled();
     expect(view.getByText('Back up your recovery phrase')).toBeTruthy();
     expect(
       view.getByText(
@@ -507,6 +519,35 @@ describe('one unlock for the whole flow', () => {
   });
 });
 
+describe('screenshots', () => {
+  it('are blocked from the unlock to the end of the check, and at no other time', async () => {
+    const pending = deferred<string>();
+    mockWithFreshAuth.mockReturnValueOnce(pending.promise);
+    const view = await open();
+    expect(mockBlocks).toBe(0);
+    // Already on while the unlock runs, so before any word is drawn.
+    await startPress(view, SHOW);
+    expect(mockBlocks).toBe(1);
+    await act(async () => pending.resolve(PHRASE));
+    expect(mockBlocks).toBeGreaterThan(0);
+    await fireEvent.press(view.getByText(WRITTEN));
+    await fireEvent.press(view.getByText(AGAIN));
+    await fireEvent.press(view.getByText(WRITTEN));
+    expect(mockBlocks).toBeGreaterThan(0);
+    expect(mockBlockLapses).toBe(0);
+    await completeQuiz(view, PREFIX, WORDS);
+    expect(view.getByText(DONE)).toBeTruthy();
+    expect(mockBlocks).toBe(0);
+  });
+
+  it('are allowed again after a cancelled unlock', async () => {
+    mockWithFreshAuth.mockRejectedValueOnce(authError('cancelled'));
+    const view = await open();
+    await fireEvent.press(view.getByLabelText(SHOW));
+    expect(mockBlocks).toBe(0);
+  });
+});
+
 describe('done', () => {
   it('comes only after the account is marked, once, and the phrase is gone', async () => {
     const write = deferred<void>();
@@ -577,6 +618,8 @@ describe.each(interruptions)('%s', (_name, interrupt) => {
     const view = await openPhrase();
     await interrupt(view);
     expectChoose(view);
+    // The app is not left blocked by a screen that shows no secret.
+    expect(mockBlocks).toBe(0);
     expect(mockNavigation.goBack).not.toHaveBeenCalled();
     expect(mockReveal).toHaveBeenCalledTimes(1);
     const checked = mockRekeyCheck.mock.lastCall;

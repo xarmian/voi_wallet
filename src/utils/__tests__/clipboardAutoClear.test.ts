@@ -49,6 +49,16 @@ describe('scheduleClipboardClear', () => {
     expect(mockSet).not.toHaveBeenCalled();
   });
 
+  it('wipes on an empty read, which is what Android gives an app without focus', async () => {
+    mockGet.mockResolvedValue('');
+
+    const handle = scheduleClipboardClear(SECRET, 60_000);
+    await handle.clearNow();
+
+    expect(mockSet).toHaveBeenCalledTimes(1);
+    expect(mockSet).toHaveBeenCalledWith('');
+  });
+
   it('canceller stops the scheduled clear (clipboard is never read or wiped)', async () => {
     mockGet.mockResolvedValue(SECRET);
 
