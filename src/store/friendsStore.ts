@@ -28,6 +28,7 @@ import {
   parseNickname,
 } from '@/utils/friendLabel';
 import { getNameProvider, type NameInfo } from '@/services/names';
+import { NfdNameService } from '@/services/names/nfd';
 import { registerWipeReset, wipeEpoch, wipedSince } from '@/services/wipe/gate';
 
 const STORAGE_KEYS = {
@@ -168,11 +169,15 @@ function byName(friends: Friend[], name: string, networkId: NetworkId) {
 function withNetworkName(
   friend: Friend,
   networkId: NetworkId,
-  profile: NameInfo
+  profile: NameInfo | null
 ): Friend {
-  const name = safeNetworkName(profile.name);
+  const name = safeNetworkName(profile?.name);
   const networkNames = { ...friend.networkNames };
-  if (name && addressKey(profile.address) === addressKey(friend.address)) {
+  if (
+    profile &&
+    name &&
+    addressKey(profile.address) === addressKey(friend.address)
+  ) {
     networkNames[networkId] = {
       name,
       avatar: profile.avatar,
@@ -183,6 +188,36 @@ function withNetworkName(
     delete networkNames[networkId];
   }
   return { ...friend, networkNames };
+}
+
+/** Refreshes the NFD names of `checked`, clearing those that are gone. */
+async function refreshNfdNames(
+  epoch: number,
+  networkId: NetworkId,
+  checked: Friend[]
+): Promise<void> {
+  const service = NfdNameService.forNetwork(networkId);
+  if (!service) return;
+  const nameOf = (friend: Friend) => friend.networkNames?.[networkId]?.name;
+  const results = await service.checkNames(
+    checked.map((friend) => ({
+      address: addressKey(friend.address),
+      name: nameOf(friend),
+    }))
+  );
+  const before = new Map(checked.map((friend) => [friend.id, friend]));
+  await changeFriends(epoch, (friends) => {
+    const updated = friends.map((friend) => {
+      const old = before.get(friend.id);
+      if (friend.address !== old?.address) return friend;
+      const profile = results.get(addressKey(friend.address));
+      if (profile === undefined) return friend;
+      // The result is about the checked name, not one saved since.
+      if (!profile && nameOf(friend) !== nameOf(old)) return friend;
+      return withNetworkName(friend, networkId, profile);
+    });
+    return updated.some((f, i) => f !== friends[i]) ? updated : friends;
+  });
 }
 
 function adoptName(
@@ -602,20 +637,19 @@ export const useFriendsStore = create<FriendsState>()(
       }
 
       try {
-        const envoi = nameServiceOf(networkId) === 'Envoi';
-        const profile =
-          envoi && friend.envoiName
-            ? await service.getAddress(friend.envoiName)
-            : await service.getName(friend.address);
+        if (nameServiceOf(networkId) === 'NFD') {
+          await refreshNfdNames(epoch, networkId, [friend]);
+          return;
+        }
+
+        const profile = friend.envoiName
+          ? await service.getAddress(friend.envoiName)
+          : await service.getName(friend.address);
 
         if (profile) {
           await changeFriends(epoch, (friends) =>
             friends.map((f) => {
               if (f.id !== friend.id) return f;
-              if (!envoi)
-                return f.address === friend.address
-                  ? withNetworkName(f, networkId, profile)
-                  : f;
               return f.envoiName
                 ? refreshProfile(f, profile)
                 : adoptName(f, profile, friends, networkId);
@@ -644,17 +678,7 @@ export const useFriendsStore = create<FriendsState>()(
 
       try {
         if (nameServiceOf(networkId) === 'NFD') {
-          const addresses = get().friends.map((friend) => friend.address);
-          const results = await service.getNames(addresses);
-          await changeFriends(epoch, (friends) => {
-            const updated = friends.map((friend) => {
-              const profile = results.get(friend.address);
-              return profile
-                ? withNetworkName(friend, networkId, profile)
-                : friend;
-            });
-            return updated.some((f, i) => f !== friends[i]) ? updated : friends;
-          });
+          await refreshNfdNames(epoch, networkId, get().friends);
           return;
         }
 

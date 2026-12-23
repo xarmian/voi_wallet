@@ -37,8 +37,8 @@ const mockGetName = jest.fn();
 const mockGetAddress = jest.fn();
 const mockNfd = {
   getName: jest.fn(),
-  getNames: jest.fn(),
   getAddress: jest.fn(),
+  checkNames: jest.fn(),
 };
 jest.mock('@/services/names/nfd', () => ({
   NfdNameService: { forNetwork: jest.fn(() => mockNfd) },
@@ -1051,47 +1051,126 @@ describe('one address book across networks', () => {
       expect(EnvoiService.forNetwork).not.toHaveBeenCalled();
     }
   );
-  it('batches refreshes and replaces, retains or drops only the requested network name', async () => {
+  it('batches refreshes and replaces, retains or clears only the requested network name', async () => {
     const rows = [
       saved,
       { ...saved, id: 'b', address: 'B' },
       { ...saved, id: 'c', address: 'C' },
+      { ...saved, id: 'd', address: 'D', networkNames: undefined },
     ];
     mockStored.set(KEY, JSON.stringify(rows));
-    mockNfd.getNames.mockResolvedValue(
+    mockNfd.checkNames.mockResolvedValue(
       new Map([
         [address, profile],
-        ['B', null],
         ['C', profile],
+        ['D', null],
       ])
     );
     await store().refreshAllProfiles(ALGO);
-    expect(mockNfd.getNames).toHaveBeenCalledTimes(1);
-    expect(mockNfd.getNames).toHaveBeenCalledWith([address, 'B', 'C']);
+    expect(mockNfd.checkNames).toHaveBeenCalledTimes(1);
+    expect(mockNfd.checkNames).toHaveBeenCalledWith([
+      { address, name: 'old.algo' },
+      { address: 'B', name: 'old.algo' },
+      { address: 'C', name: 'old.algo' },
+      { address: 'D', name: undefined },
+    ]);
     expect(mockNfd.getName).not.toHaveBeenCalled();
-    const [a, b, c] = storedFriends();
+    const [a, b, c, d] = storedFriends();
     expect(a.networkNames?.[ALGO]?.name).toBe(profile.name);
     expect(a.networkNames?.[ALGO]?.checkedAt).toBeGreaterThan(1);
     expect(b).toEqual(rows[1]);
     expect(c.networkNames?.[ALGO]).toBeUndefined();
     expect(c.envoiName).toBe(saved.envoiName);
     expect(c.nameAddress).toBeUndefined();
+    expect(d).not.toHaveProperty('networkNames');
     expect(EnvoiService.forNetwork).not.toHaveBeenCalled();
   });
   it('applies the same address checks to an individual refresh', async () => {
     mockStored.set(KEY, JSON.stringify([saved]));
     const refresh = () => store().refreshFriendProfile(saved.id, ALGO);
+    mockNfd.checkNames.mockResolvedValue(new Map([[address, profile]]));
     await refresh();
     const entry = storedFriends()[0].networkNames?.[ALGO];
     expect(entry?.name).toBe(profile.name);
     expect(entry?.checkedAt).toBeGreaterThan(1);
-    mockNfd.getName.mockResolvedValue(null);
+    mockNfd.checkNames.mockResolvedValue(new Map());
     await refresh();
     expect(storedFriends()[0].networkNames?.[ALGO]).toEqual(entry);
-    mockNfd.getName.mockResolvedValue({ ...profile, address: 'other' });
+    mockNfd.checkNames.mockResolvedValue(
+      new Map([[address, { ...profile, address: 'other' }]])
+    );
     await refresh();
     expect(storedFriends()[0].networkNames?.[ALGO]).toBeUndefined();
     expect(storedFriends()[0].nameAddress).toBeUndefined();
+  });
+  describe.each([
+    ['refreshAllProfiles', () => store().refreshAllProfiles(ALGO)],
+    [
+      'refreshFriendProfile',
+      () => store().refreshFriendProfile(saved.id, ALGO),
+    ],
+  ])('a saved name checked by %s', (_, refresh) => {
+    const testnet = { name: 'test.algo', checkedAt: 2 };
+    const row = {
+      ...saved,
+      notes: 'note',
+      isFavorite: true,
+      networkNames: { ...saved.networkNames, 'algorand-testnet': testnet },
+    };
+    const gone = new Map([
+      [address, null],
+      ['B', null],
+    ]);
+    beforeEach(() => mockStored.set(KEY, JSON.stringify([row])));
+
+    /** Runs `change` after the check starts and before it reports the name gone. */
+    const refreshDuring = async (change: () => Promise<unknown>) => {
+      mockNfd.checkNames.mockImplementationOnce(async () => {
+        await change();
+        return gone;
+      });
+      await refresh();
+      expect(mockNfd.checkNames).toHaveBeenCalledWith([
+        { address, name: 'old.algo' },
+      ]);
+    };
+
+    it('is cleared alone when it is gone, and its new owner can be added', async () => {
+      mockNfd.checkNames.mockResolvedValue(gone);
+      await refresh();
+      expect(storedFriends()).toEqual([
+        { ...row, networkNames: { 'algorand-testnet': testnet } },
+      ]);
+      expect(store().friends).toEqual(storedFriends());
+
+      mockNfd.getAddress.mockResolvedValue({ name: 'old.algo', address: 'B' });
+      await store().addFriend('old.algo', ALGO);
+      expect(store().getFriendByName('old.algo', ALGO)?.address).toBe('B');
+    });
+
+    it('is kept without a write when the check is inconclusive', async () => {
+      mockNfd.checkNames.mockResolvedValue(new Map());
+      await refresh();
+      expect(mockNfd.checkNames).toHaveBeenCalledTimes(1);
+      expect(store().friends).toEqual([row]);
+      expect(setItem).not.toHaveBeenCalled();
+    });
+
+    it('does not take a newer name with it', async () => {
+      const newer = { [ALGO]: { name: 'new.algo', checkedAt: 3 } };
+      await refreshDuring(async () =>
+        useFriendsStore.setState({ friends: [{ ...row, networkNames: newer }] })
+      );
+      expect(store().friends[0].networkNames).toEqual(newer);
+    });
+
+    it('is left alone when the address changed during the check', async () => {
+      const moved = { ...row, address: 'B' };
+      await refreshDuring(async () =>
+        useFriendsStore.setState({ friends: [moved] })
+      );
+      expect(store().friends).toEqual([moved]);
+    });
   });
   it('validates restored names and preserves unknown top-level fields', async () => {
     const good = saved.networkNames[ALGO];
