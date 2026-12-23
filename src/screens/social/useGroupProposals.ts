@@ -1,11 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import { Alert } from 'react-native';
 import algosdk from 'algosdk';
@@ -30,7 +23,6 @@ import {
   AccountType,
   LedgerAccountError,
   type AccountBalance,
-  type AccountMetadata,
   type AssetBalance,
   type AssetParams,
 } from '@/types/wallet';
@@ -176,57 +168,29 @@ export const approvalCopy = {
   unavailable: "Couldn't check your signing key.",
 };
 export type ApprovalReason = keyof typeof approvalCopy;
-interface KeyCheck {
-  address: string;
-  signer: string;
-  auth: string | null;
-}
-interface ApprovalInputs {
-  row: GroupRow | null;
-  address: string;
+interface KeyRequest {
   signer?: string;
-  record?: AccountMetadata;
-}
-function approvalReason(
-  { row, address, signer, record }: ApprovalInputs,
-  checked: KeyCheck | undefined
-): ApprovalReason | undefined {
-  const auth =
-    checked?.address === address && checked.signer === signer
-      ? checked.auth
-      : undefined;
-  if (row?.alerts.some((a) => a.kind === 'self')) return 'changed';
-  if (!signer || auth === undefined) return 'checking';
-  if (!auth) return 'unavailable';
-  if (auth !== signer) return 'changed';
-  if (
-    !record ||
-    (record.type !== AccountType.STANDARD &&
-      record.type !== AccountType.LEDGER) ||
-    isPostQuantumRecord(record)
-  )
-    return 'unsupported';
+  round?: number;
+  address: string;
 }
 
 export function useApprovalCheck(
   row: GroupRow | null,
   address: string,
   ready: boolean
-) {
+): { reason?: ApprovalReason; settled: boolean } {
   const signer =
     ready && row?.membership === 'member' && row.historyStatus === 'ok'
       ? row?.members?.find((m) => m.account === address)?.signer
       : undefined;
   const accounts = useWalletStore((s) => s.wallet?.accounts);
   const record = accounts?.find((a) => a.address === signer);
-  const [checked, setChecked] = useState<KeyCheck>();
-  const read = useRef<Promise<KeyCheck> | undefined>(undefined);
-  const inputs = useRef<ApprovalInputs>({ row, address, signer, record });
-  useLayoutEffect(() => {
-    inputs.current = { row, address, signer, record };
-  }, [row, address, signer, record]);
+  const [checked, setChecked] = useState<{
+    request: KeyRequest;
+    auth: string | null;
+  }>();
   const round = row?.proposalRound;
-  const request = useMemo(
+  const request = useMemo<KeyRequest>(
     () => ({ signer, round, address }),
     [signer, round, address]
   );
@@ -240,29 +204,36 @@ export function useApprovalCheck(
         return;
       }
       let active = true;
-      const current = readAuthAddress(address, { fresh: true })
+      void readAuthAddress(address, { fresh: true })
         .catch(() => null)
-        .then((auth) => ({ address, signer, auth }));
-      read.current = current;
-      void current.then((answer) => {
-        if (active) setChecked(answer);
-      });
+        .then((auth) => {
+          if (active) setChecked({ request, auth });
+        });
       return () => {
         active = false;
-        read.current = undefined;
       };
     }, [request])
   );
   useFocusEffect(useCallback(() => () => setChecked(undefined), []));
-  /** Waits for the newest read, where `reason` may still show the last one. */
-  const check = useCallback(async () => {
-    const answer = await read.current;
-    return approvalReason(inputs.current, answer);
-  }, []);
-  return {
-    reason: approvalReason({ row, address, signer, record }, checked),
-    check,
-  };
+  const auth =
+    checked?.request.address === address && checked.request.signer === signer
+      ? checked.auth
+      : undefined;
+  function findReason(): ApprovalReason | undefined {
+    if (row?.alerts.some((a) => a.kind === 'self')) return 'changed';
+    if (!signer || auth === undefined) return 'checking';
+    if (!auth) return 'unavailable';
+    if (auth !== signer) return 'changed';
+    if (
+      !record ||
+      (record.type !== AccountType.STANDARD &&
+        record.type !== AccountType.LEDGER) ||
+      isPostQuantumRecord(record)
+    )
+      return 'unsupported';
+  }
+  // `reason` may still come from the last answer while a newer read runs.
+  return { reason: findReason(), settled: checked?.request === request };
 }
 
 export function useApprovalReason(

@@ -19,12 +19,14 @@ import { groupRestriction } from '@/store/groupsDisplay';
 import { plainQuotes, stripDappText } from '@/utils/dappText';
 import React, {
   useCallback,
+  useEffect,
+  useEffectEvent,
   useRef,
   useState,
   useMemo,
   useLayoutEffect,
 } from 'react';
-import { Alert, Text } from 'react-native';
+import { Text } from 'react-native';
 import {
   useFocusEffect,
   useRoute,
@@ -121,11 +123,12 @@ function Review({ group, address, ready }: GroupProps) {
         !row?.localApprovals?.includes(id) &&
         !row?.failed));
   const { balance, failed, retry: retryBalance } = useGroupBalance(row, ready);
-  const { reason, check } = useApprovalCheck(row, address, ready);
+  const { reason, settled } = useApprovalCheck(row, address, ready);
   const signal = usePaymentSignal();
   const [details, setDetails] = useState<Details>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const [waiting, setWaiting] = useState<Details>();
   const sending = useRef(false);
   const [attempt, setAttempt] = useState(0);
 
@@ -265,6 +268,10 @@ function Review({ group, address, ready }: GroupProps) {
       active.aborted
     )
       return;
+    if (!settled) {
+      setWaiting(details);
+      return;
+    }
     sending.current = true;
     setBusy(true);
     const input = {
@@ -274,14 +281,6 @@ function Review({ group, address, ready }: GroupProps) {
       signal: active,
     };
     try {
-      // A read that is still running may find a changed key. Know that before
-      // asking the user to authenticate.
-      const problem = await check();
-      if (active.aborted) return;
-      if (problem) {
-        Alert.alert('Group payment', approvalCopy[problem]);
-        return;
-      }
       const { view } = details;
       if (view.kind === 'change') {
         if (proposing) {
@@ -353,6 +352,19 @@ function Review({ group, address, ready }: GroupProps) {
       setBusy(false);
     }
   }
+  // A key read that is still running may find a changed key, so a press waits for
+  // it before asking the user to authenticate. The press is only for the details
+  // the user saw, and goes ahead from the render that has the answer.
+  const keepWaiting =
+    details === waiting && !settled && !reason && canReview && !funding;
+  const endWait = useEffectEvent(() => {
+    setWaiting(undefined);
+    if (details === waiting) void confirm();
+  });
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- A press goes ahead or ends as soon as the render it waits for is in.
+    if (waiting && !keepWaiting) endWait();
+  }, [waiting, keepWaiting]);
   const amount = details?.view;
   const unavailable = finished && !canReview;
   return (
@@ -479,9 +491,10 @@ function Review({ group, address, ready }: GroupProps) {
                 !!reason ||
                 !!details.changedKey ||
                 !!funding ||
-                busy
+                busy ||
+                !!waiting
               }
-              loading={busy}
+              loading={busy || !!waiting}
               onPress={() => void confirm()}
             />
           </GlassSurface>
