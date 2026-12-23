@@ -1,13 +1,11 @@
 import { bottomSheetColumnStyle } from '@/constants/layout';
 import React, { useCallback, useRef } from 'react';
 import { Alert, StyleSheet, Text } from 'react-native';
-import {
-  BottomSheetBackdrop,
-  BottomSheetModal,
-  BottomSheetView,
-} from '@gorhom/bottom-sheet';
+import { BottomSheetBackdrop, BottomSheetView } from '@gorhom/bottom-sheet';
+import type { BottomSheetModal } from '@gorhom/bottom-sheet';
 import { BottomSheetDefaultBackdropProps } from '@gorhom/bottom-sheet/lib/typescript/components/bottomSheetBackdrop/types';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SheetModal } from '@/components/common/SheetModal';
 import { Theme } from '@/constants/themes';
 import { useBottomSheetModalVisibility } from '@/hooks/useBottomSheetModalVisibility';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
@@ -75,7 +73,7 @@ export default function NetworkSwitcherSheet({
   );
 
   return (
-    <BottomSheetModal
+    <SheetModal
       containerStyle={bottomSheetColumnStyle}
       ref={sheetRef}
       onChange={handleChange}
@@ -96,7 +94,7 @@ export default function NetworkSwitcherSheet({
           disabled={isSwitching}
         />
       </BottomSheetView>
-    </BottomSheetModal>
+    </SheetModal>
   );
 }
 

@@ -85,6 +85,7 @@ import { NFTToken, ARC72Collection } from '@/types/nft';
 import { SerializableClaimableItem } from '@/types/claimable';
 import { contentColumnStyle } from '@/constants/layout';
 import { NFTBackground } from '@/components/common/NFTBackground';
+import { HiddenBehindSheet } from '@/components/common/SheetModal';
 import { GlassTabBar } from '@/components/navigation/GlassTabBar';
 import { useStackAnimation } from './useStackAnimation';
 import { settingsTabListeners } from './settingsTabListeners';
@@ -1520,7 +1521,11 @@ function AppStack() {
 }
 
 function NavigationActivityWrapper() {
-  return <AppStack />;
+  return (
+    <HiddenBehindSheet>
+      <AppStack />
+    </HiddenBehindSheet>
+  );
 }
 
 export default function AppNavigator() {

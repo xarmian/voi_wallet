@@ -3,14 +3,12 @@ import React, { useCallback, useMemo, useRef } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { Ionicons } from '@/components/common/Ionicons';
+import { SheetModal } from '@/components/common/SheetModal';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { useBottomSheetModalVisibility } from '@/hooks/useBottomSheetModalVisibility';
-import {
-  BottomSheetModal,
-  BottomSheetBackdrop,
-  BottomSheetView,
-} from '@gorhom/bottom-sheet';
+import { BottomSheetBackdrop, BottomSheetView } from '@gorhom/bottom-sheet';
+import type { BottomSheetModal } from '@gorhom/bottom-sheet';
 import { BottomSheetDefaultBackdropProps } from '@gorhom/bottom-sheet/lib/typescript/components/bottomSheetBackdrop/types';
 
 interface AddAccountModalProps {
@@ -141,7 +139,7 @@ export default function AddAccountModal({
   ]);
 
   return (
-    <BottomSheetModal
+    <SheetModal
       containerStyle={bottomSheetColumnStyle}
       ref={bottomSheetRef}
       enableDynamicSizing
@@ -195,7 +193,7 @@ export default function AddAccountModal({
           ))}
         </GlassSurface>
       </BottomSheetView>
-    </BottomSheetModal>
+    </SheetModal>
   );
 }
 
