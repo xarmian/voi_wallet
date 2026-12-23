@@ -351,6 +351,61 @@ describe('the lock lands first, then the PIN is removed', () => {
   });
 });
 
+describe('setupPin throws after the old PIN was removed', () => {
+  const setupPinInStorage = jest.mocked(AccountSecureStorage.setupPin);
+
+  it.each<[string, () => Promise<boolean>]>([
+    ['a PIN is stored all the same', async () => true],
+    [
+      'the read after it fails',
+      async () => {
+        throw new Error('keychain unavailable');
+      },
+    ],
+    ['the read after it never settles', () => new Promise<boolean>(() => {})],
+  ])('and %s: the app locks', async (_label, readAfter) => {
+    const rendered = await mountSetupWithOldPin();
+    await act(async () => removePin());
+    const failure = new Error('write outcome unknown');
+    setupPinInStorage.mockRejectedValueOnce(failure);
+    hasPinStrict.mockReset().mockImplementation(readAfter);
+
+    let caught: unknown;
+    await act(async () => {
+      rendered.result.current.setupPin(FIXTURE_PIN).catch((error) => {
+        caught = error;
+      });
+    });
+    // Twice: past the read's 10 second limit.
+    await flushWithRetries();
+    await flushWithRetries();
+
+    expect(caught).toBe(failure);
+    expect(rendered.result.current.authState.hasPin).toBe(true);
+    await act(async () => rendered.result.current.lock());
+    expect(rendered.result.current.authState).toMatchObject({
+      isLocked: true,
+      isAuthenticated: false,
+    });
+    expect(AppLockSignal.isUnlocked()).toBe(false);
+  });
+
+  it('and no PIN is stored: a lock still asks for none', async () => {
+    const rendered = await mountSetupWithOldPin();
+    await act(async () => removePin());
+    setupPinInStorage.mockRejectedValueOnce(new Error('refused'));
+
+    await act(async () => {
+      await expect(
+        rendered.result.current.setupPin(FIXTURE_PIN)
+      ).rejects.toThrow('refused');
+    });
+    await act(async () => rendered.result.current.lock());
+
+    expectUnlockedWithoutPin(rendered);
+  });
+});
+
 describe('an auth check overlaps a PIN change', () => {
   it('setupPin completes while the check waits after reading "no PIN": the PIN stays known and lock() locks', async () => {
     const rendered = await mountSetupWithOldPin();

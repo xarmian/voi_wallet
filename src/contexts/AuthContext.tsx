@@ -1525,7 +1525,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // Use the atomic first-secret setup flow (DOC-137 §5.4), NOT a bare hash
     // persist: it re-wraps any pre-existing device-key accounts under the new
     // secret (verify-before-delete) so first-time setup can never strand keys.
-    await AccountSecureStorage.setupPin(secret, source);
+    let failure: { error: unknown } | null = null;
+    try {
+      await AccountSecureStorage.setupPin(secret, source);
+    } catch (error) {
+      // The PIN can be stored although this threw. Unless a strict read finds
+      // none, take it as set: without that the app would not lock behind it.
+      const maybeStored = await withTimeout(
+        AccountSecureStorage.hasPinStrict(),
+        UNLOCK_STRICT_READ_TIMEOUT_MS,
+        'PIN read after a failed setup'
+      ).catch(() => true);
+      if (!maybeStored) throw error;
+      failure = { error };
+    }
     // An auth check still running may have read "no PIN" before this one.
     pinChangesRef.current += 1;
     // Setting the first PIN is activity: without this the inactivity check
@@ -1537,6 +1550,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       ...prev,
       hasPin: true,
     }));
+    if (failure) throw failure.error;
   };
 
   const enableBiometrics = async (
