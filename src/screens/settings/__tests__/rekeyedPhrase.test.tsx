@@ -13,7 +13,11 @@ let mockParams: { accountAddress?: string };
 const mockNavigate = jest.fn();
 const mockGoBack = jest.fn();
 const mockSecureScreen = jest.fn();
-const mockNavigation = { navigate: mockNavigate, goBack: mockGoBack };
+const mockNavigation = {
+  navigate: mockNavigate,
+  goBack: mockGoBack,
+  addListener: () => () => {},
+};
 // TASK-478: the found-accounts row reads storage on focus; not under test here.
 jest.mock('@/hooks/useFoundAccountsSummary', () => ({
   useFoundAccountsSummary: () => ({
@@ -225,9 +229,10 @@ it.each([
     mockAllSelf = allSelf;
     mockHintDelegated = hint;
     const view = await render(<RecoveryPhraseScreen />);
-    // The check starts when the screen opens, before the phrase is asked for.
-    expect(mockFreshCheck).toHaveBeenCalledWith('ORIGINAL_ADDRESS');
+    // The check starts with the unlock, so each one reads again.
+    expect(mockFreshCheck).not.toHaveBeenCalledWith('ORIGINAL_ADDRESS');
     await fireEvent.press(view.getByLabelText('Show my phrase'));
+    expect(mockFreshCheck).toHaveBeenCalledWith('ORIGINAL_ADDRESS');
     expect(Boolean(view.queryByText(note))).toBe(shown);
     const order = JSON.stringify(view.toJSON());
     if (shown)
@@ -244,7 +249,7 @@ it('checks the routed target, not the active account', async () => {
     account({ address: 'TARGET_ADDRESS', type: AccountType.STANDARD }),
   ];
   mockParams = { accountAddress: 'TARGET_ADDRESS' };
-  await render(<RecoveryPhraseScreen />);
+  await openPhrase();
   expect(mockFreshCheck).toHaveBeenCalledWith('TARGET_ADDRESS');
   expect(mockFreshCheck).not.toHaveBeenCalledWith('ORIGINAL_ADDRESS');
 });

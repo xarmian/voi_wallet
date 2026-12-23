@@ -227,6 +227,20 @@ export default function MnemonicBackupFlow({
     );
   };
 
+  // A copied phrase does not outlive the step that offers the copy. Chained onto
+  // the op-lock, so a copy still running is wiped too, once it has landed.
+  const openCheck = () => {
+    setIsVerificationStep(true);
+    setHasCopied(false);
+    clipboardOpLock.current = clipboardOpLock.current
+      .catch(() => {})
+      .then(async () => {
+        await clipboardClearRef.current?.clearNow();
+        clipboardClearRef.current = null;
+        setHasCopied(false);
+      });
+  };
+
   const openPhrase = (failed: boolean) => {
     setCheckFailed(failed);
     setPhraseShown(true);
@@ -267,7 +281,7 @@ export default function MnemonicBackupFlow({
 
   const handleContinue = () => {
     if (requireVerification) {
-      setIsVerificationStep(true);
+      openCheck();
     } else {
       Alert.alert(
         'Backup Confirmation',
@@ -370,7 +384,13 @@ export default function MnemonicBackupFlow({
             </Text>
           </NoticeSurface>
         )}
-        <Text style={[styles.subtitle, { color: theme.colors.textSecondary }]}>
+        <Text
+          style={[
+            styles.subtitle,
+            !showTips && styles.closer,
+            { color: theme.colors.textSecondary },
+          ]}
+        >
           {subtitle}
         </Text>
         {notices}
@@ -478,6 +498,7 @@ export default function MnemonicBackupFlow({
           accessibilityRole="button"
           style={[
             styles.continueButton,
+            !showTips && styles.closer,
             { backgroundColor: theme.colors.primary, ...theme.glowShadows.md },
           ]}
           onPress={handleContinue}
@@ -519,6 +540,11 @@ const styles = StyleSheet.create({
   },
   showAgain: {
     marginTop: 16,
+  },
+  // Without the tips, the words and the button fit one screen.
+  closer: {
+    marginTop: 16,
+    marginBottom: 16,
   },
   secondaryActions: {
     flexDirection: 'row',

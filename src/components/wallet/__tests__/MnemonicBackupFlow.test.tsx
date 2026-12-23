@@ -202,6 +202,35 @@ describe('with the optional props', () => {
     expect(JSON.stringify(log.mock.calls)).not.toContain('abandon');
   });
 
+  it('wipes a copied phrase on the way to the check, a copy still running included', async () => {
+    let finishCopy!: (copied: boolean) => void;
+    const copy = jest
+      .spyOn(Clipboard, 'setStringAsync')
+      .mockResolvedValueOnce(true)
+      .mockReturnValueOnce(new Promise((resolve) => (finishCopy = resolve)));
+    const view = await open({
+      showShareOption: true,
+      showCopyOption: true,
+      showAgain: true,
+    });
+    await fireEvent.press(view.getByText('Copy'));
+    expect(mockClearNow).not.toHaveBeenCalled();
+    await fireEvent.press(view.getByTestId('backup-continue'));
+    expect(view.getByText('Show it again')).toBeTruthy();
+    expect(mockClearNow).toHaveBeenCalledTimes(1);
+
+    await fireEvent.press(view.getByText('Show it again'));
+    expect(view.getByText('Copy')).toBeTruthy();
+    await act(async () => {
+      void fireEvent.press(view.getByText('Copy'));
+    });
+    await fireEvent.press(view.getByTestId('backup-continue'));
+    expect(copy).toHaveBeenCalledTimes(2);
+    expect(mockClearNow).toHaveBeenCalledTimes(1);
+    await act(async () => finishCopy(true));
+    expect(mockClearNow).toHaveBeenCalledTimes(2);
+  });
+
   it('copies once and wipes the clipboard when it unmounts', async () => {
     const copy = jest
       .spyOn(Clipboard, 'setStringAsync')

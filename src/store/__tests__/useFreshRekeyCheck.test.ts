@@ -101,3 +101,25 @@ it("never lets one address's reads vouch for another", async () => {
   // Only one of A's two networks has answered.
   expect(result.current.allSelf).toBe(false);
 });
+
+it('reads again for a new visit, and an earlier one no longer counts', async () => {
+  mockLookup.mockResolvedValue(SELF);
+  const { result, rerender } = await renderHook(
+    ({ visit }: { visit: number }) => useFreshRekeyCheck('ADDR', visit),
+    { initialProps: { visit: 1 } }
+  );
+  await settle();
+  expect(result.current.allSelf).toBe(true);
+
+  const answers: ((info: object) => void)[] = [];
+  mockLookup.mockImplementation(
+    () => new Promise((resolve) => answers.push(resolve))
+  );
+  await rerender({ visit: 2 });
+  expect(mockLookup).toHaveBeenCalledTimes(4);
+  expect(result.current.allSelf).toBe(false);
+  await act(async () => answers[0](SELF));
+  expect(result.current.allSelf).toBe(false);
+  await act(async () => answers[1](DELEGATED));
+  expect(result.current.allSelf).toBe(false);
+});

@@ -59,14 +59,26 @@ jest.mock('@/store/walletStore', () => ({
           : { accounts: mockAccounts },
     }),
 }));
+const mockRekeyCheck = jest.fn();
 jest.mock('@/store/useFreshRekeyCheck', () => ({
-  useFreshRekeyCheck: () => ({ allSelf: true }),
+  useFreshRekeyCheck: (...args: unknown[]) => {
+    mockRekeyCheck(...args);
+    return { allSelf: true };
+  },
 }));
 jest.mock('@/store/rekeyDisplayStatus', () => ({
   useRekeyDisplayDelegatedAnywhere: () => false,
 }));
 
-const mockNavigation = { goBack: jest.fn(), setParams: jest.fn() };
+const mockBlurListeners = new Set<() => void>();
+const mockNavigation = {
+  goBack: jest.fn(),
+  setParams: jest.fn(),
+  addListener: (event: string, listener: () => void) => {
+    if (event === 'blur') mockBlurListeners.add(listener);
+    return () => mockBlurListeners.delete(listener);
+  },
+};
 let mockRouteParams: Record<string, unknown> | undefined;
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => mockNavigation,
@@ -195,6 +207,7 @@ beforeEach(() => {
   mockMarkBackupVerified.mockReset().mockResolvedValue(undefined);
   mockWithFreshAuth.mockReset().mockImplementation((_reason, fn) => fn({}));
   appStateListeners.clear();
+  mockBlurListeners.clear();
   jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, on) => {
     const listener = on as (state: AppStateStatus) => void;
     appStateListeners.add(listener);
@@ -553,6 +566,10 @@ const interruptions = [
     },
   ],
   ['going to the background', () => appState('background')],
+  [
+    'switching to another tab',
+    () => act(async () => mockBlurListeners.forEach((leave) => leave())),
+  ],
 ] as const;
 
 describe.each(interruptions)('%s', (_name, interrupt) => {
@@ -562,9 +579,14 @@ describe.each(interruptions)('%s', (_name, interrupt) => {
     expectChoose(view);
     expect(mockNavigation.goBack).not.toHaveBeenCalled();
     expect(mockReveal).toHaveBeenCalledTimes(1);
+    const checked = mockRekeyCheck.mock.lastCall;
     await fireEvent.press(view.getByLabelText(SHOW));
     expect(mockWithFreshAuth).toHaveBeenCalledTimes(2);
     expect(view.getByText('absorb')).toBeTruthy();
+    // The new unlock asks for new rekey reads of the same account.
+    const [address, visit] = mockRekeyCheck.mock.lastCall!;
+    expect(address).toBe('ADDRESS_A');
+    expect(visit).not.toBe(checked![1]);
   });
 
   it('drops the check and marks nothing', async () => {

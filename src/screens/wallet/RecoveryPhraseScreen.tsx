@@ -7,8 +7,10 @@
  * The route carries only the account ADDRESS. The screen reads the phrase itself
  * through the fresh-auth gate, once per visit, and holds it in component state
  * while the person moves between the phrase and the check. It never reaches
- * navigation, a store, storage, a log or an error. It is dropped on a lock, when
- * the app goes to the background, on leaving, and once the check has passed.
+ * navigation, a store, storage, a log or an error. It is part of the step that
+ * needs it, so no other step can hold it. It is dropped on a lock, when the app
+ * goes to the background, on leaving (switching tabs included), and once the
+ * check has passed.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -48,7 +50,10 @@ interface RouteParams {
   accountAddress?: string;
 }
 
-type Step = 'choose' | 'phrase' | 'check' | 'done';
+type Step =
+  { name: 'choose' | 'done' } | { name: 'phrase' | 'check'; mnemonic: string };
+
+const CHOOSE: Step = { name: 'choose' };
 
 const REKEYED_COPY =
   "This phrase restores this account's original key. It does not recover the current signing authority on networks where the account is rekeyed.";
@@ -115,16 +120,19 @@ export default function RecoveryPhraseScreen() {
   // Rekey state is per network and comes from chain. A record can still read
   // STANDARD after a rekey lands, so the stored type alone would hide this
   // warning for a phrase that no longer controls the account somewhere. Fail
-  // toward the warning: only fresh reads, issued after this screen opened, that
-  // show the account signing for itself on every network hide it. The last
-  // refresh's display status can show the warning early, never hide it.
-  const { allSelf } = useFreshRekeyCheck(target?.address);
+  // toward the warning: only fresh reads, issued for this unlock, that show the
+  // account signing for itself on every network hide it. The last refresh's
+  // display status can show the warning early, never hide it.
+  const [visit, setVisit] = useState(0);
+  const { allSelf } = useFreshRekeyCheck(
+    visit > 0 ? target?.address : undefined,
+    visit
+  );
   const hintDelegated = useRekeyDisplayDelegatedAnywhere(target?.address ?? '');
   const rekeyedSomewhere =
     account?.type === AccountType.REKEYED || hintDelegated || !allSelf;
 
-  const [step, setStep] = useState<Step>('choose');
-  const [mnemonic, setMnemonic] = useState('');
+  const [step, setStep] = useState<Step>(CHOOSE);
   const [unlocking, setUnlocking] = useState<'phrase' | 'check' | null>(null);
   const [unlockFailed, setUnlockFailed] = useState(false);
 
@@ -136,11 +144,10 @@ export default function RecoveryPhraseScreen() {
   const endVisit = useCallback(() => {
     visitRef.current?.abort();
     visitRef.current = null;
-    setMnemonic('');
     setUnlocking(null);
     setUnlockFailed(false);
-    // The last step shows no secret, so it can stay.
-    setStep((current) => (current === 'done' ? current : 'choose'));
+    // The last step holds no secret, so it can stay.
+    setStep((current) => (current.name === 'done' ? current : CHOOSE));
   }, []);
 
   useEffect(() => {
@@ -156,13 +163,20 @@ export default function RecoveryPhraseScreen() {
     return () => subscription?.remove?.();
   }, [endVisit]);
 
+  // Another tab keeps this screen mounted, with the phrase one tap away.
+  useEffect(
+    () => navigation.addListener('blur', endVisit),
+    [navigation, endVisit]
+  );
+
   useEffect(() => endVisit, [endVisit]);
 
   const unlock = async (next: 'phrase' | 'check') => {
     // The ref, not state, so a double tap in one frame starts one request.
     if (!target || visitRef.current) return;
-    const visit = new AbortController();
-    visitRef.current = visit;
+    const current = new AbortController();
+    visitRef.current = current;
+    setVisit((count) => count + 1);
     setUnlocking(next);
     setUnlockFailed(false);
     const reason =
@@ -171,18 +185,17 @@ export default function RecoveryPhraseScreen() {
       const phrase = await withFreshAuth(
         reason,
         (cap) => SecureKeyManager.revealMnemonic(target.address, cap, reason),
-        { signal: visit.signal }
+        { signal: current.signal }
       );
-      if (visit.signal.aborted) return;
+      if (current.signal.aborted) return;
       // The cover can be up before its effect above has run.
       if (isCovered()) {
         endVisit();
         return;
       }
-      setMnemonic(phrase);
-      setStep(next);
+      setStep({ name: next, mnemonic: phrase });
     } catch (error) {
-      if (visit.signal.aborted) return;
+      if (current.signal.aborted) return;
       visitRef.current = null;
       // A cancel shows nothing. Any other failure says only that it failed: the
       // error can echo key-store internals, so it is neither shown nor logged.
@@ -194,19 +207,19 @@ export default function RecoveryPhraseScreen() {
   };
 
   const handleChecked = async () => {
-    const visit = visitRef.current;
-    if (!target || !visit || savingRef.current) return;
+    const current = visitRef.current;
+    if (!target || !current || savingRef.current) return;
     savingRef.current = true;
     // The service re-checks, inside its serialized write, that this exact
     // account still exists at the same address and holds its own key. A deleted
     // account or a wallet reset fails closed instead of marking something else.
     try {
       await markBackupVerified(target.id, target.address);
-      if (visit.signal.aborted) return;
-      setStep('done');
+      if (current.signal.aborted) return;
+      setStep({ name: 'done' });
       endVisit();
     } catch {
-      if (visit.signal.aborted) return;
+      if (current.signal.aborted) return;
       Alert.alert(
         'Could not save',
         'We could not record the confirmation. Please try again.'
@@ -218,10 +231,10 @@ export default function RecoveryPhraseScreen() {
 
   const leave = () => navigation.goBack();
 
-  if (step === 'phrase' || step === 'check') {
+  if ('mnemonic' in step) {
     return (
       <MnemonicBackupFlow
-        mnemonic={mnemonic}
+        mnemonic={step.mnemonic}
         onBackupConfirmed={handleChecked}
         onBack={leave}
         title="Your recovery phrase"
@@ -244,7 +257,7 @@ export default function RecoveryPhraseScreen() {
             )}
           </>
         }
-        startAtCheck={step === 'check'}
+        startAtCheck={step.name === 'check'}
         requireVerification
         allowSkipVerification={false}
         showAgain
@@ -259,7 +272,7 @@ export default function RecoveryPhraseScreen() {
   }
 
   const renderContent = () => {
-    if (step === 'done') {
+    if (step.name === 'done') {
       return (
         <>
           <GlassSurface level={2} style={styles.card}>
