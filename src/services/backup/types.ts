@@ -487,8 +487,6 @@ export type RestoreRecordOutcome =
   | 'rejected-id-conflict'
   /** The id's key slot holds a different key that derives to another address. */
   | 'rejected-slot-occupied'
-  /** A key for this record could not be placed safely. */
-  | 'rejected-no-safe-slot'
   /** The record lacks fields restore needs (for example a signer device). */
   | 'rejected-invalid';
 
@@ -574,10 +572,21 @@ export interface RestoreResult {
   postQuantumAccountCount: number;
   /** Records dropped because another record had the same address (TASK-423) */
   duplicateAccountsDropped: number;
-  /** Whether settings were restored */
+  /**
+   * The device held no PIN and no accounts when the restore began, and none
+   * were added before its commit, so the file's settings and friends were taken
+   * too. The restored keys have no PIN yet.
+   */
+  freshDevice: boolean;
+  /**
+   * This was a fresh device and every settings write succeeded: display
+   * settings, signer settings when the file has them, and Experimental flags.
+   */
   settingsRestored: boolean;
   /** Number of friends restored */
   friendsCount: number;
+  /** Friends in the file that a fresh device could not save (0 otherwise) */
+  friendsNotRestored: number;
   /** Whether remote signer settings were restored */
   remoteSignerSettingsRestored: boolean;
   /** Airgap signer pairings the file held, none of which are restored */

@@ -1612,11 +1612,12 @@ async function deviceOnlyExperimentalFlags(): Promise<{
 }
 
 /**
- * Restore experimental feature flags from backup
+ * Restore experimental feature flags from backup. Never rejects: true when they
+ * were written, false when that failed.
  */
 export async function restoreExperimental(
   flags: BackupExperimentalFlags
-): Promise<void> {
+): Promise<boolean> {
   try {
     // Zustand persist format. A backup carries only the feature flags; the
     // developer flags keep this device's values rather than being reset to
@@ -1639,8 +1640,10 @@ export async function restoreExperimental(
     // restored record now, so the flags take effect without a restart and a
     // later toggle does not write the old values back over them.
     await useExperimentalStore.persist.rehydrate();
+    return true;
   } catch (error) {
     console.warn('Failed to restore experimental flags:', error);
+    return false;
   }
 }
 
@@ -1706,7 +1709,9 @@ export async function restoreRemoteSignerSettings(
  * file's accounts are added to what the device already holds; on a device that
  * is still fresh (no PIN and no accounts) the file's display settings, friends
  * and experimental flags are taken as well, and on any other device they are
- * not touched.
+ * not touched. Those are written after the accounts are committed, so one that
+ * can't be saved does not fail the restore: the rest are still written, and the
+ * result says what was not saved.
  */
 export async function performFullRestore(
   accounts: BackupAccountData[],
@@ -1790,19 +1795,34 @@ export async function performFullRestore(
 
   let remoteSignerSettingsRestored = false;
   let friendsCount = 0;
+  let settingsRestored = false;
+  let friendsNotRestored = 0;
   if (fresh) {
     // None of these writes goes through a store with its own wipe check: each
     // writes AsyncStorage directly.
     stopIfWiped();
-    await restoreSettings(settings, epoch);
+    let displaySettingsRestored = true;
+    try {
+      await restoreSettings(settings, epoch);
+    } catch (error) {
+      displaySettingsRestored = false;
+      console.warn('Failed to restore settings:', redactError(error));
+    }
+    // Outside the catch: a write that failed because of a wipe stops here.
     stopIfWiped();
     remoteSignerSettingsRestored = await restoreRemoteSignerSettings(
       settings.remoteSigner
     );
     stopIfWiped();
     friendsCount = await restoreFriends(friends);
+    friendsNotRestored = (friends?.length ?? 0) - friendsCount;
     stopIfWiped();
-    await restoreExperimental(experimental);
+    const experimentalRestored = await restoreExperimental(experimental);
+    settingsRestored =
+      displaySettingsRestored &&
+      // False also when the file has no signer settings, which is no failure.
+      (remoteSignerSettingsRestored || !settings.remoteSigner) &&
+      experimentalRestored;
   }
   // After the last write: a wipe that started during it reports no success.
   stopIfWiped();
@@ -1849,8 +1869,10 @@ export async function performFullRestore(
     remoteSignerAccountCount: accountCounts.remoteSigner,
     postQuantumAccountCount: accountCounts.postQuantum,
     duplicateAccountsDropped: accountCounts.duplicatesDropped,
-    settingsRestored: fresh,
+    freshDevice: fresh,
+    settingsRestored,
     friendsCount,
+    friendsNotRestored,
     remoteSignerSettingsRestored,
     // Pairings are never taken from a file (a pairing is trust). The count lets
     // a FRESH restore's report say so when the file held any. On a restore that

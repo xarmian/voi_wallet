@@ -157,6 +157,7 @@ describe('restoring Experimental flags on a fresh device', () => {
       messagingEnabled: true,
       stakingEnabled: true,
     });
+    expect(result.freshDevice).toBe(true);
     expect(result.settingsRestored).toBe(true);
 
     const live = useExperimentalStore.getState();

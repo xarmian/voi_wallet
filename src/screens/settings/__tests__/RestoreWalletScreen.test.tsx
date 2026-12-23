@@ -27,6 +27,7 @@ import { BackupError, BackupService } from '@/services/backup';
 import {
   NOT_FRESH_LINE,
   RESTORE_ADDS_TEXT,
+  SETTINGS_NOT_RESTORED_LINE,
   SETTINGS_STAY_TEXT,
 } from '@/services/backup/restoreReport';
 import { UserActivitySignal } from '@/services/secure/userActivity';
@@ -222,7 +223,7 @@ const record = (outcome: string, label = 'Acct') => ({
 });
 
 function restoreResult(
-  settingsRestored: boolean,
+  freshDevice: boolean,
   records = [record('added')],
   extra: object = {}
 ) {
@@ -235,8 +236,10 @@ function restoreResult(
     rekeyedAccountCount: 0,
     remoteSignerAccountCount: 0,
     duplicateAccountsDropped: 0,
-    settingsRestored,
+    freshDevice,
+    settingsRestored: freshDevice,
     friendsCount: 0,
+    friendsNotRestored: 0,
     remoteSignerSettingsRestored: false,
     pairedSignersNotRestored: 0,
     ...extra,
@@ -300,6 +303,25 @@ describe('restore screen landings', () => {
     expect(message).not.toContain(NOT_FRESH_LINE);
     await pressOk();
     expect(mockRefresh).not.toHaveBeenCalled();
+    expect(mockDispatch).toHaveBeenCalledTimes(1);
+    expect(mockDispatch.mock.calls[0][0]).toMatchObject({
+      type: 'RESET',
+      routes: [{ name: 'SecuritySetup', params: { source: 'restore' } }],
+    });
+    expect(mockRecheck).not.toHaveBeenCalled();
+    expect(mockGoBack).not.toHaveBeenCalled();
+  });
+
+  it('fresh, but some settings were not saved: says so, applies the saved network, and still lands on SecuritySetup', async () => {
+    mockParams = { isOnboarding: true };
+    const { title, message, pressOk } = await restoreThroughScreen(
+      restoreResult(true, [record('added')], { settingsRestored: false })
+    );
+    expect(title).toBe('Restore complete');
+    expect(message).toContain(SETTINGS_NOT_RESTORED_LINE);
+    expect(message).not.toContain(NOT_FRESH_LINE);
+    expect(mockApplySavedNetwork).toHaveBeenCalledTimes(1);
+    await pressOk();
     expect(mockDispatch).toHaveBeenCalledTimes(1);
     expect(mockDispatch.mock.calls[0][0]).toMatchObject({
       type: 'RESET',

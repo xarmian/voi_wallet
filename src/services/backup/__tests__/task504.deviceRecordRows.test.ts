@@ -460,8 +460,10 @@ describe('TASK-504: the report text', () => {
       remoteSignerAccountCount: 0,
       postQuantumAccountCount: 0,
       duplicateAccountsDropped: 0,
+      freshDevice: true,
       settingsRestored: true,
       friendsCount: 0,
+      friendsNotRestored: 0,
       remoteSignerSettingsRestored: true,
       pairedSignersNotRestored: 0,
     };

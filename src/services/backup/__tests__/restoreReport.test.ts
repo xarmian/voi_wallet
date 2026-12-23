@@ -5,11 +5,13 @@ import algosdk from 'algosdk';
 import {
   buildRestoreReport,
   formatRestoreReport,
+  FRIENDS_NOT_RESTORED_LINE,
   NOT_FRESH_LINE,
   OUTCOME_TEXT,
   PAIRINGS_LINE,
   REMOVE_ADVICE,
   RESTORE_ADDS_TEXT,
+  SETTINGS_NOT_RESTORED_LINE,
 } from '../restoreReport';
 import type {
   RestoreRecordOutcome,
@@ -40,8 +42,10 @@ function result(
     remoteSignerAccountCount: 0,
     postQuantumAccountCount: 0,
     duplicateAccountsDropped: 0,
+    freshDevice: true,
     settingsRestored: true,
     friendsCount: 0,
+    friendsNotRestored: 0,
     remoteSignerSettingsRestored: false,
     pairedSignersNotRestored: 0,
     ...extra,
@@ -69,7 +73,6 @@ describe('restore report titles', () => {
   it.each<RestoreRecordOutcome>([
     'rejected-id-conflict',
     'rejected-slot-occupied',
-    'rejected-no-safe-slot',
     'rejected-invalid',
   ])('anything rejected (%s) with nothing added: "Restore finished"', (o) => {
     const r = buildRestoreReport(result([rec(o)]));
@@ -124,7 +127,6 @@ describe('restore report rows', () => {
       'kept-device-record',
       'rejected-id-conflict',
       'rejected-slot-occupied',
-      'rejected-no-safe-slot',
       'rejected-invalid',
       'key-repaired',
       'device-key-repair-skipped',
@@ -137,7 +139,7 @@ describe('restore report rows', () => {
 describe('restore report closing lines', () => {
   it('a fresh first run never shows the accounts-only line', () => {
     const r = buildRestoreReport(
-      result([rec('added')], { settingsRestored: true })
+      result([rec('added')], { freshDevice: true, settingsRestored: true })
     );
     expect(r.notes).not.toContain(NOT_FRESH_LINE);
     expect(formatRestoreReport(r)).not.toContain('Only accounts were restored');
@@ -146,6 +148,7 @@ describe('restore report closing lines', () => {
   it('a restore that is not fresh ends with the accounts-only line, after every other note', () => {
     const r = buildRestoreReport(
       result([rec('added')], {
+        freshDevice: false,
         settingsRestored: false,
         ledgerAccountCount: 1,
         duplicateAccountsDropped: 2,
@@ -174,10 +177,60 @@ describe('restore report closing lines', () => {
     );
   });
 
+  it('a fresh device whose settings were not all saved: one line says so, and the title and summary stay about accounts', () => {
+    const r = buildRestoreReport(
+      result([rec('added')], { freshDevice: true, settingsRestored: false })
+    );
+    expect(SETTINGS_NOT_RESTORED_LINE).toBe(
+      "Some settings from this backup couldn't be restored. You can set them again in Settings."
+    );
+    expect(r.notes).toEqual([SETTINGS_NOT_RESTORED_LINE]);
+    expect(r.title).toBe('Restore complete');
+    expect(r.summary).toBe('Added 1 of 1 accounts.');
+  });
+
+  it('a fresh device whose friends were not saved: one line says so', () => {
+    const r = buildRestoreReport(
+      result([rec('added')], { freshDevice: true, friendsNotRestored: 2 })
+    );
+    expect(FRIENDS_NOT_RESTORED_LINE).toBe(
+      "The friends in this backup couldn't be restored. You can add them again in Friends."
+    );
+    expect(r.notes).toEqual([FRIENDS_NOT_RESTORED_LINE]);
+    expect(r.title).toBe('Restore complete');
+    expect(r.summary).toBe('Added 1 of 1 accounts.');
+  });
+
+  it('settings and friends both not saved: both lines show', () => {
+    const r = buildRestoreReport(
+      result([rec('added')], {
+        freshDevice: true,
+        settingsRestored: false,
+        friendsNotRestored: 1,
+      })
+    );
+    expect(r.notes).toEqual([
+      SETTINGS_NOT_RESTORED_LINE,
+      FRIENDS_NOT_RESTORED_LINE,
+    ]);
+  });
+
+  it('a fresh device with everything saved shows neither line', () => {
+    expect(buildRestoreReport(result([rec('added')])).notes).toEqual([]);
+  });
+
+  it('a restore that is not fresh shows the accounts-only line and neither of the two', () => {
+    const r = buildRestoreReport(
+      result([rec('added')], { freshDevice: false, settingsRestored: false })
+    );
+    expect(r.notes).toEqual([NOT_FRESH_LINE]);
+  });
+
   it('nothing in a not-fresh report claims settings or friends came across', () => {
     const text = formatRestoreReport(
       buildRestoreReport(
         result([rec('added'), rec('rejected-id-conflict', 'B')], {
+          freshDevice: false,
           settingsRestored: false,
           friendsCount: 0,
         })
@@ -254,7 +307,7 @@ describe('TASK-504: a record added without its key (product e7912207 item 3)', (
 
   it('there is no "Not in this backup" section any more: those accounts are in the file', () => {
     const report = buildRestoreReport(
-      result([watchOnly()], { settingsRestored: false })
+      result([watchOnly()], { freshDevice: false, settingsRestored: false })
     );
     expect(report).not.toHaveProperty('notInBackup');
     expect(formatRestoreReport(report)).not.toContain('Not in this backup');
@@ -348,6 +401,7 @@ describe('restore report: post-quantum accounts', () => {
     const r = buildRestoreReport(
       result([rec('added'), rec('added', 'B')], {
         postQuantumAccountCount: 2,
+        freshDevice: false,
         settingsRestored: false,
       })
     );

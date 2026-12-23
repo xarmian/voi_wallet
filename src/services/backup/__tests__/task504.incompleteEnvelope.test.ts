@@ -307,7 +307,11 @@ describe('TASK-504: createBackup and restoreBackup', () => {
       total: 2,
     });
     const made = await BackupService.createBackup(PASSWORD, CAP);
-    mockRestore.mockResolvedValue({ records: [], settingsRestored: false });
+    mockRestore.mockResolvedValue({
+      records: [],
+      freshDevice: false,
+      settingsRestored: false,
+    });
 
     const result = await BackupService.restoreBackup(made.fileUri, PASSWORD);
 
@@ -359,7 +363,11 @@ describe('TASK-504: the forgotten-PIN option and the restore plan', () => {
 
   it('removeOldPin runs step B first, then the restore', async () => {
     const made = await madeFile();
-    mockRestore.mockResolvedValue({ records: [], settingsRestored: true });
+    mockRestore.mockResolvedValue({
+      records: [],
+      freshDevice: true,
+      settingsRestored: true,
+    });
 
     await BackupService.restoreBackup(made.fileUri, PASSWORD, {
       removeOldPin: true,
@@ -370,7 +378,11 @@ describe('TASK-504: the forgotten-PIN option and the restore plan', () => {
 
   it('without the option, no PIN is touched', async () => {
     const made = await madeFile();
-    mockRestore.mockResolvedValue({ records: [], settingsRestored: true });
+    mockRestore.mockResolvedValue({
+      records: [],
+      freshDevice: true,
+      settingsRestored: true,
+    });
     await BackupService.restoreBackup(made.fileUri, PASSWORD);
     expect(mockCalls).toEqual(['restore']);
   });

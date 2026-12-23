@@ -163,6 +163,7 @@ beforeEach(() => {
 describe('TASK-504 step 2b: fresh is decided from strict reads', () => {
   it('a device with nothing on it is fresh: the file settings are taken', async () => {
     const result = await restoreFile(keyed('f-1'));
+    expect(result.freshDevice).toBe(true);
     expect(result.settingsRestored).toBe(true);
     expect(multiSet).toHaveBeenCalled();
     expect(result.records[0].outcome).toBe('added');
@@ -227,6 +228,7 @@ describe('TASK-504 step 2b: fresh is decided from strict reads', () => {
       multiSet.mockClear();
       const incoming = keyed('f-2');
       const result = await restoreFile(incoming);
+      expect(result.freshDevice).toBe(false);
       expect(result.settingsRestored).toBe(false);
       expect(multiSet).not.toHaveBeenCalled();
       expect(result.friendsCount).toBe(0);
@@ -264,6 +266,7 @@ describe('TASK-504 step 2b: fresh is decided from strict reads', () => {
     const result = await restoreFile({ ...dev });
 
     expect(result.records[0].outcome).toBe('already-present');
+    expect(result.freshDevice).toBe(false);
     expect(result.settingsRestored).toBe(false);
     expect(multiSet).not.toHaveBeenCalled();
   });
@@ -300,6 +303,7 @@ describe('TASK-504 step 2b: fresh is decided from strict reads', () => {
       });
     const result = await restoreFile(keyed('f-5'));
     expect(result.records[0].outcome).toBe('added');
+    expect(result.freshDevice).toBe(false);
     expect(result.settingsRestored).toBe(false);
     expect(multiSet).not.toHaveBeenCalled();
   });
@@ -325,10 +329,12 @@ describe('TASK-504 step 2b: fresh is decided from strict reads', () => {
 
   it('pairings left out are counted on a fresh restore only: a restore that is not fresh takes and claims nothing of the file signer settings', async () => {
     const fresh = await restoreFile(keyed('f-7'), fileSettings(2));
+    expect(fresh.freshDevice).toBe(true);
     expect(fresh.settingsRestored).toBe(true);
     expect(fresh.pairedSignersNotRestored).toBe(2);
 
     const notFresh = await restoreFile(keyed('f-8'), fileSettings(3));
+    expect(notFresh.freshDevice).toBe(false);
     expect(notFresh.settingsRestored).toBe(false);
     expect(notFresh.pairedSignersNotRestored).toBe(0);
 

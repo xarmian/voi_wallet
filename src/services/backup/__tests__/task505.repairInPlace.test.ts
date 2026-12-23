@@ -181,8 +181,10 @@ function reportOf(records: RestoreResult['records']) {
     remoteSignerAccountCount: 0,
     postQuantumAccountCount: 0,
     duplicateAccountsDropped: 0,
+    freshDevice: false,
     settingsRestored: false,
     friendsCount: 0,
+    friendsNotRestored: 0,
     remoteSignerSettingsRestored: false,
     pairedSignersNotRestored: 0,
   });
