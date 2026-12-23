@@ -191,7 +191,7 @@ describe('reverse resolution', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps successes and only requests the failed chunk again', async () => {
+  it('leaves a failed batch out, keeps successes and only requests the failed one again', async () => {
     const last = addresses[24];
     fetchImpl
       .mockResolvedValueOnce(response(null, 429))
@@ -200,7 +200,9 @@ describe('reverse resolution', () => {
       )
       .mockResolvedValueOnce(response({ [depositAccount]: owned }));
     const results = await service.getNames(addresses);
-    expect(results.get(depositAccount)).toBeNull();
+    for (const address of addresses.slice(0, 20))
+      expect(results.has(address)).toBe(false);
+    expect(results.size).toBe(5);
     expect(results.get(last)?.name).toBe(owned.name);
     expect((await service.getNames(addresses)).get(depositAccount)?.name).toBe(
       owned.name
@@ -227,6 +229,76 @@ describe('reverse resolution', () => {
     expect(name?.avatar).toBe(avatar);
     expect(image).toBe(avatar);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('checking saved names', () => {
+  const miss = () => response(null, 404);
+  const saved = { address: depositAccount, name: owned.name };
+  const paths = () =>
+    fetchImpl.mock.calls.map(([url]) => new URL(String(url)).pathname);
+
+  it('returns the name of a linked address without a forward request', async () => {
+    fetchImpl.mockResolvedValue(response({ [depositAccount]: owned }));
+    const results = await service.checkNames([
+      { address: depositAccount, name: 'old.algo' },
+    ]);
+    expect(results).toEqual(new Map([[depositAccount, saved]]));
+    expect(paths()).toEqual(['/nfd/lookup']);
+  });
+
+  it('keeps an unlinked name that still resolves to the address', async () => {
+    fetchImpl
+      .mockResolvedValueOnce(miss())
+      .mockResolvedValueOnce(
+        response({ ...owned, properties: { userDefined: { avatar } } })
+      );
+    const results = await service.checkNames([saved]);
+    expect(results).toEqual(new Map([[depositAccount, { ...saved, avatar }]]));
+    expect(paths()).toEqual(['/nfd/lookup', '/nfd/alice.algo']);
+  });
+
+  it.each<[string, Response]>([
+    ['does not exist', miss()],
+    ['is expired', response({ ...owned, expired: true })],
+    ['is for sale', response({ ...owned, state: 'forSale' })],
+    ['has another address', response({ ...owned, depositAccount: other })],
+  ])('reports a saved name that %s as gone', async (_, forward) => {
+    fetchImpl.mockResolvedValueOnce(miss()).mockResolvedValueOnce(forward);
+    const results = await service.checkNames([saved]);
+    expect(results).toEqual(new Map([[depositAccount, null]]));
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it('leaves the address out when the reverse lookup fails', async () => {
+    fetchImpl.mockResolvedValue(response(null, 500));
+    expect((await service.checkNames([saved])).size).toBe(0);
+    expect(paths()).toEqual(['/nfd/lookup']);
+  });
+
+  it('makes no forward request without a saved name', async () => {
+    fetchImpl.mockResolvedValue(miss());
+    const results = await service.checkNames([{ address: depositAccount }]);
+    expect(results).toEqual(new Map([[depositAccount, null]]));
+    expect(paths()).toEqual(['/nfd/lookup']);
+  });
+
+  it('stops at the first failed forward request and leaves the rest out', async () => {
+    fetchImpl
+      .mockResolvedValueOnce(miss())
+      .mockResolvedValueOnce(miss())
+      .mockResolvedValueOnce(response(null, 429));
+    const results = await service.checkNames(
+      addresses
+        .slice(0, 4)
+        .map((address, i) => ({ address, name: `name${i}.algo` }))
+    );
+    expect(results).toEqual(new Map([[depositAccount, null]]));
+    expect(paths()).toEqual([
+      '/nfd/lookup',
+      '/nfd/name0.algo',
+      '/nfd/name1.algo',
+    ]);
   });
 });
 

@@ -96,6 +96,11 @@ export class NfdNameService implements NameProvider {
   }
 
   async getAddress(name: string): Promise<NameInfo | null> {
+    return (await this.resolve(name)) ?? null;
+  }
+
+  /** Undefined only when the request failed. */
+  private async resolve(name: string): Promise<NameInfo | null | undefined> {
     const normalized = name.trim().toLowerCase();
     if (!this.isValidNameFormat(normalized)) return null;
     const cached = this.byName.get(normalized);
@@ -104,7 +109,7 @@ export class NfdNameService implements NameProvider {
     const record = await this.lookup(
       `${this.apiUrl}/nfd/${encodeURIComponent(normalized)}?view=brief`
     );
-    if (record === undefined) return null;
+    if (record === undefined) return undefined;
     let value: NameInfo | null = null;
     if (record !== null) {
       if (
@@ -141,6 +146,7 @@ export class NfdNameService implements NameProvider {
       for (const address of batch) url.searchParams.append('address', address);
       url.searchParams.set('view', 'thumbnail');
       const body = await this.lookup(url.toString());
+      if (body === undefined) continue;
       for (const address of batch) {
         const record = body?.[address];
         let value: NameInfo | null = null;
@@ -157,11 +163,34 @@ export class NfdNameService implements NameProvider {
           };
         }
         results.set(address, value);
-        if (body !== undefined)
-          this.byAddress.set(address, {
-            value,
-            expiresAt: Date.now() + CACHE_MS,
-          });
+        this.byAddress.set(address, {
+          value,
+          expiresAt: Date.now() + CACHE_MS,
+        });
+      }
+    }
+    return results;
+  }
+
+  /**
+   * Maps each address to the name it has now, or to null when its saved name is
+   * definitely no longer its own. An address left out is unknown: keep its name.
+   */
+  async checkNames(
+    saved: { address: string; name?: string }[]
+  ): Promise<Map<string, NameInfo | null>> {
+    const results = await this.getNames(saved.map(({ address }) => address));
+    let failed = false;
+    for (const { address, name } of saved) {
+      if (!name || results.get(address) !== null) continue;
+      // The reverse lookup finds only linked addresses, so a name it misses can
+      // still belong to this one. A failure (offline, rate limit) ends the checks.
+      const current = failed ? undefined : await this.resolve(name);
+      if (current === undefined) {
+        failed = true;
+        results.delete(address);
+      } else if (current?.address === address) {
+        results.set(address, current);
       }
     }
     return results;
