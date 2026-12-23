@@ -279,7 +279,25 @@ describe('search', () => {
     });
   });
 
-  it.each(['alice.', 'alice.al', 'alice.algo', 'alice.demo.al'])(
+  it.each([
+    'alice',
+    'alice.',
+    'alice.a',
+    'alice.al',
+    'alice.alg',
+    'alice.algo',
+  ])('asks for main names only while %s can become one', async (text) => {
+    await service.searchNames(text);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(requested().params).toEqual({
+      ...base,
+      prefix: text,
+      view: 'thumbnail',
+      segmentRoot: 'true',
+    });
+  });
+
+  it.each(['alice.b', 'alice.demo.al', 'alice.ve', 'alice.voi.'])(
     'includes segments for the dotted text %s',
     async (text) => {
       await service.searchNames(text);
@@ -288,6 +306,14 @@ describe('search', () => {
         path: apiUrl + '/nfd/v2/search',
         params: { ...base, prefix: text, view: 'thumbnail' },
       });
+    }
+  );
+
+  it.each(['alice.v', 'alice.vo', 'alice.voi'])(
+    'does not offer a segment for the .voi name %s',
+    async (text) => {
+      await expect(service.searchNames(text)).resolves.toEqual([]);
+      expect(fetchImpl).not.toHaveBeenCalled();
     }
   );
 
@@ -396,14 +422,38 @@ describe('search', () => {
       expect(JSON.stringify(spy.mock.calls)).not.toContain('zebra');
   });
 
-  it('leaves resolving a found name to its own request', async () => {
-    await service.searchNames('alice.algo');
-    fetchImpl.mockResolvedValue(response({ ...owned, depositAccount: other }));
+  it.each<[string, Response]>([
+    ['address', response(owned)],
+    ['miss', response(null, 404)],
+  ])(
+    'resolves a found name to its search result, not an older %s',
+    async (_, older) => {
+      fetchImpl
+        .mockResolvedValueOnce(older)
+        .mockResolvedValueOnce(
+          found({ ...owned, name: 'Alice.algo', depositAccount: other })
+        );
+      await service.getAddress(owned.name);
+      await service.searchNames('alice');
+      await expect(service.getAddress(owned.name)).resolves.toEqual({
+        name: 'Alice.algo',
+        address: other,
+      });
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+      await service.getName(other);
+      expect(fetchImpl).toHaveBeenCalledTimes(3);
+    }
+  );
+
+  it('does not cache a dropped record', async () => {
+    fetchImpl
+      .mockResolvedValueOnce(found({ ...owned, expired: true }))
+      .mockResolvedValueOnce(response({ ...owned, depositAccount: other }));
+    await expect(service.searchNames('alice')).resolves.toEqual([]);
     await expect(service.getAddress(owned.name)).resolves.toMatchObject({
       address: other,
     });
-    await service.getName(depositAccount);
-    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 });
 

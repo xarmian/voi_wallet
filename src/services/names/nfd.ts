@@ -181,15 +181,20 @@ export class NfdNameService implements NameProvider {
     const text = pattern.trim().toLowerCase();
     if (text.length < 2 || !NAME_START.test(text)) return [];
 
+    // Anyone's segment can look like a main name (alice.other.algo), so
+    // segments are offered only once the text can't become <label>.algo.
+    const [label] = text.split('.');
+    const mainOnly = `${label}.algo`.startsWith(text);
+    // A .voi name is not an NFD one, and alice.voi.algo can be anyone's.
+    if (!mainOnly && `${label}.voi`.startsWith(text)) return [];
+
     const url = new URL('/nfd/v2/search', this.apiUrl);
     url.searchParams.set('prefix', text.slice(0, MAX_PREFIX));
     url.searchParams.set('state', 'owned');
     url.searchParams.set('sort', 'nameAsc');
     url.searchParams.set('limit', '20');
     url.searchParams.set('view', 'thumbnail');
-    // Anyone's segment can look like a main name (alice.other.algo), so
-    // segments are offered only once a dot is typed.
-    if (!text.includes('.')) url.searchParams.set('segmentRoot', 'true');
+    if (mainOnly) url.searchParams.set('segmentRoot', 'true');
 
     const nfds: unknown = (await this.lookup(url.toString()))?.nfds;
     // Reject, so that callers can tell a failed search from one with no match.
@@ -203,12 +208,20 @@ export class NfdNameService implements NameProvider {
         record.name.toLowerCase().startsWith(text) &&
         typeof record.depositAccount === 'string' &&
         algosdk.isValidAddress(record.depositAccount)
-      )
-        results.push({
+      ) {
+        const value = {
           name: record.name,
           address: record.depositAccount,
           avatar: avatarOf(record.properties),
+        };
+        results.push(value);
+        // Resolving a listed name must give the address that was listed, not
+        // one from an older lookup.
+        this.byName.set(record.name.toLowerCase(), {
+          value,
+          expiresAt: Date.now() + CACHE_MS,
         });
+      }
     }
     return results;
   }
