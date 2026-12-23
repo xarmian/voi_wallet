@@ -163,8 +163,8 @@ export default function RestoreWalletScreen() {
   const oldPinGeneration = useRef(0);
   // True while the old-PIN step's biometric check runs (its OS prompt is up).
   const biometricPromptActive = useRef(false);
-  // The file picker calls not yet settled. A count: a second tap is refused at
-  // once, and that must not read as the first picker closing.
+  // The file picker calls not yet settled. A count: the picker module refuses a
+  // second call while one is open, and that must not read as the first closing.
   const openPickers = useRef(0);
   const sessionTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -250,8 +250,9 @@ export default function RestoreWalletScreen() {
   // cancel the check the person is authenticating); 'background' does. And the
   // file picker is another activity on Android, which reports 'background' for
   // every pick, so no change ends the session while this screen's picker is
-  // open. The session timer and the lock still do, and AuthContext locks an app
-  // that was in the background for more than its grace period.
+  // open. The session timer and the lock still do; on Android their timers stop
+  // while the app is paused, so they act on return, when AuthContext also locks
+  // an app that was in the background for more than its grace period.
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'active') return;
