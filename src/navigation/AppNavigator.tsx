@@ -1521,11 +1521,7 @@ function AppStack() {
 }
 
 function NavigationActivityWrapper() {
-  return (
-    <HiddenBehindSheet>
-      <AppStack />
-    </HiddenBehindSheet>
-  );
+  return <AppStack />;
 }
 
 export default function AppNavigator() {
@@ -1612,8 +1608,10 @@ export default function AppNavigator() {
             {/* Inside the boundary: a portalled bottom sheet renders in this
                 provider's host, so it must sit under the cover's hiding. */}
             <BottomSheetModalProvider>
-              <NavigationActivityWrapper />
-              <WalletConnectHost />
+              <HiddenBehindSheet>
+                <NavigationActivityWrapper />
+                <WalletConnectHost />
+              </HiddenBehindSheet>
             </BottomSheetModalProvider>
           </RootLockBoundary>
         </NavigationContainer>
