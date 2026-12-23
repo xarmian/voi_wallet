@@ -127,7 +127,7 @@ jest.mock('@/services/network', () => ({
           do: () => mockSimulate(request),
         }),
       }),
-      getAccountBalance: async () => mockBalance,
+      getAccountBalance: async () => mockGetAccountBalance(),
       getAccountRekeyInfo: async () => ({ isRekeyed: false }),
     }),
   },
@@ -156,6 +156,7 @@ const mockNames = (address: string) =>
     : address === b.addr
       ? 'Me'
       : formatAddress(address);
+const mockGetAccountBalance = jest.fn();
 const mockBalance = {
   address: group,
   amount: 200000000n,
@@ -218,6 +219,7 @@ beforeEach(() => {
   mockRow.historyStatus = 'ok';
   mockBalance.amount = 200000000n;
   mockBalance.minBalance = 100000n;
+  mockGetAccountBalance.mockReset().mockReturnValue(mockBalance);
   mockReadMember
     .mockReset()
     .mockImplementation(async (address) =>
@@ -488,6 +490,36 @@ it('builds a payment against spendable funds and routes only its ID to review', 
     mode: 'propose',
     proposalId: pay({ amount: 1000000n, receiver: c.addr }).txID(),
   });
+});
+
+it('knows the group holds an asset whose details are still loading', async () => {
+  const Screen = require('../GroupProposeScreen').default;
+  mockGetAccountBalance.mockReturnValue({
+    ...mockBalance,
+    unresolvedAssets: 1,
+    unresolvedHoldings: [{ assetId: 77, amount: 0n }],
+  });
+  const v = await mount(<Screen />);
+  await fireEvent.press(v.getByText('Add an asset to the group'));
+  await fireEvent.changeText(v.getByLabelText('Asset ID'), '77');
+  expect(v.getByText('The group already has this asset.')).toBeTruthy();
+  expect(v.getByLabelText('Review')).toBeDisabled();
+});
+
+it('offers to load the group assets again only while some are missing', async () => {
+  const Screen = require('../GroupProposeScreen').default;
+  mockGetAccountBalance.mockReturnValueOnce({
+    ...mockBalance,
+    unresolvedAssets: 1,
+    unresolvedHoldings: [{ assetId: 77, amount: 5n }],
+  });
+  const v = await mount(<Screen />);
+  expect(v.getByText('1 asset is still loading')).toBeTruthy();
+  expect(mockGetAccountBalance).toHaveBeenCalledTimes(1);
+  await fireEvent.press(v.getByLabelText('Load again'));
+  expect(mockGetAccountBalance).toHaveBeenCalledTimes(2);
+  expect(v.queryByText(/still loading/)).toBeNull();
+  expect(v.queryByLabelText('Load again')).toBeNull();
 });
 
 it('keeps the waiting card visible but disables approval during a withdrawal lookup failure', async () => {

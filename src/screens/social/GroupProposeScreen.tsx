@@ -39,6 +39,10 @@ import {
   sanitizeAmountInput,
 } from '@/utils/bigint';
 import {
+  unresolvedAssetAmount,
+  unresolvedAssetsText,
+} from '@/utils/unresolvedAssets';
+import {
   GroupRoute,
   useGroupRead,
   type GroupNavigation,
@@ -92,9 +96,10 @@ function Propose({ group, address, ready }: GroupProps) {
   const asset = balance?.assets.find((a) => assetKey(a) === choice);
   const id = Number(assetId);
   const validId = Number.isSafeInteger(id) && id > 0;
-  const alreadyAdded = balance?.assets.some(
-    (a) => a.assetType !== 'arc200' && a.assetId === id
-  );
+  const alreadyAdded =
+    balance?.assets.some((a) => a.assetType !== 'arc200' && a.assetId === id) ||
+    unresolvedAssetAmount(balance, id) !== undefined;
+  const unresolvedText = unresolvedAssetsText(balance);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => () => release.current?.(), []);
   useEffect(() => {
@@ -326,6 +331,18 @@ function Propose({ group, address, ready }: GroupProps) {
                 )}
                 {option('optIn', 'Add an asset to the group')}
               </GlassSurface>
+              {/* These can't be chosen to send, and nothing else here loads
+                  them again. */}
+              {unresolvedText && (
+                <>
+                  <Text style={styles.muted}>{unresolvedText}</Text>
+                  <GlassButton
+                    label="Load again"
+                    variant="ghost"
+                    onPress={retryBalance}
+                  />
+                </>
+              )}
               {optIn ? (
                 <GlassSurface level={2} style={styles.section}>
                   <Text style={styles.name}>Asset ID</Text>

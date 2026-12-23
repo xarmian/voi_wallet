@@ -246,10 +246,13 @@ describe('NetworkService.getAccountBalance: bounded ASA metadata pass (TASK-489)
     (id) =>
       new Promise((resolve) => setTimeout(() => resolve(answer(id)), ms));
   const ids = (balance: AccountBalance) => balance.assets.map((a) => a.assetId);
+  const holdings = (assets: ReturnType<typeof makeAssets>) =>
+    assets.map(({ assetId, amount }) => ({ assetId: Number(assetId), amount }));
 
   describe('unresolvedAssets', () => {
     it('counts a holding whose lookup is too slow, and the next refresh clears it', async () => {
       const assets = makeAssets(3);
+      assets[1].amount = 9_007_199_254_740_993n;
       useAlgod(assets, (id, signal) =>
         id === 1001 ? hangs(id, signal) : found(id)
       );
@@ -257,19 +260,25 @@ describe('NetworkService.getAccountBalance: bounded ASA metadata pass (TASK-489)
       await jest.advanceTimersByTimeAsync(BUDGET_MS + 1);
       const first = await run;
       expect(first.unresolvedAssets).toBe(1);
+      expect(first.unresolvedHoldings).toEqual([
+        { assetId: 1001, amount: 9_007_199_254_740_993n },
+      ]);
       expect(ids(first)).toEqual([1000, 1002]);
 
       useAlgod(assets, found);
       const second = await service.getAccountBalance(ADDRESS);
       expect(ids(second)).toEqual([1000, 1001, 1002]);
       expect(second).not.toHaveProperty('unresolvedAssets');
+      expect(second).not.toHaveProperty('unresolvedHoldings');
     });
 
     it('counts the holdings the spent budget never asked about', async () => {
       useAlgod(makeAssets(40), hangs);
       const run = service.getAccountBalance(ADDRESS);
       await jest.advanceTimersByTimeAsync(BUDGET_MS + 1);
-      expect((await run).unresolvedAssets).toBe(40);
+      const balance = await run;
+      expect(balance.unresolvedAssets).toBe(40);
+      expect(balance.unresolvedHoldings).toEqual(holdings(makeAssets(40)));
     });
 
     it('counts a failed lookup and unusable decimals', async () => {
@@ -282,6 +291,9 @@ describe('NetworkService.getAccountBalance: bounded ASA metadata pass (TASK-489)
       });
       const balance = await service.getAccountBalance(ADDRESS);
       expect(balance.unresolvedAssets).toBe(3);
+      expect(balance.unresolvedHoldings).toEqual(
+        holdings(makeAssets(4).slice(0, 3))
+      );
       expect(ids(balance)).toEqual([1003]);
     });
 
@@ -294,6 +306,9 @@ describe('NetworkService.getAccountBalance: bounded ASA metadata pass (TASK-489)
       const balance = await service.getAccountBalance(ADDRESS);
       expect(balance.assets).toEqual([]);
       expect(balance.unresolvedAssets).toBe(1);
+      expect(balance.unresolvedHoldings).toEqual([
+        { assetId: 1001, amount: 101n },
+      ]);
     });
 
     it("reads the status off the SDK client's own 404 error", async () => {
@@ -314,6 +329,7 @@ describe('NetworkService.getAccountBalance: bounded ASA metadata pass (TASK-489)
         const balance = await service.getAccountBalance(ADDRESS);
         expect(global.fetch).toHaveBeenCalledTimes(1);
         expect(balance).not.toHaveProperty('unresolvedAssets');
+        expect(balance).not.toHaveProperty('unresolvedHoldings');
       } finally {
         global.fetch = realFetch;
       }
@@ -357,6 +373,10 @@ describe('NetworkService.getAccountBalance: bounded ASA metadata pass (TASK-489)
         amount: 5_000_000n,
         nativePrice: 1.5,
         unresolvedAssets: 2,
+        unresolvedHoldings: [
+          { assetId: 1000, amount: 100n },
+          { assetId: 1002, amount: 102n },
+        ],
       });
       expect(balance.assets).toEqual([
         expect.objectContaining({
@@ -396,9 +416,15 @@ describe('NetworkService.getAccountBalance: bounded ASA metadata pass (TASK-489)
       for (const { balance } of partials) {
         expect(ids(balance)).toEqual([...ids(balance)].sort((a, b) => a - b));
         expect(balance.assets.length + balance.unresolvedAssets!).toBe(24);
+        expect(balance.unresolvedHoldings).toEqual(
+          holdings(makeAssets(24)).filter(
+            ({ assetId }) => !ids(balance).includes(assetId)
+          )
+        );
       }
       expect(final.assets).toHaveLength(24);
       expect(final).not.toHaveProperty('unresolvedAssets');
+      expect(final).not.toHaveProperty('unresolvedHoldings');
     });
 
     it('sends none after the load settles, and leaves no timer behind', async () => {

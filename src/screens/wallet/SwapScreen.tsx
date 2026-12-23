@@ -79,6 +79,7 @@ import { useIsSwapEnabled } from '@/store/experimentalStore';
 import { registerNavigationCallbacks } from '@/services/navigation/callbackRegistry';
 import { ErrorStateView } from '@/components/common/ErrorStateView';
 import { redactError } from '@/utils/logRedaction';
+import { unresolvedAssetAmount } from '@/utils/unresolvedAssets';
 import {
   FLOW_LAPSE_TITLE,
   FLOW_WITHHELD_BEFORE_SEND_MESSAGE,
@@ -400,6 +401,17 @@ function SwapForm() {
     setInputAmount((prev) => sanitizeAmountInput(text) ?? prev);
   };
 
+  // Held base units of a non-native input token, 0 when not held. The token
+  // brings its own decimals, so one whose details are still loading counts too.
+  const getInputAssetBase = (token: SwapToken): bigint => {
+    const asset = accountBalance?.assets?.find(
+      (a) => String(a.assetId ?? a.contractId) === String(token.id)
+    );
+    return asset
+      ? BigInt(asset.amount)
+      : (unresolvedAssetAmount(accountBalance, token.id) ?? 0n);
+  };
+
   // Spendable base-unit balance of the input token. Native reserves min-balance
   // (grows with opt-ins) + a fee headroom; ASAs have no reserve. Shared by the
   // Max button and isSwapDisabled so they agree exactly.
@@ -412,10 +424,7 @@ function SwapForm() {
       const spendable = balance - minBalance - feeReserve;
       return spendable > 0n ? spendable : 0n;
     }
-    const asset = accountBalance.assets?.find(
-      (a) => String(a.assetId) === String(inputToken.id)
-    );
-    return asset ? BigInt(asset.amount) : 0n;
+    return getInputAssetBase(inputToken);
   };
 
   const handleMaxPress = () => {
@@ -682,10 +691,8 @@ function SwapForm() {
     if (!accountBalance) return balanceErrorForSelectedNetwork ? '—' : '...';
 
     try {
-      const tokenId = inputToken.id;
-
       // Check for native token (VOI/ALGO)
-      if (tokenId === NATIVE_TOKEN_ID) {
+      if (inputToken.id === NATIVE_TOKEN_ID) {
         const balance = BigInt(accountBalance.amount || '0');
         const value = Number(balance) / Math.pow(10, 6);
         return value.toLocaleString(undefined, {
@@ -694,26 +701,18 @@ function SwapForm() {
         });
       }
 
-      // Find asset by ID - check multiple possible field names
-      const asset = accountBalance.assets?.find((a) => {
-        const assetId = a.assetId ?? a.contractId;
-        return assetId === tokenId;
+      const value =
+        Number(getInputAssetBase(inputToken)) /
+        Math.pow(10, inputToken.decimals);
+      return value.toLocaleString(undefined, {
+        minimumFractionDigits: 0,
+        maximumFractionDigits: inputToken.decimals,
       });
-
-      if (asset) {
-        const balance = BigInt(asset.amount);
-        const value = Number(balance) / Math.pow(10, inputToken.decimals);
-        return value.toLocaleString(undefined, {
-          minimumFractionDigits: 0,
-          maximumFractionDigits: inputToken.decimals,
-        });
-      }
     } catch (error) {
       console.error('Error getting balance:', redactError(error));
     }
 
-    // It may be one of the assets still loading, so its amount is not known.
-    return accountBalance.unresolvedAssets ? '—' : '0';
+    return '0';
   };
 
   const isSwapDisabled = (): boolean => {

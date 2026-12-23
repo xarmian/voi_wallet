@@ -44,6 +44,7 @@ import {
   type TokenImageSource,
 } from '../../utils/tokenImages';
 import { redactError } from '@/utils/logRedaction';
+import { unresolvedAssetAmount } from '@/utils/unresolvedAssets';
 
 interface TokenSelectorProps {
   visible: boolean;
@@ -412,19 +413,23 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
               (asset) => asset.assetId === tokenId && asset.assetType === 'asa'
             );
 
-            if (asaAsset) {
+            // One whose details are still loading has an amount but no price.
+            const asaAmount =
+              asaAsset?.amount ??
+              unresolvedAssetAmount(accountBalance, tokenId);
+
+            if (asaAmount !== undefined) {
               const balanceValue =
-                parseFloat(asaAsset.amount.toString()) /
-                Math.pow(10, token.decimals);
+                parseFloat(asaAmount.toString()) / Math.pow(10, token.decimals);
 
               // Format USD value
-              const assetUsdValue = asaAsset.usdValue
+              const assetUsdValue = asaAsset?.usdValue
                 ? parseFloat(asaAsset.usdValue).toFixed(2)
                 : undefined;
 
               return {
                 ...token,
-                balance: asaAsset.amount.toString(),
+                balance: asaAmount.toString(),
                 balanceFormatted: balanceValue.toLocaleString(undefined, {
                   minimumFractionDigits: 0,
                   maximumFractionDigits: Math.min(token.decimals, 6),

@@ -384,6 +384,11 @@ export interface AccountBalance {
    * Set only above 0.
    */
   unresolvedAssets?: number;
+  /**
+   * The assets `unresolvedAssets` counts, with their base-unit amounts.
+   * Balances saved by earlier versions have only the count.
+   */
+  unresolvedHoldings?: { assetId: number; amount: number | bigint }[];
   rekeyInfo?: {
     isRekeyed: boolean;
     authAddress?: string;
