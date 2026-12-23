@@ -36,6 +36,12 @@ type KeyboardAwareScrollViewProps = React.ComponentProps<
   footer?: React.ReactNode;
   footerStyle?: StyleProp<ViewStyle>;
   footerTestID?: string;
+  /**
+   * iOS only. A view below the fields, such as the submit button, to keep above
+   * the keyboard together with the focused field. The field wins when both do
+   * not fit.
+   */
+  keepVisibleRef?: React.RefObject<HostInstance | null>;
 };
 
 type ContentOffset = NativeScrollEvent['contentOffset'];
@@ -45,17 +51,38 @@ export function getFocusedInputScrollPosition(
   child: LayoutRectangle,
   offset: ContentOffset,
   keyboardTop: number,
-  margin: number
+  margin: number,
+  /** The distance below the field to show with it, when both fit. */
+  extent = 0
 ) {
   // A pinned footer already limits the bottom of the scroll view.
   const visibleBottom =
     Math.min(parent.y + parent.height, keyboardTop) - margin;
   const overflow = child.y + child.height - visibleBottom;
+  // Showing the extent never moves the top of the field out of view.
+  const withExtent = Math.min(overflow + extent, child.y - parent.y - margin);
+  const distance = Math.max(0, overflow, withExtent);
   return {
     x: 0,
-    y: Math.max(0, offset.y + Math.max(0, overflow)),
-    animated: overflow > 0,
+    y: Math.max(0, offset.y + distance),
+    animated: distance > 0,
   };
+}
+
+function measureBottom(view: HostInstance) {
+  return new Promise<number>((resolve) => {
+    view.measureInWindow((_x, y, _width, height) => resolve(y + height));
+  });
+}
+
+// Measured together, the difference does not depend on the scroll offset. A
+// view that cannot be measured reports zeros, which gives no extent.
+async function measureExtent(input: HostInstance, view: HostInstance) {
+  const [inputBottom, viewBottom] = await Promise.all([
+    measureBottom(input),
+    measureBottom(view),
+  ]);
+  return Math.max(0, viewBottom - inputBottom);
 }
 
 // The library exposes scrollIntoView but omits it from its TypeScript types.
@@ -112,6 +139,7 @@ const KeyboardAwareScrollView = forwardRef<
     footer,
     footerStyle,
     footerTestID,
+    keepVisibleRef,
     scrollEnabled = true,
     enableAutomaticScroll = true,
     onFocus,
@@ -149,15 +177,31 @@ const KeyboardAwareScrollView = forwardRef<
   const margin = baseExtra + extraScrollHeight;
   const scrollToInput = useCallback(() => {
     const input = focusedInput.current;
-    const top = keyboardTop.current;
-    if (!input || top == null) return;
-    // A field can lose focus or unmount without its blur reaching this view.
-    if (TextInput.State.currentlyFocusedInput() !== input) return;
-    void scrollRef.current?.scrollIntoView(input, {
-      getScrollPosition: (parent, child, offset) =>
-        getFocusedInputScrollPosition(parent, child, offset, top, margin),
-    });
-  }, [margin]);
+    if (!input) return;
+    const currentTop = () =>
+      // A field can lose focus or unmount without its blur reaching this view.
+      TextInput.State.currentlyFocusedInput() === input
+        ? keyboardTop.current
+        : null;
+    const scroll = (extent?: number) => {
+      const top = currentTop();
+      if (top == null) return;
+      void scrollRef.current?.scrollIntoView(input, {
+        getScrollPosition: (parent, child, offset) =>
+          getFocusedInputScrollPosition(
+            parent,
+            child,
+            offset,
+            top,
+            margin,
+            extent
+          ),
+      });
+    };
+    const view = keepVisibleRef?.current;
+    if (!view) scroll();
+    else if (currentTop() != null) void measureExtent(input, view).then(scroll);
+  }, [margin, keepVisibleRef]);
 
   useEffect(() => {
     if (!iosAutoScroll) {
