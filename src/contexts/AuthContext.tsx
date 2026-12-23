@@ -387,6 +387,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // eslint-disable-next-line react-hooks/refs -- HT-250 (Option A): the mirror is written in the render body ON PURPOSE. This ref is the inactivity lock's source of truth for the auth flags (ACTIVITY_CHECK_INTERVAL reads authStateRef.current). Deferring the write into an effect flushes it AFTER paint, reopening exactly the suspend-before-commit lock-BYPASS window the :186-193 ref comment documents (a commit skipped by the OS suspending the JS runtime would leave the interval reading stale auth flags). Must NOT be relocated to useEffect/useLayoutEffect. TASK-248 carries this one documented refs exception when promoting the rule to error.
   authStateRef.current = authState;
 
+  // Counts the PIN changes made while the provider runs: a PIN set (setupPin)
+  // or removed (PinRemovedSignal). An auth check compares it before it writes
+  // the hasPin it read, so an overlapping change is never undone.
+  const pinChangesRef = useRef(0);
+
   // TASK-222: one-shot latch for the cross-store boot reconcile. checkInitialAuthState
   // is ALSO invoked by recheckAuthState() (ChangePinScreen, LockScreen, recovery),
   // i.e. on a LIVE, possibly-unlocked wallet — not only at boot. The reconcile's
@@ -504,6 +509,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // rotate and clear bumps it, so the kept-session branch below can tell a
     // vault left alone during this check's awaits from one cleared and refilled.
     const vaultEpochAtStart = SessionKeyVault.currentEpoch();
+    // A PIN set or removed during this check's awaits makes the hasPin it read
+    // stale: hasPin false with a PIN set would never lock, and hasPin true with
+    // none would lock behind a PIN that no longer exists. Compared with no
+    // await before the verdict; on a change the check runs again from the start.
+    const pinChangesAtStart = pinChangesRef.current;
+    const pinChangedSinceStart = () =>
+      pinChangesRef.current !== pinChangesAtStart;
     try {
       // ── Interrupted wipe (TASK-469) ────────────────────────────────────────
       // A persisted wipe request means Delete Everything started and did not
@@ -875,6 +887,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             hasPin,
           })
         ) {
+          if (pinChangedSinceStart()) {
+            await checkInitialAuthState();
+            return;
+          }
           // Resume PIN setup. isLocked/isAuthenticated are set to the FAIL-CLOSED
           // pair (locked, not authenticated) as defense in depth: the navigator
           // routes the initial route to SecuritySetup (never Main) off
@@ -906,6 +922,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           biometricEnabled: false,
           backgroundedAt: null,
         });
+        return;
+      }
+
+      // Covers the three verdicts below (setup, kept session, locked): nothing
+      // is awaited from here on.
+      if (pinChangedSinceStart()) {
+        await checkInitialAuthState();
         return;
       }
 
@@ -1148,13 +1171,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
-  // The forgotten-PIN step deleted the PIN credential, so nothing can unlock
-  // with it any more. The ref is written in the same call: a lock() that runs
-  // before the next render must already see no PIN, or it would tear the
-  // session down while its state update declines to lock.
+  // Onboarding deleted the old PIN credential (the forgotten-PIN step or the
+  // orphan PIN cleanup), so nothing can unlock with it any more. The ref is
+  // written in the same call: a lock() that runs before the next render must
+  // already see no PIN, or it would tear the session down while its state
+  // update declines to lock.
   useEffect(
     () =>
       PinRemovedSignal.setListener(() => {
+        pinChangesRef.current += 1;
         authStateRef.current = { ...authStateRef.current, hasPin: false };
         setAuthState((prev) => ({ ...prev, hasPin: false }));
       }),
@@ -1499,6 +1524,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // persist: it re-wraps any pre-existing device-key accounts under the new
     // secret (verify-before-delete) so first-time setup can never strand keys.
     await AccountSecureStorage.setupPin(secret, source);
+    // An auth check still running may have read "no PIN" before this one.
+    pinChangesRef.current += 1;
     // Setting the first PIN is activity: without this the inactivity check
     // measures from app launch and can lock mid-setup, which discards a
     // create flow's phrase before its account is stored. Written before the

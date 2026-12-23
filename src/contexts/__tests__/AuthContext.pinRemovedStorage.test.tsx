@@ -1,6 +1,7 @@
 /**
- * The forgotten-PIN removal and the provider, joined: the real storage calls
- * (the restore's and PIN setup's) run under a mounted provider. Only the
+ * The PIN removals and the provider, joined: the real storage calls (the
+ * restore's, PIN setup's and the orphan PIN cleanup's) run under a mounted
+ * provider. Only the
  * platform is in memory; the wipe, deep links and biometrics are inert.
  * SECURITY NOTE: fixture PIN and throwaway accounts only.
  */
@@ -81,7 +82,10 @@ import * as platform from '@/platform';
 import { AuthProvider, useAuth } from '../AuthContext';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { AppLockSignal } from '@/services/secure/appLockState';
-import { removePinKeptForFoundAccounts } from '@/services/secure/orphanPin';
+import {
+  clearOrphanPin,
+  removePinKeptForFoundAccounts,
+} from '@/services/secure/orphanPin';
 import { SessionKeyVault } from '@/services/secure/SessionKeyVault';
 import { removeOldPinForRestore } from '@/services/backup/restorers';
 import type { BackupAccountData } from '@/services/backup/types';
@@ -149,7 +153,8 @@ afterEach(() => {
 describe.each([
   ['the restore', () => removeOldPinForRestore(backupFile())],
   ['PIN setup', () => removePinKeptForFoundAccounts()],
-])('%s removes the forgotten PIN', (_name, remove) => {
+  ['the orphan PIN cleanup', () => clearOrphanPin()],
+])('%s removes the old PIN', (_name, remove) => {
   it('then a lock: the setup session stays unlocked', async () => {
     const { result } = await bootWithOldPin();
 

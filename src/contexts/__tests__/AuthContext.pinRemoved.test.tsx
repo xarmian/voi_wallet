@@ -1,7 +1,8 @@
 /**
- * The forgotten-PIN step deletes the PIN credential while the app runs. The
- * provider hears of it, so a lock before the new PIN is set neither asks for a
- * PIN that no longer exists nor leaves the cover with nothing to show.
+ * Onboarding can delete the old PIN credential while the app runs. The provider
+ * hears of it, so a lock before the new PIN is set neither asks for a PIN that
+ * no longer exists nor leaves the cover with nothing to show. An auth check
+ * that overlaps a PIN change never puts back what it read before the change.
  *
  * Real provider, lock(), removal signal, lock signal, session vault and
  * teardown; the storage reads go through the mocked `@/services/secure` barrel.
@@ -14,7 +15,10 @@ import { AuthProvider, useAuth } from '../AuthContext';
 import { AccountSecureStorage } from '@/services/secure';
 import { AppLockSignal } from '@/services/secure/appLockState';
 import { PinRemovedSignal } from '@/services/secure/pinRemoved';
-import { isPinSetupPending } from '@/services/secure/pinSetupPending';
+import {
+  clearPinSetupPending,
+  isPinSetupPending,
+} from '@/services/secure/pinSetupPending';
 import { SessionKeyVault } from '@/services/secure/SessionKeyVault';
 import { MultiAccountWalletService } from '@/services/wallet';
 
@@ -51,7 +55,7 @@ jest.mock('@/services/secure', () => ({
 }));
 jest.mock('@/services/secure/pinSetupPending', () => ({
   isPinSetupPending: jest.fn(),
-  clearPinSetupPending: async () => true,
+  clearPinSetupPending: jest.fn(),
   isSetupResumeState: jest.requireActual('@/services/secure/pinSetupPending')
     .isSetupResumeState,
 }));
@@ -140,6 +144,29 @@ function removePin() {
   PinRemovedSignal.notify();
 }
 
+/** The next call of a storage read (or clear) waits until it is released. */
+function holdNext(mock: jest.MockedFunction<() => Promise<boolean>>) {
+  let release: (value: boolean) => void = () => {};
+  mock.mockReturnValueOnce(
+    new Promise<boolean>((resolve) => {
+      release = resolve;
+    })
+  );
+  return async (value: boolean) => {
+    await act(async () => release(value));
+    await flush();
+  };
+}
+
+/** setupPin through the provider; from here on storage reads the new PIN. */
+async function setNewPin(rendered: Rendered) {
+  await act(async () => {
+    hasPinStrict.mockResolvedValue(true);
+    await rendered.result.current.setupPin(FIXTURE_PIN);
+  });
+  expect(rendered.result.current.authState.hasPin).toBe(true);
+}
+
 async function lockFirst(rendered: Rendered) {
   await act(async () => {
     rendered.result.current.lock();
@@ -176,6 +203,7 @@ beforeEach(() => {
   hasWallet.mockReset().mockResolvedValue(false);
   hasKeyBearing.mockReset().mockResolvedValue(false);
   jest.mocked(isPinSetupPending).mockReset().mockResolvedValue(false);
+  jest.mocked(clearPinSetupPending).mockReset().mockResolvedValue(true);
 });
 
 afterEach(() => {
@@ -320,6 +348,122 @@ describe('the lock lands first, then the PIN is removed', () => {
     });
     await flushWithRetries();
     expect(readWipeIntent).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('an auth check overlaps a PIN change', () => {
+  it('setupPin completes while the check waits after reading "no PIN": the PIN stays known and lock() locks', async () => {
+    const rendered = await mountSetupWithOldPin();
+    await lockFirst(rendered);
+    const releaseWalletRead = holdNext(hasWallet);
+    await act(async () => removePin());
+    await flush();
+    expect(readWipeIntent).toHaveBeenCalledTimes(1);
+    expect(rendered.result.current.authState.isLocked).toBe(true);
+
+    await setNewPin(rendered);
+    await releaseWalletRead(false);
+
+    expect(rendered.result.current.authState).toMatchObject({
+      hasPin: true,
+      isLocked: false,
+      isAuthenticated: true,
+    });
+    expect(readWipeIntent).toHaveBeenCalledTimes(2);
+    await act(async () => rendered.result.current.lock());
+    expect(rendered.result.current.authState).toMatchObject({
+      hasPin: true,
+      isLocked: true,
+      isAuthenticated: false,
+    });
+    expect(AppLockSignal.isUnlocked()).toBe(false);
+  });
+
+  it('setupPin completes while the check waits for the pending-PIN marker: the PIN stays known and lock() locks', async () => {
+    const rendered = await mountSetupWithOldPin();
+    await lockFirst(rendered);
+    hasWallet.mockResolvedValue(true);
+    hasKeyBearing.mockResolvedValue(true);
+    const releaseMarkerRead = holdNext(jest.mocked(isPinSetupPending));
+    await act(async () => removePin());
+    await flush();
+    expect(isPinSetupPending).toHaveBeenCalledTimes(1);
+
+    await setNewPin(rendered);
+    await releaseMarkerRead(true);
+
+    expect(rendered.result.current.authState).toMatchObject({
+      hasPin: true,
+      hasWallet: true,
+      isLocked: true,
+      pinSetupResume: false,
+      securityUnavailable: false,
+    });
+    expect(readWipeIntent).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      expect(await rendered.result.current.unlock(FIXTURE_PIN)).toBe(true);
+    });
+    expect(rendered.result.current.authState.isLocked).toBe(false);
+    await act(async () => rendered.result.current.lock());
+    expect(rendered.result.current.authState).toMatchObject({
+      hasPin: true,
+      isLocked: true,
+      isAuthenticated: false,
+    });
+  });
+
+  // The two places a check can wait after it has read the PIN, each ending in
+  // a different verdict: setup without a wallet, locked with a key-less one.
+  it.each<[string, jest.MockedFunction<() => Promise<boolean>>, boolean]>([
+    ['for the wallet read, no wallet', hasWallet, false],
+    ['for the wallet read, a key-less wallet', hasWallet, true],
+    [
+      'for the stale marker clear, no wallet',
+      jest.mocked(clearPinSetupPending),
+      false,
+    ],
+    [
+      'for the stale marker clear, a key-less wallet',
+      jest.mocked(clearPinSetupPending),
+      true,
+    ],
+  ])(
+    'the PIN is removed while a recheck that read it waits %s: no PIN is asked for',
+    async (_label, waitsOn, walletPresent) => {
+      const rendered = await mountSetupWithOldPin();
+      hasWallet.mockResolvedValue(walletPresent);
+      const release = holdNext(waitsOn);
+      let recheck: Promise<void> = Promise.resolve();
+      await act(async () => {
+        recheck = rendered.result.current.recheckAuthState();
+      });
+      await flush();
+
+      await act(async () => removePin());
+      await release(waitsOn === hasWallet ? walletPresent : true);
+      await act(async () => recheck);
+
+      expectUnlockedWithoutPin(rendered);
+      expect(rendered.result.current.authState).toMatchObject({
+        hasWallet: walletPresent,
+        pinSetupResume: false,
+        securityUnavailable: false,
+      });
+      await act(async () => rendered.result.current.lock());
+      expectUnlockedWithoutPin(rendered);
+    }
+  );
+
+  it('with no overlap, the boot check and a recheck read each lock signal once', async () => {
+    const rendered = await mount();
+    for (const read of [hasWallet, hasPinStrict, hasKeyBearing]) {
+      expect(read).toHaveBeenCalledTimes(1);
+      read.mockClear();
+    }
+    await act(async () => rendered.result.current.recheckAuthState());
+    for (const read of [hasWallet, hasPinStrict, hasKeyBearing]) {
+      expect(read).toHaveBeenCalledTimes(1);
+    }
   });
 });
 

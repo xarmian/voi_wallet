@@ -88,6 +88,11 @@ import * as platform from '@/platform';
 import { AccountSecureStorage } from '../AccountSecureStorage';
 import { PinRemovedSignal } from '../pinRemoved';
 import { SessionKeyVault } from '../SessionKeyVault';
+import {
+  WRITE_TIMEOUT_MS,
+  WriteFailedError,
+  WriteOutcomeUnknownError,
+} from '../boundedWrites';
 import { AccountType } from '@/types/wallet';
 import { restoreAccounts } from '@/services/backup/restorers';
 import type { BackupAccountData } from '@/services/backup/types';
@@ -103,6 +108,11 @@ const mockPlatform = platform as unknown as {
   __ops: string[];
   __flags: { failAtOp: number };
   __reset: () => void;
+  secureStorage: {
+    getItem: (key: string) => Promise<string | null>;
+    deleteItem: (key: string) => Promise<void>;
+  };
+  storage: { removeItem: (key: string) => Promise<void> };
 };
 
 function standard(id: string) {
@@ -347,18 +357,99 @@ describe('removeCredentialForForgottenPin reports that the PIN is gone', () => {
     ]);
   });
 
-  it('not when it refuses, and not when there is no PIN', async () => {
+  it('not when it refuses', async () => {
     await restoreAccounts([standard('a-1')]);
     await AccountSecureStorage.setupPin(OLD_PIN, 'pin');
     await expect(
       AccountSecureStorage.removeCredentialForForgottenPin()
     ).rejects.toThrow(/accounts are listed/);
+    expect(reports).toEqual([]);
+  });
 
-    mockPlatform.__reset();
+  it('when there is no PIN to remove', async () => {
     await expect(
       AccountSecureStorage.removeCredentialForForgottenPin()
     ).rejects.toThrow(/no PIN to remove/);
-    expect(reports).toEqual([]);
+    expect(reports).toEqual([{ credential: false, throttle: false, ops: 0 }]);
+  });
+
+  it('when the app storage delete fails and no copy was there', async () => {
+    await reinstalledDevice();
+    mockPlatform.__flags.failAtOp = STORAGE_PIN_DELETE;
+    await expect(
+      AccountSecureStorage.removeCredentialForForgottenPin()
+    ).rejects.toBeInstanceOf(WriteFailedError);
+    expect(await AccountSecureStorage.hasPinStrict()).toBe(false);
+    // Reported once, and the removal still stops at the failed delete.
+    expect(reports).toEqual([
+      { credential: false, throttle: true, ops: STORAGE_PIN_DELETE + 1 },
+    ]);
+  });
+
+  it.each<[string, () => Promise<string | null>]>([
+    [
+      'fails',
+      async () => {
+        throw new Error('keychain unavailable');
+      },
+    ],
+    ['never settles', () => new Promise<string | null>(() => {})],
+  ])(
+    'not when a credential delete fails and the read after it %s',
+    async (_outcome, readAfter) => {
+      await reinstalledDevice();
+      const getItem = jest.spyOn(mockPlatform.secureStorage, 'getItem');
+      jest
+        .spyOn(mockPlatform.storage, 'removeItem')
+        .mockImplementationOnce(async () => {
+          getItem.mockClear().mockImplementation(readAfter);
+          throw new Error('killed');
+        });
+      jest.useFakeTimers();
+      try {
+        const failed = expect(
+          AccountSecureStorage.removeCredentialForForgottenPin()
+        ).rejects.toBeInstanceOf(WriteFailedError);
+        await jest.advanceTimersByTimeAsync(WRITE_TIMEOUT_MS);
+        await failed;
+      } finally {
+        jest.useRealTimers();
+      }
+      expect(getItem.mock.calls).toEqual([[PIN_ITEM]]);
+      expect(reports).toEqual([]);
+    }
+  );
+
+  it('on the retry, when a delete that timed out has landed since', async () => {
+    await reinstalledDevice();
+    let land: () => void = () => {};
+    jest.spyOn(mockPlatform.secureStorage, 'deleteItem').mockImplementationOnce(
+      (key) =>
+        new Promise<void>((resolve) => {
+          land = () => {
+            mockPlatform.__secure.delete(key);
+            resolve();
+          };
+        })
+    );
+    jest.useFakeTimers();
+    try {
+      const timedOut = expect(
+        AccountSecureStorage.removeCredentialForForgottenPin()
+      ).rejects.toBeInstanceOf(WriteOutcomeUnknownError);
+      await jest.advanceTimersByTimeAsync(WRITE_TIMEOUT_MS);
+      await timedOut;
+      expect(reports).toEqual([]);
+
+      land();
+      await jest.advanceTimersByTimeAsync(0);
+    } finally {
+      jest.useRealTimers();
+    }
+    await expect(
+      AccountSecureStorage.removeCredentialForForgottenPin()
+    ).rejects.toThrow(/no PIN to remove/);
+    expect(reports).toHaveLength(1);
   });
 
   it.each([
