@@ -1,8 +1,9 @@
 /**
  * An ARC-200 send is paid for in the native coin: the fees, plus the storage
- * payment when the contract needs one. Validation runs through the real
- * services on a faked algod client; only the token list and the price, which
- * other servers answer, are stubbed.
+ * payment when the contract needs one. The balances and the cost come from the
+ * real network and token services on a faked algod client, with the token list
+ * and the price stubbed. Signing, the wallet's accounts and the send history
+ * are mocked: they are not what is tested here.
  */
 import algosdk from 'algosdk';
 import { makeAddress } from '@/__tests__/fixtures/algorand';
