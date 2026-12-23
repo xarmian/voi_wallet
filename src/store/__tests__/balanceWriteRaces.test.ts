@@ -600,6 +600,26 @@ it.each([
   }
 );
 
+it('saves and loads the holdings whose details are still loading', async () => {
+  const unresolvedHoldings = [
+    { assetId: 5, amount: 9007199254740993n },
+    { assetId: 6, amount: 0n },
+  ];
+  mockGetAccountBalance.mockResolvedValueOnce({
+    ...balanceOf(1n),
+    unresolvedAssets: 2,
+    unresolvedHoldings,
+  });
+  await useWalletStore.getState().loadAccountBalance('acc-1', true);
+  await settle();
+  useWalletStore.setState({ accountStates: {} });
+  mockGetCurrentWallet.mockResolvedValueOnce(wallet);
+  await useWalletStore.getState().initialize();
+  expect(stateOf('acc-1')?.balance?.unresolvedHoldings).toEqual(
+    unresolvedHoldings
+  );
+});
+
 describe('a balance still loading its assets', () => {
   type Partial = (balance: AccountBalance) => void;
   /** Each fetch stays pending; its partial callback is handed to the test. */

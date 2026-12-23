@@ -10,3 +10,14 @@ export function unresolvedAssetsText(
     ? '1 asset is still loading'
     : `${count} assets are still loading`;
 }
+
+/** The base-unit amount of a held asset `balance` could not name, if it is one. */
+export function unresolvedAssetAmount(
+  balance: Pick<AccountBalance, 'unresolvedHoldings'> | null | undefined,
+  assetId: number
+): bigint | undefined {
+  const holding = balance?.unresolvedHoldings?.find(
+    (h) => h.assetId === assetId
+  );
+  return holding && BigInt(holding.amount);
+}

@@ -519,9 +519,9 @@ export class NetworkService {
         // Enhance assets with pricing data for Algorand network
         const pricing = priceData.status === 'fulfilled' ? priceData.value : {};
         assets = this.enhanceAssetsWithPricing(assets, pricing.assetPrices);
-        const unresolvedAssets = resolvedHoldings.filter(
-          (holding) => holding === null
-        ).length;
+        const unresolvedHoldings = accountAssets
+          .filter((_, index) => resolvedHoldings[index] === null)
+          .map(({ assetId, amount }) => ({ assetId: Number(assetId), amount }));
 
         return {
           address,
@@ -529,7 +529,10 @@ export class NetworkService {
           minBalance: account.minBalance,
           assets,
           nativePrice: pricing.nativePrice,
-          ...(unresolvedAssets > 0 && { unresolvedAssets }),
+          ...(unresolvedHoldings.length > 0 && {
+            unresolvedAssets: unresolvedHoldings.length,
+            unresolvedHoldings,
+          }),
           rekeyInfo:
             rekeyInfo.status === 'fulfilled'
               ? rekeyInfo.value

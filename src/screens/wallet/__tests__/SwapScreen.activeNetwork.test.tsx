@@ -34,6 +34,7 @@ let mockBalance: {
   amount: bigint;
   assets: { assetId: number; amount: bigint }[];
   unresolvedAssets?: number;
+  unresolvedHoldings?: { assetId: number; amount: bigint }[];
 } | null = null;
 let mockBalanceError: string | null = null;
 
@@ -317,10 +318,15 @@ it.each([
   ['failed to load', null, 'offline', 'Bal: —'],
   ['is zero', { amount: 0n, assets: [] }, null, 'Bal: 0'],
   [
-    'may be among the assets still loading',
-    { amount: 0n, assets: [], unresolvedAssets: 1 },
+    'is among the assets still loading',
+    {
+      amount: 0n,
+      assets: [],
+      unresolvedAssets: 1,
+      unresolvedHoldings: [{ assetId: 5, amount: 2_000_000n }],
+    },
     null,
-    'Bal: —',
+    'Bal: 2',
   ],
   [
     'is known though a refresh failed',
@@ -336,6 +342,40 @@ it.each([
   expect(view.getByText(/^Bal: /)).toHaveTextContent(text);
   await view.unmount();
 });
+
+it.each([
+  ['held, still loading', 5, 'Bal: 2', '2', true],
+  ['not held while another loads', 6, 'Bal: 0', '0', false],
+])(
+  'an input token that is %s',
+  async (_state, loadingId, label, max, canSwap) => {
+    mockBalance = {
+      amount: 0n,
+      assets: [],
+      unresolvedAssets: 1,
+      unresolvedHoldings: [{ assetId: loadingId, amount: 2_000_000n }],
+    };
+    const view = await render(<SwapScreen />);
+    await act(async () => {});
+    expect(view.getByText(/^Bal: /)).toHaveTextContent(label);
+    const input = view.getByPlaceholderText('0.0');
+    await fireEvent.press(view.getByText('MAX'));
+    expect(input).toHaveDisplayValue(max);
+    const enter = async (amount: string) => {
+      await fireEvent.changeText(input, amount);
+      await act(async () => {
+        jest.advanceTimersByTime(400);
+      });
+    };
+    await enter('3');
+    expect(view.getByText('Review Swap')).toBeDisabled();
+    await enter('1');
+    const review = expect(view.getByText('Review Swap'));
+    if (canSwap) review.toBeEnabled();
+    else review.toBeDisabled();
+    await view.unmount();
+  }
+);
 
 it('shows the pay and receive amounts with their labels on the two quote cards', async () => {
   const view = await render(<SwapScreen />);
