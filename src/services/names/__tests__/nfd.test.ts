@@ -245,15 +245,216 @@ it.each([
   );
 });
 
-it('suggests the exact name for a bare label of at least two characters', async () => {
-  await expect(service.searchNames('a')).resolves.toEqual([]);
-  expect(fetchImpl).not.toHaveBeenCalled();
-  await expect(service.searchNames(' Alice ')).resolves.toEqual([
-    { name: owned.name, address: depositAccount },
-  ]);
-  expect(fetchImpl.mock.calls[0][0]).toBe(
-    apiUrl + '/nfd/alice.algo?view=brief'
+describe('search', () => {
+  const found = (...nfds: unknown[]) => response({ total: nfds.length, nfds });
+  const requested = () => {
+    const url = new URL(String(fetchImpl.mock.calls[0][0]));
+    return {
+      path: url.origin + url.pathname,
+      params: Object.fromEntries(url.searchParams),
+    };
+  };
+  const base = { state: 'owned', sort: 'nameAsc', limit: '20' };
+
+  beforeEach(() => {
+    fetchImpl.mockResolvedValue(found(owned));
+  });
+
+  it('looks up a bare label as a prefix of main names only', async () => {
+    fetchImpl.mockResolvedValue(
+      found({ ...owned, properties: { userDefined: { avatar } } })
+    );
+    await expect(service.searchNames(' Ali ')).resolves.toEqual([
+      { name: owned.name, address: depositAccount, avatar },
+    ]);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(requested()).toEqual({
+      path: apiUrl + '/nfd/v2/search',
+      params: {
+        ...base,
+        prefix: 'ali',
+        view: 'thumbnail',
+        segmentRoot: 'true',
+      },
+    });
+  });
+
+  it.each([
+    'alice',
+    'alice.',
+    'alice.a',
+    'alice.al',
+    'alice.alg',
+    'alice.algo',
+  ])('asks for main names only while %s can become one', async (text) => {
+    await service.searchNames(text);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(requested().params).toEqual({
+      ...base,
+      prefix: text,
+      view: 'thumbnail',
+      segmentRoot: 'true',
+    });
+  });
+
+  it.each(['alice.b', 'alice.demo.al', 'alice.ve', 'alice.voi.'])(
+    'includes segments for the dotted text %s',
+    async (text) => {
+      await service.searchNames(text);
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+      expect(requested()).toEqual({
+        path: apiUrl + '/nfd/v2/search',
+        params: { ...base, prefix: text, view: 'thumbnail' },
+      });
+    }
   );
+
+  it.each(['alice.v', 'alice.vo', 'alice.voi'])(
+    'does not offer a segment for the .voi name %s',
+    async (text) => {
+      await expect(service.searchNames(text)).resolves.toEqual([]);
+      expect(fetchImpl).not.toHaveBeenCalled();
+    }
+  );
+
+  it('keeps the order of the API, with the exact name first', async () => {
+    const names = ['alice.algo', 'alicez.algo', 'alice1.algo'];
+    fetchImpl.mockResolvedValue(
+      found(...names.map((name) => ({ ...owned, name })))
+    );
+    const results = await service.searchNames('alice');
+    expect(results.map(({ name }) => name)).toEqual(names);
+  });
+
+  it.each([
+    '',
+    ' a ',
+    'al ice',
+    'al-ice',
+    'al_ice',
+    '@alice',
+    '.alice',
+    'x'.repeat(28),
+    'alice.' + 'x'.repeat(28),
+    'a.b.c.d',
+  ])('does not request "%s"', async (text) => {
+    await expect(service.searchNames(text)).resolves.toEqual([]);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('sends 32 characters of a longer text and matches all of it', async () => {
+    const label = 'x'.repeat(27);
+    const match = { ...owned, name: `${label}.abcdefgh.algo` };
+    fetchImpl.mockResolvedValue(
+      found({ ...owned, name: `${label}.abcdzzzz.algo` }, match)
+    );
+    await expect(service.searchNames(`${label}.abcdefg`)).resolves.toEqual([
+      { name: match.name, address: depositAccount },
+    ]);
+    expect(requested().params.prefix).toBe(`${label}.abcd`);
+  });
+
+  it.each([
+    { ...owned, state: 'forSale' },
+    { ...owned, expired: true },
+    { ...owned, name: 'alice.voi' },
+    { ...owned, name: 42 },
+    { ...owned, name: 'bob.algo' },
+    { ...owned, depositAccount: undefined },
+    { ...owned, depositAccount: 'invalid' },
+    null,
+  ])('drops only the bad record %j', async (record) => {
+    fetchImpl.mockResolvedValue(
+      found(record, { ...owned, name: 'alice1.algo' })
+    );
+    await expect(service.searchNames('alice')).resolves.toEqual([
+      { name: 'alice1.algo', address: depositAccount },
+    ]);
+  });
+
+  it('returns the deposit account, not another account of the name', async () => {
+    fetchImpl.mockResolvedValue(found({ ...owned, nfdAccount: other }));
+    const [result] = await service.searchNames('alice');
+    expect(result.address).toBe(depositAccount);
+  });
+
+  it('resolves to an empty list when nothing matches', async () => {
+    fetchImpl.mockResolvedValue(found());
+    await expect(service.searchNames('alice')).resolves.toEqual([]);
+    expect(requested().params.prefix).toBe('alice');
+  });
+
+  it.each<[string, () => unknown]>([
+    [
+      'offline',
+      () => jest.mocked(shouldSkipForOffline).mockReturnValueOnce(true),
+    ],
+    ['on a 429', () => fetchImpl.mockResolvedValue(response(null, 429))],
+    ['on a 500', () => fetchImpl.mockResolvedValue(response(null, 500))],
+    ['on a 404', () => fetchImpl.mockResolvedValue(response(null, 404))],
+    [
+      'on a network error',
+      () =>
+        fetchImpl.mockImplementation((url) =>
+          Promise.reject(new Error(String(url)))
+        ),
+    ],
+    [
+      'on a body without a list',
+      () => fetchImpl.mockResolvedValue(response({ nfds: 'zebra' })),
+    ],
+    [
+      'on a body that is not an object',
+      () => fetchImpl.mockResolvedValue(response([owned])),
+    ],
+  ])('rejects %s without exposing the typed text', async (_, fail) => {
+    const output = (['log', 'info', 'debug', 'error'] as const).map((method) =>
+      jest.spyOn(console, method).mockImplementation(() => {})
+    );
+    fail();
+    const error: unknown = await service.searchNames('zebra').then(
+      () => undefined,
+      (reason: unknown) => reason
+    );
+    expect(error).toBeInstanceOf(Error);
+    expect(String(error)).not.toContain('zebra');
+    for (const spy of [...output, jest.mocked(console.warn)])
+      expect(JSON.stringify(spy.mock.calls)).not.toContain('zebra');
+  });
+
+  it.each<[string, Response]>([
+    ['address', response(owned)],
+    ['miss', response(null, 404)],
+  ])(
+    'resolves a found name to its search result, not an older %s',
+    async (_, older) => {
+      fetchImpl
+        .mockResolvedValueOnce(older)
+        .mockResolvedValueOnce(
+          found({ ...owned, name: 'Alice.algo', depositAccount: other })
+        );
+      await service.getAddress(owned.name);
+      await service.searchNames('alice');
+      await expect(service.getAddress(owned.name)).resolves.toEqual({
+        name: 'Alice.algo',
+        address: other,
+      });
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+      await service.getName(other);
+      expect(fetchImpl).toHaveBeenCalledTimes(3);
+    }
+  );
+
+  it('does not cache a dropped record', async () => {
+    fetchImpl
+      .mockResolvedValueOnce(found({ ...owned, expired: true }))
+      .mockResolvedValueOnce(response({ ...owned, depositAccount: other }));
+    await expect(service.searchNames('alice')).resolves.toEqual([]);
+    await expect(service.getAddress(owned.name)).resolves.toMatchObject({
+      address: other,
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
 });
 
 it('skips offline requests without caching the failure', async () => {

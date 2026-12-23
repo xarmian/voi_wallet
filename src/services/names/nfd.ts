@@ -7,6 +7,9 @@ import type { NameInfo, NameProvider, NameSearchResult } from './types';
 
 const CACHE_MS = 5 * 60 * 1000;
 const BATCH_SIZE = 20;
+// The API refuses a longer search prefix.
+const MAX_PREFIX = 32;
+const NAME_START = /^[a-z0-9]{1,27}(?:\.[a-z0-9]{0,27}){0,2}$/;
 
 type CacheEntry = { value: NameInfo | null; expiresAt: number };
 
@@ -175,12 +178,52 @@ export class NfdNameService implements NameProvider {
   }
 
   async searchNames(pattern: string): Promise<NameSearchResult[]> {
-    const label = pattern.trim().toLowerCase();
-    if (label.length < 2) return [];
-    const candidate = label.includes('.') ? label : `${label}.algo`;
-    if (!this.isValidNameFormat(candidate)) return [];
-    const result = await this.getAddress(candidate);
-    return result ? [result] : [];
+    const text = pattern.trim().toLowerCase();
+    if (text.length < 2 || !NAME_START.test(text)) return [];
+
+    // Anyone's segment can look like a main name (alice.other.algo), so
+    // segments are offered only once the text can't become <label>.algo.
+    const [label] = text.split('.');
+    const mainOnly = `${label}.algo`.startsWith(text);
+    // A .voi name is not an NFD one, and alice.voi.algo can be anyone's.
+    if (!mainOnly && `${label}.voi`.startsWith(text)) return [];
+
+    const url = new URL('/nfd/v2/search', this.apiUrl);
+    url.searchParams.set('prefix', text.slice(0, MAX_PREFIX));
+    url.searchParams.set('state', 'owned');
+    url.searchParams.set('sort', 'nameAsc');
+    url.searchParams.set('limit', '20');
+    url.searchParams.set('view', 'thumbnail');
+    if (mainOnly) url.searchParams.set('segmentRoot', 'true');
+
+    const nfds: unknown = (await this.lookup(url.toString()))?.nfds;
+    // Reject, so that callers can tell a failed search from one with no match.
+    if (!Array.isArray(nfds)) throw new Error('NFDomains search failed.');
+
+    const results: NameSearchResult[] = [];
+    for (const record of nfds as unknown[]) {
+      if (
+        isOwned(record) &&
+        this.isValidNameFormat(record.name) &&
+        record.name.toLowerCase().startsWith(text) &&
+        typeof record.depositAccount === 'string' &&
+        algosdk.isValidAddress(record.depositAccount)
+      ) {
+        const value = {
+          name: record.name,
+          address: record.depositAccount,
+          avatar: avatarOf(record.properties),
+        };
+        results.push(value);
+        // Resolving a listed name must give the address that was listed, not
+        // one from an older lookup.
+        this.byName.set(record.name.toLowerCase(), {
+          value,
+          expiresAt: Date.now() + CACHE_MS,
+        });
+      }
+    }
+    return results;
   }
 
   async getAvatarUrl(
