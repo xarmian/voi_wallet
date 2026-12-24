@@ -363,8 +363,7 @@ const GENERIC: Rule = {
   type: 'unknown',
   message: 'Something went wrong.',
   retryable: true,
-  userAction:
-    'Please try again. If it keeps happening, check the details below.',
+  userAction: 'Please try again.',
 };
 
 const OFFLINE: Rule = {
