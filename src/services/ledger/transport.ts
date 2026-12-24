@@ -53,6 +53,10 @@ async function loadTransportHID(): Promise<TransportHIDModule> {
   return transportHidPromise;
 }
 
+// How long a teardown waits for a transport's close(). The BLE library's own
+// disconnect timer is 5 s, so an ordinary close still finishes by itself.
+const CLOSE_WAIT_MS = 6000;
+
 export type LedgerTransportType = 'ble' | 'usb';
 
 export interface LedgerDeviceInfo {
@@ -439,6 +443,14 @@ export class LedgerTransportService {
             console.log('Ledger Reusing Transport Before Retry');
             return reused;
           }
+          if (
+            this.currentTransport &&
+            this.currentDeviceId !== deviceId &&
+            this.connectClaim !== claim
+          ) {
+            lastError = this.supersededError();
+            break;
+          }
         }
         try {
           console.log(`Ledger Connection Attempt ${attempt}`);
@@ -509,6 +521,22 @@ export class LedgerTransportService {
               } catch {}
             }
             return committed;
+          }
+
+          // Another call committed a different device: the newest claim wins.
+          const committedId = this.currentDeviceId;
+          if (committed && committedId) {
+            if (this.connectClaim !== claim) {
+              // Not awaited: its close can wait on the device.
+              void this.closeCancelledOpen(transport, deviceId, usingBle);
+              lastError = this.supersededError();
+              break;
+            }
+            // No await between this check and the commit below, so the claim
+            // on the other transport always succeeds.
+            console.log('Ledger Replacing Transport Of Another Device');
+            void this.releaseTransport(committed);
+            this.markDeviceDisconnected(committedId);
           }
 
           this.cancelQueuedDisconnects(deviceId, transport);
@@ -594,11 +622,13 @@ export class LedgerTransportService {
    *     transport they probed, not a re-read of `currentTransport`.
    *
    * The listener is detached synchronously so the leak is fixed even when the
-   * caller can't await. Returns the (already-caught, never-rejecting) `close()`
-   * promise so a caller that must await teardown can — or `null` when the
-   * transport was already claimed / superseded, so the caller can skip its own
-   * follow-up (e.g. `markDeviceDisconnected`). `close()` failures are emitted as
-   * 'error', never thrown.
+   * caller can't await. Returns a never-rejecting promise so a caller that must
+   * await teardown can — or `null` when the transport was already claimed /
+   * superseded, so the caller can skip its own follow-up (e.g.
+   * `markDeviceDisconnected`). The promise settles with `close()` or after
+   * CLOSE_WAIT_MS, whichever is first: `close()` can wait on the exchange in
+   * flight, which may never settle. It is not canceled then, and its failure,
+   * early or late, is emitted as 'error', never thrown.
    */
   private releaseTransport(transport: Transport): Promise<void> | null {
     // Claim: only the first caller to reach a still-current transport tears it
@@ -637,7 +667,7 @@ export class LedgerTransportService {
 
     // close() may reject on an already-gone device (and .then() captures a sync
     // throw too); emit, never throw, so fire-and-forget callers stay safe.
-    return Promise.resolve()
+    const closing = Promise.resolve()
       .then(() => {
         if (deviceId !== null) this.recordClosedTransport(deviceId, transport);
         return transport.close();
@@ -648,6 +678,13 @@ export class LedgerTransportService {
           error instanceof Error ? error : new Error(String(error))
         )
       );
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, CLOSE_WAIT_MS);
+      void closing.then(() => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
   }
 
   async disconnect(): Promise<void> {
@@ -1090,11 +1127,11 @@ export class LedgerTransportService {
 
   // Defuse the queued disconnect of every other transport closed for this
   // device. The timer is left to run: BLE close() settles on it or on the
-  // exchange in flight, so clearing it here could leave close(), and a
-  // disconnect() awaiting it, pending until the device answers. (The library
-  // still clears the timer of the instance it caches whenever the device is
-  // opened again.) The timer disconnects the peripheral only while the
-  // instance reads isConnected, so that is cleared instead.
+  // exchange in flight, so clearing it here could leave close() pending until
+  // the device answers. (The library still clears the timer of the instance it
+  // caches whenever the device is opened again.) The timer disconnects the
+  // peripheral only while the instance reads isConnected, so that is cleared
+  // instead.
   private cancelQueuedDisconnects(
     deviceId: string,
     committed: Transport
@@ -1120,9 +1157,10 @@ export class LedgerTransportService {
     this.closedTransports.delete(deviceId);
   }
 
-  // Close a transport a cancelled connect opened, unless it is the committed
-  // one or, over BLE, shares the committed device: BLE close() schedules a
-  // disconnect of the physical device, which would drop the committed link.
+  // Close a transport a cancelled or superseded connect opened, unless it is
+  // the committed one or, over BLE, shares the committed device: BLE close()
+  // schedules a disconnect of the physical device, which would drop the
+  // committed link.
   private async closeCancelledOpen(
     transport: Transport,
     deviceId: string,
@@ -1244,6 +1282,13 @@ export class LedgerTransportService {
       return this.currentTransport;
     }
     return null;
+  }
+
+  /** Ends a connect that lost to a newer one for another device. */
+  private supersededError(): Error {
+    return new LedgerDeviceNotConnectedError(
+      'Another Ledger device was connected instead'
+    );
   }
 
   /**
