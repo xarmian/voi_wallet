@@ -12,6 +12,7 @@ import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRoute, RouteProp } from '@react-navigation/native';
+import type { indexerModels } from 'algosdk';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
@@ -23,6 +24,8 @@ import { getNetworkConfig } from '@/services/network/config';
 import { useCurrentNetwork } from '@/store/networkStore';
 import { RouteNetworkGate } from '@/components/network/NetworkSwitchPrompt';
 import { NetworkService } from '@/services/network';
+import { boundedNodeRead } from '@/services/network/nodeRead';
+import { sameBytes } from '@/services/transactions/groupAssembly';
 import { decodeBase64Url } from '@/utils/arc0090Uri';
 import { RootStackParamList } from '@/navigation/AppNavigator';
 import { useLeaveRoute } from '@/navigation/leaveRoute';
@@ -58,6 +61,20 @@ interface AppInfo {
   };
 }
 
+/** The value under `key`, matched on bytes: binary keys can decode alike. */
+function findStateValue(
+  state: indexerModels.TealKeyValue[] | undefined,
+  key: Uint8Array
+): string | bigint | undefined {
+  const value = state?.find((entry) => sameBytes(entry.key, key))?.value;
+  if (!value) return undefined;
+  return value.type === 1 ? new TextDecoder().decode(value.bytes) : value.uint;
+}
+
+/** JSON.stringify throws on a bigint. */
+const showStateValue = (value: string | bigint): string =>
+  typeof value === 'bigint' ? value.toString() : JSON.stringify(value);
+
 /**
  * Opened for a network that isn't active, the screen offers switch-or-cancel
  * in place of its content, which renders only on the active network.
@@ -86,8 +103,8 @@ function AppInfoContent() {
 
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
   const [boxValue, setBoxValue] = useState<string | null>(null);
-  const [globalValue, setGlobalValue] = useState<any>(null);
-  const [localValue, setLocalValue] = useState<any>(null);
+  const [globalValue, setGlobalValue] = useState<string | bigint | null>(null);
+  const [localValue, setLocalValue] = useState<string | bigint | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -109,7 +126,9 @@ function AppInfoContent() {
       const indexer = networkService.getIndexerClient();
 
       // Fetch app info
-      const appResponse = await indexer.lookupApplications(params.appId).do();
+      const appResponse = await boundedNodeRead(
+        indexer.lookupApplications(params.appId).do()
+      );
       const app = appResponse.application;
 
       if (!app) {
@@ -144,20 +163,21 @@ function AppInfoContent() {
       setAppInfo(info);
 
       // Handle query params
-      if (params.queryParams?.box) {
-        await loadBoxValue(params.queryParams.box);
-      }
-
       if (params.queryParams?.global) {
-        await loadGlobalValue(params.queryParams.global);
+        loadGlobalValue(params.queryParams.global, app.params.globalState);
       }
 
-      if (params.queryParams?.local && params.queryParams?.algorandaddress) {
-        await loadLocalValue(
-          params.queryParams.local,
-          params.queryParams.algorandaddress
-        );
-      }
+      // Read together, so a silent node costs one limit here, not two. Each
+      // reports its own failure in its own card.
+      await Promise.all([
+        params.queryParams?.box && loadBoxValue(params.queryParams.box),
+        params.queryParams?.local &&
+          params.queryParams?.algorandaddress &&
+          loadLocalValue(
+            params.queryParams.local,
+            params.queryParams.algorandaddress
+          ),
+      ]);
     } catch (err) {
       console.error('Failed to load app info:', err);
       setError(
@@ -177,9 +197,9 @@ function AppInfoContent() {
       const keyBytes = decodeBase64Url(boxKey);
 
       // Fetch box value
-      const boxResponse = await algod
-        .getApplicationBoxByName(params.appId, keyBytes)
-        .do();
+      const boxResponse = await boundedNodeRead(
+        algod.getApplicationBoxByName(params.appId, keyBytes).do()
+      );
 
       // Decode the box value
       const valueStr = Buffer.from(boxResponse.value).toString('utf-8');
@@ -190,13 +210,15 @@ function AppInfoContent() {
     }
   };
 
-  const loadGlobalValue = async (globalKey: string) => {
+  // Takes the state just fetched: appInfo is still the previous render's here.
+  const loadGlobalValue = (
+    globalKey: string,
+    globalState: indexerModels.TealKeyValue[] | undefined
+  ) => {
     try {
-      // Global value is already loaded with app info
-      if (appInfo?.globalState) {
-        const keyStr = Buffer.from(decodeBase64Url(globalKey)).toString();
-        setGlobalValue(appInfo.globalState[keyStr] ?? 'Not found');
-      }
+      setGlobalValue(
+        findStateValue(globalState, decodeBase64Url(globalKey)) ?? 'Not found'
+      );
     } catch (err) {
       console.error('Failed to load global value:', err);
       setGlobalValue(
@@ -211,11 +233,13 @@ function AppInfoContent() {
       const indexer = networkService.getIndexerClient();
 
       // Fetch account's local state for this app
-      const accountResponse = await indexer.lookupAccountByID(address).do();
+      const accountResponse = await boundedNodeRead(
+        indexer.lookupAccountByID(address).do()
+      );
       const appsLocalState = accountResponse.account.appsLocalState || [];
 
       const appLocalState = appsLocalState.find(
-        (als: any) => als.id === params.appId
+        (als) => BigInt(als.id) === BigInt(params.appId)
       );
 
       if (!appLocalState) {
@@ -223,24 +247,10 @@ function AppInfoContent() {
         return;
       }
 
-      const keyStr = Buffer.from(decodeBase64Url(localKey)).toString();
-      const keyValue = appLocalState.keyValue?.find(
-        (kv: any) => Buffer.from(kv.key, 'base64').toString() === keyStr
+      setLocalValue(
+        findStateValue(appLocalState.keyValue, decodeBase64Url(localKey)) ??
+          'Key not found in local state'
       );
-
-      if (!keyValue) {
-        setLocalValue('Key not found in local state');
-        return;
-      }
-
-      if (keyValue.value.type === 1) {
-        // bytes - value is Uint8Array from indexer
-        setLocalValue(
-          new TextDecoder().decode(keyValue.value.bytes as Uint8Array)
-        );
-      } else {
-        setLocalValue(keyValue.value.uint);
-      }
     } catch (err) {
       console.error('Failed to load local value:', err);
       setLocalValue(`Error: ${err instanceof Error ? err.message : 'Unknown'}`);
@@ -399,7 +409,7 @@ function AppInfoContent() {
                 <Text style={styles.queryLabel}>Value:</Text>
                 <Text style={styles.queryValue} selectable>
                   {globalValue !== null
-                    ? JSON.stringify(globalValue)
+                    ? showStateValue(globalValue)
                     : 'Loading...'}
                 </Text>
               </View>
@@ -426,7 +436,7 @@ function AppInfoContent() {
                 <Text style={styles.queryLabel}>Value:</Text>
                 <Text style={styles.queryValue} selectable>
                   {localValue !== null
-                    ? JSON.stringify(localValue)
+                    ? showStateValue(localValue)
                     : 'Loading...'}
                 </Text>
               </View>

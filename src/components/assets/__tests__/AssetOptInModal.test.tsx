@@ -2,7 +2,7 @@ import { lightTheme } from '@/constants/themes';
 import React from 'react';
 import algosdk from 'algosdk';
 import { Alert } from 'react-native';
-import { fireEvent, render } from '@testing-library/react-native';
+import { act, fireEvent, render } from '@testing-library/react-native';
 import { NetworkService } from '@/services/network';
 import { NetworkId } from '@/types/network';
 import { validateAsaOptIn, submitAsaOptIn } from '@/services/transactions/asa';
@@ -242,5 +242,99 @@ it('shows the asset details and minimum balance lock before authenticating the o
   expect(lock).toHaveStyle({
     color: lightTheme.colors.warning,
     fontSize: lightTheme.typography.body.fontSize,
+  });
+});
+
+describe('a check that settles after its asset is no longer selected', () => {
+  const REFUSED = 'Failed to validate opt-in: The network request timed out';
+  type Check = Awaited<ReturnType<typeof validateAsaOptIn>>;
+  let settleFirst: { resolve: (c: Check) => void; reject: (e: Error) => void };
+
+  beforeEach(() => {
+    jest.spyOn(service, 'searchAssets').mockImplementation(async (query) => ({
+      assets: [
+        {
+          assetId: query === 'First' ? 1 : 2,
+          name: `${query} Coin`,
+          unitName: '',
+          total: 1000n,
+          decimals: 0,
+          creator: mockAddress,
+        },
+      ],
+      nextToken: undefined,
+    }));
+    jest.mocked(validateAsaOptIn).mockImplementationOnce(
+      () =>
+        new Promise<Check>((resolve, reject) => {
+          settleFirst = { resolve, reject };
+        })
+    );
+  });
+
+  // fireEvent.press waits for the handler's promise, here the pending check.
+  const pressPending = (element: Parameters<typeof fireEvent.press>[0]) =>
+    act(async () => void fireEvent.press(element));
+
+  const searchFor = async (
+    view: Awaited<ReturnType<typeof render>>,
+    q: string
+  ) => {
+    await fireEvent.changeText(
+      view.getByPlaceholderText('Enter Asset ID or name'),
+      q
+    );
+    await fireEvent.press(view.getByRole('button', { name: 'Search assets' }));
+  };
+
+  it.each([
+    ['fails', () => settleFirst.resolve({ valid: false, error: REFUSED })],
+    ['throws', () => settleFirst.reject(new Error(REFUSED))],
+    [
+      'passes with another cost',
+      () => settleFirst.resolve({ valid: true, mbrCost: 900000 }),
+    ],
+  ])('the second asset stays when the first check %s', async (_how, settle) => {
+    const view = await search('First');
+    await pressPending(view.getByText('First Coin'));
+    await searchFor(view, 'Second');
+    await fireEvent.press(view.getByText('Second Coin'));
+    expect(view.getByRole('button', { name: 'Opt In' })).toBeTruthy();
+
+    await act(async () => settle());
+    expect(view.getByText('Second Coin')).toBeTruthy();
+    expect(view.getByRole('button', { name: 'Opt In' })).toBeTruthy();
+    expect(view.getByText(/^Opting in requires 0\.1 ALGO/)).toBeTruthy();
+    expect(view.queryByText(/timed out/)).toBeNull();
+  });
+
+  it('a new search is not covered by the old error', async () => {
+    const view = await search('First');
+    await pressPending(view.getByText('First Coin'));
+    await searchFor(view, 'Second');
+    await act(async () =>
+      settleFirst.resolve({ valid: false, error: REFUSED })
+    );
+    expect(view.getByText('Second Coin')).toBeTruthy();
+    expect(view.queryByText(/timed out/)).toBeNull();
+  });
+
+  it('a reopened sheet starts without the old error', async () => {
+    const sheet = (visible: boolean) => (
+      <AssetOptInModal
+        visible={visible}
+        onClose={jest.fn()}
+        onSuccess={jest.fn()}
+      />
+    );
+    const view = await search('First');
+    await pressPending(view.getByText('First Coin'));
+    await view.rerender(sheet(false));
+    await view.rerender(sheet(true));
+    await act(async () =>
+      settleFirst.resolve({ valid: false, error: REFUSED })
+    );
+    expect(view.getByPlaceholderText('Enter Asset ID or name')).toBeTruthy();
+    expect(view.queryByText(/timed out/)).toBeNull();
   });
 });

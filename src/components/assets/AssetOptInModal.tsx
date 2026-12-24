@@ -4,7 +4,7 @@ import { NoticeSurface } from '@/components/common/NoticeSurface';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { useMotion } from '@/hooks/useMotion';
 import { useCoverPaused } from '@/hooks/useCoverPaused';
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import {
   Keyboard,
   View,
@@ -103,7 +103,12 @@ export default function AssetOptInModal({
     (state) => state.refreshAllBalances
   );
 
+  // A check of a selected asset can settle long after the person moved on, so
+  // only the newest selection may write its result.
+  const selectionRef = useRef(0);
+
   const reset = useCallback(() => {
+    selectionRef.current++;
     setSearchQuery('');
     setSearchState((previous) => ({ ...previous, results: [] }));
     setSelectedAsset(null);
@@ -131,6 +136,7 @@ export default function AssetOptInModal({
     if (loadMore) {
       setLoadingMore(true);
     } else {
+      selectionRef.current++;
       setSearching(true);
       setError('');
       setSearchResults([]);
@@ -202,6 +208,7 @@ export default function AssetOptInModal({
   };
 
   const selectAsset = async (result: AssetSearchResult) => {
+    const selection = ++selectionRef.current;
     setError('');
 
     if (!activeAccount) {
@@ -219,6 +226,7 @@ export default function AssetOptInModal({
         result.assetId,
         searchNetworkId
       );
+      if (selection !== selectionRef.current) return;
 
       if (!validation.valid) {
         setError(validation.error || 'Cannot opt-in to this asset');
@@ -226,6 +234,7 @@ export default function AssetOptInModal({
         setMbrCost(validation.mbrCost || 100000);
       }
     } catch (err) {
+      if (selection !== selectionRef.current) return;
       setError(
         `Error validating asset: ${err instanceof Error ? err.message : String(err)}`
       );
