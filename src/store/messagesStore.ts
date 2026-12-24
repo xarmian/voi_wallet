@@ -89,10 +89,11 @@ const POLLING_INTERVAL_MS = 30000; // 30 seconds (used when chat is open)
 const CONVERSATION_FETCH_LIMIT = 100;
 
 // Android can't read back a row near 2 MB, and encrypting the history makes it
-// a third larger. So this much JSON is the most that is saved, by keeping fewer
-// received messages per thread: the first of these limits that fits.
+// a third larger. A history with more JSON than this keeps fewer received
+// messages per thread: the first of these limits that fits. A smaller one is
+// saved whole, since a trimmed thread has a gap between its older sent messages.
 const MAX_PERSISTED_HISTORY_BYTES = 1_000_000;
-const PERSISTED_MESSAGES_PER_THREAD = [200, 100, 50, 25, 10, 1];
+const PERSISTED_MESSAGES_PER_THREAD = [Infinity, 200, 100, 50, 25, 10, 1];
 
 // Page size when reading back through a chat, and how many pages one call reads
 // while they show nothing new.
@@ -1570,9 +1571,9 @@ function threadForStorage(
   const cached = byLimit.get(maxMessages);
   if (cached) return cached;
   let thread = withoutMemoryOnlyPlaceholders(source);
-  // Threads are sorted by timestamp, oldest first. Only a confirmed received
-  // message can be read again from the chain. A sent one opens only with the
-  // receiver's keys, so this may be the only copy.
+  // Threads are sorted by timestamp, oldest first. A confirmed received message
+  // can be read again from the chain while its key is held. A sent one opens
+  // only with the receiver's keys, so this may be the only copy.
   const start = thread.messages.length - maxMessages;
   if (start > 0) {
     const messages = thread.messages.filter(

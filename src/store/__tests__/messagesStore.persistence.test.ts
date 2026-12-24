@@ -165,20 +165,20 @@ it('writes an empty history again after clearing and adopting the same account',
   expect(writes()).toHaveLength(1);
 });
 
-it('saves the newest 200 messages and leaves short threads and session history intact', async () => {
+it('saves every message of a long conversation while the history is small', async () => {
   const rows = history(250);
   const short = history(10, 'B');
   await poll([...rows].reverse().concat(short));
   const disk = await saved();
   expect(store().threads.A.messages).toEqual(rows);
-  expect(disk.A.messages).toHaveLength(200);
-  expect(disk.A).toEqual({ ...store().threads.A, messages: rows.slice(-200) });
+  expect(disk.A.messages).toHaveLength(250);
+  expect(disk.A).toEqual(store().threads.A);
   expect(disk.B).toEqual(store().threads.B);
   await poll();
   expect(writes()).toHaveLength(0);
 });
 
-it('keeps an older failed send alongside the newest 200 messages', async () => {
+it('keeps an older failed send in a long conversation', async () => {
   const failed: Message = {
     id: 'pending-retry',
     threadId: 'A',
@@ -192,8 +192,7 @@ it('keeps an older failed send alongside the newest 200 messages', async () => {
   const rows = history(250);
   await poll(rows);
   const { messages } = (await saved()).A;
-  expect(messages).toHaveLength(201);
-  expect(messages).toEqual([failed, ...rows.slice(-200)]);
+  expect(messages).toEqual([failed, ...rows]);
   expect(store().threads.A.messages).toHaveLength(251);
 });
 
@@ -211,14 +210,14 @@ it('skips repeat writes when filtering a memory-only send from a long thread', a
   expect(writes()).toHaveLength(0);
 });
 
-it('recovers the greatest ingestion ID even when its timestamp falls outside the cap', async () => {
+it('recovers the greatest ingestion ID even when its message is the oldest', async () => {
   const rows = history(250);
   rows[0].sourceId = 500;
   await poll(rows);
   const maxId = Math.max(...store().threads.A.messages.map((m) => m.sourceId!));
   await AsyncStorage.removeItem(syncKey);
   await reload();
-  expect(store().threads.A.messages).toHaveLength(200);
+  expect(store().threads.A.messages).toHaveLength(250);
   expect(store().syncState.cursor).toBe(maxId);
 });
 
@@ -250,7 +249,7 @@ it('saves fewer messages of every conversation when the history is too large', a
   }
 });
 
-it.each([100, 50, 25, 10, 1])(
+it.each([200, 100, 50, 25, 10, 1])(
   'keeps %i messages of a conversation when that is the most that fits',
   async (cap) => {
     // The last message is saved twice: in the list and as lastMessage.
@@ -301,7 +300,7 @@ const asSent = (message: Message): Message => ({
 });
 
 it.each([
-  ['over 200 messages', () => history(250), 200],
+  ['long', () => history(250), 250],
   ['too large', oversized, 10],
 ])(
   'keeps every sent message of a conversation that is %s, also after a restart',
@@ -313,18 +312,22 @@ it.each([
     await poll(rows.filter((row) => mine.every(({ id }) => id !== row.id)));
     await reload();
     const chat = rows.filter((row) => row.threadId === 'A');
-    expect(store().threads.A.messages.slice(0, 2)).toMatchObject(
+    const held = store().threads.A.messages;
+    expect(held.filter((m) => m.direction === 'sent')).toMatchObject(
       mine.map(({ id, content }) => ({ id, content, direction: 'sent' }))
     );
-    expect(ids(store().threads.A.messages)).toEqual([
-      ...ids(mine),
-      ...ids(chat.slice(-kept)),
-    ]);
+    expect(ids(store().threads.A.messages)).toEqual(
+      ids(chat).filter(
+        (id, i) => i >= chat.length - kept || ids(mine).includes(id)
+      )
+    );
   }
 );
 
-it('keeps every sent message when it migrates a long legacy history', async () => {
-  const rows = history(250).map((row, i) => (i < 20 ? asSent(row) : row));
+it('keeps every sent message when it migrates a legacy history that is too large', async () => {
+  const rows = longHistory(250, 'x'.repeat(10_000)).map((row, i) =>
+    i < 20 ? asSent(row) : row
+  );
   await AsyncStorage.setItem(
     historyKey,
     JSON.stringify({
@@ -339,7 +342,7 @@ it('keeps every sent message when it migrates a long legacy history', async () =
   await reload();
   expect(ids((await saved()).A.messages)).toEqual([
     ...ids(rows.slice(0, 20)),
-    ...ids(rows.slice(-200)),
+    ...ids(rows.slice(-50)),
   ]);
 });
 
@@ -363,9 +366,9 @@ it('measures the history in bytes, not characters', async () => {
 
 it.each([
   ['too large', oversized, 10],
-  ['small but long', () => history(250), 200],
+  ['small but long', () => history(250), 250],
 ])(
-  'limits a legacy history that is %s on migration and keeps all of it in memory',
+  'migrates a legacy history that is %s within the limit and keeps all of it in memory',
   async (_size, makeRows, kept) => {
     const rows = makeRows();
     const threads: Record<string, MessageThread> = {};
