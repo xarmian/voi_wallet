@@ -7,7 +7,7 @@ import { registerWipeReset, wipeEpoch, wipedSince } from '@/services/wipe/gate';
 import { errorKind } from '@/utils/logRedaction';
 import { isUnrecoverableReadError } from '@/utils/unrecoverableRead';
 import { chainTxId } from './chainTxId';
-import { isMemoryOnlyPlaceholder } from './placeholders';
+import { isMemoryOnlyPlaceholder, isSameSend } from './placeholders';
 import { parseSyncState, startOver, type SyncState } from './syncState';
 import {
   getCommittedIdStorageKey,
@@ -373,7 +373,6 @@ function arrange(history: History, threads: Threads) {
     for (const message of messages)
       left.set(`${friend}/${message.id}`, inChat(friend, message));
 
-  let last: Row | undefined;
   for (const row of history.rows.values()) {
     const messages: Message[] = [];
     let isSame = true;
@@ -388,21 +387,24 @@ function arrange(history: History, threads: Threads) {
     }
     if (!isSame || messages.length !== row.messages.length) row.saved = false;
     row.messages = messages;
-    last = row;
   }
+  if (left.size) append(history, left.values());
+}
 
-  if (!left.size) return;
+/** Put new messages in the last row, and in new ones once that is full. */
+function append(history: History, added: Iterable<Message>) {
+  let last = [...history.rows.values()].at(-1);
   let size = last ? JSON.stringify(last.messages).length : 0;
-  for (const message of left.values()) {
-    const added = JSON.stringify(message).length + 1;
-    if (!last || (last.messages.length && size + added > ROW_SIZE)) {
+  for (const message of added) {
+    const length = JSON.stringify(message).length + 1;
+    if (!last || (last.messages.length && size + length > ROW_SIZE)) {
       last = { messages: [], saved: false };
       history.rows.set(history.next++, last);
       size = 0;
     }
     last.messages.push(message);
     last.saved = false;
-    size += added;
+    size += length;
   }
 }
 
@@ -431,6 +433,9 @@ async function removeOldRow(
     for (const message of messages as Message[]) {
       held.add(JSON.stringify(message));
       contents.add(contentOf(message));
+      // The old row can have it from before it was sent again.
+      if (message.localId)
+        contents.add(contentOf({ ...message, id: message.localId }));
     }
     progressed(address);
     await takeTurn();
@@ -443,6 +448,69 @@ async function removeOldRow(
   if (!canWrite()) return false;
   await AsyncStorage.removeItem(getStorageKey(address));
   history.oldRow = null;
+  return true;
+}
+
+/**
+ * The key to seal an account's rows with, which is created if there is none.
+ * Null when `canWrite` stopped that.
+ */
+async function keyForWrite(
+  address: string,
+  history: History,
+  canWrite: () => boolean
+): Promise<{ key: Uint8Array; isNew: boolean } | null> {
+  const encoded = await secureStorage.getItem(threadKeyName(address));
+  const isNew = encoded === null;
+  const key = isNew
+    ? await crypto.getRandomBytes(nacl.secretbox.keyLength)
+    : decodeBase64(encoded);
+  if (isNew) {
+    // No row in storage opens with the new key.
+    for (const row of history.rows.values()) row.saved = false;
+    history.chats = null;
+  }
+  // An iOS key can survive a reinstall without its marker. Record the name
+  // before creating a key or saving history so a wipe can always find it.
+  const marker = THREAD_KEY_MARKER_PREFIX + address;
+  if (
+    isNew ||
+    (!knownMarkers.has(address) &&
+      (await AsyncStorage.getItem(marker)) === null)
+  ) {
+    if (!canWrite()) return null;
+    await AsyncStorage.setItem(marker, '1');
+  }
+  if (!canWrite()) return null;
+  knownMarkers.add(address);
+  if (isNew) {
+    await secureStorage.setItem(threadKeyName(address), encodeBase64(key));
+  }
+  return { key, isNew };
+}
+
+/** Save row `n`, or remove it when it is empty. False if `canWrite` said no. */
+async function writeRow(
+  address: string,
+  { rows }: History,
+  n: number,
+  key: Uint8Array,
+  canWrite: () => boolean
+): Promise<boolean> {
+  const row = rows.get(n)!;
+  const name = threadRowsPrefix(address) + n;
+  const blob = row.messages.length
+    ? await seal(JSON.stringify(row.messages), key)
+    : null;
+  if (!canWrite()) return false;
+  if (blob === null) {
+    await AsyncStorage.removeItem(name);
+    rows.delete(n);
+  } else {
+    await AsyncStorage.setItem(name, blob);
+    row.saved = true;
+  }
+  progressed(address);
   return true;
 }
 
@@ -483,59 +551,22 @@ export function writeThreadCache(
     )
       return true;
 
-    const encoded = await secureStorage.getItem(threadKeyName(address));
-    const key =
-      encoded === null
-        ? await crypto.getRandomBytes(nacl.secretbox.keyLength)
-        : decodeBase64(encoded);
-    if (encoded === null) {
-      // No row in storage opens with the new key.
-      for (const row of history.rows.values()) row.saved = false;
-      history.chats = null;
-    }
-    // An iOS key can survive a reinstall without its marker. Record the name
-    // before creating a key or saving history so a wipe can always find it.
-    const marker = THREAD_KEY_MARKER_PREFIX + address;
-    if (
-      encoded === null ||
-      (!knownMarkers.has(address) &&
-        (await AsyncStorage.getItem(marker)) === null)
-    ) {
-      if (!canWrite()) return false;
-      await AsyncStorage.setItem(marker, '1');
-    }
-    if (!canWrite()) return false;
-    knownMarkers.add(address);
-    if (encoded === null) {
-      await secureStorage.setItem(threadKeyName(address), encodeBase64(key));
-    }
+    const sealing = await keyForWrite(address, history, canWrite);
+    if (!sealing) return false;
+    const { key } = sealing;
+    const beginWrite = () => canWrite() && (hasBegun = true);
 
     // The highest row first. A message whose id changed is new to the rows, so
     // it goes in the last one, and leaves the lower one that had it. In this
     // order it is saved in its new place before it goes from the old one.
-    const prefix = threadRowsPrefix(address);
-    for (const [n, row] of [...history.rows].reverse()) {
-      if (row.saved) continue;
-      const blob = row.messages.length
-        ? await seal(JSON.stringify(row.messages), key)
-        : null;
-      if (!canWrite()) return false;
-      hasBegun = true;
-      if (blob === null) {
-        await AsyncStorage.removeItem(prefix + n);
-        history.rows.delete(n);
-      } else {
-        await AsyncStorage.setItem(prefix + n, blob);
-        row.saved = true;
-      }
-      progressed(address);
-    }
+    for (const [n, row] of [...history.rows].reverse())
+      if (!row.saved && !(await writeRow(address, history, n, key, beginWrite)))
+        return false;
     if (history.chats !== chats) {
       const blob = await seal(chats, key);
-      if (!canWrite()) return false;
-      hasBegun = true;
+      if (!beginWrite()) return false;
       history.chats = null;
-      await AsyncStorage.setItem(prefix + 'chats', blob);
+      await AsyncStorage.setItem(threadRowsPrefix(address) + 'chats', blob);
       history.chats = chats;
       progressed(address);
     }
@@ -544,6 +575,79 @@ export function writeThreadCache(
       : true;
   }).catch((error) => {
     console.warn('Failed to save thread cache', errorKind(error));
+    return false;
+  });
+}
+
+/**
+ * Save one sent message, whichever account is loaded. It takes the place of
+ * the first copy of the same send, so that one write swaps the two. Resolves
+ * true only when the row that holds it is in storage. A history that was not
+ * read, or was removed, is not written. Never rejects.
+ */
+export function saveMessage(
+  address: string,
+  message: Message
+): Promise<boolean> {
+  const epoch = wipeEpoch();
+  const canWrite = () => !wipedSince(epoch);
+  return serialize(address, async () => {
+    const history = histories.get(address);
+    if (!history || !canWrite()) return false;
+    const { rows } = history;
+    const isCopy = (m: Message) => isSameSend(m, message);
+    const held = [...rows].filter(([, row]) => row.messages.some(isCopy));
+    if (!held.length) append(history, [message]);
+    const [holder, row] = held[0] ?? [...rows].at(-1)!;
+    const others = held.slice(1);
+    const wasSaved = row.saved;
+
+    // What the chain has confirmed stays so, whatever the send says about it.
+    const confirmed = held
+      .flatMap(([, { messages }]) => messages)
+      .find((m) => isCopy(m) && m.status === 'confirmed');
+    const now =
+      message.status === 'confirmed' ? message : (confirmed ?? message);
+    const at = row.messages.findIndex(isCopy);
+    const messages = row.messages.filter((m, i) => i === at || !isCopy(m));
+    if (
+      messages.length !== row.messages.length ||
+      !sameMessage(messages[at], now)
+    ) {
+      messages[at] = now;
+      row.messages = messages;
+      row.saved = false;
+    }
+    if (row.saved && !others.length) return canWrite();
+
+    const sealing = await keyForWrite(address, history, canWrite);
+    if (!sealing) return false;
+    const { key, isNew } = sealing;
+    // A save that stopped halfway can have moved a message from this row to a
+    // higher one, and storage then has it only here. So those go first.
+    for (const [n, { saved }] of [...rows].reverse())
+      if (
+        !saved &&
+        (isNew || n === holder || (!wasSaved && n > holder)) &&
+        !(await writeRow(address, history, n, key, canWrite))
+      )
+        return false;
+
+    // Not before the copy above is saved. If this fails, a load finds both and
+    // shows the right one. A row that waits for a whole save loses its copy then.
+    try {
+      for (const [n, other] of others) {
+        if (!other.saved) continue;
+        other.messages = other.messages.filter((m) => !isCopy(m));
+        other.saved = false;
+        await writeRow(address, history, n, key, canWrite);
+      }
+    } catch (error) {
+      console.warn('Failed to remove an older copy', errorKind(error));
+    }
+    return canWrite();
+  }).catch((error) => {
+    console.warn('Failed to save a sent message', errorKind(error));
     return false;
   });
 }

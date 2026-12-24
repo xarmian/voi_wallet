@@ -53,9 +53,19 @@ export interface Message {
   /** Transaction fee paid in microVOI. Missing when the source has none. */
   fee?: number;
   /**
-   * Set on a local placeholder whose send may have landed but returned no
-   * txid (TASK-454). With no txid there is no identity to match on chain, so
-   * it keeps its spinner for a fixed window, then ages out. Memory-only.
+   * Only on a pending sent message: the last round in which it can still land.
+   * A number, since JSON can't hold a bigint. Missing when an older version
+   * saved the message.
+   */
+  lastValid?: number;
+  /**
+   * The ID that a sent message had before it got its transaction ID. It ties
+   * the message to an older saved copy of the same send.
+   */
+  localId?: string;
+  /**
+   * Only on a group message as it is shown: its send may have landed, and has
+   * no answer yet.
    */
   unsettled?: boolean;
   /** When the send attempt behind an unsettled placeholder started (ms). */
@@ -134,6 +144,27 @@ export class ChatKeyUncheckedError extends Error {
         : "This contact's chat key can't be checked on this device. Nothing was sent."
     );
     this.name = 'ChatKeyUncheckedError';
+  }
+}
+
+/** The store doesn't hold the sender's messages yet, so nothing was sent. */
+export class MessagesNotLoadedError extends Error {
+  constructor() {
+    super('Messages are still loading for this account. Try again.');
+    this.name = 'MessagesNotLoadedError';
+  }
+}
+
+/**
+ * The sender can't read a message back from the chain, so one that this phone
+ * can't save isn't sent.
+ */
+export class MessageNotSavedError extends Error {
+  constructor() {
+    super(
+      'Your message could not be saved on this phone, so it was not sent. Try again.'
+    );
+    this.name = 'MessageNotSavedError';
   }
 }
 

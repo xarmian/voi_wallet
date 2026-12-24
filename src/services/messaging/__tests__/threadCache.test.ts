@@ -13,6 +13,7 @@ import {
   clearThreadCache,
   forgetThreadCache,
   readThreadCache,
+  saveMessage,
   writeThreadCache,
 } from '../threadCache';
 import type { Message, MessageThread } from '../types';
@@ -662,6 +663,175 @@ describe('the old single row', () => {
     expect(changedSince(before)).toEqual([]);
     undoIntercepts();
     expect(await load()).toEqual([...chat, sent(4)]);
+  });
+});
+
+describe('saveMessage', () => {
+  const local = (n: number, more: Partial<Message> = {}) =>
+    sent(n, { id: 'pending-' + n, status: 'failed', ...more });
+  const signed = (n: number, more: Partial<Message> = {}) =>
+    sent(n, {
+      id: 'TX' + n,
+      status: 'pending',
+      localId: 'pending-' + n,
+      lastValid: 100,
+      ...more,
+    });
+  /** The JSON of every message in a row, in its order. */
+  const rowOf = (name: string): string[] => {
+    const bytes = decodeBase64(disk()[name].slice(5));
+    const plain = nacl.secretbox.open(
+      bytes.slice(24),
+      bytes.slice(0, 24),
+      decodeBase64(items.get(KEY)!)
+    )!;
+    return JSON.parse(new TextDecoder().decode(plain)).map((m: Message) =>
+      JSON.stringify(m)
+    );
+  };
+
+  it('swaps the message in its row, and changes nothing else', async () => {
+    await start([sent(1), local(2), sent(3), ...many(5, 4)]);
+    const before = disk();
+    const row = rowOf(ROWS + 0);
+    jest.mocked(AsyncStorage.setItem).mockClear();
+    expect(await saveMessage('A', signed(2))).toBe(true);
+    expect(changedSince(before)).toEqual([ROWS + 0]);
+    expect(AsyncStorage.setItem).toHaveBeenCalledTimes(1);
+    expect(rowOf(ROWS + 0)).toEqual([
+      row[0],
+      JSON.stringify(signed(2)),
+      ...row.slice(2),
+    ]);
+    // And back, under its first ID.
+    expect(await saveMessage('A', local(2))).toBe(true);
+    expect(rowOf(ROWS + 0)).toEqual(row);
+    // The same again needs no write.
+    jest.mocked(AsyncStorage.setItem).mockClear();
+    expect(await saveMessage('A', local(2))).toBe(true);
+    expect(AsyncStorage.setItem).not.toHaveBeenCalled();
+  });
+
+  it('puts a new message in the last row, or a new one when that is full', async () => {
+    await start(many(2));
+    expect(await saveMessage('A', sent(3))).toBe(true);
+    expect(rowNames()).toEqual([ROWS + 0]);
+    expect(await saveMessage('A', sent(4))).toBe(true);
+    expect(rowNames()).toEqual([ROWS + 0, ROWS + 1]);
+    expect(rowOf(ROWS + 1)).toEqual([JSON.stringify(sent(4))]);
+    expect((await load()).map(({ id }) => id)).toEqual([
+      'S1',
+      'S2',
+      'S3',
+      'S4',
+    ]);
+  });
+
+  it('saves the first message of an account, with its key and marker', async () => {
+    await load();
+    expect(await saveMessage('A', sent(1))).toBe(true);
+    expect(await AsyncStorage.getItem('@messages/key/A')).toBe('1');
+    expect(await load()).toEqual([sent(1)]);
+  });
+
+  it('keeps the chats apart: the same ID in another chat is another message', async () => {
+    const other = local(1, { threadId: 'ELSE' });
+    await start([other]);
+    await saveMessage('A', signed(1));
+    expect((await load()).map(({ id }) => id).sort()).toEqual([
+      'TX1',
+      'pending-1',
+    ]);
+  });
+
+  it('keeps a confirmed copy', async () => {
+    const done = signed(1, { status: 'confirmed', lastValid: undefined });
+    await start([done]);
+    for (const late of [signed(1), local(1)])
+      expect(await saveMessage('A', late)).toBe(true);
+    expect((await load()).map(({ status }) => status)).toEqual(['confirmed']);
+  });
+
+  it('saves nothing in a history that is not loaded', async () => {
+    expect(await saveMessage('NEVER', sent(1))).toBe(false);
+    await start(many(1));
+    await forgetThreadCache('A');
+    expect(await saveMessage('A', sent(2))).toBe(false);
+    await load();
+    const saving = saveMessage('A', sent(2));
+    runWipeResets();
+    expect(await saving).toBe(false);
+    expect(await saveMessage('A', sent(2))).toBe(false);
+    expect(rowNames()).toEqual([]);
+  });
+
+  it('answers no when a wipe comes during its write', async () => {
+    await start(many(1));
+    intercept('setItem', async (go) => {
+      await go();
+      runWipeResets();
+    });
+    expect(await saveMessage('A', sent(2))).toBe(false);
+  });
+
+  it('answers no when the write fails, and writes it again the next time', async () => {
+    await start([local(1)]);
+    intercept('setItem', () => Promise.reject(new Error('full')));
+    expect(await saveMessage('A', signed(1))).toBe(false);
+    undoIntercepts();
+    expect(await load()).toEqual([local(1)]);
+
+    intercept('setItem', () => Promise.reject(new Error('full')));
+    expect(await saveMessage('A', signed(1))).toBe(false);
+    undoIntercepts();
+    expect(await saveMessage('A', signed(1))).toBe(true);
+    expect(await load()).toEqual([signed(1)]);
+  });
+
+  it('seals every row again when the key is gone, the highest first', async () => {
+    const messages = many(8);
+    await start(messages);
+    items.delete(KEY);
+    const written: string[] = [];
+    intercept('setItem', async (go, name) => {
+      written.push(name);
+      return go();
+    });
+    expect(await saveMessage('A', sent(1, { content: 'new' }))).toBe(true);
+    expect(written).toEqual(['@messages/key/A', ROWS + 2, ROWS + 1, ROWS + 0]);
+    expect((await load()).map(({ id }) => id)).toEqual(
+      messages.map(({ id }) => id)
+    );
+  });
+
+  // A whole save moves a message whose ID changed to the last row. If it stops
+  // in between, the lower row on disk may be the only one that has it.
+  it('does not write a row that lost a message to one that is not saved', async () => {
+    await start(many(8));
+    const moved = many(8).map((m) => (m.id === 'S1' ? { ...m, id: 'TX' } : m));
+    intercept('setItem', () => Promise.reject(new Error('full')));
+    expect(await save(moved)).toBe(false);
+    undoIntercepts();
+    const written: string[] = [];
+    intercept('setItem', async (go, name) => {
+      written.push(name);
+      return go();
+    });
+    expect(await saveMessage('A', sent(2, { content: 'new' }))).toBe(true);
+    expect(written).toEqual([ROWS + 2, ROWS + 0]);
+    expect((await load()).map(({ content }) => content.slice(0, 2))).toContain(
+      '1 '
+    );
+  });
+
+  it('counts a retried message of the old row as held', async () => {
+    await AsyncStorage.setItem(OLD, JSON.stringify(threadsOf([local(1)])));
+    await readThreadCache('A');
+    expect(await saveMessage('A', signed(1))).toBe(true);
+    expect(disk()).toHaveProperty([OLD]);
+    expect(await save([signed(1)])).toBe(true);
+    expect(disk()).not.toHaveProperty([OLD]);
+    expect(await load()).toEqual([signed(1)]);
   });
 });
 
