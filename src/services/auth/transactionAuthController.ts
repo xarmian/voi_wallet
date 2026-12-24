@@ -2912,7 +2912,6 @@ export class TransactionAuthController {
     // results onto the next one. Every await below re-checks the generation.
     const generation = this.cancelledFlowGeneration;
     const isStale = () => generation !== this.cancelledFlowGeneration;
-    const request = this.currentRequest;
 
     try {
       this.updateState({
@@ -2940,20 +2939,26 @@ export class TransactionAuthController {
         return;
       }
       const networkId = this.requestNetworkId();
-      const rekey = await getRekeyStateStrict(
-        request.account.address,
-        networkId
+      // The signer belongs to each transaction's own sender, and a group can
+      // have several. A failed lookup ends the flow: no signer is guessed.
+      const senders = unsignedTxns.map((txn) => txn.sender.toString());
+      const distinctSenders = [...new Set(senders)];
+      const rekeys = await Promise.all(
+        distinctSenders.map((sender) => getRekeyStateStrict(sender, networkId))
       );
       if (isStale()) return;
-      const signerAddress = rekey.authAddress ?? request.account.address;
+      const authAddresses = senders.map(
+        (sender) => rekeys[distinctSenders.indexOf(sender)].authAddress
+      );
 
       // Create the remote signer request
       const signerRequest = await RemoteSignerService.createSigningRequest(
         unsignedTxns,
-        [signerAddress], // signer addresses - use auth address for rekeyed accounts
+        // signer addresses - use auth address for rekeyed accounts
+        senders.map((sender, index) => authAddresses[index] ?? sender),
         {
           networkId,
-          authAddresses: rekey.authAddress ? [rekey.authAddress] : undefined,
+          authAddresses,
           description: this.getTransactionDescription(),
         }
       );
