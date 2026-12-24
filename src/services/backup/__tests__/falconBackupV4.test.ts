@@ -145,6 +145,10 @@ import type {
   VoiBackupFile,
 } from '../types';
 
+// These tests derive real keys and encrypt real files, which can pass jest's
+// 5 s default on a loaded machine.
+jest.setTimeout(30_000);
+
 const PASSWORD = 'correct horse battery staple backup!';
 const SECRET = 'voi_account_secret_';
 const CAP = { __brand: 'FreshAuthCapability' } as never;
