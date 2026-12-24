@@ -46,6 +46,7 @@ const TYPES = [
   AccountType.LEDGER,
   AccountType.WATCH,
   AccountType.REMOTE_SIGNER,
+  AccountType.FALCON,
 ];
 
 /** The node's account read. */
@@ -62,6 +63,7 @@ function setup(type: AccountType): string {
       label: 'a',
       deviceId: 'known-device',
       derivationIndex: 0,
+      ...(type === AccountType.FALCON && { scheme: 'f1', salt: 0 }),
     },
   ];
   mockGetCurrentWallet.mockResolvedValue({ accounts });
@@ -99,8 +101,16 @@ test.each(TYPES)(
     await expect(SecureKeyManager.getSigningInfo(addr, NET)).rejects.toThrow(
       LOOKUP_FAILED
     );
+    // With the post-quantum opt-in, so the lookup is what refuses.
     await expect(
-      SecureKeyManager.signTransaction(paymentTxn(addr), addr, '123456', NET)
+      SecureKeyManager.signTransaction(
+        paymentTxn(addr),
+        addr,
+        '123456',
+        NET,
+        undefined,
+        type === AccountType.FALCON ? { allowPostQuantum: true } : undefined
+      )
     ).rejects.toThrow(LOOKUP_FAILED);
 
     expect(readAccount).toHaveBeenCalledTimes(3);
