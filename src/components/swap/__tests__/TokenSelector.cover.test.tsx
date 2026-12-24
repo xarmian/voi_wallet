@@ -9,7 +9,7 @@ jest.mock('@/contexts/ThemeContext', () => ({
 jest.mock('@/components/common/Ionicons', () => ({ Ionicons: () => null }));
 jest.mock('expo-image', () => ({ Image: () => null }));
 
-// Stable references: a new balance object would reload the list by itself.
+// Stable references: a new balance object would fetch the balance again.
 const mockState = {
   wallet: { accounts: [{ id: 'acc1', address: 'ADDR1' }] },
   accountStates: { acc1: { balance: { amount: 1000000, assets: [] } } },
