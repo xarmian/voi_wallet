@@ -282,16 +282,20 @@ function Chat() {
     }
   }, [messages.length, newestId]);
 
-  // Send a message (used for both new messages and retries)
+  // Send a message (used for both new messages and retries). False when it
+  // didn't get into the chat, so only the composer still has the text.
   const sendMessageAsync = useCallback(
-    async (content: string, existingMessageId?: string) => {
+    async (
+      content: string,
+      existingMessageId?: string
+    ): Promise<void | false> => {
       if (!activeAccount?.address) {
         Alert.alert('Error', 'No active account');
-        return;
+        return false;
       }
 
       // The fee on screen at the tap is the most this send may cost.
-      if (!canSend || !feeFor || typeof messageFee !== 'bigint') return;
+      if (!canSend || !feeFor || typeof messageFee !== 'bigint') return false;
       const maxFee = feeFor(content);
 
       const sender = activeAccount.address;
@@ -300,7 +304,7 @@ function Chat() {
       // could start a second send. A new send takes a synchronous lock instead.
       // The store makes one send of two taps on Retry.
       if (!isRetry) {
-        if (composeLockRef.current) return;
+        if (composeLockRef.current) return false;
         composeLockRef.current = true;
         setIsSending(true);
       }
@@ -319,7 +323,7 @@ function Chat() {
         console.error('Failed to send message:', error);
         if (error instanceof MessagesNotLoadedError) {
           Alert.alert('Error', error.message);
-          return;
+          return false;
         }
         // What the send found, until the next check.
         const isContactOutOfDate =
@@ -382,9 +386,7 @@ function Chat() {
 
   // Handle sending a new message
   const handleSend = useCallback(
-    async (content: string) => {
-      await sendMessageAsync(content);
-    },
+    (content: string) => sendMessageAsync(content),
     [sendMessageAsync]
   );
 

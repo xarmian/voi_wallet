@@ -85,10 +85,14 @@ jest.mock('@/utils/address', () => ({
 }));
 jest.mock('@/components/common/UniversalHeader', () => () => null);
 jest.mock('@/components/social/MessagingInfoModal', () => () => null);
+// What the composer is told: false gives it its text back.
+const mockSendResults: unknown[] = [];
 jest.mock('@/components/social/MessageInput', () => ({
   __esModule: true,
-  default: ({ onSend }: { onSend: (content: string) => Promise<void> }) => (
-    <MockText onPress={() => onSend('hello')}>send</MockText>
+  default: ({ onSend }: { onSend: (content: string) => Promise<unknown> }) => (
+    <MockText onPress={async () => mockSendResults.push(await onSend('hello'))}>
+      send
+    </MockText>
   ),
 }));
 jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
@@ -144,6 +148,7 @@ const switchTo = (address: string) =>
 beforeEach(async () => {
   jest.clearAllMocks();
   mockContactKey = 'current';
+  mockSendResults.length = 0;
   mockActive = 'ME';
   sent = 0;
   runWipeResets();
@@ -296,9 +301,11 @@ it.each([
     expect(jest.mocked(Alert.alert).mock.calls).toEqual([
       ['Error', 'Messages are still loading for this account. Try again.'],
     ]);
+    expect(mockSendResults).toEqual([false]);
 
     mockActive = 'ME';
     await press(view, 'send');
     expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(mockSendResults).toEqual([false, undefined]);
   }
 );
