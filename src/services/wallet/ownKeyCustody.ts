@@ -5,6 +5,7 @@ import {
   FalconAccountMetadata,
   LedgerAccountMetadata,
   RekeyedAccountMetadata,
+  RemoteSignerAccountMetadata,
   StandardAccountMetadata,
 } from '@/types/wallet';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
@@ -111,6 +112,46 @@ export function findFalconSigner(
       account.type === AccountType.FALCON &&
       account.address.toUpperCase() === target
   );
+}
+
+function findAirgapSigner(
+  address: string,
+  accounts: readonly AccountMetadata[]
+): RemoteSignerAccountMetadata | undefined {
+  const target = address.toUpperCase();
+  return accounts.find(
+    (account): account is RemoteSignerAccountMetadata =>
+      account.type === AccountType.REMOTE_SIGNER &&
+      account.address.toUpperCase() === target
+  );
+}
+
+/** The record that signs AS a rekey authority, and how. */
+export type AuthoritySigner =
+  | { kind: 'falcon'; account: FalconAccountMetadata }
+  | { kind: 'ledger'; account: LedgerAccountMetadata }
+  | { kind: 'own-key'; account: OwnKeyAccount }
+  | { kind: 'airgap'; account: RemoteSignerAccountMetadata };
+
+/**
+ * What signs for a rekey authority, ignoring case in the address: the one
+ * lookup behind the signing route and getSigningInfo. Falcon comes first, so
+ * its entropy never reaches the Ledger or own-key lookups; airgap comes last,
+ * for a key that is only on another device.
+ */
+export async function findAuthoritySigner(
+  address: string,
+  accounts: readonly AccountMetadata[]
+): Promise<AuthoritySigner | undefined> {
+  const falcon = findFalconSigner(address, accounts);
+  if (falcon) return { kind: 'falcon', account: falcon };
+  const ledger = findLedgerSigner(address, accounts);
+  if (ledger) return { kind: 'ledger', account: ledger };
+  const ownKey = await findOwnKeySigner(address, accounts);
+  if (ownKey) return { kind: 'own-key', account: ownKey };
+  const airgap = findAirgapSigner(address, accounts);
+  if (airgap) return { kind: 'airgap', account: airgap };
+  return undefined;
 }
 
 /**

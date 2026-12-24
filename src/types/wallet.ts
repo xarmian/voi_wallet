@@ -789,8 +789,8 @@ export interface RemoteSignerRequiredErrorOptions {
 }
 
 /**
- * Thrown when a REMOTE_SIGNER account is asked to sign directly instead of
- * through the QR flow.
+ * Thrown when a REMOTE_SIGNER account, or an account rekeyed to one, is asked
+ * to sign directly instead of through the QR flow.
  *
  * TASK-41: this class used to be declared TWICE — in
  * `services/remoteSigner/signingRouter.ts` and `services/transactions/

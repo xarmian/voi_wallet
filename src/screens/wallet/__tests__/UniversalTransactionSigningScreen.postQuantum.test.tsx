@@ -641,6 +641,52 @@ describe('post-quantum fees on the review', () => {
     expect(view.queryByText(/Post-quantum key/)).toBeNull();
     expect(mockGetSuggestedParams).not.toHaveBeenCalled();
   });
+
+  it.each([
+    [
+      'an airgap account',
+      'remote_signer',
+      { kind: 'remote-signer', signingAddress: E },
+    ],
+    [
+      'an account rekeyed to one',
+      'standard',
+      { kind: 'remote-signer', signingAddress: X, rekeyedTo: X },
+    ],
+  ])(
+    '%s first: the post-quantum entry says the airgap signer cannot make its signature',
+    async (_name, type, route) => {
+      mockAccounts = [
+        account('Airgap', E, type),
+        account('Quantum', F, 'falcon'),
+      ];
+      mockRoutes[E] = route;
+      const view = await renderScreen(
+        [{ txn: b64(pay(E, 1000)) }, { txn: b64(pay(F, 3000)) }],
+        E
+      );
+      expect(
+        await view.findByText(
+          /Declined — the airgap signer can't make a post-quantum signature/
+        )
+      ).toBeTruthy();
+      expect(view.queryByText(/cannot combine/)).toBeNull();
+      expect(view.getByText(/Airgap signer \(QR\)/)).toBeTruthy();
+    }
+  );
+
+  it('a post-quantum entry first: the airgap entry says the two cannot be combined', async () => {
+    mockRoutes[E] = { kind: 'remote-signer', signingAddress: X, rekeyedTo: X };
+    const view = await renderScreen(
+      [{ txn: b64(pay(F, 3000)) }, { txn: b64(pay(E, 1000)) }],
+      F
+    );
+    expect(
+      await view.findByText(
+        /Declined — one request cannot combine the airgap signer and other signing methods/
+      )
+    ).toBeTruthy();
+  });
 });
 
 const SCAM_LABEL = 'Sign a request from a site reported as a scam anyway';

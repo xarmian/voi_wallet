@@ -45,6 +45,8 @@ async function findMessagingSigner(
     return route.reason === POST_QUANTUM_UNAVAILABLE_COPY
       ? 'post-quantum-unavailable'
       : 'missing';
+  // The key is on the airgap signer, and chat can't ask for it by QR code.
+  if (route.kind === 'remote-signer') return 'missing';
 
   // A route says which key signs, not that this device has it.
   const signerId =

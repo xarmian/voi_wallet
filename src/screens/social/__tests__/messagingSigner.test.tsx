@@ -37,6 +37,8 @@ const source = () => ({
 const auth = () => ({ ...source(), id: 'auth', address: 'CHAIN', type: S });
 let mockAccount = source();
 let mockAccounts = [mockAccount, auth()];
+/** What the wallet service reads, when it differs from the store's list. */
+let mockWalletAccounts: typeof mockAccounts | undefined;
 let mockFocused = true;
 const mockFocusListeners = new Set<() => void>();
 async function focus(value: boolean) {
@@ -84,7 +86,9 @@ jest.mock('@/services/network', () => ({
 }));
 jest.mock('@/services/wallet', () => ({
   MultiAccountWalletService: {
-    getCurrentWallet: async () => ({ accounts: mockAccounts }),
+    getCurrentWallet: async () => ({
+      accounts: mockWalletAccounts ?? mockAccounts,
+    }),
   },
 }));
 let mockFalconReady = true;
@@ -225,6 +229,7 @@ beforeEach(() => {
   mockFocused = true;
   mockAccount = source();
   mockAccounts = [mockAccount, auth()];
+  mockWalletAccounts = undefined;
   mockMessages.isKeyRegistered = true;
   secret.mockReset().mockResolvedValue(true);
   mockFalconReady = true;
@@ -327,6 +332,24 @@ describe.each([NewMessageScreen, ChatScreen, MessagesInboxScreen])(
       assertCapability(view, Screen, false);
       expect(view.getByText(explanation)).toBeTruthy();
     });
+
+    it.each<[string, AccountType | undefined]>([
+      ['the account', undefined],
+      ['its signer', S],
+    ])(
+      'refuses when %s was just moved to an airgap signer, before the store shows it',
+      async (_name, authType) => {
+        hold(S, authType);
+        const moved = mockAccounts[mockAccounts.length - 1];
+        mockWalletAccounts = mockAccounts.map((account) =>
+          account === moved ? { ...account, type: Q } : account
+        );
+        const view = await render(<Screen />);
+        assertCapability(view, Screen, false);
+        expect(view.getByText(explanation)).toBeTruthy();
+        expect(secret).not.toHaveBeenCalled();
+      }
+    );
 
     it.each<[string, AccountType, AccountType | undefined]>([
       ['the account', L, undefined],

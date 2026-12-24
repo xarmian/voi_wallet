@@ -274,12 +274,13 @@ function SendForm() {
   // TASK-425: how a WATCH account would sign on the send network, from the
   // signer's own route resolution (null for any other account type).
   const [watchSigner, setWatchSigner] = useState<
-    'software' | 'ledger' | 'falcon' | 'unavailable' | null
+    'software' | 'ledger' | 'falcon' | 'remote-signer' | 'unavailable' | null
   >(null);
   const watchCanSign =
     watchSigner === 'software' ||
     watchSigner === 'ledger' ||
-    watchSigner === 'falcon';
+    watchSigner === 'falcon' ||
+    watchSigner === 'remote-signer';
 
   const contextAssetName = routeParams?.assetName;
   const contextNftToken = routeParams?.nftToken;
@@ -679,7 +680,8 @@ function SendForm() {
   // Determine how the active WATCH account would sign on the send network.
   // TASK-425: this asks the same route resolution the signer runs, so the
   // screen allows a send exactly when the signer would sign it: a WATCH
-  // account rekeyed on chain to a key or Ledger we hold can send.
+  // account rekeyed on chain to a key or Ledger we hold, or to a paired
+  // airgap signer, can send.
   useEffect(() => {
     let isCancelled = false;
     const loadSigningCapability = async () => {
@@ -1357,7 +1359,8 @@ function SendForm() {
     )
       return;
 
-    // Block a watch account only when no key or Ledger we hold can sign for it
+    // Block a watch account only when no key, Ledger or airgap signer we have
+    // can sign for it
     if (activeAccount.type === AccountType.WATCH && !watchCanSign) {
       Alert.alert(
         'Cannot Send from Watch Account',
@@ -2153,6 +2156,11 @@ function SendForm() {
                   <Text style={styles.watchAccountWarningText}>
                     🔑 This account is rekeyed to a post-quantum key in this
                     wallet. You can send transactions with that key.
+                  </Text>
+                ) : watchSigner === 'remote-signer' ? (
+                  <Text style={styles.watchAccountWarningText}>
+                    🔑 This account is rekeyed to an airgap signer. You can send
+                    transactions by scanning QR codes with it.
                   </Text>
                 ) : (
                   <NoticeSurface tone="warning" style={styles.watchNotice}>

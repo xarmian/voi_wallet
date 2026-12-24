@@ -40,10 +40,6 @@ jest.mock('@/store/walletStore', () => ({
 jest.mock('@/services/secure/falcon/falconReady', () => ({
   whenFalconReady: () => mockFalconReady(),
 }));
-jest.mock('@/services/wallet/ownKeyCustody', () => {
-  const actual = jest.requireActual('@/services/wallet/ownKeyCustody');
-  return { ...actual, findOwnKeySigner: jest.fn(actual.findOwnKeySigner) };
-});
 jest.mock('@/services/ledger/algorand', () => ({ ledgerAlgorandService: {} }));
 jest.mock('@/services/ledger/transport', () => ({
   ledgerTransportService: {
@@ -61,7 +57,6 @@ import {
 import {
   filterAirgapSignableAccounts,
   findFalconSigner,
-  findOwnKeySigner,
   isOwnKeyType,
 } from '@/services/wallet/ownKeyCustody';
 import { deriveRekeyState } from '@/services/wallet/rekeyState';
@@ -141,7 +136,6 @@ beforeEach(() => {
     if (addr === F2) return { isRekeyed: true, authAddress: X };
     return { isRekeyed: false };
   });
-  jest.mocked(findOwnKeySigner).mockClear();
 });
 
 afterEach(() => {
@@ -205,8 +199,14 @@ describe('resolveSigningRoute: the falcon route', () => {
   );
 
   it('a post-quantum auth address never reaches the own-key lookup', async () => {
-    await SecureKeyManager.resolveSigningRoute(S);
-    expect(findOwnKeySigner).not.toHaveBeenCalled();
+    // A record there that the own-key lookup would probe for its key.
+    const retained = { ...standard, id: 'retained', type: AccountType.REKEYED };
+    mockGetCurrentWallet.mockResolvedValue({
+      accounts: [{ ...retained, address: F }, ...accounts],
+    });
+    await expect(
+      SecureKeyManager.resolveSigningRoute(S)
+    ).resolves.toMatchObject({ kind: 'falcon' });
     expect(mockProbeSecretPresence).not.toHaveBeenCalled();
   });
 

@@ -117,13 +117,13 @@ async function registerFalcon(owner: TestAccount) {
   }
 }
 
-function wallet(type = AccountType.STANDARD) {
+function wallet(type = AccountType.STANDARD, authType = AccountType.STANDARD) {
   const accounts = [
     { id: 'creator', address: a.addr, type, backupVerified: true },
     {
       id: 'auth',
       address: c.addr,
-      type: AccountType.STANDARD,
+      type: authType,
       backupVerified: true,
     },
     {
@@ -339,6 +339,12 @@ describe('refusal before review', () => {
       await refused(a.addr, 'unsupported-route');
     }
   );
+  it('refuses a creator rekeyed to an airgap signer', async () => {
+    wallet(AccountType.STANDARD, AccountType.REMOTE_SIGNER);
+    register(a, c);
+    register(b);
+    await refused(a.addr, 'unsupported-route');
+  });
   it('refuses a creator whose signing key changes between the reads', async () => {
     register(a);
     register(b);
