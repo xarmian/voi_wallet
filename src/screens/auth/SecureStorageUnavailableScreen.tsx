@@ -2,7 +2,6 @@ import { GlassSurface } from '@/components/common/GlassSurface';
 import { CoastSafeArea } from '@/components/common/CoastSafeArea';
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Alert,
   Text,
   StyleSheet,
   TouchableOpacity,
@@ -29,6 +28,7 @@ import {
   showWipeIncompleteNotice,
 } from '@/services/wipe/notices';
 import type { WipeCachesIncompleteError } from '@/types/wallet';
+import { showAlertOverLock } from '@/utils/coveredAlerts';
 
 // Cross-platform confirm dialog (mirrors LockScreen.showAlert): on web there is
 // no native Alert, so fall back to window.confirm for the multi-button
@@ -56,7 +56,7 @@ const showAlert = (
       buttons?.[0]?.onPress?.();
     }
   } else {
-    Alert.alert(title, message, buttons);
+    showAlertOverLock(title, message, buttons);
   }
 };
 

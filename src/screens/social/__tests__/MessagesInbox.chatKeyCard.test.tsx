@@ -6,6 +6,7 @@
  */
 import React from 'react';
 import {
+  ActionSheetIOS,
   Alert,
   StyleSheet,
   Text as MockText,
@@ -17,6 +18,7 @@ import { lightTheme as mockTheme } from '@/constants/themes';
 import type { OwnChatKeyStatus } from '@/services/messaging/types';
 import { mockThreadStorage } from '@/services/messaging/__tests__/mockThreadStorage';
 import { useMessagesStore } from '@/store/messagesStore';
+import { resetCoverForTests, setCovered } from '@/utils/lockCover';
 import MessagesInboxScreen from '../MessagesInboxScreen';
 
 jest.mock('@react-native-async-storage/async-storage', () =>
@@ -640,5 +642,68 @@ describe('the catching-up line', () => {
     await switchTo('OTHER');
     expect(view.getByText('other hello')).toBeTruthy();
     expect(view.queryByText(CATCHING_UP)).toBeNull();
+  });
+});
+
+describe("a conversation's action sheet", () => {
+  const cover = (next: boolean) => act(async () => setCovered(next));
+  let show: jest.SpyInstance<
+    void,
+    Parameters<typeof ActionSheetIOS.showActionSheetWithOptions>
+  >;
+  let dismiss: jest.SpyInstance;
+  const HIDE = 1;
+  /** The person's choice reaching the callback of the `index`th sheet. */
+  const choose = (button: number, index = 0) =>
+    act(async () => show.mock.calls[index][1](button));
+  const isHidden = () => store().hiddenThreads.has('FRIEND');
+  async function openSheet() {
+    const view = await open();
+    await fireEvent(await view.findByText('cached hello'), 'longPress');
+    expect(show).toHaveBeenCalledTimes(1);
+    return view;
+  }
+  beforeEach(() => {
+    show = jest
+      .spyOn(ActionSheetIOS, 'showActionSheetWithOptions')
+      .mockImplementation(() => {});
+    dismiss = jest
+      .spyOn(ActionSheetIOS, 'dismissActionSheet')
+      .mockImplementation(() => {});
+  });
+  afterEach(() => resetCoverForTests());
+
+  it('closes when the lock cover comes up, and a late choice hides nothing', async () => {
+    await openSheet();
+    expect(dismiss).not.toHaveBeenCalled();
+    await cover(true);
+    expect(dismiss).toHaveBeenCalledTimes(1);
+    await choose(HIDE);
+    expect(isHidden()).toBe(false);
+
+    await cover(false);
+    await cover(true);
+    expect(dismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it('is not closed when it was never opened, or was already answered', async () => {
+    const view = await open();
+    const row = await view.findByText('cached hello');
+    await cover(true);
+    await cover(false);
+    expect(dismiss).not.toHaveBeenCalled();
+
+    await fireEvent(row, 'longPress');
+    await choose(0);
+    await cover(true);
+    await cover(false);
+    expect(dismiss).not.toHaveBeenCalled();
+    expect(isHidden()).toBe(false);
+  });
+
+  it('hides the conversation when chosen with no cover', async () => {
+    await openSheet();
+    await choose(HIDE);
+    expect(isHidden()).toBe(true);
   });
 });

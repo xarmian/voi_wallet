@@ -1,6 +1,6 @@
 /** A lock during an opt-in, with the real authentication step. */
 import React, { useState } from 'react';
-import { Alert } from 'react-native';
+import { Alert, AppState } from 'react-native';
 import { act, fireEvent, render } from '@testing-library/react-native';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { AccountSecureStorage } from '@/services/secure';
@@ -8,6 +8,11 @@ import { submitAsaOptIn } from '@/services/transactions/asa';
 import { TransactionPendingError } from '@/types/network';
 import { PENDING_TRANSACTION_ALERT } from '@/utils/errorMapping';
 import { resetCoverForTests, setCovered } from '@/utils/lockCover';
+import {
+  installCoveredAlerts,
+  resetCoveredAlertsForTests,
+} from '@/utils/coveredAlerts';
+import { AppLockSignal } from '@/services/secure/appLockState';
 
 jest.mock('@/store', () => ({
   useActiveAccount: () => ({ address: 'ADDR1' }),
@@ -317,5 +322,45 @@ describe.each([
     await act(async () => pending.resolve('TXID'));
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(view.queryByText(AUTH_TITLE)).toBeNull();
+  });
+});
+
+describe('with the alerts the app installs', () => {
+  const initialState = AppState.currentState;
+  afterEach(() => {
+    jest.useRealTimers();
+    resetCoveredAlertsForTests();
+    AppLockSignal.setUnlocked(false);
+    AppState.currentState = initialState;
+  });
+
+  it('an opt-in that confirms under a lock says so once, after the unlock', async () => {
+    const native = jest.mocked(Alert.alert);
+    installCoveredAlerts();
+    AppState.currentState = 'active';
+    AppLockSignal.setUnlocked(true);
+    verifyPin.mockResolvedValueOnce(true);
+    const pending = deferred<string>();
+    submit.mockReturnValueOnce(pending.promise);
+    const view = await openAsset(true, true);
+    for (const digit of ['1', '2', '3', '4', '5', '6'])
+      await fireEvent.press(view.getByText(digit));
+    expect(submit).toHaveBeenCalledTimes(1);
+
+    AppLockSignal.setUnlocked(false);
+    await cover(true);
+    await act(async () => pending.resolve('TXID'));
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+    expect(native).not.toHaveBeenCalled();
+
+    jest.useFakeTimers();
+    AppLockSignal.setUnlocked(true);
+    await cover(false);
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+    expect(native.mock.calls).toEqual([
+      ['Success', 'Successfully opted into USD Coin'],
+    ]);
   });
 });

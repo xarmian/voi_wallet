@@ -26,6 +26,11 @@ armSplashWatchdog();
 import { registerRootComponent } from 'expo';
 
 import App from './App';
+import { installCoveredAlerts } from './src/utils/coveredAlerts';
+
+// Alerts wait while the lock cover is up. Before the first render, so no caller
+// reaches the unwrapped Alert.alert.
+installCoveredAlerts();
 
 // registerRootComponent calls AppRegistry.registerComponent('main', () => App);
 // It also ensures that whether you load the app in Expo Go or in a native build,
