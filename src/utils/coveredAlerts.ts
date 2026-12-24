@@ -29,6 +29,8 @@ let installed: { previous: ShowAlert; show: ShowAlert } | null = null;
 
 interface HeldAlert {
   args: AlertArgs;
+  /** Raised by `showAlertOverLock`: it waits only for the return to the app. */
+  overLock: boolean;
   /**
    * False for one raised in the background with the wallet never unlocked (as
    * in onboarding): it needs only the return to the app.
@@ -43,10 +45,9 @@ let stopListening: (() => void) | null = null;
  * The cover alone is not enough: it is also down on the storage recovery
  * screen, where the wallet is still locked.
  */
-const mayShow = ({ needsUnlock }: HeldAlert) =>
-  !isCovered() &&
+const mayShow = ({ overLock, needsUnlock }: HeldAlert) =>
   AppState.currentState === 'active' &&
-  (!needsUnlock || AppLockSignal.isUnlocked());
+  (overLock || (!isCovered() && (!needsUnlock || AppLockSignal.isUnlocked())));
 
 function stopTimer(): void {
   if (timer) clearTimeout(timer);
@@ -72,11 +73,12 @@ function showReady(): void {
   const waiting = held.filter((alert) => !ready.includes(alert));
   if (waiting.length > 0) held = waiting;
   else dropHeld();
-  ready.forEach(({ args }) => raise(args));
+  ready.forEach(({ args, overLock }) => raise(args, overLock));
 }
 
-function hold(args: AlertArgs): void {
-  held.push({ args, needsUnlock: isCovered() || AppLockSignal.isUnlocked() });
+function hold(args: AlertArgs, overLock = false): void {
+  const needsUnlock = isCovered() || AppLockSignal.isUnlocked();
+  held.push({ args, overLock, needsUnlock });
   if (stopListening) return;
   const unsubscribeCover = subscribeCovered(check);
   const unsubscribeLock = AppLockSignal.subscribe(check);
@@ -108,11 +110,12 @@ function guarded(args: AlertArgs): AlertArgs {
   return [title, message, guardedButtons, ...rest];
 }
 
-function raise(args: AlertArgs): void {
-  // 'inactive' does not wait: it is the state behind a Face ID sheet or a
-  // permission prompt.
-  if (isCovered() || AppState.currentState === 'background') hold(args);
-  else installed?.show(...guarded(args));
+function raise(args: AlertArgs, overLock = false): void {
+  // Android drops an alert raised in the background. 'inactive' does not wait:
+  // it is the state behind a Face ID sheet or a permission prompt.
+  const inBackground = AppState.currentState === 'background';
+  if (inBackground || (isCovered() && !overLock)) hold(args, overLock);
+  else installed?.show(...(overLock ? args : guarded(args)));
 }
 
 /** Puts the wrapper in place of `Alert.alert`. Called once, at launch. */
@@ -124,13 +127,13 @@ export function installCoveredAlerts(): void {
 }
 
 /**
- * Shows an alert at once, whatever the cover, and its buttons always run. Only
- * for alerts that belong to the locked state itself: the lock and recovery
- * screens' own, the Delete Everything notices, and how setting or changing the
- * PIN ended.
+ * Shows an alert whatever the cover, and its buttons always run. It waits only
+ * while the app is in the background. For alerts that belong to the locked
+ * state itself: the lock and recovery screens' own, the Delete Everything
+ * notices, and how setting or changing the PIN ended.
  */
 export function showAlertOverLock(...args: AlertArgs): void {
-  if (installed) installed.show(...args);
+  if (installed) raise(args, true);
   else Alert.alert(...args);
 }
 

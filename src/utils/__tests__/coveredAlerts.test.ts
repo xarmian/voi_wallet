@@ -357,6 +357,37 @@ describe('showAlertOverLock', () => {
     expectNothingLeft();
   });
 
+  it('waits for the return from the background, but not for the unlock', () => {
+    const onPress = jest.fn();
+    appBecomes('background');
+    showAlertOverLock('Title', 'Body', [{ text: 'OK', onPress }]);
+    pass(DELAY_MS * 10);
+    expect(native).not.toHaveBeenCalled();
+
+    lock();
+    appBecomes('active');
+    pass();
+    expect(shownTitles()).toEqual(['Title']);
+    press(0, 'OK');
+    expect(onPress).toHaveBeenCalledTimes(1);
+    expectNothingLeft();
+  });
+
+  it('shows before one that waits for the unlock', () => {
+    appBecomes('background');
+    Alert.alert('Waits');
+    showAlertOverLock('Over the lock');
+    expect(native).not.toHaveBeenCalled();
+    lock();
+    appBecomes('active');
+    pass();
+    expect(shownTitles()).toEqual(['Over the lock']);
+    unlock();
+    pass();
+    expect(shownTitles()).toEqual(['Over the lock', 'Waits']);
+    expectNothingLeft();
+  });
+
   it('shows when the wrapper is not installed', () => {
     resetCoveredAlertsForTests();
     showAlertOverLock('Title');
