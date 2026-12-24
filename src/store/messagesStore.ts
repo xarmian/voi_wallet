@@ -714,10 +714,13 @@ export const useMessagesStore = create<MessagesState>()(
         if (!(await adoptAccount(userAddress, set, get))) return abandon();
 
         const ring = await MessagingService.getKeyRing(userAddress, { pin });
+        const heldIds = () => confirmedIdsOf([get().threads[friendAddress]]);
+        const held = heldIds();
         const { messages, confirmedIds } = await MessagingService.fetchMessages(
           userAddress,
           friendAddress,
-          ring
+          ring,
+          { held }
         );
         // A lock zeroed the keys, so nothing was really tried.
         if (ring.revoked) return abandon();
@@ -725,6 +728,12 @@ export const useMessagesStore = create<MessagesState>()(
         // The account may have switched while the fetch was in flight. From
         // here to the set() below nothing awaits (TASK-460).
         if (get().currentUserAddress !== userAddress) return abandon();
+
+        // The threads may have been cleared or loaded again meanwhile, without
+        // a message that the fetch left out. Only a new fetch brings it back.
+        const stillHeld = heldIds();
+        if ([...held].some((id) => !stillHeld.has(id)))
+          return get().fetchThreadMessages(userAddress, friendAddress, pin);
 
         const { threads } = get();
         const existingThread = withConfirmedSends(
@@ -800,14 +809,10 @@ export const useMessagesStore = create<MessagesState>()(
           return outcome(true, true);
         const ring = await MessagingService.getKeyRing(userAddress, { pin });
         const fetchPage = (limit: number) =>
-          MessagingService.fetchMessages(
-            userAddress,
-            friendAddress,
-            ring,
+          MessagingService.fetchMessages(userAddress, friendAddress, ring, {
             limit,
-            undefined, // afterRound
-            before
-          );
+            beforeRound: before,
+          });
 
         for (let page = 0; page < OLDER_PAGES_PER_CALL; page++) {
           let read = await fetchPage(OLDER_PAGE_SIZE);
@@ -1019,7 +1024,7 @@ export const useMessagesStore = create<MessagesState>()(
             ring,
             CONVERSATION_FETCH_LIMIT,
             (ring.complete ? state.cursor : null) ?? undefined,
-            confirmedIdsOf(get().threads),
+            confirmedIdsOf(Object.values(get().threads)),
             maxPages
           );
           if (isStale()) return abandon();
@@ -1686,9 +1691,9 @@ function maxSourceIdOfThreads(
   return max;
 }
 
-/** The messages that a sync has nothing to add to. */
-function confirmedIdsOf(threads: Record<string, MessageThread>): Set<string> {
-  const messages = Object.values(threads).flatMap((thread) => thread.messages);
+/** The messages that a fetch has nothing to add to. */
+function confirmedIdsOf(threads: (MessageThread | undefined)[]): Set<string> {
+  const messages = threads.flatMap((thread) => thread?.messages ?? []);
   return new Set(
     messages.filter((m) => m.status === 'confirmed').map((m) => m.id)
   );
