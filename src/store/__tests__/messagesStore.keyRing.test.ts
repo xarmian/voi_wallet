@@ -416,6 +416,19 @@ describe('rechecking the saved message cursor', () => {
     }
   );
 
+  it('counts new messages when the last read after going back was empty', async () => {
+    const { floor: _floor, ...old } = saved;
+    await AsyncStorage.setItem(SYNC_KEY, JSON.stringify(old));
+    await restart();
+    // Five full pages: the next read finds nothing.
+    mockRows = unreadable(1, 500);
+    await sync();
+    expect(await savedSync()).toEqual({ ...saved, cursor: 500, floor: 500 });
+    mockRows.push(await received(501, oldKey));
+    await sync();
+    expect(store().threads[FRIEND.addr].unreadCount).toBe(1);
+  });
+
   it('leaves a lower unread floor alone when rewinding', async () => {
     await AsyncStorage.setItem(
       SYNC_KEY,

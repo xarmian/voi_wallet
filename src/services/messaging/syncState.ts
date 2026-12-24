@@ -9,6 +9,7 @@
 import type { KeyRing } from './chatKeys';
 import type { FetchedConversations } from './index';
 import { computeSyncCursor } from './syncCursor';
+import type { Message } from './types';
 
 export interface SyncState {
   /**
@@ -100,18 +101,36 @@ export function syncedTo(
     return { cursor: 0, keys: registeredKeys(ring), floor: maxId ?? 0 };
   }
   const cursor = computeSyncCursor({ previous: state.cursor, stop, maxId });
-  if (cursor === state.cursor) return state;
+  if (cursor === null) return state;
   if (state.cursor === null)
     return { cursor, keys: registeredKeys(ring), floor: 0 };
+  // Nothing is above a complete read, so a floor there is from ids that are
+  // gone. It would keep new messages from counting as unread. A read that found
+  // nothing from the oldest on says nothing about the ids.
+  const isAllRead = stop === 'complete' && maxId !== null && cursor > 0;
+  const floor = isAllRead ? Math.min(state.floor ?? 0, cursor) : state.floor;
+  if (cursor === state.cursor && floor === state.floor) return state;
   const tried = triedKeys(state, ring);
   const inRing = ringKeys(ring);
   // What failed was not tried with a key that this ring lacks.
   const keys = failed.length
     ? tried.filter((pk) => inRing.includes(pk))
     : tried;
-  // Nothing is above a complete read, so a floor there is from ids that are
-  // gone. It would keep new messages from counting as unread.
-  const floor =
-    stop === 'complete' ? Math.min(state.floor ?? 0, cursor ?? 0) : state.floor;
   return { cursor, keys, floor };
+}
+
+/**
+ * The oldest message with a round that the newest ones reach back to without a
+ * gap. While history is read from the oldest on, messages up to the cursor are
+ * held too, but some between those and the newest may not be.
+ */
+export function oldestWithoutGap(
+  messages: readonly Message[],
+  { cursor, floor = 0 }: SyncState
+): Message | undefined {
+  const readTo = cursor !== null && cursor < floor ? cursor : 0;
+  return messages.find(
+    ({ confirmedRound, sourceId = Infinity }) =>
+      confirmedRound && sourceId > readTo
+  );
 }

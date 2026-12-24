@@ -15,6 +15,7 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 const mockFetchOlder = jest.fn();
 const mockStore = {
   isInitialized: true,
+  syncState: { cursor: 9, floor: 0 },
   fetchThreadMessages: jest.fn(),
   fetchOlderMessages: (...args: unknown[]) => mockFetchOlder(...args),
   markThreadAsRead: jest.fn(),
@@ -74,11 +75,12 @@ jest.mock('@/components/social/MessageBubble', () => ({
   ),
 }));
 
-const message = (id: string, confirmedRound?: number) => ({
+const message = (id: string, confirmedRound?: number, sourceId?: number) => ({
   id,
   direction: 'received',
   status: 'confirmed',
   confirmedRound,
+  sourceId,
 });
 const more = (beforeRound: number) => ({
   hasMore: true,
@@ -113,6 +115,7 @@ beforeEach(() => {
   mockMe = 'ME';
   mockFriend = 'FRIEND';
   mockMessages = [message('OLD', 40), message('NEW', 50)];
+  mockStore.syncState = { cursor: 9, floor: 0 };
 });
 
 it('starts at the oldest message with a round, then goes on from the last read', async () => {
@@ -127,6 +130,31 @@ it('starts at the oldest message with a round, then goes on from the last read',
 
 it('starts at the newest when no message has a round', async () => {
   mockMessages = [message('NEW')];
+  const view = await render(<ChatScreen />);
+  await reachEnd(view);
+  expect(starts()).toStrictEqual([undefined]);
+});
+
+it.each([
+  ['above what a history sync has read so far', 5, 41],
+  ['at the oldest message before that sync has read any', 0, 11],
+  ['at the oldest message once that sync is done', 9, 11],
+])('starts %s', async (_name, cursor, start) => {
+  // What is between the first two may not be read yet.
+  mockMessages = [
+    message('HISTORY', 10, 5),
+    message('OLD', 40, 8),
+    message('NEW', 50, 9),
+  ];
+  mockStore.syncState = { cursor, floor: 9 };
+  const view = await render(<ChatScreen />);
+  await reachEnd(view);
+  expect(starts()).toEqual([start]);
+});
+
+it('starts at the newest when a history sync has read all that is held', async () => {
+  mockMessages = [message('HISTORY', 10, 4), message('NEW', 20, 5)];
+  mockStore.syncState = { cursor: 5, floor: 9 };
   const view = await render(<ChatScreen />);
   await reachEnd(view);
   expect(starts()).toStrictEqual([undefined]);
