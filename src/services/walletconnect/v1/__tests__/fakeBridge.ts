@@ -47,6 +47,7 @@ export class FakeWebSocket {
       if (unreachable) {
         this.readyState = FakeWebSocket.CLOSED;
         this.onerror?.(new Error('Unreachable'));
+        this.onclose?.({ code: 1006 });
         return;
       }
       this.readyState = FakeWebSocket.OPEN;

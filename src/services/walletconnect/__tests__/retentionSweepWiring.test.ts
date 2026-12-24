@@ -88,7 +88,7 @@ jest.mock('@/services/wallet', () => ({
 jest.mock('@/services/secure/keyManager', () => ({ SecureKeyManager: {} }));
 jest.mock('@/services/walletconnect/v1', () => ({
   WalletConnectV1Client: {
-    getInstance: () => ({ getSessionData: () => null }),
+    getInstance: () => ({ getSessionData: () => null, on: () => {} }),
   },
 }));
 

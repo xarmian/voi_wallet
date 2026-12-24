@@ -36,6 +36,7 @@ import { readVerifyContext } from './verifyContext';
 import { useExperimentalStore } from '@/store/experimentalStore';
 import {
   isRestorableV1Session,
+  WalletConnectV1Event,
   type WalletConnectV1LegacyPersistedSession,
 } from '@/services/walletconnect/v1/types';
 import { WalletConnectV1Client } from '@/services/walletconnect/v1';
@@ -872,6 +873,11 @@ export class WalletConnectService extends EventEmitter {
   }
 
   private setupEventHandlers(): void {
+    // Not with the v2 handlers below: a v1 session can live without v2.
+    WalletConnectV1Client.getInstance().on(
+      WalletConnectV1Event.SESSION_ENDED,
+      this.unlessRestartRequired(this.onV1SessionEnded.bind(this))
+    );
     // These will be set up once the client is initialized
     this.on('client_ready', () => {
       this.setupEventHandlersDirectly();
@@ -1512,6 +1518,12 @@ export class WalletConnectService extends EventEmitter {
     event: SignClientTypes.EventArguments['session_delete']
   ): void {
     this.activeSessions.delete(event.topic);
+    this.emit('session_deleted', event);
+    this.emit('sessions_changed');
+  }
+
+  /** The dApp ended its v1 session, which the v1 client no longer holds. */
+  private onV1SessionEnded(event: { topic: string }): void {
     this.emit('session_deleted', event);
     this.emit('sessions_changed');
   }

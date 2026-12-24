@@ -124,6 +124,17 @@ export function isAlgoSignTxnRequest(
 }
 
 /**
+ * Check if a request ends the session. The params are peer input of any shape.
+ */
+export function isSessionEndedUpdate(request: WalletConnectV1Request): boolean {
+  return (
+    request.method === 'wc_sessionUpdate' &&
+    Array.isArray(request.params) &&
+    request.params[0]?.approved === false
+  );
+}
+
+/**
  * Create session approval response
  */
 export function createSessionApprovalResponse(

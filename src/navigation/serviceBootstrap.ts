@@ -178,7 +178,6 @@ export const initializeServices = async ({
     const onSessionDisconnected = (topic: string) => {
       if (topic) void RequestCoordinator.getInstance().onSessionEnded(topic);
     };
-    // The v1 disconnect path is not wired to the coordinator in this unit.
 
     // Whether the deferred (off-critical-path) per-account subscribe should
     // run. Set once the notification service is initialized and a push token

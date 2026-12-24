@@ -177,6 +177,7 @@ jest.mock('@/services/walletconnect/v1', () => ({
   WalletConnectV1Client: {
     getInstance: () => ({
       getSessionData: () => null,
+      on: () => {},
       resetForWipe: mockV1Reset,
     }),
   },
