@@ -2,18 +2,11 @@
  * ClaimableBanner - Banner shown on HomeScreen when claimable tokens are available
  */
 
-import React, { useEffect } from 'react';
+import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import { Ionicons } from '@/components/common/Ionicons';
-import Animated, {
-  FadeIn,
-  FadeInDown,
-  useAnimatedStyle,
-  useSharedValue,
-  withRepeat,
-  withSequence,
-  withTiming,
-} from 'react-native-reanimated';
+import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
+import { useAttentionPulse } from '@/hooks/useAttentionPulse';
 import { useMotion } from '@/hooks/useMotion';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
@@ -31,29 +24,8 @@ export default function ClaimableBanner({
   onPress,
 }: ClaimableBannerProps) {
   const styles = useThemedStyles(createStyles);
-  const iconScale = useSharedValue(1);
-  const { reduced: reducedMotion, move, hold } = useMotion();
-
-  // Subtle pulsing animation on the icon
-  useEffect(() => {
-    // DR-13: the loop must stop entirely under Reduce Motion, not just shorten.
-    if (reducedMotion) {
-      iconScale.value = 1;
-      return;
-    }
-    iconScale.value = withRepeat(
-      withSequence(
-        withTiming(1.1, { duration: hold }),
-        withTiming(1, { duration: hold })
-      ),
-      -1, // Repeat indefinitely
-      true // Reverse each cycle
-    );
-  }, [iconScale, reducedMotion, hold]);
-
-  const iconAnimatedStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: iconScale.value }],
-  }));
+  const iconAnimatedStyle = useAttentionPulse();
+  const { reduced: reducedMotion, move } = useMotion();
 
   const getMessage = () => {
     if (count === 1) {

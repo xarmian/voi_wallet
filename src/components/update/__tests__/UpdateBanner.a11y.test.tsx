@@ -94,12 +94,29 @@ describe('UpdateBanner accessibility', () => {
 });
 
 describe('UpdateBanner reduce-motion (DR-13)', () => {
-  it('pulses the icon when motion is allowed', async () => {
+  it('pulses the icon a finite number of times when motion is allowed', async () => {
     await render(<UpdateBanner onInstall={jest.fn()} onDismiss={jest.fn()} />);
-    expect(mockWithRepeat).toHaveBeenCalled();
+    expect(mockWithRepeat).toHaveBeenCalledTimes(1);
+    const count = mockWithRepeat.mock.calls[0][1];
+    expect(Number.isFinite(count)).toBe(true);
+    expect(count).toBeGreaterThan(0);
   });
 
-  it('never starts the infinite pulse under Reduce Motion', async () => {
+  it.each(['isDownloading', 'isInstalling'])(
+    'does not pulse while busy (%s)',
+    async (state) => {
+      await render(
+        <UpdateBanner
+          onInstall={jest.fn()}
+          onDismiss={jest.fn()}
+          {...{ [state]: true }}
+        />
+      );
+      expect(mockWithRepeat).not.toHaveBeenCalled();
+    }
+  );
+
+  it('never starts the pulse under Reduce Motion', async () => {
     mockUseReducedMotion.mockReturnValue(true);
     await render(<UpdateBanner onInstall={jest.fn()} onDismiss={jest.fn()} />);
     expect(mockWithRepeat).not.toHaveBeenCalled();
