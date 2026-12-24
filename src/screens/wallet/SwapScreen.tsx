@@ -37,6 +37,7 @@ import { WalletAccount } from '@/types/wallet';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import NetworkBadge from '@/components/network/NetworkBadge';
 import KeyboardAwareScrollView from '@/components/common/KeyboardAwareScrollView';
+import { SwapTokenIcon } from '@/components/swap/SwapTokenIcon';
 import { TokenSelector } from '@/components/swap/TokenSelector';
 import { SwapQuoteDisplay } from '@/components/swap/SwapQuoteDisplay';
 import { RouteDetailModal } from '@/components/swap/RouteDetailModal';
@@ -57,7 +58,6 @@ import { NetworkService } from '@/services/network';
 import { useSwapNetworkBalance } from '@/hooks/useSwapNetworkBalance';
 import { usePostQuantumSigner } from '@/hooks/usePostQuantumSigner';
 import { POST_QUANTUM_SWAP_COPY } from '@/services/secure/falcon/postQuantum';
-import { getTokenImageSource } from '@/utils/tokenImages';
 import {
   getUserFacingMessage,
   PENDING_TRANSACTION_ALERT,
@@ -755,36 +755,6 @@ function SwapForm() {
     return false;
   };
 
-  const renderTokenIcon = (token: SwapToken | null) => {
-    if (!token) return null;
-
-    const imageSource = getTokenImageSource(token, selectedNetwork);
-
-    if (imageSource) {
-      if (imageSource.type === 'uri') {
-        return (
-          <Image
-            source={{ uri: imageSource.uri }}
-            style={styles.tokenIcon}
-            contentFit="cover"
-            cachePolicy="memory-disk"
-            recyclingKey={imageSource.uri}
-            placeholder={require('../../../assets/icon.png')}
-          />
-        );
-      } else {
-        return <Image source={imageSource.source} style={styles.tokenIcon} />;
-      }
-    }
-
-    // Fallback to placeholder
-    return (
-      <View style={styles.tokenIconPlaceholder}>
-        <Text style={styles.tokenIconText}>{token.symbol[0]}</Text>
-      </View>
-    );
-  };
-
   // Skeleton animation for loading state. useState factory (not
   // useRef(new Animated.Value(0)).current) so the Animated.Value is allocated
   // once and stable across renders — the ref form constructed and discarded a
@@ -982,7 +952,11 @@ function SwapForm() {
                 >
                   {inputToken ? (
                     <>
-                      {renderTokenIcon(inputToken)}
+                      <SwapTokenIcon
+                        token={inputToken}
+                        networkId={selectedNetwork}
+                        size={24}
+                      />
                       <Text style={styles.tokenSymbol}>
                         {inputToken.symbol}
                       </Text>
@@ -1078,7 +1052,11 @@ function SwapForm() {
                 >
                   {outputToken ? (
                     <>
-                      {renderTokenIcon(outputToken)}
+                      <SwapTokenIcon
+                        token={outputToken}
+                        networkId={selectedNetwork}
+                        size={24}
+                      />
                       <Text style={styles.tokenSymbol}>
                         {outputToken.symbol}
                       </Text>
@@ -1349,24 +1327,6 @@ const createStyles = (theme: Theme) =>
       borderRadius: theme.borderRadius.md,
       borderWidth: 1,
       borderColor: theme.glassLevels[1].border,
-    },
-    tokenIcon: {
-      width: 24,
-      height: 24,
-      borderRadius: 12,
-    },
-    tokenIconPlaceholder: {
-      width: 24,
-      height: 24,
-      borderRadius: 12,
-      backgroundColor: theme.colors.primary + '20',
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    tokenIconText: {
-      fontSize: theme.typography.body.fontSize,
-      fontWeight: '700',
-      color: theme.colors.primaryDark,
     },
     tokenSymbol: {
       flexShrink: 1,

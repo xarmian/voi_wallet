@@ -648,6 +648,12 @@ describe('presentation helpers', () => {
     expect(text.trim()).toBe(text);
   });
 
+  it('getUserFacingMessage promises no details, as it shows none', () => {
+    const text = getUserFacingMessage(new Error('quantum flux desync'));
+    expect(text).toContain('Something went wrong.');
+    expect(text).not.toMatch(/details/i);
+  });
+
   it('toErrorAlert returns plain data, not a native call', () => {
     const alert = toErrorAlert(new TypeError('Network request failed'));
     expect(alert).toEqual({

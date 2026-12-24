@@ -584,9 +584,7 @@ describe('what a screen reader is told', () => {
     await act(async () =>
       setBalance({ balance: undefined, balanceError: 'xyzzy' })
     );
-    expect(spoken()).toEqual([
-      "Couldn't load your balance. Please try again. If it keeps happening, check the details below.",
-    ]);
+    expect(spoken()).toEqual(["Couldn't load your balance. Please try again."]);
     const [region] = regionOf(view, 'home-balance-error');
     expect(before).toContain(region);
   });
