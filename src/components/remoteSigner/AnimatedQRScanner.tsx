@@ -18,7 +18,11 @@ import {
   ScrollView,
   TouchableOpacity,
 } from 'react-native';
-import { CameraView, useCameraPermissions } from 'expo-camera';
+import {
+  CameraView,
+  useCameraPermissions,
+  type CameraViewProps,
+} from 'expo-camera';
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@/components/common/Ionicons';
 import { URDecoder } from '@ngraveio/bc-ur';
@@ -48,6 +52,29 @@ interface AnimatedQRScannerProps {
   compact?: boolean;
 }
 
+/** The part of the decode state that is drawn. */
+type ScanProgress = Pick<AnimatedQRDecodeState, 'progress' | 'receivedCount'>;
+
+const NO_PROGRESS: ScanProgress = { progress: 0, receivedCount: 0 };
+
+const BARCODE_SETTINGS: CameraViewProps['barcodeScannerSettings'] = {
+  barcodeTypes: ['qr'],
+};
+
+/** Memoized, so that a progress change does not render the camera. */
+const ScannerCamera = React.memo(function ScannerCamera({
+  onBarcodeScanned,
+}: Required<Pick<CameraViewProps, 'onBarcodeScanned'>>) {
+  return (
+    <CameraView
+      style={StyleSheet.absoluteFill}
+      facing="back"
+      barcodeScannerSettings={BARCODE_SETTINGS}
+      onBarcodeScanned={onBarcodeScanned}
+    />
+  );
+});
+
 /**
  * AnimatedQRScanner - Scans both static and animated QR codes
  *
@@ -71,32 +98,20 @@ export function AnimatedQRScanner({
 
   // Decoder state
   const decoderRef = useRef<URDecoder | null>(null);
-  const [decodeState, setDecodeState] = useState<AnimatedQRDecodeState>({
-    isComplete: false,
-    isSuccess: false,
-    progress: 0,
-    receivedCount: 0,
-    expectedCount: 0,
-  });
+  const [scanProgress, setScanProgress] = useState(NO_PROGRESS);
   const [isAnimatedMode, setIsAnimatedMode] = useState(false);
-  const [lastScannedFrame, setLastScannedFrame] = useState<string>('');
 
-  // Prevent duplicate scans
+  // Prevent duplicate scans. Refs, because nothing on screen shows them.
+  const lastFrameRef = useRef<string>('');
   const lastScanTimeRef = useRef<number>(0);
   const hasCompletedRef = useRef<boolean>(false);
 
   // Reset decoder
   const resetDecoder = useCallback(() => {
     decoderRef.current = AnimatedQRService.createDecoder();
-    setDecodeState({
-      isComplete: false,
-      isSuccess: false,
-      progress: 0,
-      receivedCount: 0,
-      expectedCount: 0,
-    });
+    setScanProgress(NO_PROGRESS);
     setIsAnimatedMode(false);
-    setLastScannedFrame('');
+    lastFrameRef.current = '';
     hasCompletedRef.current = false;
   }, []);
 
@@ -136,8 +151,8 @@ export function AnimatedQRScanner({
       if (hasCompletedRef.current) return;
 
       // Skip if same frame (for animated QR)
-      if (data === lastScannedFrame) return;
-      setLastScannedFrame(data);
+      if (data === lastFrameRef.current) return;
+      lastFrameRef.current = data;
 
       // Check if this is a UR-encoded frame
       if (AnimatedQRService.isURFrame(data)) {
@@ -146,9 +161,7 @@ export function AnimatedQRScanner({
 
         if (isMultipart) {
           // Multi-part animated QR - use fountain code decoder
-          if (!isAnimatedMode) {
-            setIsAnimatedMode(true);
-          }
+          setIsAnimatedMode(true);
 
           // Process the frame
           if (!decoderRef.current) {
@@ -160,7 +173,15 @@ export function AnimatedQRScanner({
             data
           );
 
-          setDecodeState(state);
+          // Keep the previous object when nothing on screen changes. The
+          // decoded payload stays out of React state.
+          const { progress, receivedCount } = state;
+          setScanProgress((previous) =>
+            previous.progress === progress &&
+            previous.receivedCount === receivedCount
+              ? previous
+              : { progress, receivedCount }
+          );
           onProgress?.(state);
 
           if (state.isComplete) {
@@ -194,7 +215,7 @@ export function AnimatedQRScanner({
         onScan(data);
       }
     },
-    [lastScannedFrame, isAnimatedMode, onScan, onError, onProgress]
+    [onScan, onError, onProgress]
   );
 
   // Handle permission
@@ -273,16 +294,7 @@ export function AnimatedQRScanner({
 
   return (
     <View style={styles.container}>
-      {!covered && (
-        <CameraView
-          style={StyleSheet.absoluteFill}
-          facing="back"
-          barcodeScannerSettings={{
-            barcodeTypes: ['qr'],
-          }}
-          onBarcodeScanned={handleBarCodeScanned}
-        />
-      )}
+      {!covered && <ScannerCamera onBarcodeScanned={handleBarCodeScanned} />}
 
       {/* Overlay */}
       <View style={styles.overlay}>
@@ -381,7 +393,7 @@ export function AnimatedQRScanner({
                       styles.progressFill,
                       {
                         backgroundColor: theme.colors.primary,
-                        width: `${decodeState.progress}%`,
+                        width: `${scanProgress.progress}%`,
                       },
                     ]}
                   />
@@ -392,8 +404,8 @@ export function AnimatedQRScanner({
                     { color: theme.colors.buttonText },
                   ]}
                 >
-                  {Math.round(decodeState.progress)}% •{' '}
-                  {decodeState.receivedCount} frames
+                  {Math.round(scanProgress.progress)}% •{' '}
+                  {scanProgress.receivedCount} frames
                 </Text>
               </View>
             )}
