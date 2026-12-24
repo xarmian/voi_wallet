@@ -164,11 +164,9 @@ export class SnowballApiService {
 
       // Ensure we got an array
       if (!Array.isArray(tokens)) {
-        console.error(
-          'Invalid response from Snowball API - expected tokens array, got:',
-          typeof tokens
+        throw new SnowballApiError(
+          `Invalid response from Snowball API: expected a tokens array, got ${typeof tokens}`
         );
-        return this.tokensCache?.data || [];
       }
 
       // Normalize token IDs to numbers; names and symbols are chosen by the
@@ -189,8 +187,8 @@ export class SnowballApiService {
       return normalizedTokens;
     } catch (error) {
       console.error('Failed to fetch tokens from Snowball API:', error);
-      // Return cached data if available, otherwise empty array
-      return this.tokensCache?.data || [];
+      if (this.tokensCache) return this.tokensCache.data;
+      throw error;
     }
   }
 
@@ -270,13 +268,6 @@ export class SnowballApiService {
   public async isTokenSwappable(tokenId: number): Promise<boolean> {
     try {
       const tokens = await this.getTokens();
-
-      // Extra safety check
-      if (!Array.isArray(tokens)) {
-        console.error('Invalid tokens data:', tokens);
-        return false;
-      }
-
       return tokens.some((token) => token.id === tokenId);
     } catch (error) {
       console.error('Error checking token swappability:', error);
@@ -292,9 +283,6 @@ export class SnowballApiService {
   ): Promise<SnowballToken | undefined> {
     try {
       const tokens = await this.getTokens();
-      if (!Array.isArray(tokens)) {
-        return undefined;
-      }
       return tokens.find((token) => token.id === tokenId);
     } catch (error) {
       console.error('Error getting token by ID:', error);
@@ -308,9 +296,6 @@ export class SnowballApiService {
   public async searchTokens(query: string): Promise<SnowballToken[]> {
     try {
       const tokens = await this.getTokens();
-      if (!Array.isArray(tokens)) {
-        return [];
-      }
       const lowerQuery = query.toLowerCase();
       return tokens.filter(
         (token) =>
