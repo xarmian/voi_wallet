@@ -28,6 +28,7 @@ import {
   SYNC_CHUNK_PAGES,
 } from '@/services/messaging/pagination';
 import {
+  isReadingHistory,
   startOver,
   syncedTo,
   syncStart,
@@ -907,10 +908,7 @@ export const useMessagesStore = create<MessagesState>()(
           // Saved before the fetch, so it is done once wherever the app stops.
           // If the write fails, the next start goes back again.
           const start = syncStart(state, ring);
-          const isCatchingUp =
-            ring.complete &&
-            start.cursor !== null &&
-            start.cursor < (start.floor ?? 0);
+          const isCatchingUp = ring.complete && isReadingHistory(start);
           set({ catchingUpAddress: isCatchingUp ? userAddress : null });
           if (start !== state) await moveTo(start);
           const maxPages = Math.min(SYNC_CHUNK_PAGES, pagesLeft);
@@ -938,7 +936,7 @@ export const useMessagesStore = create<MessagesState>()(
           }
           const { floor = 0 } = state;
           const next = syncedTo(state, ring, fetched);
-          if (!ring.complete) {
+          if (!ring.complete && next.cursor !== null) {
             // Rows past the cursor are about to be saved, but not those that no
             // key opened yet. The state saved before them makes the next sync
             // read those again (see syncedTo).

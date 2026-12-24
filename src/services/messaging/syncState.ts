@@ -9,7 +9,6 @@
 import type { KeyRing } from './chatKeys';
 import type { FetchedConversations } from './index';
 import { computeSyncCursor } from './syncCursor';
-import type { Message } from './types';
 
 export interface SyncState {
   /**
@@ -91,9 +90,10 @@ export function syncedTo(
   const { stop, maxId, failed } = fetched;
   if (!ring.complete) {
     // A key still to come may open what failed, so the cursor stays. Without
-    // one, the next sync starts at the oldest, which reads these again.
-    return state.cursor === null
-      ? { cursor: 0, keys: [], floor: maxId ?? 0 }
+    // one, the next sync starts at the oldest, which reads these again. The
+    // indexer has no id to tell history by, so then it is still a first sync.
+    return state.cursor === null && maxId !== null
+      ? { cursor: 0, keys: [], floor: maxId }
       : state;
   }
   if (stop === 'newest-window') {
@@ -120,17 +120,8 @@ export function syncedTo(
 }
 
 /**
- * The oldest message with a round that the newest ones reach back to without a
- * gap. While history is read from the oldest on, messages up to the cursor are
- * held too, but some between those and the newest may not be.
+ * Whether history is still to be read, from the oldest message on. Until then a
+ * chat can hold its oldest and its newest messages, but not all between.
  */
-export function oldestWithoutGap(
-  messages: readonly Message[],
-  { cursor, floor = 0 }: SyncState
-): Message | undefined {
-  const readTo = cursor !== null && cursor < floor ? cursor : 0;
-  return messages.find(
-    ({ confirmedRound, sourceId = Infinity }) =>
-      confirmedRound && sourceId > readTo
-  );
-}
+export const isReadingHistory = ({ cursor, floor = 0 }: SyncState): boolean =>
+  cursor !== null && cursor < floor;

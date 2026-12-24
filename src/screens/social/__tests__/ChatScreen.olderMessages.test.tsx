@@ -75,12 +75,11 @@ jest.mock('@/components/social/MessageBubble', () => ({
   ),
 }));
 
-const message = (id: string, confirmedRound?: number, sourceId?: number) => ({
+const message = (id: string, confirmedRound?: number) => ({
   id,
   direction: 'received',
   status: 'confirmed',
   confirmedRound,
-  sourceId,
 });
 const more = (beforeRound: number) => ({
   hasMore: true,
@@ -136,28 +135,16 @@ it('starts at the newest when no message has a round', async () => {
 });
 
 it.each([
-  ['above what a history sync has read so far', 5, 41],
-  ['at the oldest message before that sync has read any', 0, 11],
-  ['at the oldest message once that sync is done', 9, 11],
-])('starts %s', async (_name, cursor, start) => {
-  // What is between the first two may not be read yet.
-  mockMessages = [
-    message('HISTORY', 10, 5),
-    message('OLD', 40, 8),
-    message('NEW', 50, 9),
-  ];
+  ['the newest message while history is read from the oldest on', 5, undefined],
+  ['the newest message before any of that history was saved', 0, undefined],
+  ['the oldest message once the history is read', 9, 41],
+])('starts at %s', async (_name, cursor, start) => {
   mockStore.syncState = { cursor, floor: 9 };
   const view = await render(<ChatScreen />);
   await reachEnd(view);
-  expect(starts()).toEqual([start]);
-});
-
-it('starts at the newest when a history sync has read all that is held', async () => {
-  mockMessages = [message('HISTORY', 10, 4), message('NEW', 20, 5)];
-  mockStore.syncState = { cursor: 5, floor: 9 };
-  const view = await render(<ChatScreen />);
+  expect(starts()).toStrictEqual([start]);
   await reachEnd(view);
-  expect(starts()).toStrictEqual([undefined]);
+  expect(starts()).toEqual([20]);
 });
 
 it('waits for another scroll after a read that was cut short', async () => {

@@ -1539,6 +1539,43 @@ describe('the first sync of an account with more messages than one page', () => 
     }
   );
 
+  it('scrolling back finds what a history that is not read yet left out', async () => {
+    mockRows = unreadable(1, 700);
+    for (const id of [20, 550, 690])
+      mockRows[id - 1] = await received(id, oldKey);
+    mockDuringFetch = () => {
+      if (mockFetches.at(-1) === 500) lock();
+    };
+    await sync();
+    await recover();
+    expect(texts()).toEqual(['message 20', 'message 690']);
+    const { hasMore } = await store().fetchOlderMessages(
+      ME.addr,
+      FRIEND.addr,
+      undefined
+    );
+    expect(hasMore).toBe(true);
+    expect(texts()).toEqual(['message 20', 'message 550', 'message 690']);
+  });
+
+  it('counts only the newest page as unread after MIMIR and the keys were both missing', async () => {
+    await setUp();
+    mockMimirUp = false;
+    mockDuringRecords = () => {
+      throw new Error('down');
+    };
+    await sync();
+    expect(texts()).toEqual(['message 200']);
+    expect(await savedSync()).toBeNull();
+
+    mockMimirUp = true;
+    mockDuringRecords = () => {};
+    now += 60_000;
+    await sync();
+    await expectAllRead();
+    expect(unread()).toBe(1);
+  });
+
   it('saves no cursor from the indexer, and reads everything once MIMIR is back', async () => {
     await setUp();
     mockMimirUp = false;
