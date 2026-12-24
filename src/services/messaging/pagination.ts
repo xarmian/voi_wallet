@@ -28,8 +28,9 @@ export const MAX_DRAIN_PAGES = 1000;
  * How many pages a sync reads before it saves them and its cursor, so that an
  * interrupted one goes on from there. With pages of 100 messages that is 500,
  * which most syncs never reach, and is a short enough time to lose even where
- * opening messages is slow. Each save writes all the messages of the account,
- * so saving after every page would cost more and more in a long history.
+ * opening messages is slow. A save writes only the rows that changed, but it
+ * compares all the messages of the account, so saving after every page would
+ * cost more and more in a long history.
  */
 export const SYNC_CHUNK_PAGES = 5;
 
