@@ -38,7 +38,7 @@ import {
   useAccounts,
 } from '@/store/walletStore';
 import { formatNativeBalance, formatAssetBalance } from '@/utils/bigint';
-import { fiatValueOfNative } from '@/utils/fiatValue';
+import { fiatValueOfAsset, fiatValueOfNative } from '@/utils/fiatValue';
 import { formatCurrency } from '@/utils/formatting';
 import {
   toErrorAlert,
@@ -92,6 +92,8 @@ interface AssetDetailRouteParams {
 
 // Stable empty reference so a scope mismatch does not churn list identity.
 const EMPTY_TRANSACTIONS: TransactionInfo[] = [];
+/** Shown for a held token without a usable price, as in the asset list. */
+const NO_PRICE = '--';
 
 /**
  * An asset on the active network. Opened for another network (from a link, or
@@ -393,16 +395,8 @@ function AssetDetailContent() {
     const asset = getAsset();
     if (!asset?.amount) return formatCurrency(0);
 
-    // For non-mapped assets, use the simple calculation
-    if (!asset.usdValue) return formatCurrency(0);
-
-    const unitPrice = parseFloat(asset.usdValue);
-    const amount =
-      typeof asset.amount === 'bigint' ? Number(asset.amount) : asset.amount;
-    const normalizedBalance = amount / 10 ** asset.decimals;
-    const totalUsdValue = normalizedBalance * unitPrice;
-
-    return formatCurrency(totalUsdValue);
+    const value = fiatValueOfAsset(asset);
+    return value === null ? NO_PRICE : formatCurrency(value);
   };
 
   const calculateNativeUsdValue = () => {
@@ -825,10 +819,18 @@ function AssetDetailContent() {
             <Text
               style={styles.balanceUsd}
               accessibilityLabel={
-                usdValue === null ? 'Price loading' : undefined
+                usdValue === null
+                  ? 'Price loading'
+                  : usdValue === NO_PRICE
+                    ? 'No price available'
+                    : undefined
               }
             >
-              {usdValue === null ? '—' : `${usdValue} USD`}
+              {usdValue === null
+                ? '—'
+                : usdValue === NO_PRICE
+                  ? NO_PRICE
+                  : `${usdValue} USD`}
             </Text>
           </>
         ) : accountBalance.isLoading ? (

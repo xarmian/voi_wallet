@@ -48,6 +48,24 @@ it('keeps the spoken name, formatted amounts and press action without blur', asy
   expect(view.getByText(asset.symbol)).toHaveStyle({ fontWeight: '600' });
 });
 
+it.each([undefined, '0', 'invalid'])(
+  'shows no value for a holding at price %p',
+  async (usdValue) => {
+    const gold = { assetId: 9, name: 'Gold Token', amount: 5n, decimals: 0 };
+    const view = await render(
+      <AssetItem asset={{ ...gold, usdValue }} onPress={jest.fn()} />
+    );
+    expect(view.getByText('--')).toBeTruthy();
+    expect(view.queryByText(/\$/)).toBeNull();
+  }
+);
+
+it('shows no value for a zero amount', async () => {
+  const gold = { assetId: 9, amount: 0n, decimals: 0, usdValue: '2' };
+  const view = await render(<AssetItem asset={gold} onPress={jest.fn()} />);
+  expect(view.getByText('--')).toBeTruthy();
+});
+
 it('renders again only when its props change', async () => {
   const onPress = jest.fn();
   const gold = { assetId: 9, name: 'Gold Token', amount: 1n, decimals: 0 };

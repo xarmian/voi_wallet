@@ -37,7 +37,11 @@ import {
   useRekeyDisplayStatuses,
   type RekeyDisplayEntry,
 } from '@/store/rekeyDisplayStatus';
-import { fiatValueOfBalance, fiatValueOfNative } from '@/utils/fiatValue';
+import {
+  fiatValueOfAsset,
+  fiatValueOfBalance,
+  fiatValueOfNative,
+} from '@/utils/fiatValue';
 import { unresolvedAssetsText } from '@/utils/unresolvedAssets';
 import { formatCurrency } from '@/utils/formatting';
 import { isAccountNotFoundError } from '@/utils/errorMapping';
@@ -52,7 +56,6 @@ import {
   type MimirKeyType,
 } from '@/utils/accountKeyType';
 import { redactError } from '@/utils/logRedaction';
-import type { AssetBalance } from '@/types/wallet';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { BalanceRefreshIndicator } from '@/components/common/BalanceRefreshIndicator';
 import Animated from 'react-native-reanimated';
@@ -291,15 +294,6 @@ export default function AccountInfoScreen() {
       setChainAccount({ key: `${displayAddress}:${currentNetwork}`, info });
   }, [displayAddress, currentNetwork]);
 
-  // USD value of one held asset (not the native token).
-  const calculateAssetValue = useCallback((asset: AssetBalance): number => {
-    if (!asset.usdValue || !asset.amount) return 0;
-    const unitPrice = parseFloat(asset.usdValue);
-    const amount =
-      typeof asset.amount === 'bigint' ? Number(asset.amount) : asset.amount;
-    return (amount / 10 ** asset.decimals) * unitPrice;
-  }, []);
-
   const nativeValue = accountBalance
     ? fiatValueOfNative(accountBalance, currentNetworkConfig)
     : null;
@@ -332,7 +326,7 @@ export default function AccountInfoScreen() {
           asset.unitName ||
           asset.name ||
           `Asset ${asset.assetId}`,
-        value: calculateAssetValue(asset),
+        value: fiatValueOfAsset(asset) ?? 0,
         imageUrl: asset.imageUrl,
       })),
     ].filter((entry) => entry.value >= 0.01); // Filter dust
@@ -355,7 +349,7 @@ export default function AccountInfoScreen() {
 
     // Sort by value descending
     return data.sort((a, b) => b.population - a.population);
-  }, [accountBalance, nativeToken, nativeValue, calculateAssetValue]);
+  }, [accountBalance, nativeToken, nativeValue]);
 
   // One card: the active network.
   const getNetworkBreakdown = useCallback((): NetworkStats[] => {

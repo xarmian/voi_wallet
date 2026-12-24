@@ -43,7 +43,7 @@ import {
 } from '@/store/walletStore';
 import { NetworkService, NetworkStatus } from '@/services/network';
 import { shouldSkipForOffline } from '@/services/network/offline';
-import { fiatValueOfBalance } from '@/utils/fiatValue';
+import { fiatValueOfAsset, fiatValueOfBalance } from '@/utils/fiatValue';
 import { unresolvedAssetsText } from '@/utils/unresolvedAssets';
 import { formatCurrency } from '@/utils/formatting';
 import {
@@ -730,19 +730,9 @@ export default function HomeScreen() {
 
       // Apply value threshold filter (USD)
       if (assetFilterValueThreshold !== null && assetFilterValueThreshold > 0) {
-        filtered = filtered.filter((asset) => {
-          if (!asset.usdValue || !asset.amount) return false;
-
-          const unitPrice = parseFloat(asset.usdValue);
-          const amount =
-            typeof asset.amount === 'bigint'
-              ? Number(asset.amount)
-              : asset.amount;
-          const normalizedBalance = amount / 10 ** asset.decimals;
-          const totalUsdValue = normalizedBalance * unitPrice;
-
-          return totalUsdValue >= assetFilterValueThreshold!;
-        });
+        filtered = filtered.filter(
+          (asset) => (fiatValueOfAsset(asset) ?? 0) >= assetFilterValueThreshold
+        );
       }
 
       // Sort assets
@@ -784,25 +774,8 @@ export default function HomeScreen() {
 
           compareValue = normalizedBalanceA - normalizedBalanceB;
         } else if (assetSortBy === 'value') {
-          let valueA = 0;
-          if (a.usdValue && a.amount) {
-            const unitPrice = parseFloat(a.usdValue);
-            const amount =
-              typeof a.amount === 'bigint' ? Number(a.amount) : a.amount;
-            const normalizedBalance = amount / 10 ** a.decimals;
-            valueA = normalizedBalance * unitPrice;
-          }
-
-          let valueB = 0;
-          if (b.usdValue && b.amount) {
-            const unitPrice = parseFloat(b.usdValue);
-            const amount =
-              typeof b.amount === 'bigint' ? Number(b.amount) : b.amount;
-            const normalizedBalance = amount / 10 ** b.decimals;
-            valueB = normalizedBalance * unitPrice;
-          }
-
-          compareValue = valueA - valueB;
+          compareValue =
+            (fiatValueOfAsset(a) ?? 0) - (fiatValueOfAsset(b) ?? 0);
         }
 
         return assetSortOrder === 'asc' ? compareValue : -compareValue;

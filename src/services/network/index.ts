@@ -1113,7 +1113,7 @@ export class NetworkService {
         // The UI component will multiply by the normalized amount
         return {
           ...asset,
-          usdValue: price.toFixed(6), // Store unit price, not total value
+          usdValue: String(price), // Store unit price, not total value
         };
       }
       return asset;
