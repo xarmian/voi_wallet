@@ -102,6 +102,11 @@ import {
 } from '@/services/wipe/deadline';
 import { claimWipeOutcome } from '@/services/wipe/outcomeOwner';
 import { WipeCachesIncompleteError, WipeIncompleteError } from '@/types/wallet';
+import {
+  installCoveredAlerts,
+  resetCoveredAlertsForTests,
+} from '@/utils/coveredAlerts';
+import { resetCoverForTests, setCovered } from '@/utils/lockCover';
 
 // Auto-confirm the two confirmation alerts (Reset, then Delete Everything).
 const autoConfirm = () =>
@@ -182,6 +187,23 @@ test('the first dialog states what is deleted and what is kept; the final button
   );
   const finalButtons = alertSpy.mock.calls[1][2] ?? [];
   expect(finalButtons.map((b) => b.text)).toContain('Delete Everything');
+});
+
+test('both dialogs show and their buttons work while the lock cover is up', async () => {
+  const native = autoConfirm();
+  installCoveredAlerts();
+  setCovered(true);
+  try {
+    await pressDeleteEverything();
+    expect(native.mock.calls.map(([title]) => title)).toEqual([
+      'Reset Application',
+      'Final Confirmation',
+    ]);
+    expect(mockWipe).toHaveBeenCalledTimes(1);
+  } finally {
+    resetCoveredAlertsForTests();
+    resetCoverForTests();
+  }
 });
 
 describe('a wipe whose only failure is a library cache (TASK-597)', () => {

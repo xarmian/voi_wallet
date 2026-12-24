@@ -3,6 +3,11 @@ import { Alert } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { AccountSecureStorage } from '@/services/secure';
 import { resetCoverForTests, setCovered } from '@/utils/lockCover';
+import {
+  installCoveredAlerts,
+  resetCoveredAlertsForTests,
+} from '@/utils/coveredAlerts';
+import { PinChangeOutcomeUnknownError } from '@/types/wallet';
 import ChangePinScreen from '../ChangePinScreen';
 
 const mockNavigation = { goBack: jest.fn() };
@@ -173,4 +178,46 @@ it('finishes a change already in flight with the captured entries', async () => 
   );
   expect(mockAuth.recheckAuthState).toHaveBeenCalledTimes(1);
   expect(jest.mocked(Alert.alert).mock.calls[0]?.[0] === 'Updated').toBe(true);
+});
+
+it('says how to unlock while still covered when the outcome is unknown', async () => {
+  const native = jest.mocked(Alert.alert);
+  installCoveredAlerts();
+  try {
+    const write = Promise.withResolvers<void>();
+    storage.changePin.mockReturnValueOnce(write.promise);
+    await render(<ChangePinScreen />);
+    await enter(currentPin);
+    await enter(newPin);
+    await enter(newPin);
+    await act(async () => setCovered(true));
+    await act(async () =>
+      write.reject(new PinChangeOutcomeUnknownError(new Error('x')))
+    );
+    expect(native.mock.calls.map(([title]) => title)).toEqual([
+      "Couldn't confirm the change",
+    ]);
+  } finally {
+    resetCoveredAlertsForTests();
+  }
+});
+
+it('says once that the first PIN is set, and OK works over the lock it causes', async () => {
+  const native = jest.mocked(Alert.alert);
+  installCoveredAlerts();
+  try {
+    storage.getCredentialSource.mockResolvedValueOnce(null);
+    mockNavigation.goBack.mockClear();
+    await render(<ChangePinScreen />);
+    await enter(newPin);
+    await enter(newPin);
+    expect(native.mock.calls.map(([title]) => title)).toEqual(['Security Set']);
+    // A wallet that had no PIN locks once it has one; the cover comes up
+    // under the alert.
+    await act(async () => setCovered(true));
+    await act(async () => native.mock.calls[0][2]?.[0].onPress?.());
+    expect(mockNavigation.goBack).toHaveBeenCalledTimes(1);
+  } finally {
+    resetCoveredAlertsForTests();
+  }
 });

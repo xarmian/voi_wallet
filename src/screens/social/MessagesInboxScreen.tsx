@@ -6,6 +6,7 @@ import {
   spokenNames,
   safeNetworkName,
 } from '@/utils/friendLabel';
+import { isCovered, subscribeCovered } from '@/utils/lockCover';
 import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
@@ -309,6 +310,19 @@ function MessagesInbox() {
     }
   };
 
+  // The action sheet that is open, if any. It draws above the lock cover, so it
+  // closes when the cover comes up.
+  const openSheet = useRef<object | null>(null);
+  useEffect(
+    () =>
+      subscribeCovered(() => {
+        if (!isCovered() || !openSheet.current) return;
+        openSheet.current = null;
+        ActionSheetIOS.dismissActionSheet();
+      }),
+    []
+  );
+
   // Handle hiding/unhiding a thread
   const handleHideThread = useCallback(
     (friendAddress: string, friendName: string) => {
@@ -317,6 +331,8 @@ function MessagesInbox() {
       const actionLower = isHidden ? 'unhide' : 'hide';
 
       if (Platform.OS === 'ios') {
+        const sheet = {};
+        openSheet.current = sheet;
         ActionSheetIOS.showActionSheetWithOptions(
           {
             options: ['Cancel', `${action} Conversation`],
@@ -326,7 +342,10 @@ function MessagesInbox() {
             message: `Do you want to ${actionLower} this conversation?`,
           },
           (buttonIndex) => {
-            if (buttonIndex === 1) {
+            // A choice from a sheet the cover closed does nothing.
+            if (openSheet.current !== sheet) return;
+            openSheet.current = null;
+            if (buttonIndex === 1 && !isCovered()) {
               if (isHidden) {
                 unhideThread(friendAddress);
               } else {

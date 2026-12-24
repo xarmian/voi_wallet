@@ -14,6 +14,11 @@ import {
   wipeIncompleteNotice,
 } from '../notices';
 import { WipeCachesIncompleteError, WipeIncompleteError } from '@/types/wallet';
+import {
+  installCoveredAlerts,
+  resetCoveredAlertsForTests,
+} from '@/utils/coveredAlerts';
+import { resetCoverForTests, setCovered } from '@/utils/lockCover';
 
 describe('wipeIncompleteNotice', () => {
   test.each([
@@ -120,6 +125,32 @@ describe('restart on acknowledgement', () => {
       expect(restartAfterWipe).toHaveBeenCalledTimes(1);
     }
   );
+  describe('while the lock cover is up', () => {
+    let native: jest.SpyInstance<void, Parameters<typeof Alert.alert>>;
+    beforeEach(() => {
+      native = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+      installCoveredAlerts();
+      setCovered(true);
+    });
+    afterEach(() => {
+      resetCoveredAlertsForTests();
+      resetCoverForTests();
+    });
+    test('the complete notice shows, and OK restarts', () => {
+      showWipeCompleteNotice();
+      expect(native).toHaveBeenCalledTimes(1);
+      native.mock.calls[0][2]?.[0].onPress?.();
+      expect(restartAfterWipe).toHaveBeenCalledTimes(1);
+    });
+    test('the incomplete notice shows', () => {
+      showWipeIncompleteNotice(new WipeIncompleteError(['storage']));
+      expect(native).toHaveBeenCalledWith(
+        WIPE_INCOMPLETE_NOTICE.title,
+        WIPE_INCOMPLETE_NOTICE.body,
+        [{ text: 'OK' }]
+      );
+    });
+  });
   test('plain incomplete notice keeps the old shape and never restarts', () => {
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     showWipeIncompleteNotice(new WipeIncompleteError(['storage']));

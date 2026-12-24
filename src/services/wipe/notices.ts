@@ -1,5 +1,6 @@
-import { Alert, Platform } from 'react-native';
+import { Platform } from 'react-native';
 import { WipeCachesIncompleteError } from '@/types/wallet';
+import { showAlertOverLock } from '@/utils/coveredAlerts';
 import { WEB_DATA_CACHE_NAME } from './constants';
 import { restartAfterWipe } from './restart';
 
@@ -66,14 +67,14 @@ function show(
     window.alert(`${notice.title}\n\n${notice.body}`);
     onAcknowledge?.();
   } else if (onAcknowledge) {
-    Alert.alert(
+    showAlertOverLock(
       notice.title,
       notice.body,
       [{ text: 'OK', onPress: onAcknowledge }],
       { cancelable: false }
     );
   } else {
-    Alert.alert(notice.title, notice.body, [{ text: 'OK' }]);
+    showAlertOverLock(notice.title, notice.body, [{ text: 'OK' }]);
   }
 }
 

@@ -12,7 +12,6 @@ import React, {
   useSyncExternalStore,
 } from 'react';
 import {
-  Alert,
   AppState,
   View,
   Text,
@@ -54,6 +53,7 @@ import {
 import type { WipeCachesIncompleteError } from '@/types/wallet';
 import { hapticNotify } from '@/utils/haptics';
 import { redactError } from '@/utils/logRedaction';
+import { showAlertOverLock } from '@/utils/coveredAlerts';
 import { SECURITY_CONFIG, SECURITY_MESSAGES } from '@/config/security';
 
 // Cross-platform alert helper
@@ -80,7 +80,7 @@ const showAlert = (
       buttons?.[0]?.onPress?.();
     }
   } else {
-    Alert.alert(title, message, buttons);
+    showAlertOverLock(title, message, buttons);
   }
 };
 
