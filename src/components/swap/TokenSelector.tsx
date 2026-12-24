@@ -14,7 +14,13 @@ import { PeraVerificationBadge } from '@/components/pera/PeraVerificationBadge';
 import { usePeraAssetDetails } from '@/hooks/usePeraAssetDetails';
 import { useMotion } from '@/hooks/useMotion';
 import { useCoverPaused } from '@/hooks/useCoverPaused';
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, {
+  useCallback,
+  useState,
+  useEffect,
+  useMemo,
+  useRef,
+} from 'react';
 import {
   View,
   Text,
@@ -30,6 +36,8 @@ import {
   Keyboard,
 } from 'react-native';
 import { AppModal } from '@/components/common/AppModal';
+import { ErrorStateView } from '@/components/common/ErrorStateView';
+import { StatusRegion } from '@/components/common/StatusRegion';
 import { Image } from 'expo-image';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useTheme } from '../../contexts/ThemeContext';
@@ -43,6 +51,7 @@ import {
   getTokenImageSource,
   type TokenImageSource,
 } from '../../utils/tokenImages';
+import { getUserFacingMessage } from '@/utils/errorMapping';
 import { redactError } from '@/utils/logRedaction';
 import { unresolvedAssetAmount } from '@/utils/unresolvedAssets';
 
@@ -70,11 +79,34 @@ interface TokenCatalog {
   tokens: SwapToken[];
 }
 
+/** Why the provider's tokens could not be loaded, with their network. */
+interface CatalogFailure {
+  networkId: NetworkId;
+  error: unknown;
+}
+
 /** A fetched balance, with whose it is. Null when the fetch failed. */
 interface FetchedBalance {
   address: string;
   networkId: NetworkId;
   balance: AccountBalance | null;
+  /** Why the fetch failed; dropped as soon as another one is due. */
+  failure: { error: unknown } | null;
+}
+
+const LIST_LOAD_FAILED = "We couldn't load the token list.";
+const BALANCE_LOAD_FAILED = "We couldn't load this account's balance.";
+
+/**
+ * Runs `reset` in the render in which `key` changes, before anything of that
+ * render is shown. An effect would leave one frame with the old state.
+ */
+function useResetOnChange(key: string, reset: () => void) {
+  const [prevKey, setPrevKey] = useState(key);
+  if (key !== prevKey) {
+    setPrevKey(key);
+    reset();
+  }
 }
 
 function enrichTokensWithBalances(
@@ -366,6 +398,12 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
   const styles = createStyles(theme);
 
   const [catalog, setCatalog] = useState<TokenCatalog | null>(null);
+  const [catalogFailure, setCatalogFailure] = useState<CatalogFailure | null>(
+    null
+  );
+  // Raised by Retry, to load again.
+  const [catalogAttempt, setCatalogAttempt] = useState(0);
+  const [balanceAttempt, setBalanceAttempt] = useState(0);
   const [loadingBalance, setLoadingBalance] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const { reduced } = useMotion();
@@ -391,10 +429,48 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
     (state) => state.accountStates[accountId]?.balance
   );
 
+  const storeBalanceError = useWalletStore(
+    (state) => state.accountStates[accountId]?.balanceError
+  );
+  const isStoreBalanceLoading = useWalletStore(
+    (state) => state.accountStates[accountId]?.isBalanceLoading
+  );
+  const loadAccountBalance = useWalletStore(
+    (state) => state.loadAccountBalance
+  );
+
   // The store balance lacks the proper ASA structure for the other networks, so
   // theirs is fetched.
   const usesStoreBalance =
     !networkId || !!networkCapability(networkId, 'arc200');
+
+  const needsStoreBalance = usesStoreBalance && !singleNetworkBalance;
+  // The store keeps the error of an earlier load until the next one is under
+  // way, so its error counts only once the load asked for here has ended.
+  const [storeLoadEnded, setStoreLoadEnded] = useState(false);
+  const storeLoadRequestRef = useRef(0);
+  const awaitStoreLoad = useCallback(async (load: Promise<void>) => {
+    const requestId = ++storeLoadRequestRef.current;
+    await load;
+    if (requestId === storeLoadRequestRef.current) setStoreLoadEnded(true);
+  }, []);
+
+  useResetOnChange(
+    `${visible}:${accountId}:${address}:${needsStoreBalance}`,
+    () => setStoreLoadEnded(false)
+  );
+  // Keyed on what is missing, not on the error, so a failure starts no loop.
+  useEffect(() => {
+    if (!visible || !address || !needsStoreBalance) return;
+    void awaitStoreLoad(loadAccountBalance(accountId));
+  }, [
+    visible,
+    accountId,
+    address,
+    needsStoreBalance,
+    loadAccountBalance,
+    awaitStoreLoad,
+  ]);
 
   // A new store balance is the signal that a balance moved, so it fetches again.
   // Cancellation-guarded: a fetch for an earlier account, network or store
@@ -406,6 +482,7 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
     const loadNetworkBalance = async () => {
       setLoadingBalance(true);
       let balance: AccountBalance | null = null;
+      let failure: FetchedBalance['failure'] = null;
       try {
         balance =
           await NetworkService.getInstance(networkId).getAccountBalance(
@@ -413,9 +490,10 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
           );
       } catch (error) {
         console.error('Error loading network balance:', redactError(error));
+        failure = { error };
       }
       if (cancelled) return;
-      setFetchedBalance({ address, networkId, balance });
+      setFetchedBalance({ address, networkId, balance, failure });
       setLoadingBalance(false);
     };
 
@@ -425,7 +503,22 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
       cancelled = true;
       setLoadingBalance(false);
     };
-  }, [visible, address, networkId, usesStoreBalance, singleNetworkBalance]);
+  }, [
+    visible,
+    address,
+    networkId,
+    usesStoreBalance,
+    singleNetworkBalance,
+    balanceAttempt,
+  ]);
+
+  // Only the error goes: without its balance, the store's still stands in.
+  const dropFetchFailure = () =>
+    setFetchedBalance((held) => held && { ...held, failure: null });
+  useResetOnChange(
+    `${visible}:${address}:${networkId}:${!!singleNetworkBalance}`,
+    dropFetchFailure
+  );
 
   // Checked at render: after a switch, the balance in state is still the one of
   // the previous account or network.
@@ -449,9 +542,6 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
     setPrevVisible(visible);
     if (!visible) {
       setSearchQuery('');
-    } else if (catalog?.tokens.length === 0) {
-      // An empty list may be a failed load: show the new load, not 'No tokens'.
-      setCatalog(null);
     }
   }
 
@@ -475,29 +565,31 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
 
   const catalogNetworkId = networkId ?? getActiveNetworkId();
 
+  // A new load follows each of these, so the last failure is no longer true.
+  useResetOnChange(`${visible}:${catalogNetworkId}`, () =>
+    setCatalogFailure(null)
+  );
+
   useEffect(() => {
     if (!visible) return;
     const requestId = ++loadTokensRequestRef.current;
 
     const loadTokens = async () => {
-      let tokens: SwapToken[] = [];
       try {
-        tokens = await SwapService.getProvider(catalogNetworkId).getTokens();
+        const tokens =
+          await SwapService.getProvider(catalogNetworkId).getTokens();
+        if (requestId !== loadTokensRequestRef.current) return;
+        setCatalog({ networkId: catalogNetworkId, tokens });
       } catch (error) {
         console.error('Error loading tokens:', error);
+        if (requestId !== loadTokensRequestRef.current) return;
+        // A list already held for this network stays.
+        setCatalogFailure({ networkId: catalogNetworkId, error });
       }
-      if (requestId !== loadTokensRequestRef.current) return;
-      // The providers return an empty list when a load fails, so it never
-      // replaces a list already held for this network.
-      setCatalog((held) =>
-        tokens.length === 0 && held?.networkId === catalogNetworkId
-          ? held
-          : { networkId: catalogNetworkId, tokens }
-      );
     };
 
     loadTokens();
-  }, [visible, catalogNetworkId]);
+  }, [visible, catalogNetworkId, catalogAttempt]);
 
   const catalogTokens =
     catalog?.networkId === catalogNetworkId ? catalog.tokens : null;
@@ -529,6 +621,39 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
         token.id.toString().includes(query)
     );
   }, [tokens, searchQuery]);
+
+  const listFailure =
+    !catalogTokens && catalogFailure?.networkId === catalogNetworkId
+      ? catalogFailure
+      : null;
+  const storeFailure =
+    needsStoreBalance &&
+    storeLoadEnded &&
+    !isStoreBalanceLoading &&
+    storeBalanceError
+      ? { error: storeBalanceError }
+      : null;
+  const fetchFailure =
+    !usesStoreBalance && !accountBalance
+      ? (ownFetchedBalance?.failure ?? null)
+      : null;
+  const shownFailure = listFailure ?? storeFailure ?? fetchFailure;
+  const failureFallback = listFailure ? LIST_LOAD_FAILED : BALANCE_LOAD_FAILED;
+
+  const handleRetry = () => {
+    if (listFailure) {
+      setCatalogFailure(null);
+      setCatalogAttempt((attempt) => attempt + 1);
+    }
+    if (storeFailure) {
+      setStoreLoadEnded(false);
+      void awaitStoreLoad(loadAccountBalance(accountId, true));
+    }
+    if (fetchFailure) {
+      dropFetchFailure();
+      setBalanceAttempt((attempt) => attempt + 1);
+    }
+  };
 
   const handleSelectToken = (token: SwapToken) => {
     Keyboard.dismiss();
@@ -629,7 +754,24 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
                 </View>
 
                 {/* Token List */}
-                {!tokens ? (
+                <StatusRegion
+                  message={
+                    shownFailure &&
+                    getUserFacingMessage(shownFailure.error, {
+                      fallbackMessage: failureFallback,
+                    })
+                  }
+                >
+                  {!!shownFailure && (
+                    <ErrorStateView
+                      error={shownFailure.error}
+                      fallbackMessage={failureFallback}
+                      onRetry={handleRetry}
+                      testID="token-selector-error"
+                    />
+                  )}
+                </StatusRegion>
+                {shownFailure ? null : !tokens ? (
                   <View style={styles.loadingContainer}>
                     <ActivityIndicator
                       size="large"

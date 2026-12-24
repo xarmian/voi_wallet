@@ -163,8 +163,8 @@ export class DeflexSwapService implements SwapProvider {
       return tokens;
     } catch (error) {
       console.error('Failed to fetch tokens from Tinyman ASA list:', error);
-      // Return cached data if available
-      return this.tokensCache?.data || [];
+      if (this.tokensCache) return this.tokensCache.data;
+      throw error;
     }
   }
 

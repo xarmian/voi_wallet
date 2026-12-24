@@ -88,12 +88,6 @@ class SnowballSwapAdapter implements SwapProvider {
 
   async getTokens(): Promise<SwapToken[]> {
     const tokens = await this.service.getTokens();
-
-    // Ensure we have an array
-    if (!Array.isArray(tokens)) {
-      return [];
-    }
-
     return tokens
       .filter((t) => !t.is_wrapped) // Filter out wrapped tokens
       .map((t) => this.convertToken(t));

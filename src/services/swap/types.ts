@@ -85,7 +85,8 @@ export interface UnifiedSwapQuote {
  */
 export interface SwapProvider {
   /**
-   * Get list of available tokens for swapping
+   * Get list of available tokens for swapping. Rejects when the load fails and
+   * no list is cached, so an empty list means there are none.
    */
   getTokens(): Promise<SwapToken[]>;
 
