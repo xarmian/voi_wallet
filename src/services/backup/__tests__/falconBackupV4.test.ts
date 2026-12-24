@@ -850,9 +850,21 @@ describe('the file-restore scan queue stops and drains', () => {
   const flush = async () => {
     for (let i = 0; i < 50; i++) await tick();
   };
-  const until = async (done: () => boolean) => {
-    for (let i = 0; i < 10_000 && !done(); i++) await tick();
-    expect(done()).toBe(true);
+  /**
+   * `reached` resolves at the `count`th hit. The candidate hashing yields on
+   * timers, so no number of event-loop turns is sure to outlast it.
+   */
+  const milestone = (count = 1) => {
+    let hits = 0;
+    let resolve!: () => void;
+    const reached = new Promise<void>((done) => {
+      resolve = done;
+    });
+    const hit = () => {
+      hits += 1;
+      if (hits === count) resolve();
+    };
+    return { hit, reached };
   };
 
   /** The real background scan, with the flag on and `run` as the scan. */
@@ -893,9 +905,10 @@ describe('the file-restore scan queue stops and drains', () => {
     return { fire: () => held!() };
   }
 
-  /** A scan that runs until it is cancelled. */
-  const untilCancelled = () =>
-    jest.fn(
+  /** A scan that runs until it is cancelled; `started` resolves as it starts. */
+  const untilCancelled = () => {
+    const start = milestone();
+    const run = jest.fn(
       (options: SaltScanOptions) =>
         new Promise<SaltScanResult>((resolve) => {
           options.signal!.addEventListener('abort', () =>
@@ -906,8 +919,11 @@ describe('the file-restore scan queue stops and drains', () => {
               candidateCount: 0,
             })
           );
+          start.hit();
         })
     );
+    return { run, started: start.reached };
+  };
 
   const twoAccounts = () =>
     performFullRestore(
@@ -926,10 +942,10 @@ describe('the file-restore scan queue stops and drains', () => {
   });
 
   it('dismissing the notice during scan 1 of 2: scan 2 never starts and nothing is published', async () => {
-    const run = untilCancelled();
+    const { run, started } = untilCancelled();
     scanWith(run);
     await twoAccounts();
-    await until(() => run.mock.calls.length === 1);
+    await started;
     expect(useRestoreNoticeStore.getState().notice?.scans).toHaveLength(1);
     // What the notice's dismiss does: cancel the scans, then clear it.
     postQuantumScan.cancelBackgroundSaltScans();
@@ -941,7 +957,7 @@ describe('the file-restore scan queue stops and drains', () => {
 
   /** A background re-run in flight (it shows no notice while it runs). */
   async function runningRescan() {
-    const run = untilCancelled();
+    const { run, started } = untilCancelled();
     const result = realStartScan(
       {
         accountId: 'rescanned',
@@ -954,7 +970,7 @@ describe('the file-restore scan queue stops and drains', () => {
       },
       { enabled: () => true, available: () => true, run }
     );
-    await until(() => run.mock.calls.length === 1);
+    await started;
     expect(useRestoreNoticeStore.getState().notice).toBeNull();
     const signal = () => run.mock.calls[0][0].signal!;
     return { result, aborted: () => signal().aborted };
@@ -962,13 +978,13 @@ describe('the file-restore scan queue stops and drains', () => {
 
   it('a file restore with post-quantum accounts cancels a re-run in flight, then runs its own queue', async () => {
     const rescan = await runningRescan();
-    const run = untilCancelled();
+    const { run, started } = untilCancelled();
     scanWith(run);
     await twoAccounts();
     expect(rescan.aborted()).toBe(true);
     expect((await rescan.result)?.status).toBe('cancelled');
     // Its own queue was built after the cancel: scan 1 starts.
-    await until(() => run.mock.calls.length === 1);
+    await started;
     const rows = useRestoreNoticeStore.getState().notice!.scans;
     expect(rows).toHaveLength(1);
     expect(rows[0].accountId).not.toBe('rescanned');
@@ -993,10 +1009,10 @@ describe('the file-restore scan queue stops and drains', () => {
   });
 
   it('a cancel during scan 1 of 2: scan 2 never starts', async () => {
-    const run = untilCancelled();
+    const { run, started } = untilCancelled();
     scanWith(run);
     await twoAccounts();
-    await until(() => run.mock.calls.length === 1);
+    await started;
     postQuantumScan.cancelBackgroundSaltScans();
     await flush();
     expect(run).toHaveBeenCalledTimes(1);
@@ -1006,10 +1022,10 @@ describe('the file-restore scan queue stops and drains', () => {
   });
 
   it('a wipe during scan 1 of 2: scan 2 never starts, during the wipe or after it', async () => {
-    const run = untilCancelled();
+    const { run, started } = untilCancelled();
     scanWith(run);
     await twoAccounts();
-    await until(() => run.mock.calls.length === 1);
+    await started;
     openWipeWindow();
     runWipeResets();
     await flush();
@@ -1025,13 +1041,18 @@ describe('the file-restore scan queue stops and drains', () => {
     const inFlight = new Map<string, number>();
     const peak = new Map<string, number>();
     const held: (() => void)[] = [];
+    const allHeld = milestone(8);
+    const secondScan = milestone(2);
     let hold = true;
     const lookup = async (_address: string, networkId: string) => {
       const now = (inFlight.get(networkId) ?? 0) + 1;
       inFlight.set(networkId, now);
       peak.set(networkId, Math.max(peak.get(networkId) ?? 0, now));
       if (hold) {
-        await new Promise<void>((resolve) => held.push(resolve));
+        await new Promise<void>((resolve) => {
+          held.push(resolve);
+          allHeld.hit();
+        });
       } else {
         await tick();
       }
@@ -1051,12 +1072,13 @@ describe('the file-restore scan queue stops and drains', () => {
           timeoutMs: runs.length === 0 ? TIME_BOX_MS : 60_000,
         });
         runs.push(run);
+        secondScan.hit();
         return run;
       });
     const timeBox = holdTimeBox();
     await twoAccounts();
-    await until(() => runs.length === 1);
-    await until(() => held.length === 8);
+    await allHeld.reached;
+    expect(held).toHaveLength(8);
     timeBox.fire();
     expect((await runs[0]).status).toBe('incomplete');
     await flush();
@@ -1065,7 +1087,7 @@ describe('the file-restore scan queue stops and drains', () => {
     expect([...inFlight.values()]).toEqual([4, 4]);
     hold = false;
     held.forEach((release) => release());
-    await until(() => runs.length === 2);
+    await secondScan.reached;
     expect((await runs[1]).status).toBe('complete');
     expect(peak.size).toBe(2);
     for (const most of peak.values()) expect(most).toBeLessThanOrEqual(4);

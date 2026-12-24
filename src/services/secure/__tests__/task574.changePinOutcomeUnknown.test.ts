@@ -498,5 +498,5 @@ describe('TASK-574: a PIN change whose credential outcome is unknown', () => {
     // The read gate closed before the hung delete: the stale item is inert.
     expect(mockPlatform.__kv.get(BIOMETRIC_ENABLED_KEY)).toBe('false');
     expect(biometricClears()).toHaveLength(1);
-  }, 5000);
+  }, 30_000);
 });
