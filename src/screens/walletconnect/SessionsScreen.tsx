@@ -80,6 +80,15 @@ export default function SessionsScreen({ navigation }: Props) {
     }
   }, []);
 
+  // A dApp can end its session while this screen is open.
+  useEffect(() => {
+    const wcService = WalletConnectService.getInstance();
+    wcService.on('sessions_changed', loadSessions);
+    return () => {
+      wcService.off('sessions_changed', loadSessions);
+    };
+  }, [loadSessions]);
+
   const handleRefresh = useCallback(async () => {
     setIsRefreshing(true);
     await loadSessions();

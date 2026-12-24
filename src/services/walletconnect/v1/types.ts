@@ -238,6 +238,8 @@ export enum WalletConnectV1Event {
   SESSION_REQUEST = 'session_request',
   SESSION_UPDATE = 'session_update',
   CALL_REQUEST = 'call_request',
+  /** The dApp ended the session. */
+  SESSION_ENDED = 'session_ended',
   ERROR = 'error',
 }
 

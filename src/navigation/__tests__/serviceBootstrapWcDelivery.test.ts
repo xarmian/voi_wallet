@@ -305,6 +305,20 @@ describe('coordinator ingest (U2)', () => {
     }
   );
 
+  it('an open v1 request closes as session-ended, unanswered, when its session is deleted', async () => {
+    await boot();
+    const ref = requestRefFor(request(5211), 1);
+    await coordinator.admit(ref);
+    const listener = jest.fn();
+    coordinator.subscribe(ref, listener);
+    await emit('session_deleted', { topic: ref.topic });
+    expect(coordinator.isOpen(ref)).toBe(false);
+    expect(listener).toHaveBeenCalledWith({ reason: 'session-ended' });
+    Object.values(mockTransport).forEach((fn) =>
+      expect(fn).not.toHaveBeenCalled()
+    );
+  });
+
   it('REGRESSION teardown removes all session end listeners', async () => {
     const cleanupRef: { current: (() => void) | undefined } = {
       current: undefined,

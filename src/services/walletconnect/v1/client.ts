@@ -25,6 +25,7 @@ import {
   encryptResponse,
   isSessionRequest,
   isAlgoSignTxnRequest,
+  isSessionEndedUpdate,
   createSessionApprovalResponse,
   createSessionUpdateMessage,
   createSignTxnResponse,
@@ -68,6 +69,15 @@ export class WalletConnectV1Client extends EventEmitter {
   // request once it is decided, so this keeps the link guard closed until the
   // answer, and any disconnect it ends in, has finished.
   private answering = 0;
+  // Connected sessions a link replaced, by topic, with what it takes to tell
+  // their dApps. They stay stored, and are told nothing, until a new session is
+  // approved and stored in their place.
+  private replacedSessions = new Map<
+    string,
+    { config: WalletConnectV1SessionConfig; peerId: string }
+  >();
+  // Stores still running: a delete waits for them, so that it comes last.
+  private runningStores = new Set<Promise<boolean>>();
 
   static getInstance(): WalletConnectV1Client {
     if (!WalletConnectV1Client.instance) {
@@ -120,6 +130,13 @@ export class WalletConnectV1Client extends EventEmitter {
         console.warn(
           'WC v1 Client: Replacing active session with new connection request'
         );
+        // Without a socket the session is already being ended.
+        if (this.config && this.socket && this.sessionData?.connected) {
+          this.replacedSessions.set(this.config.topic, {
+            config: this.config,
+            peerId: this.sessionData.peerId,
+          });
+        }
         // Always destroy the old socket, connected or still awaiting approval:
         // overwriting it would leave it open and delivering for a session this
         // client no longer owns.
@@ -192,6 +209,8 @@ export class WalletConnectV1Client extends EventEmitter {
       // If restoring a session, ONLY subscribe to clientId (handshake topic is dead after approval)
       // If fresh connection, subscribe to handshake topic to receive session_request
       if (this.clientId && storedSession) {
+        // It is this client's session again, no longer a replaced one.
+        this.replacedSessions.delete(config.topic);
         await this.socket.subscribeToTopic(this.clientId);
 
         // Send session_update to DorkFi to notify them we're back online
@@ -315,9 +334,11 @@ export class WalletConnectV1Client extends EventEmitter {
         clientId: this.clientId,
         clientMeta: DEFAULT_PEER_META,
       };
+      this.replacedSessions.delete(config.topic);
 
-      // Store session
-      await this.storeSession();
+      // Store session. That removes the row of a session it replaced, so now
+      // that session's dApp is told; the approval does not wait for it.
+      if (await this.storeSession()) this.tellReplacedDapps(config.topic);
     } catch (error) {
       console.error(
         'WC v1 Client: Failed to approve session',
@@ -564,7 +585,8 @@ export class WalletConnectV1Client extends EventEmitter {
     return this.whileAnswering(() => this.disconnectNow());
   }
 
-  private async disconnectNow(): Promise<void> {
+  /** The dApp is told, unless it is the one that ended the session. */
+  private async disconnectNow(tellDapp = true): Promise<void> {
     // Read once, and the socket let go of, before anything awaits: a link may
     // start a connection meanwhile, and what the dApp still sends is dropped.
     const config = this.config;
@@ -576,7 +598,7 @@ export class WalletConnectV1Client extends EventEmitter {
       try {
         // Only an approved session has an end to tell the dApp about; a
         // declined proposal was already answered.
-        if (config && session?.connected) {
+        if (tellDapp && config && session?.connected) {
           const encryptedUpdate = await encryptResponse(
             createSessionUpdateMessage(SESSION_ENDED_UPDATE),
             config.key
@@ -612,6 +634,48 @@ export class WalletConnectV1Client extends EventEmitter {
     this.emit(WalletConnectV1Event.DISCONNECT);
   }
 
+  /** The dApp ended the session: end it here too, and answer nothing. */
+  private async endedByDapp(topic: string): Promise<void> {
+    await this.disconnectNow(false);
+    this.emit(WalletConnectV1Event.SESSION_ENDED, { topic });
+  }
+
+  private tellReplacedDapps(approvedTopic: string): void {
+    for (const [topic, { config, peerId }] of this.replacedSessions) {
+      // A link may have replaced the approved session while it was stored.
+      if (topic === approvedTopic) continue;
+      this.replacedSessions.delete(topic);
+      void this.tellReplacedDapp(config, peerId);
+    }
+  }
+
+  /**
+   * Tell the dApp of a replaced session that it ended, over a socket opened
+   * only for that. Best effort: it never rejects and does not try again.
+   */
+  private async tellReplacedDapp(
+    config: WalletConnectV1SessionConfig,
+    peerId: string
+  ): Promise<void> {
+    const socket = new WalletConnectV1WebSocket(config.bridge);
+    try {
+      const encryptedUpdate = await encryptResponse(
+        createSessionUpdateMessage(SESSION_ENDED_UPDATE),
+        config.key
+      );
+      await socket.connect();
+      socket.publishToTopic(peerId, encryptedUpdate);
+    } catch (error) {
+      console.error(
+        'WC v1 Client: Failed to tell the dApp of a replaced session',
+        redactError(error)
+      );
+    } finally {
+      // Also after a failed connect, which would otherwise try again.
+      socket.destroy();
+    }
+  }
+
   /**
    * TASK-469: forget the session in memory and drop the socket, without
    * telling the peer or touching storage (the wipe removes the stored session
@@ -628,6 +692,7 @@ export class WalletConnectV1Client extends EventEmitter {
     this.handshakeTopic = null;
     this.handshakeId = 0;
     this.connecting = null;
+    this.replacedSessions.clear();
     this.emit(WalletConnectV1Event.DISCONNECT);
   }
 
@@ -693,6 +758,14 @@ export class WalletConnectV1Client extends EventEmitter {
         await this.handleSessionRequest(request);
       } else if (isAlgoSignTxnRequest(request)) {
         await this.handleSignTxnRequest(request);
+      } else if (isSessionEndedUpdate(request)) {
+        // A proposal still awaiting an answer is not a session to end.
+        const session = this.sessionData;
+        if (session?.connected) {
+          await this.whileAnswering(() =>
+            this.endedByDapp(session.handshakeTopic)
+          );
+        }
       } else {
         // `request.method` is arbitrary peer-controlled text. Pattern
         // redaction is NOT enough here: a peer can set `method` to the bare
@@ -776,6 +849,17 @@ export class WalletConnectV1Client extends EventEmitter {
     });
   }
 
+  /** Resolves, never rejects, to whether the session was stored. */
+  private async storeSession(): Promise<boolean> {
+    const store = this.writeSession();
+    this.runningStores.add(store);
+    try {
+      return await store;
+    } finally {
+      this.runningStores.delete(store);
+    }
+  }
+
   /**
    * Persist the session: routing metadata to AsyncStorage, the symmetric key to
    * secure storage (PLAN-260).
@@ -792,9 +876,9 @@ export class WalletConnectV1Client extends EventEmitter {
    * intact, and A's topic check would then make A permanently unrestorable —
    * whereas the old code left A fully recoverable with its inline key.
    */
-  private async storeSession(): Promise<void> {
+  private async writeSession(): Promise<boolean> {
     if (!this.sessionData || !this.config) {
-      return;
+      return false;
     }
 
     // Capture identity BEFORE any await so a concurrent connect() cannot swap
@@ -835,16 +919,17 @@ export class WalletConnectV1Client extends EventEmitter {
         priorSlot = null;
       }
 
-      if (wipedSince(epoch)) return;
+      if (wipedSince(epoch)) return false;
       await writeSessionKey(topic, sessionKey);
       secureWritten = true;
 
       if (wipedSince(epoch)) {
         await restoreSessionKeySlot(null);
-        return;
+        return false;
       }
       await AsyncStorage.setItem(storageKey, JSON.stringify(persisted));
       await this.removeStaleSessions(storageKey, topic);
+      return true;
     } catch {
       console.error('WC v1 Client: Failed to store session');
       if (secureWritten) {
@@ -856,6 +941,7 @@ export class WalletConnectV1Client extends EventEmitter {
           console.error('WC v1 Client: Failed to roll back session key');
         }
       }
+      return false;
     }
   }
 
@@ -875,9 +961,13 @@ export class WalletConnectV1Client extends EventEmitter {
    *
    * The caller passes the topic it captured: by the time this runs,
    * `this.config` may be a replacing session's.
+   *
+   * A store still running would write the session back after the delete, so the
+   * delete waits for it.
    */
   private async clearSession(topic: string): Promise<void> {
     try {
+      await Promise.all(this.runningStores);
       await deleteV1Session(topic);
     } catch {
       console.error('WC v1 Client: Failed to clear session');

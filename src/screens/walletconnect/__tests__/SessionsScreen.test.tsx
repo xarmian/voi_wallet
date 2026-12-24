@@ -1,21 +1,24 @@
 import React from 'react';
 import { Alert } from 'react-native';
-import { fireEvent, render } from '@testing-library/react-native';
+import { EventEmitter } from 'events';
+import { act, fireEvent, render } from '@testing-library/react-native';
 import type { WalletConnectSession } from '@/services/walletconnect';
 import SessionsScreen from '../SessionsScreen';
 
 const mockGetActiveSessions = jest.fn();
 const mockDisconnectSession = jest.fn();
+const mockServiceEvents = new EventEmitter();
 
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
 );
 jest.mock('@/services/walletconnect', () => ({
   WalletConnectService: {
-    getInstance: () => ({
-      getActiveSessions: mockGetActiveSessions,
-      disconnectSession: mockDisconnectSession,
-    }),
+    getInstance: () =>
+      Object.assign(mockServiceEvents, {
+        getActiveSessions: mockGetActiveSessions,
+        disconnectSession: mockDisconnectSession,
+      }),
   },
 }));
 jest.mock('@/components/common/UniversalHeader', () => {
@@ -196,6 +199,28 @@ describe("the sessions list shows each dApp's name, URL and description as safe 
     expect(screen.getByText('N'.repeat(60))).toBeTruthy();
     expect(screen.queryByText('N'.repeat(80))).toBeNull();
     expect(screen.getByText(longUrl)).toBeTruthy();
+  });
+});
+
+describe('while the screen is open', () => {
+  const dapp = (name: string) =>
+    sessionWith(name, { name, url: '', description: '', icons: [] });
+
+  it('a session that ends leaves the list', async () => {
+    const screen = await renderScreen([dapp('Ending'), dapp('Staying')]);
+    mockGetActiveSessions.mockReturnValue([dapp('Staying')]);
+    await act(async () => {
+      mockServiceEvents.emit('sessions_changed');
+    });
+    expect(screen.queryByText('Ending')).toBeNull();
+    expect(screen.getByText('Staying')).toBeTruthy();
+  });
+
+  it('it listens once, and no longer after it closes', async () => {
+    const screen = await renderScreen([dapp('Staying')]);
+    expect(mockServiceEvents.listenerCount('sessions_changed')).toBe(1);
+    await screen.unmount();
+    expect(mockServiceEvents.listenerCount('sessions_changed')).toBe(0);
   });
 });
 
