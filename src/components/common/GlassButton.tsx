@@ -116,13 +116,18 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
   useEffect(() => {
     if (glow && !disabled && !loading && !reducedMotion) {
       const timing = { duration: 1200, easing: Easing.inOut(Easing.ease) };
+      // Each round restarts from the value the repeat began at, so reach the
+      // resting glow first: otherwise the glow jumps between rounds.
       glowOpacity.value = withSequence(
+        withTiming(GLOW_RESTING_OPACITY, timingConfigs.normal),
         withRepeat(
-          withSequence(withTiming(0.6, timing), withTiming(0.3, timing)),
+          withSequence(
+            withTiming(0.6, timing),
+            withTiming(GLOW_RESTING_OPACITY, timing)
+          ),
           GLOW_PULSE_COUNT,
           false
-        ),
-        withTiming(GLOW_RESTING_OPACITY, timing)
+        )
       );
     } else if (glow && !disabled && !loading) {
       // Under Reduce Motion the glow stays on, but static.

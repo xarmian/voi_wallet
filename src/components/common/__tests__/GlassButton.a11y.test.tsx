@@ -135,8 +135,12 @@ describe('GlassButton reduce-motion (DR-13)', () => {
     const count = mockWithRepeat.mock.calls[0][1];
     expect(Number.isFinite(count)).toBe(true);
     expect(count).toBeGreaterThan(0);
-    // The outer sequence is built last: the repeat, then the resting opacity.
-    expect(mockWithSequence.mock.lastCall).toEqual([0, 0.4]);
+    // One round goes up and back to the resting opacity, and the repeat starts
+    // from that opacity, so no round begins with a jump.
+    expect(mockWithSequence.mock.calls).toEqual([
+      [0.6, 0.4],
+      [0.4, 0],
+    ]);
   });
 
   it.each(['disabled', 'loading'])(
