@@ -57,6 +57,7 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 import { LedgerTransportService } from '../transport';
 import { ledgerDeviceStorage } from '../storage';
 import type { PersistedLedgerDevice } from '../storage';
+import { LedgerDeviceNotConnectedError } from '@/types/wallet';
 
 // A single persisted USB device. USB is used for the connect() tests because it
 // takes the direct openUsbTransport path (no BLE discovery / waitForDevice), so
@@ -794,11 +795,13 @@ describe('connect claim is released on every exit', () => {
    * device, the second waits out the in-progress helpers (a short timeoutMs
    * keeps the wait brief) and then claims too, so both opens are pending at
    * once. The returned handles settle each open. Over BLE the device is never
-   * discovered, so each attempt opens by its id.
+   * discovered, so each attempt opens by its id. Both connect the same device
+   * unless `secondDeviceId` names another.
    */
   async function twoOverlappingClaims(
     signals: { first?: AbortSignal; second?: AbortSignal } = {},
-    transportType: 'usb' | 'ble' = 'usb'
+    transportType: 'usb' | 'ble' = 'usb',
+    secondDeviceId?: string
   ) {
     const deviceId = transportType === 'ble' ? BLE_OVERLAP_ID : USB_DEVICE_ID;
     const leaf = transportType === 'ble' ? mockBleTransport : mockHidTransport;
@@ -830,7 +833,7 @@ describe('connect claim is released on every exit', () => {
     expect(leaf.open).toHaveBeenCalledTimes(1);
 
     const second = track(
-      service.connect(deviceId, {
+      service.connect(secondDeviceId ?? deviceId, {
         transportType,
         timeoutMs: 600,
         signal: signals.second,
@@ -1450,6 +1453,402 @@ describe('connect claim is released on every exit', () => {
     jest.advanceTimersByTime(5000);
     expect(disconnectDevice).toHaveBeenCalledTimes(1);
     expect(disconnectDevice).toHaveBeenCalledWith(BLE_OVERLAP_ID);
+  });
+
+  /** An exchange that never settles, e.g. a prompt left open on the device. */
+  const neverSettles = () => new Promise<void>(() => {});
+
+  /**
+   * Commit a BLE transport with an exchange in flight that never settles. It
+   * is the library's cached instance, so an open by id clears the queued
+   * disconnect its close() waits on.
+   */
+  async function commitCachedBusyBle(disconnectDevice: jest.Mock) {
+    stubBleConnect();
+    return connectFakeBle(
+      BLE_OVERLAP_ID,
+      disconnectDevice,
+      makeFakeBleTransport(BLE_OVERLAP_ID, disconnectDevice, neverSettles())
+    );
+  }
+
+  it('a disconnect of a busy cached BLE transport settles after its device is opened again', async () => {
+    const disconnectDevice = jest.fn();
+    const busy = await commitCachedBusyBle(disconnectDevice);
+
+    const disconnecting = track(service.disconnect());
+    await flushMicrotasks();
+    expect(busy.close).toHaveBeenCalledTimes(1);
+    expect(disconnecting.status).toBe('pending');
+    // The open by id hits the cache and clears the timer close() waits on.
+    await connectFakeBle(
+      BLE_OVERLAP_ID,
+      disconnectDevice,
+      reopenCachedBle(BLE_OVERLAP_ID)
+    );
+
+    // connectFakeBle ran the clock 1 s past the disconnect.
+    await jest.advanceTimersByTimeAsync(4000);
+    expect(disconnecting.status).toBe('pending');
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(disconnecting.status).toBe('resolved');
+    expect(disconnectDevice).not.toHaveBeenCalled();
+    expect(currentTransport()).toBe(busy);
+  });
+
+  it('a forced reconnect settles after another call opens its busy BLE device again', async () => {
+    // A device that disconnects leaves the library's cache.
+    const disconnectDevice = jest.fn((id: string) => bleCache.delete(id));
+    const busy = await commitCachedBusyBle(disconnectDevice);
+    const fresh = () => makeFakeBleTransport(BLE_OVERLAP_ID, disconnectDevice);
+    mockBleTransport.open.mockImplementation(async (id: string) =>
+      bleCache.has(id) ? reopenCachedBle(id) : fresh()
+    );
+
+    const forced = track(
+      service.connect(BLE_OVERLAP_ID, {
+        transportType: 'ble',
+        forceReconnect: true,
+      })
+    );
+    await flushMicrotasks();
+    expect(busy.close).toHaveBeenCalledTimes(1);
+    expect(forced.status).toBe('pending');
+    // Another call opens the device by id and commits the cached instance.
+    await connectFakeBle(
+      BLE_OVERLAP_ID,
+      disconnectDevice,
+      reopenCachedBle(BLE_OVERLAP_ID)
+    );
+
+    // The forced call then closes that commit too, before it opens its own.
+    await jest.advanceTimersByTimeAsync(12000);
+    expect(forced.error).toBeUndefined();
+    expect(forced.status).toBe('resolved');
+    expect(forced.value).not.toBe(busy);
+    expect(currentTransport()).toBe(forced.value);
+    expect(claim()).toEqual(RELEASED);
+  });
+
+  it('a USB disconnect waits for its close however long it takes', async () => {
+    await initUsb();
+    const fake = makeFakeTransport();
+    let resolveClose!: () => void;
+    fake.close = jest.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveClose = resolve;
+        })
+    );
+    mockHidTransport.open.mockResolvedValueOnce(fake);
+    await service.connect(USB_DEVICE_ID, { transportType: 'usb' });
+
+    const disconnecting = track(service.disconnect());
+    await jest.advanceTimersByTimeAsync(60000);
+    expect(fake.close).toHaveBeenCalledTimes(1);
+    expect(disconnecting.status).toBe('pending');
+
+    resolveClose();
+    await flushMicrotasks();
+    expect(disconnecting.status).toBe('resolved');
+  });
+
+  it('a BLE disconnect whose close settles leaves no timer behind', async () => {
+    stubBleConnect();
+    const disconnectDevice = jest.fn();
+    const fake = makeFakeBleTransport(BLE_OVERLAP_ID, disconnectDevice);
+    // Without the library's own 5 s timer, only the service's could be left.
+    fake.close = jest.fn().mockResolvedValue(undefined);
+    await connectFakeBle(BLE_OVERLAP_ID, disconnectDevice, fake);
+
+    const disconnecting = track(service.disconnect());
+    await flushMicrotasks();
+    expect(fake.close).toHaveBeenCalledTimes(1);
+    expect(disconnecting.status).toBe('resolved');
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('a BLE close that rejects after disconnect() stopped waiting emits one error', async () => {
+    stubBleConnect();
+    const disconnectDevice = jest.fn();
+    const fake = makeFakeBleTransport(BLE_OVERLAP_ID, disconnectDevice);
+    let rejectClose!: (error: Error) => void;
+    fake.close = jest.fn(
+      () =>
+        new Promise<void>((_, reject) => {
+          rejectClose = reject;
+        })
+    );
+    await connectFakeBle(BLE_OVERLAP_ID, disconnectDevice, fake);
+    const errors: Error[] = [];
+    service.on('error', (error) => errors.push(error));
+    const unhandled = jest.fn();
+    process.on('unhandledRejection', unhandled);
+
+    try {
+      const disconnecting = track(service.disconnect());
+      await jest.advanceTimersByTimeAsync(6000);
+      expect(disconnecting.status).toBe('resolved');
+      expect(errors).toEqual([]);
+
+      const failure = new Error('close failed');
+      rejectClose(failure);
+      await flushMicrotasks();
+      expect(errors).toEqual([failure]);
+
+      // Node reports an unhandled rejection only once a real turn ends.
+      jest.useRealTimers();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off('unhandledRejection', unhandled);
+    }
+  });
+
+  describe.each(['usb', 'ble'] as const)(
+    'two %s connects to different devices',
+    (transportType) => {
+      const leaf =
+        transportType === 'ble' ? mockBleTransport : mockHidTransport;
+      const firstId = transportType === 'ble' ? BLE_OVERLAP_ID : USB_DEVICE_ID;
+      const secondId = transportType === 'ble' ? 'ble-device-2' : '1:3';
+      const SUPERSEDED = 'Another Ledger device was connected instead.';
+      let events: string[];
+
+      /** Both devices are known, so their events and getConnectedDevice() work. */
+      async function overlapDifferentDevices() {
+        jest.spyOn(ledgerDeviceStorage, 'loadDevices').mockResolvedValue([
+          { ...persistedUsbDevice, id: firstId, type: transportType },
+          {
+            ...persistedUsbDevice,
+            id: secondId,
+            type: transportType,
+            productId: 3,
+          },
+        ]);
+        await service.initialize({ enableBle: true, enableUsb: true });
+        events = [];
+        service.on('connected', ({ id }) => events.push(`connected ${id}`));
+        service.on('disconnected', ({ id }) =>
+          events.push(`disconnected ${id}`)
+        );
+        return twoOverlappingClaims({}, transportType, secondId);
+      }
+
+      function expectSuperseded(call: { status: string; error?: unknown }) {
+        expect(call.status).toBe('rejected');
+        expect(call.error).toBeInstanceOf(LedgerDeviceNotConnectedError);
+        expect((call.error as Error).message).toBe(SUPERSEDED);
+      }
+
+      it('the newest claim replaces a transport the older one committed first', async () => {
+        const { first, second, opens } = await overlapDifferentDevices();
+        const older = makeFakeTransport();
+        opens[0].resolve(older);
+        await flushMicrotasks();
+        expect(first.value).toBe(older);
+        const olderHandler = getDisconnectHandler(older);
+
+        const newest = makeFakeTransport();
+        opens[1].resolve(newest);
+        await flushMicrotasks();
+
+        expect(second.error).toBeUndefined();
+        expect(second.value).toBe(newest);
+        expect(currentTransport()).toBe(newest);
+        expect(older.off).toHaveBeenCalledTimes(1);
+        expect(older.off).toHaveBeenCalledWith('disconnect', olderHandler);
+        expect(older.close).toHaveBeenCalledTimes(1);
+        expect(newest.off).not.toHaveBeenCalled();
+        expect(newest.close).not.toHaveBeenCalled();
+        expect(events).toEqual([
+          `connected ${firstId}`,
+          `disconnected ${firstId}`,
+          `connected ${secondId}`,
+        ]);
+        expect(service.getConnectedDevice()?.id).toBe(secondId);
+        expect(service.isHealthMonitoringActive()).toBe(true);
+        expect(claim()).toEqual(RELEASED);
+      });
+
+      it('an older claim that lands second is closed and ends', async () => {
+        const { first, second, opens } = await overlapDifferentDevices();
+        const newest = makeFakeTransport();
+        opens[1].resolve(newest);
+        await flushMicrotasks();
+        expect(second.value).toBe(newest);
+
+        // Its close waits on the device; the connect must not wait on it.
+        const older = makeFakeTransport();
+        older.close = jest.fn(neverSettles);
+        opens[0].resolve(older);
+        await flushMicrotasks();
+
+        expectSuperseded(first);
+        expect(older.close).toHaveBeenCalledTimes(1);
+        expect(older.on).not.toHaveBeenCalled();
+        await jest.advanceTimersByTimeAsync(10000);
+        expect(leaf.open).toHaveBeenCalledTimes(2);
+        expect(newest.off).not.toHaveBeenCalled();
+        expect(newest.close).not.toHaveBeenCalled();
+        expect(currentTransport()).toBe(newest);
+        expect(service.getConnectedDevice()?.id).toBe(secondId);
+        expect(events).toEqual([`connected ${secondId}`]);
+        expect(claim()).toEqual(RELEASED);
+      });
+
+      it('an older claim waiting to retry ends without opening again', async () => {
+        const { first, second, opens } = await overlapDifferentDevices();
+        opens[0].reject(new Error('open failed'));
+        await flushMicrotasks();
+        expect(first.status).toBe('pending');
+
+        const newest = makeFakeTransport();
+        opens[1].resolve(newest);
+        await flushMicrotasks();
+        expect(second.value).toBe(newest);
+
+        leaf.open.mockResolvedValueOnce(makeFakeTransport());
+        await jest.advanceTimersByTimeAsync(2000);
+
+        expect(leaf.open).toHaveBeenCalledTimes(2);
+        expectSuperseded(first);
+        expect(newest.close).not.toHaveBeenCalled();
+        expect(currentTransport()).toBe(newest);
+        expect(claim()).toEqual(RELEASED);
+      });
+
+      it('the newest claim still retries after an older one commits', async () => {
+        const { first, second, opens } = await overlapDifferentDevices();
+        opens[1].reject(new Error('open failed'));
+        await flushMicrotasks();
+        const older = makeFakeTransport();
+        opens[0].resolve(older);
+        await flushMicrotasks();
+        expect(first.value).toBe(older);
+        expect(second.status).toBe('pending');
+
+        const newest = makeFakeTransport();
+        leaf.open.mockResolvedValueOnce(newest);
+        await jest.advanceTimersByTimeAsync(2000);
+
+        expect(second.value).toBe(newest);
+        expect(older.close).toHaveBeenCalledTimes(1);
+        expect(currentTransport()).toBe(newest);
+        expect(claim()).toEqual(RELEASED);
+      });
+
+      it('a canceled third claim does not make the newer live one lose', async () => {
+        const { first, second, opens } = await overlapDifferentDevices();
+        // The third call claims too, then is canceled while its open is pending.
+        const abort = new AbortController();
+        let rejectThird!: (error: Error) => void;
+        leaf.open.mockImplementationOnce(
+          () =>
+            new Promise((_, reject) => {
+              rejectThird = reject;
+            })
+        );
+        const third = track(
+          service.connect(firstId, {
+            transportType,
+            timeoutMs: 600,
+            signal: abort.signal,
+          })
+        );
+        await jest.advanceTimersByTimeAsync(1000);
+        expect(leaf.open).toHaveBeenCalledTimes(3);
+        abort.abort();
+        rejectThird(new Error('open failed'));
+        await flushMicrotasks();
+        expect(third.status).toBe('rejected');
+
+        const older = makeFakeTransport();
+        opens[0].resolve(older);
+        await flushMicrotasks();
+        expect(first.value).toBe(older);
+        const newer = makeFakeTransport();
+        opens[1].resolve(newer);
+        await flushMicrotasks();
+
+        expect(second.error).toBeUndefined();
+        expect(second.value).toBe(newer);
+        expect(currentTransport()).toBe(newer);
+        expect(older.close).toHaveBeenCalledTimes(1);
+        expect(newer.close).not.toHaveBeenCalled();
+        expect(claim()).toEqual(RELEASED);
+      });
+    }
+  );
+
+  describe('an older BLE connect that fails after a newer one committed', () => {
+    /**
+     * Two overlapping BLE connects: the newer commits, then the older one's
+     * open fails. From the commit on, listen() acts like the library's: unless
+     * it is unsubscribed first, it disconnects the connected Ledger before it
+     * scans.
+     */
+    async function failOlderAfterNewerCommits(secondDeviceId?: string) {
+      const { first, second, opens } = await twoOverlappingClaims(
+        {},
+        'ble',
+        secondDeviceId
+      );
+      const newest = makeFakeTransport();
+      opens[1].resolve(newest);
+      await flushMicrotasks();
+      expect(second.value).toBe(newest);
+
+      let connected = true;
+      mockBleTransport.listen.mockClear();
+      mockBleTransport.listen.mockImplementation(() => {
+        let unsubscribed = false;
+        void Promise.resolve().then(() => {
+          if (unsubscribed || !connected) return;
+          connected = false;
+          getDisconnectHandler(newest)();
+        });
+        return {
+          unsubscribe: jest.fn(() => {
+            unsubscribed = true;
+          }),
+        };
+      });
+      // What a retry would open.
+      mockBleTransport.open.mockResolvedValueOnce(makeFakeTransport());
+
+      opens[0].reject(new Error('open failed'));
+      await jest.advanceTimersByTimeAsync(10000);
+      return { first, newest };
+    }
+
+    function expectLinkKept(newest: ReturnType<typeof makeFakeTransport>) {
+      expect(currentTransport()).toBe(newest);
+      expect(newest.close).not.toHaveBeenCalled();
+      expect(mockBleTransport.listen).not.toHaveBeenCalled();
+      expect(mockBleTransport.open).toHaveBeenCalledTimes(2);
+      expect(claim()).toEqual(RELEASED);
+    }
+
+    it('for another device ends without scanning over the live link', async () => {
+      const { first, newest } =
+        await failOlderAfterNewerCommits('ble-device-2');
+
+      expectLinkKept(newest);
+      expect(first.status).toBe('rejected');
+      expect(first.error).toBeInstanceOf(LedgerDeviceNotConnectedError);
+      expect((first.error as Error).message).toBe(
+        'Another Ledger device was connected instead.'
+      );
+    });
+
+    it('for the same device resolves to the live transport', async () => {
+      const { first, newest } = await failOlderAfterNewerCommits();
+
+      expectLinkKept(newest);
+      expect(first.error).toBeUndefined();
+      expect(first.value).toBe(newest);
+    });
   });
 
   /** The per-claim counter connect() keeps. */
