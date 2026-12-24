@@ -4,9 +4,9 @@
  * GlassButton is imported at ~18 sites. Its `label` was already enough for RN
  * to infer a name, but `disabled`/`loading` were never surfaced as
  * `accessibilityState`, so a busy or unavailable button was announced as a
- * perfectly ordinary one. It is also DR-13's loudest offender: an infinite
- * `withRepeat` glow with hardcoded 1200ms durations that bypasses the shared
- * animation configs entirely.
+ * perfectly ordinary one. Its glow is a `withRepeat` pulse with its own 1200ms
+ * durations, outside the shared animation configs, so the button itself must
+ * end the pulse and skip it under Reduce Motion.
  */
 
 import React from 'react';
@@ -36,6 +36,7 @@ jest.mock('@/hooks/useReducedMotion', () => ({
 }));
 
 const mockWithRepeat = jest.fn();
+const mockWithSequence = jest.fn();
 jest.mock('react-native-reanimated', () => {
   const actual = jest.requireActual('react-native-reanimated/mock');
   return {
@@ -46,12 +47,17 @@ jest.mock('react-native-reanimated', () => {
       mockWithRepeat(...args);
       return 0;
     },
+    withSequence: (...args: unknown[]) => {
+      mockWithSequence(...args);
+      return 0;
+    },
   };
 });
 
 beforeEach(() => {
   mockUseReducedMotion.mockReturnValue(false);
   mockWithRepeat.mockClear();
+  mockWithSequence.mockClear();
 });
 
 describe('GlassButton accessibility', () => {
@@ -120,17 +126,41 @@ describe('GlassButton accessibility', () => {
 });
 
 describe('GlassButton reduce-motion (DR-13)', () => {
-  it('starts the infinite glow pulse when motion is allowed', async () => {
+  it('pulses the glow a finite number of times, then rests', async () => {
     await render(
       <GlassButton label="Send" glow onPress={() => {}} testID="btn" />
     );
 
-    expect(mockWithRepeat).toHaveBeenCalled();
-    // -1 == repeat forever; that is precisely what Reduce Motion must suppress.
-    expect(mockWithRepeat.mock.calls[0][1]).toBe(-1);
+    expect(mockWithRepeat).toHaveBeenCalledTimes(1);
+    const count = mockWithRepeat.mock.calls[0][1];
+    expect(Number.isFinite(count)).toBe(true);
+    expect(count).toBeGreaterThan(0);
+    // One round goes up and back to the resting opacity, and the repeat starts
+    // from that opacity, so no round begins with a jump.
+    expect(mockWithSequence.mock.calls).toEqual([
+      [0.6, 0.4],
+      [0.4, 0],
+    ]);
   });
 
-  it('never starts the infinite glow pulse under Reduce Motion', async () => {
+  it.each(['disabled', 'loading'])(
+    'does not start a pulse while %s',
+    async (state) => {
+      await render(
+        <GlassButton
+          label="Send"
+          glow
+          {...{ [state]: true }}
+          onPress={() => {}}
+          testID="btn"
+        />
+      );
+
+      expect(mockWithRepeat).not.toHaveBeenCalled();
+    }
+  );
+
+  it('never starts the glow pulse under Reduce Motion', async () => {
     mockUseReducedMotion.mockReturnValue(true);
 
     await render(

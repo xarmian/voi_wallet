@@ -2,7 +2,7 @@
  * UpdateBanner - Banner shown on HomeScreen when an OTA update is available
  */
 
-import React, { useEffect } from 'react';
+import React from 'react';
 import {
   View,
   Text,
@@ -17,12 +17,8 @@ import Animated, {
   FadeInDown,
   FadeOut,
   FadeOutUp,
-  useAnimatedStyle,
-  useSharedValue,
-  withRepeat,
-  withSequence,
-  withTiming,
 } from 'react-native-reanimated';
+import { useAttentionPulse } from '@/hooks/useAttentionPulse';
 import { useMotion } from '@/hooks/useMotion';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
@@ -50,31 +46,10 @@ export default function UpdateBanner({
   isInstalling = false,
 }: UpdateBannerProps) {
   const styles = useThemedStyles(createStyles);
-  const iconScale = useSharedValue(1);
-  const { reduced: reducedMotion, move, hold } = useMotion();
+  const { reduced: reducedMotion, move } = useMotion();
 
   const isBusy = isDownloading || isInstalling;
-
-  // Subtle pulsing animation on the icon (only when not busy).
-  // DR-13: Reduce Motion suppresses the infinite loop entirely.
-  useEffect(() => {
-    if (!isBusy && !reducedMotion) {
-      iconScale.value = withRepeat(
-        withSequence(
-          withTiming(1.1, { duration: hold }),
-          withTiming(1, { duration: hold })
-        ),
-        -1,
-        true
-      );
-    } else {
-      iconScale.value = 1;
-    }
-  }, [iconScale, isBusy, reducedMotion, hold]);
-
-  const iconAnimatedStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: iconScale.value }],
-  }));
+  const iconAnimatedStyle = useAttentionPulse(!isBusy);
 
   const handlePress = () => {
     if (!isBusy) {

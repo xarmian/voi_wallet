@@ -134,7 +134,28 @@ jest.mock('@/contexts/AuthContext', () => ({
 jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
 }));
-jest.mock('@/components/common/Ionicons', () => ({ Ionicons: () => null }));
+jest.mock('@/components/common/Ionicons', () => {
+  const { View } = require('react-native');
+  return {
+    Ionicons: ({ name }: { name: string }) => <View testID={`icon-${name}`} />,
+  };
+});
+jest.mock('@/hooks/useReducedMotion', () => ({
+  useReducedMotion: () => false,
+}));
+const mockWithRepeat = jest.fn();
+jest.mock('react-native-reanimated', () => {
+  const actual = jest.requireActual('react-native-reanimated');
+  return {
+    ...actual,
+    __esModule: true,
+    default: actual.default,
+    withRepeat: (...args: unknown[]) => {
+      mockWithRepeat(...args);
+      return actual.withRepeat(...args);
+    },
+  };
+});
 jest.mock('react-native-safe-area-context', () => ({
   SafeAreaView: ({ children }: { children: React.ReactNode }) => children,
 }));
@@ -478,5 +499,14 @@ describe('Airgap home', () => {
     expect(header).toStrictEqual({ ...HEADER, flexWrap: 'wrap', gap: 8 });
     expect(title).toMatchObject(WRAPPED_ITEM);
     expect(add.marginLeft).toBe('auto');
+  });
+
+  // GlassButton is mocked here, so this covers the screen's own animations;
+  // the button's glow has its own test.
+  it('shows a still shield when motion is allowed', async () => {
+    const view = await mount(AirgapHomeScreen, undefined, 1);
+
+    expect(view.getByTestId('icon-shield-checkmark')).toBeTruthy();
+    expect(mockWithRepeat).not.toHaveBeenCalled();
   });
 });
