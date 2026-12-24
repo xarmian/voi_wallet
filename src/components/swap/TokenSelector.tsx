@@ -1,9 +1,9 @@
 import { columnStyle } from '@/constants/layout';
 import {
-  getNetworkConfig,
   networkCapability,
   DEFAULT_NETWORK_ID,
 } from '@/services/network/config';
+import { getActiveNetworkId } from '@/services/network/activeNetwork';
 /**
  * Token Selector Component
  * Allows users to select tokens for swapping
@@ -62,6 +62,187 @@ interface TokenWithBalance extends SwapToken {
   balance?: string;
   balanceFormatted?: string;
   usdValue?: string;
+}
+
+/** The provider's tokens, with the network they belong to. */
+interface TokenCatalog {
+  networkId: NetworkId;
+  tokens: SwapToken[];
+}
+
+/** A fetched balance, with whose it is. Null when the fetch failed. */
+interface FetchedBalance {
+  address: string;
+  networkId: NetworkId;
+  balance: AccountBalance | null;
+}
+
+function enrichTokensWithBalances(
+  tokens: SwapToken[],
+  accountBalance: AccountBalance
+): TokenWithBalance[] {
+  return tokens.map((token) => {
+    try {
+      const tokenId = token.id;
+
+      // For native token (VOI/ALGO - id 0)
+      if (tokenId === 0) {
+        const nativeBalance = accountBalance.amount
+          ? String(accountBalance.amount)
+          : '0';
+        const balanceValue = parseFloat(nativeBalance) / Math.pow(10, 6);
+
+        // Calculate USD value from balance and price
+        const nativePrice = accountBalance.nativePrice || 0;
+        const nativeUsdValue =
+          nativePrice > 0 ? (balanceValue * nativePrice).toFixed(2) : undefined;
+
+        return {
+          ...token,
+          balance: nativeBalance,
+          balanceFormatted: balanceValue.toLocaleString(undefined, {
+            minimumFractionDigits: 0,
+            maximumFractionDigits: 6,
+          }),
+          usdValue: nativeUsdValue,
+        };
+      }
+
+      // For ASA and ARC-200 tokens - check if user has balance
+      if (accountBalance.assets && Array.isArray(accountBalance.assets)) {
+        // Check for ASA tokens first (using assetId)
+        const asaAsset = accountBalance.assets.find(
+          (asset) => asset.assetId === tokenId && asset.assetType === 'asa'
+        );
+
+        // One whose details are still loading has an amount but no price.
+        const asaAmount =
+          asaAsset?.amount ?? unresolvedAssetAmount(accountBalance, tokenId);
+
+        if (asaAmount !== undefined) {
+          const balanceValue =
+            parseFloat(asaAmount.toString()) / Math.pow(10, token.decimals);
+
+          // Format USD value
+          const assetUsdValue = asaAsset?.usdValue
+            ? parseFloat(asaAsset.usdValue).toFixed(2)
+            : undefined;
+
+          return {
+            ...token,
+            balance: asaAmount.toString(),
+            balanceFormatted: balanceValue.toLocaleString(undefined, {
+              minimumFractionDigits: 0,
+              maximumFractionDigits: Math.min(token.decimals, 6),
+            }),
+            usdValue: assetUsdValue,
+          };
+        }
+
+        // Check for ARC-200 tokens (using contractId)
+        const arc200Asset = accountBalance.assets.find(
+          (asset) =>
+            asset.contractId === tokenId && asset.assetType === 'arc200'
+        );
+
+        if (arc200Asset) {
+          const balanceValue =
+            parseFloat(arc200Asset.amount.toString()) /
+            Math.pow(10, token.decimals);
+
+          // Format USD value
+          const assetUsdValue = arc200Asset.usdValue
+            ? parseFloat(arc200Asset.usdValue).toFixed(2)
+            : undefined;
+
+          return {
+            ...token,
+            balance: arc200Asset.amount.toString(),
+            balanceFormatted: balanceValue.toLocaleString(undefined, {
+              minimumFractionDigits: 0,
+              maximumFractionDigits: Math.min(token.decimals, 6),
+            }),
+            usdValue: assetUsdValue,
+          };
+        }
+      }
+
+      // No balance
+      return {
+        ...token,
+        balance: '0',
+        balanceFormatted: '0',
+      };
+    } catch (error) {
+      console.error(
+        `Error getting balance for token ${token.symbol}:`,
+        redactError(error)
+      );
+      return {
+        ...token,
+        balance: '0',
+        balanceFormatted: '0',
+      };
+    }
+  });
+}
+
+function buildTokenRows(
+  tokens: SwapToken[],
+  accountBalance: AccountBalance,
+  networkId: NetworkId | undefined,
+  excludeTokenId: number | undefined,
+  ownedOnly: boolean
+): TokenWithBalance[] {
+  // A new array: the provider may return its own cached one, and the sort below
+  // is in place.
+  const tokensWithBalances = enrichTokensWithBalances(tokens, accountBalance);
+
+  // Filter out excluded token
+  let filteredTokens = excludeTokenId
+    ? tokensWithBalances.filter((t) => t.id !== excludeTokenId)
+    : tokensWithBalances;
+
+  // If ownedOnly, filter to only tokens with balance > 0
+  if (ownedOnly) {
+    filteredTokens = filteredTokens.filter(
+      (t) => parseFloat(t.balance || '0') > 0
+    );
+  }
+
+  // Determine special token IDs based on network
+  // VOI network: VOI (0) first, aUSDC (302190) second
+  // Algorand: ALGO (0) first, USDC (31566704) second
+  const nativeTokenId = 0;
+  const stablecoinId = networkCapability(
+    networkId ?? DEFAULT_NETWORK_ID,
+    'swap'
+  )?.defaultOutputAssetId;
+
+  // Custom sort: Native token first, stablecoin second, then by balance, then alphabetically
+  return filteredTokens.sort((a, b) => {
+    const aId = a.id;
+    const bId = b.id;
+
+    // Native token always first
+    if (aId === nativeTokenId) return -1;
+    if (bId === nativeTokenId) return 1;
+
+    // Stablecoin always second
+    if (aId === stablecoinId) return -1;
+    if (bId === stablecoinId) return 1;
+
+    // For remaining tokens, sort by balance first, then alphabetically
+    const balanceA = parseFloat(a.balance || '0');
+    const balanceB = parseFloat(b.balance || '0');
+
+    if (balanceA > 0 && balanceB === 0) return -1;
+    if (balanceA === 0 && balanceB > 0) return 1;
+    if (balanceA > 0 && balanceB > 0) return balanceB - balanceA;
+
+    // Both zero balance - sort alphabetically
+    return a.symbol.localeCompare(b.symbol);
+  });
 }
 
 function TokenRow({
@@ -184,8 +365,7 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
   const { theme } = useTheme();
   const styles = createStyles(theme);
 
-  const [tokens, setTokens] = useState<TokenWithBalance[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [catalog, setCatalog] = useState<TokenCatalog | null>(null);
   const [loadingBalance, setLoadingBalance] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const { reduced } = useMotion();
@@ -194,68 +374,70 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
   // both, so it plays again after unlock.
   const covered = useCoverPaused();
   const shown = visible && !covered;
-  const [networkBalance, setNetworkBalance] = useState<AccountBalance | null>(
+  const [fetchedBalance, setFetchedBalance] = useState<FetchedBalance | null>(
     null
   );
 
-  // Monotonic id for the token load: a config change starts a newer load, and
-  // only the newest load is allowed to write `tokens` / clear `loading`, so a
-  // slow earlier request can't resolve last and overwrite the fresh list.
+  // Only the newest load may write the catalog, so a slow earlier request can't
+  // resolve last and overwrite the fresh list.
   const loadTokensRequestRef = useRef(0);
 
   // Get account address from store
   const accounts = useWalletStore((state) => state.wallet?.accounts);
-  const currentAccount = accounts?.find((acc) => acc.id === accountId);
+  const address = accounts?.find((acc) => acc.id === accountId)?.address;
 
   // Default single-network balance (for VOI)
   const singleNetworkBalance = useWalletStore(
     (state) => state.accountStates[accountId]?.balance
   );
 
-  // Load balance for the specific network when modal opens. Cancellation-guarded
-  // so that when the account or network changes mid-fetch, the prior fetch cannot
-  // resolve last and write a stale prior-account/prior-network balance into
-  // networkBalance (which would then feed a stale token list via loadTokens).
+  // The store balance lacks the proper ASA structure for the other networks, so
+  // theirs is fetched.
+  const usesStoreBalance =
+    !networkId || !!networkCapability(networkId, 'arc200');
+
+  // A new store balance is the signal that a balance moved, so it fetches again.
+  // Cancellation-guarded: a fetch for an earlier account, network or store
+  // balance never writes.
   useEffect(() => {
+    if (!visible || !address || !networkId || usesStoreBalance) return;
     let cancelled = false;
 
     const loadNetworkBalance = async () => {
-      if (!visible || !currentAccount?.address) return;
-
       setLoadingBalance(true);
-
+      let balance: AccountBalance | null = null;
       try {
-        // For non-VOI networks, always fetch directly from NetworkService
-        // This ensures we get the proper ASA balance structure
-        if (networkId && !getNetworkConfig(networkId).capabilities.arc200) {
-          const networkService = NetworkService.getInstance(networkId);
-          const balance = await networkService.getAccountBalance(
-            currentAccount.address
+        balance =
+          await NetworkService.getInstance(networkId).getAccountBalance(
+            address
           );
-          if (cancelled) return;
-          setNetworkBalance(balance);
-        } else {
-          // For VOI network, use the store balance
-          if (cancelled) return;
-          setNetworkBalance(singleNetworkBalance || null);
-        }
       } catch (error) {
         console.error('Error loading network balance:', redactError(error));
-        if (!cancelled) setNetworkBalance(singleNetworkBalance || null);
-      } finally {
-        if (!cancelled) setLoadingBalance(false);
       }
+      if (cancelled) return;
+      setFetchedBalance({ address, networkId, balance });
+      setLoadingBalance(false);
     };
 
     loadNetworkBalance();
 
     return () => {
       cancelled = true;
+      setLoadingBalance(false);
     };
-  }, [visible, currentAccount?.address, networkId, singleNetworkBalance]);
+  }, [visible, address, networkId, usesStoreBalance, singleNetworkBalance]);
 
-  // Use network-specific balance or fallback to single network balance
-  const accountBalance = networkBalance || singleNetworkBalance;
+  // Checked at render: after a switch, the balance in state is still the one of
+  // the previous account or network.
+  const ownFetchedBalance =
+    fetchedBalance?.address === address &&
+    fetchedBalance?.networkId === networkId
+      ? fetchedBalance
+      : null;
+  const accountBalance =
+    usesStoreBalance || (ownFetchedBalance && !ownFetchedBalance.balance)
+      ? singleNetworkBalance
+      : ownFetchedBalance?.balance;
 
   // Clear the search box the moment the modal transitions to hidden by
   // adjusting state during render off the tracked previous visibility — the
@@ -288,206 +470,52 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- open/close animation keyed on shown; slideAnim is a stable Animated ref that never changes identity.
   }, [shown]);
 
-  // Load tokens when the modal opens, the balance arrives, OR the config that
-  // shapes the list changes while the modal stays open (TASK-246 bug fix):
-  // networkId picks the token universe/provider, excludeTokenId hides the paired
-  // token, and ownedOnly filters to held tokens — a change to any of these must
-  // rebuild the list. loadTokens is intentionally omitted: it is a plain
-  // render-scope function (new identity every render) read at the current commit,
-  // so listing it would re-fire the load on every render. All listed deps are
-  // props / derived-stable values that do not change as a result of the load, so
-  // there is no reload loop.
+  const catalogNetworkId = networkId ?? getActiveNetworkId();
+
   useEffect(() => {
-    if (visible && accountBalance) {
-      loadTokens();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on visible + the config that shapes the list (accountBalance, networkId, excludeTokenId, ownedOnly); loadTokens is a plain render-scope function read at the current commit and omitted on purpose so its per-render identity can't retrigger the load.
-  }, [visible, accountBalance, networkId, excludeTokenId, ownedOnly]);
-
-  const loadTokens = async () => {
+    if (!visible) return;
     const requestId = ++loadTokensRequestRef.current;
-    setLoading(true);
-    try {
-      const provider = SwapService.getProvider(networkId);
-      const availableTokens = await provider.getTokens();
 
-      // Enrich tokens with user balances
-      const tokensWithBalances =
-        await enrichTokensWithBalances(availableTokens);
-
-      // Filter out excluded token
-      let filteredTokens = excludeTokenId
-        ? tokensWithBalances.filter((t) => t.id !== excludeTokenId)
-        : tokensWithBalances;
-
-      // If ownedOnly, filter to only tokens with balance > 0
-      if (ownedOnly) {
-        filteredTokens = filteredTokens.filter(
-          (t) => parseFloat(t.balance || '0') > 0
-        );
+    const loadTokens = async () => {
+      let tokens: SwapToken[] = [];
+      try {
+        tokens = await SwapService.getProvider(catalogNetworkId).getTokens();
+      } catch (error) {
+        console.error('Error loading tokens:', error);
       }
-
-      // Determine special token IDs based on network
-      // VOI network: VOI (0) first, aUSDC (302190) second
-      // Algorand: ALGO (0) first, USDC (31566704) second
-      const nativeTokenId = 0;
-      const stablecoinId = getNetworkConfig(networkId ?? DEFAULT_NETWORK_ID)
-        .capabilities.swap?.defaultOutputAssetId;
-
-      // Custom sort: Native token first, stablecoin second, then by balance, then alphabetically
-      const sorted = filteredTokens.sort((a, b) => {
-        const aId = a.id;
-        const bId = b.id;
-
-        // Native token always first
-        if (aId === nativeTokenId) return -1;
-        if (bId === nativeTokenId) return 1;
-
-        // Stablecoin always second
-        if (aId === stablecoinId) return -1;
-        if (bId === stablecoinId) return 1;
-
-        // For remaining tokens, sort by balance first, then alphabetically
-        const balanceA = parseFloat(a.balance || '0');
-        const balanceB = parseFloat(b.balance || '0');
-
-        if (balanceA > 0 && balanceB === 0) return -1;
-        if (balanceA === 0 && balanceB > 0) return 1;
-        if (balanceA > 0 && balanceB > 0) return balanceB - balanceA;
-
-        // Both zero balance - sort alphabetically
-        return a.symbol.localeCompare(b.symbol);
-      });
-
-      // A newer config load has superseded this one — don't overwrite its list.
       if (requestId !== loadTokensRequestRef.current) return;
-      setTokens(sorted);
-    } catch (error) {
-      console.error('Error loading tokens:', error);
-    } finally {
-      // Only the newest load owns the spinner, so a bailed stale load can't flip
-      // loading off under the newer one.
-      if (requestId === loadTokensRequestRef.current) {
-        setLoading(false);
-      }
-    }
-  };
+      // The providers return an empty list when a load fails, so it never
+      // replaces a list already held for this network.
+      setCatalog((held) =>
+        tokens.length === 0 && held?.networkId === catalogNetworkId
+          ? held
+          : { networkId: catalogNetworkId, tokens }
+      );
+    };
 
-  const enrichTokensWithBalances = async (
-    tokens: SwapToken[]
-  ): Promise<TokenWithBalance[]> => {
-    return Promise.all(
-      tokens.map(async (token) => {
-        try {
-          const tokenId = token.id;
+    loadTokens();
+  }, [visible, catalogNetworkId]);
 
-          // For native token (VOI/ALGO - id 0)
-          if (tokenId === 0) {
-            const nativeBalance = accountBalance?.amount
-              ? String(accountBalance.amount)
-              : '0';
-            const balanceValue = parseFloat(nativeBalance) / Math.pow(10, 6);
+  const catalogTokens =
+    catalog?.networkId === catalogNetworkId ? catalog.tokens : null;
 
-            // Calculate USD value from balance and price
-            const nativePrice = accountBalance?.nativePrice || 0;
-            const nativeUsdValue =
-              nativePrice > 0
-                ? (balanceValue * nativePrice).toFixed(2)
-                : undefined;
-
-            return {
-              ...token,
-              balance: nativeBalance,
-              balanceFormatted: balanceValue.toLocaleString(undefined, {
-                minimumFractionDigits: 0,
-                maximumFractionDigits: 6,
-              }),
-              usdValue: nativeUsdValue,
-            };
-          }
-
-          // For ASA and ARC-200 tokens - check if user has balance
-          if (accountBalance?.assets && Array.isArray(accountBalance.assets)) {
-            // Check for ASA tokens first (using assetId)
-            const asaAsset = accountBalance.assets.find(
-              (asset) => asset.assetId === tokenId && asset.assetType === 'asa'
-            );
-
-            // One whose details are still loading has an amount but no price.
-            const asaAmount =
-              asaAsset?.amount ??
-              unresolvedAssetAmount(accountBalance, tokenId);
-
-            if (asaAmount !== undefined) {
-              const balanceValue =
-                parseFloat(asaAmount.toString()) / Math.pow(10, token.decimals);
-
-              // Format USD value
-              const assetUsdValue = asaAsset?.usdValue
-                ? parseFloat(asaAsset.usdValue).toFixed(2)
-                : undefined;
-
-              return {
-                ...token,
-                balance: asaAmount.toString(),
-                balanceFormatted: balanceValue.toLocaleString(undefined, {
-                  minimumFractionDigits: 0,
-                  maximumFractionDigits: Math.min(token.decimals, 6),
-                }),
-                usdValue: assetUsdValue,
-              };
-            }
-
-            // Check for ARC-200 tokens (using contractId)
-            const arc200Asset = accountBalance.assets.find(
-              (asset) =>
-                asset.contractId === tokenId && asset.assetType === 'arc200'
-            );
-
-            if (arc200Asset) {
-              const balanceValue =
-                parseFloat(arc200Asset.amount.toString()) /
-                Math.pow(10, token.decimals);
-
-              // Format USD value
-              const assetUsdValue = arc200Asset.usdValue
-                ? parseFloat(arc200Asset.usdValue).toFixed(2)
-                : undefined;
-
-              return {
-                ...token,
-                balance: arc200Asset.amount.toString(),
-                balanceFormatted: balanceValue.toLocaleString(undefined, {
-                  minimumFractionDigits: 0,
-                  maximumFractionDigits: Math.min(token.decimals, 6),
-                }),
-                usdValue: assetUsdValue,
-              };
-            }
-          }
-
-          // No balance
-          return {
-            ...token,
-            balance: '0',
-            balanceFormatted: '0',
-          };
-        } catch (error) {
-          console.error(
-            `Error getting balance for token ${token.symbol}:`,
-            redactError(error)
-          );
-          return {
-            ...token,
-            balance: '0',
-            balanceFormatted: '0',
-          };
-        }
-      })
-    );
-  };
+  // Null while there is nothing to show yet.
+  const tokens = useMemo(
+    () =>
+      catalogTokens && accountBalance
+        ? buildTokenRows(
+            catalogTokens,
+            accountBalance,
+            networkId,
+            excludeTokenId,
+            ownedOnly
+          )
+        : null,
+    [catalogTokens, accountBalance, networkId, excludeTokenId, ownedOnly]
+  );
 
   const filteredTokens = useMemo(() => {
+    if (!tokens) return [];
     if (!searchQuery.trim()) return tokens;
 
     const query = searchQuery.toLowerCase();
@@ -598,7 +626,7 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
                 </View>
 
                 {/* Token List */}
-                {loading || loadingBalance ? (
+                {!tokens ? (
                   <View style={styles.loadingContainer}>
                     <ActivityIndicator
                       size="large"

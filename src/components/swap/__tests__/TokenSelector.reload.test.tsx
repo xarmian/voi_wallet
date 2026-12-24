@@ -1,15 +1,12 @@
 /**
  * TASK-246 — TokenSelector stale token-list bug.
  *
- * The bug: the token-load effect keyed only on [visible, accountBalance], while
- * loadTokens also reads networkId, excludeTokenId and ownedOnly. Changing any of
- * those config props while the modal stayed open left the previously-built list
- * on screen — the effect never re-fired.
+ * The bug: changing networkId, excludeTokenId or ownedOnly while the modal stayed
+ * open left the previously-built list on screen.
  *
- * The fix adds networkId, excludeTokenId and ownedOnly to the effect deps. This
- * test opens the selector, then changes excludeTokenId while it stays visible and
- * asserts the list rebuilds (the newly-excluded token disappears and the
- * previously-excluded one returns). It fails against the pre-fix dependency array.
+ * This test opens the selector, then changes excludeTokenId while it stays
+ * visible and asserts the list follows (the newly-excluded token disappears and
+ * the previously-excluded one returns).
  */
 
 import React from 'react';
