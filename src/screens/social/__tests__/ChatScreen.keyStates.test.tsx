@@ -31,12 +31,16 @@ const mockStore = {
   },
   fetchThreadMessages: jest.fn(),
   markThreadAsRead: jest.fn(),
-  addPendingMessage: (message: Message) => mockMessages.push(message),
-  failPendingMessage: (id: string) =>
-    (mockMessages.find((message) => message.id === id)!.status = 'failed'),
+  sendMessage: async () => {
+    const message = { id: 'sent', status: 'pending' } as Message;
+    mockMessages.push(message);
+    await mockSend().catch((error: unknown) => {
+      message.status = 'failed';
+      throw error;
+    });
+  },
 };
 jest.mock('@/store/messagesStore', () => ({
-  PENDING_PLACEHOLDER_PREFIX: 'pending-',
   useMessagesStore: Object.assign(
     (select: (state: typeof mockStore) => unknown) => select(mockStore),
     {
@@ -76,7 +80,6 @@ jest.mock('@/services/messaging', () => ({
   __esModule: true,
   default: {
     getMessageFee: () => mockFee(),
-    sendMessage: () => mockSend(),
     getOwnChatKeyStatus: (address: string) => mockOwn(address),
   },
   readChatKeyState: (...args: unknown[]) => mockContact(...args),

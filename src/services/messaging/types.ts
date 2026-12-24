@@ -68,8 +68,6 @@ export interface Message {
    * no answer yet.
    */
   unsettled?: boolean;
-  /** When the send attempt behind an unsettled placeholder started (ms). */
-  attemptedAt?: number;
 }
 
 /**

@@ -15,8 +15,10 @@ import { subscribeWithSelector } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   Message,
+  MessageNotSavedError,
+  MessagesNotLoadedError,
   MessageThread,
-  MessageStatus,
+  type SendMessageRequest,
 } from '@/services/messaging/types';
 import MessagingService from '@/services/messaging';
 import { chainTxId } from '@/services/messaging/chainTxId';
@@ -33,6 +35,8 @@ import {
 } from '@/services/messaging/syncState';
 import {
   isMemoryOnlyPlaceholder,
+  isSameSend,
+  messageForStorage,
   PENDING_PLACEHOLDER_PREFIX,
 } from '@/services/messaging/placeholders';
 import {
@@ -40,6 +44,7 @@ import {
   onThreadCacheForgotten,
   readSyncState,
   readThreadCache,
+  saveMessage,
   writeThreadCache,
 } from '@/services/messaging/threadCache';
 import {
@@ -106,17 +111,6 @@ const OLDER_PAGE_SIZE = 50;
 const OLDER_PAGES_PER_CALL = 5;
 // For a round that fills a page: the most rows that MIMIR gives.
 const FULL_ROUND_LIMIT = 1000;
-
-export { PENDING_PLACEHOLDER_PREFIX };
-
-/**
- * How long a placeholder for a send that may have landed, with no txid, keeps
- * its spinner (TASK-454). With no txid there is no identity to resolve it by
- * on chain, so this is a fixed UI window, not a claim about the send: if it
- * landed, its chain record appears in the thread as usual (alongside the
- * spinner until the window ends). Ageing out offers no resend.
- */
-export const PENDING_PLACEHOLDER_TTL_MS = 10 * 60 * 1000;
 
 // Addresses with a fetchAllThreads currently in flight. Concurrent fetches for
 // the SAME account (e.g. a focus fetch overlapping a poll or pull-to-refresh)
@@ -269,16 +263,7 @@ interface MessagesState {
   // Actions
   initialize: () => Promise<void>;
   addMessage: (message: Message) => void;
-  addPendingMessage: (message: Message) => void;
-  removePendingMessage: (tempId: string) => void;
-  settlePendingMessage: (
-    tempId: string,
-    txId?: string,
-    attemptedAt?: number
-  ) => void;
-  failPendingMessage: (tempId: string) => void;
-  expireUnsettledPlaceholders: (friendAddress: string) => void;
-  updateMessageStatus: (txId: string, status: MessageStatus) => void;
+  sendMessage: (request: SendMessageRequest, retryId?: string) => Promise<void>;
   markThreadAsRead: (
     friendAddress: string,
     userAddress: string
@@ -424,181 +409,87 @@ export const useMessagesStore = create<MessagesState>()(
     },
 
     /**
-     * Add a pending (optimistic) message before confirmation
+     * Send a message, or the failed one with the ID `retryId` again. Resolves
+     * when it is confirmed or may still land, and when `retryId` can't be sent
+     * again. Rejects when it failed, so nothing landed.
+     *
+     * The sender can't read it back from the chain, so what is saved is never
+     * behind what was submitted: it is saved under its transaction ID first.
+     * That goes on for the sender whichever account the store holds by then.
      */
-    addPendingMessage: (message: Message) => {
-      const { threads } = get();
-      const thread =
-        threads[message.threadId] || createEmptyThread(message.threadId);
-
-      // Get friend's Envoi name if available
-      const envoiName = friendNetworkName(message.threadId);
-
-      const updatedMessages = [...thread.messages, message].sort(
-        (a, b) => a.timestamp - b.timestamp
-      );
-
-      const updatedThread: MessageThread = {
-        ...thread,
-        friendEnvoiName: envoiName || thread.friendEnvoiName,
-        messages: updatedMessages,
-        lastMessage: message,
-        lastMessageTimestamp: message.timestamp,
-      };
-
-      set({
-        threads: {
-          ...threads,
-          [message.threadId]: updatedThread,
-        },
-      });
-
-      // Don't persist pending messages
-    },
-
-    /**
-     * Remove a pending message by ID (used when replacing with confirmed message)
-     */
-    removePendingMessage: (tempId: string) => {
-      const { threads } = get();
-      let updated = false;
-
-      const newThreads = { ...threads };
-
-      for (const [addr, thread] of Object.entries(newThreads)) {
-        const msgIndex = thread.messages.findIndex((m) => m.id === tempId);
-        if (msgIndex >= 0) {
-          const newMessages = thread.messages.filter((m) => m.id !== tempId);
-          const lastMsg = newMessages[newMessages.length - 1];
-          newThreads[addr] = {
-            ...thread,
-            messages: newMessages,
-            lastMessage: lastMsg,
-            lastMessageTimestamp: lastMsg?.timestamp || 0,
-          };
-          updated = true;
-          break;
+    sendMessage: async (request, retryId) => {
+      const { senderAddress: address, recipientAddress: threadId } = request;
+      if (get().currentUserAddress !== address || cacheUnavailable) {
+        try {
+          await adoptAccount(address, set, get);
+        } catch (error) {
+          console.error(
+            'Failed to load messages before sending:',
+            redactError(error)
+          );
         }
+        if (get().currentUserAddress !== address)
+          throw new MessagesNotLoadedError();
       }
 
-      if (updated) {
-        set({ threads: newThreads });
-        // Don't persist - pending messages aren't persisted anyway
-      }
-    },
-
-    /**
-     * Keep a placeholder pending for a send that may have landed (TASK-454):
-     * never 'failed', so it offers no retry that could send it twice. With a
-     * txid it is re-keyed to that id, and the thread's next chain load
-     * confirms it by id. Without one it keeps its spinner for
-     * PENDING_PLACEHOLDER_TTL_MS from the attempt start, then ages out.
-     */
-    settlePendingMessage: (
-      tempId: string,
-      txId?: string,
-      attemptedAt?: number
-    ) => {
-      const { threads } = get();
-      for (const [addr, thread] of Object.entries(threads)) {
-        const msgIndex = thread.messages.findIndex((m) => m.id === tempId);
-        if (msgIndex < 0) continue;
-
-        let messages = thread.messages.map((m, i) =>
-          i === msgIndex
-            ? {
-                ...m,
-                status: 'pending' as const,
-                unsettled: !txId,
-                // A retry is a new attempt: its spinner window starts when it
-                // began, not at the original bubble's timestamp.
-                attemptedAt: attemptedAt ?? m.timestamp,
-              }
-            : m
+      // From here to the first updateSend() nothing awaits, so a second tap on
+      // Retry finds the message pending.
+      const key = (localId: string) => `${address}/${localId}`;
+      let unsigned: Message;
+      if (retryId !== undefined) {
+        const failed = get().threads[threadId]?.messages.find(
+          ({ id }) => id === retryId
         );
-        if (txId) {
-          messages = messages.some((m) => m.id === txId)
-            ? messages.filter((m) => m.id !== tempId)
-            : messages.map((m) => (m.id === tempId ? { ...m, id: txId } : m));
-        }
-        const lastMsg = messages[messages.length - 1];
-        set({
-          threads: {
-            ...threads,
-            [addr]: {
-              ...thread,
-              messages,
-              lastMessage: lastMsg,
-              lastMessageTimestamp: lastMsg?.timestamp || 0,
-            },
+        if (failed?.status !== 'failed' || sends.get(key(retryId))?.isRunning)
+          return;
+        unsigned = { ...failed, status: 'pending' };
+      } else {
+        const timestamp = Date.now();
+        // The ID ties saved copies together, so no two messages may share it.
+        lastLocalId = Math.max(timestamp, lastLocalId + 1);
+        unsigned = {
+          id: PENDING_PLACEHOLDER_PREFIX + lastLocalId,
+          threadId,
+          direction: 'sent',
+          content: request.content,
+          timestamp,
+          status: 'pending',
+          fee: Number(request.maxFee),
+        };
+      }
+      const localId = unsigned.id;
+      const send: Send = {
+        key: key(localId),
+        address,
+        message: unsigned,
+        isRunning: true,
+      };
+      sends.set(send.key, send);
+      void updateSend(send, unsigned);
+
+      let failure: { error: unknown } | undefined;
+      let result: Message;
+      try {
+        const sent = await MessagingService.sendMessage(request, undefined, {
+          beforeSubmit: async (message) => {
+            const isSaved = await updateSend(send, { ...message, localId });
+            // An account that was removed meanwhile sends nothing more.
+            if (!isSaved || !isRegistered(send))
+              throw new MessageNotSavedError();
           },
         });
-        return;
+        result = { ...sent.message, localId };
+      } catch (error) {
+        failure = { error };
+        result = { ...unsigned, status: 'failed' };
       }
-    },
-
-    /**
-     * Mark a placeholder failed after a genuine send failure, unless another
-     * attempt has left it unsettled: that send may have landed, so it must
-     * never regain a retry (TASK-454).
-     */
-    failPendingMessage: (tempId: string) => {
-      const { threads } = get();
-      for (const thread of Object.values(threads)) {
-        const msg = thread.messages.find((m) => m.id === tempId);
-        if (!msg) continue;
-        if (msg.unsettled) return;
-        get().updateMessageStatus(tempId, 'failed');
-        return;
-      }
-    },
-
-    /**
-     * Age out a thread's unsettled placeholders without a network round trip,
-     * so a chat left open can't spin forever even when fetches fail
-     * (TASK-454).
-     */
-    expireUnsettledPlaceholders: (friendAddress: string) => {
-      const { threads } = get();
-      const thread = threads[friendAddress];
-      if (!thread) return;
-      const reconciled = withReconciledPlaceholders(thread, Date.now());
-      if (reconciled === thread) return;
-      if (reconciled.messages.length > 0) {
-        set({ threads: { ...threads, [friendAddress]: reconciled } });
-      } else {
-        const { [friendAddress]: _emptied, ...rest } = threads;
-        set({ threads: rest });
-      }
-    },
-
-    /**
-     * Update the status of a message (e.g., from pending to confirmed)
-     */
-    updateMessageStatus: (txId: string, status: MessageStatus) => {
-      const { threads } = get();
-      let updated = false;
-
-      const newThreads = { ...threads };
-
-      for (const [addr, thread] of Object.entries(newThreads)) {
-        const msgIndex = thread.messages.findIndex((m) => m.id === txId);
-        if (msgIndex >= 0) {
-          const newMessages = [...thread.messages];
-          newMessages[msgIndex] = { ...newMessages[msgIndex], status };
-          newThreads[addr] = { ...thread, messages: newMessages };
-          updated = true;
-          break;
-        }
-      }
-
-      if (updated) {
-        set({ threads: newThreads });
-        const { currentUserAddress } = get();
-        if (currentUserAddress) {
-          persistThreads(currentUserAddress, newThreads);
-        }
-      }
+      send.isRunning = false;
+      const isSaved = await updateSend(send, result);
+      // One that isn't saved is kept, for when its account is loaded again.
+      if (isSaved && get().currentUserAddress === address && isRegistered(send))
+        sends.delete(send.key);
+      // A chat load can have found it on chain, whatever the send was told.
+      if (failure && send.message.status !== 'confirmed') throw failure.error;
     },
 
     /**
@@ -779,11 +670,7 @@ export const useMessagesStore = create<MessagesState>()(
           });
 
           await persistThreads(userAddress, get().threads);
-        } else if (existingThread) {
-          // Its only message was a placeholder that aged out (TASK-454).
-          const { [friendAddress]: _emptied, ...rest } = threads;
-          set({ threads: rest, ...doneLoading(loading) });
-          await persistThreads(userAddress, get().threads);
+          await settleSends(userAddress, friendAddress);
         } else {
           set(doneLoading(loading));
         }
@@ -1105,15 +992,9 @@ export const useMessagesStore = create<MessagesState>()(
             };
           }
 
-          // Preserve threads not in this fetch (they still exist), ageing out
-          // any placeholder whose spinner window has ended (TASK-454).
-          const now = Date.now();
-          for (const [addr, thread] of Object.entries(existingThreads)) {
-            if (!newThreads[addr]) {
-              const reconciled = withReconciledPlaceholders(thread, now);
-              if (reconciled.messages.length > 0) newThreads[addr] = reconciled;
-            }
-          }
+          // Preserve threads not in this fetch (they still exist)
+          for (const [addr, thread] of Object.entries(existingThreads))
+            newThreads[addr] ??= thread;
 
           if (!sameThreads(newThreads, get().threads)) {
             set({ threads: newThreads });
@@ -1222,6 +1103,7 @@ export const useMessagesStore = create<MessagesState>()(
         showHiddenThreads: false,
       });
       if (currentUserAddress) {
+        dropSends(currentUserAddress, true);
         await clearThreadCache(currentUserAddress);
       }
     },
@@ -1257,11 +1139,13 @@ function resetMessages() {
 }
 
 registerWipeReset('messages', () => {
+  sends.clear();
   resetMessages();
   MessagingService.clearKeyCache();
 });
 
 onThreadCacheForgotten((address) => {
+  dropSends(address);
   if (useMessagesStore.getState().currentUserAddress === address)
     resetMessages();
 });
@@ -1277,8 +1161,7 @@ onThreadCacheForgotten((address) => {
  */
 function mergeMessagesById(
   existing: Message[],
-  incoming: Message[],
-  now: number = Date.now()
+  incoming: Message[]
 ): Message[] {
   let merged = existing;
   for (const msg of incoming) {
@@ -1301,15 +1184,7 @@ function mergeMessagesById(
     }
   }
   if (merged !== existing) merged.sort((a, b) => a.timestamp - b.timestamp);
-  return reconcilePlaceholders(merged, now);
-}
-
-function withReconciledPlaceholders(
-  thread: MessageThread,
-  now: number
-): MessageThread {
-  const messages = reconcilePlaceholders(thread.messages, now);
-  return messages === thread.messages ? thread : withMessages(thread, messages);
+  return merged;
 }
 
 function withMessages(
@@ -1345,32 +1220,134 @@ function withConfirmedSends<T extends MessageThread | undefined>(
   );
 }
 
-// Only a settled placeholder: one still in flight resolves through its send.
-function isTxidlessPlaceholder(message: Message): boolean {
-  return (
-    message.unsettled === true &&
-    message.direction === 'sent' &&
-    message.status === 'pending'
-  );
+/** A message on its way, in the state it has now. */
+interface Send {
+  key: string;
+  address: string;
+  message: Message;
+  isRunning: boolean;
 }
 
-const attemptStart = (m: Message) => m.attemptedAt ?? m.timestamp;
+// By sender and local ID. A send goes on when another account is loaded, so
+// the store can't hold it. When the sender is loaded again, its sends are laid
+// over what was read, which can be older. Once that is done, those that ended
+// are dropped.
+const sends = new Map<string, Send>();
+let lastLocalId = 0;
+
+/** False once its account was removed, or everything was deleted. */
+const isRegistered = (send: Send) => sends.get(send.key) === send;
+
+function dropSends(address: string, isEnded?: true) {
+  for (const send of sends.values())
+    if (send.address === address && !(isEnded && send.isRunning))
+      sends.delete(send.key);
+}
 
 /**
- * Age out txid-less unsettled placeholders past PENDING_PLACEHOLDER_TTL_MS
- * (TASK-454). They are never matched to chain records by content: without a
- * txid there is no identity, and content can't tell two same-text attempts
- * apart.
+ * Put a sent message in its chat, in place of every other copy of the same
+ * send. A copy that the chain has confirmed stays.
  */
-function reconcilePlaceholders(messages: Message[], now: number): Message[] {
-  const expired = messages.filter(
-    (m) =>
-      isTxidlessPlaceholder(m) &&
-      now - attemptStart(m) > PENDING_PLACEHOLDER_TTL_MS
+function withSend(
+  threads: Record<string, MessageThread>,
+  message: Message
+): Record<string, MessageThread> {
+  const { threadId } = message;
+  const thread = threads[threadId] ?? createEmptyThread(threadId);
+  const isCopy = (m: Message) => isSameSend(m, message);
+  if (thread.messages.some((m) => isCopy(m) && m.status === 'confirmed'))
+    return threads;
+  const messages = [...thread.messages.filter((m) => !isCopy(m)), message];
+  messages.sort((a, b) => a.timestamp - b.timestamp);
+  const friendEnvoiName = friendNetworkName(threadId) || thread.friendEnvoiName;
+  return {
+    ...threads,
+    [threadId]: withMessages({ ...thread, friendEnvoiName }, messages),
+  };
+}
+
+/** Lay the account's sends over the threads that were read from storage. */
+function withSends(threads: Record<string, MessageThread>, address: string) {
+  for (const send of sends.values())
+    if (send.address === address) threads = withSend(threads, send.message);
+  return threads;
+}
+
+/**
+ * Save one sent message. This changes storage behind the back of the whole
+ * saves, so none of them may be skipped, or recorded, against what was there.
+ */
+function saveSent(address: string, message: Message): Promise<boolean> {
+  lastWrite = null;
+  writeSequence++;
+  return saveMessage(address, messageForStorage(message));
+}
+
+/**
+ * Give a send a new state: in the store, if that holds its account, and then
+ * in storage. In this order every later save of the whole history has it.
+ * Resolves whether it is in storage. Does nothing once it isn't registered.
+ */
+function updateSend(send: Send, message: Message): Promise<boolean> {
+  if (!isRegistered(send)) return Promise.resolve(false);
+  send.message = message;
+  const { currentUserAddress, threads } = useMessagesStore.getState();
+  if (currentUserAddress === send.address) {
+    const updated = withSend(threads, message);
+    useMessagesStore.setState({ threads: updated });
+    send.message = updated[message.threadId].messages.find((m) =>
+      isSameSend(m, message)
+    )!;
+  }
+  return saveSent(send.address, send.message);
+}
+
+/**
+ * Ask the chain about the messages of a chat that were submitted and got no
+ * answer. No row that is fetched can show that one never landed.
+ */
+async function settleSends(userAddress: string, friendAddress: string) {
+  const held = () =>
+    useMessagesStore.getState().threads[friendAddress]?.messages ?? [];
+  const isBeingSent = ({ id }: Message) =>
+    [...sends.values()].some(
+      ({ address, message, isRunning }) =>
+        isRunning && address === userAddress && message.id === id
+    );
+  const settle = async (asked: Message) => {
+    const answer = await MessagingService.readSend(asked);
+    const { currentUserAddress, threads } = useMessagesStore.getState();
+    const now = held().find(({ id }) => id === asked.id);
+    if (
+      answer.kind === 'unknown' ||
+      currentUserAddress !== userAddress ||
+      now?.status !== 'pending'
+    )
+      return;
+    const { lastValid: _lastValid, localId, ...sent } = now;
+    const settled: Message =
+      answer.kind === 'confirmed'
+        ? {
+            ...sent,
+            localId,
+            status: 'confirmed',
+            confirmedRound: answer.round,
+          }
+        : { ...sent, id: localId ?? sent.id, status: 'failed' };
+    useMessagesStore.setState({ threads: withSend(threads, settled) });
+    await saveSent(userAddress, settled);
+  };
+  await Promise.all(
+    held()
+      .filter(
+        (m) =>
+          m.direction === 'sent' &&
+          m.status === 'pending' &&
+          m.lastValid !== undefined &&
+          !isBeingSent(m)
+      )
+      .map(settle)
   );
-  if (expired.length === 0) return messages;
-  const drop = new Set(expired.map((m) => m.id));
-  return messages.filter((m) => !drop.has(m.id));
 }
 
 function withoutMemoryOnlyPlaceholders(thread: MessageThread): MessageThread {
@@ -1397,7 +1374,7 @@ function threadsForDisplay(
   cached: Record<string, MessageThread>,
   local?: Record<string, MessageThread>
 ) {
-  // Only placeholders from disk are stale. A live send can still settle.
+  // Only those from disk are stale. A live send can still get its ID.
   const threads = nonEmptyThreads(cached, withoutMemoryOnlyPlaceholders);
   for (const [addr, thread] of Object.entries(local ?? {})) {
     const stored = threads[addr];
@@ -1448,29 +1425,33 @@ async function adoptAccount(
   // Deduplicate messages for display. The durable sync cursor is loaded from
   // its own key — NOT recomputed forward from these rows — so a persisted
   // partial drain can't advance it past rows we never fetched.
-  const local = sameAccount ? get().threads : undefined;
-  let storedThreads = threadsForDisplay(rawStoredThreads, local);
+  //
+  // A send goes on during every wait here, and its save can be newer than what
+  // was read. So its state is laid over that each time.
+  const threadsNow = () =>
+    withSends(
+      threadsForDisplay(
+        rawStoredThreads,
+        sameAccount ? get().threads : undefined
+      ),
+      userAddress
+    );
   // A failed read cannot install a cursor over missing rows. Stop fetches
   // before syncStart or an incomplete key ring can save a cursor on its own.
   const syncState = cache
-    ? await loadSyncState(userAddress, storedThreads)
+    ? await loadSyncState(userAddress, threadsNow())
     : { cursor: null };
   if (!isCurrent()) return false;
-  const migration = cache?.legacy ? threadsForStorage(storedThreads) : null;
+  const migration = cache?.legacy ? threadsForStorage(threadsNow()) : null;
   const migrated = migration
     ? await writeThreadCache(userAddress, migration, isCurrent)
     : true;
   if (!isCurrent()) return false;
 
-  // A send may have settled while the cursor or migration was in flight.
-  const changed = sameAccount && get().threads !== local;
-  if (changed)
-    storedThreads = threadsForDisplay(rawStoredThreads, get().threads);
-
+  const storedThreads = threadsNow();
   accountSwitches++;
   cacheUnavailable = !cache || !migrated;
-  lastWrite =
-    migration && migrated ? { address: userAddress, threads: migration } : null;
+  lastWrite = null;
   set({
     threads: storedThreads,
     currentUserAddress: userAddress,
@@ -1484,14 +1465,13 @@ async function adoptAccount(
   });
 
   if (cacheUnavailable) return false;
+  dropSends(userAddress, true);
   // Migration already saved the rows unless a send changed them.
-  if (
-    changed ||
-    (!migration &&
-      JSON.stringify(storedThreads) !== JSON.stringify(rawStoredThreads))
-  ) {
-    await persistThreads(userAddress, storedThreads);
-  }
+  const isSaved = migration
+    ? JSON.stringify(threadsForStorage(storedThreads)) ===
+      JSON.stringify(migration)
+    : JSON.stringify(storedThreads) === JSON.stringify(rawStoredThreads);
+  if (!isSaved) await persistThreads(userAddress, storedThreads);
   return get().currentUserAddress === userAddress;
 }
 
@@ -1531,8 +1511,20 @@ function deduplicateThreads(threads: Record<string, MessageThread>) {
       byId.set(id, { ...kept, id, sourceId });
     }
 
+    // One send can also have a copy from before it was signed, or from an
+    // earlier try. Offering to send again what may have landed is the worse
+    // mistake, so the copy with a transaction ID stays, or the last of them.
+    const rank = (m: Message) =>
+      m.status === 'confirmed' ? Infinity : m.localId ? m.timestamp : 0;
+    const bySend = new Map<string, Message>();
+    for (const msg of byId.values()) {
+      const send = msg.localId ?? msg.id;
+      const kept = bySend.get(send);
+      if (!kept || rank(msg) > rank(kept)) bySend.set(send, msg);
+    }
+
     // Sort by timestamp
-    const uniqueMessages = [...byId.values()];
+    const uniqueMessages = [...bySend.values()];
     uniqueMessages.sort((a, b) => a.timestamp - b.timestamp);
     const lastMsg = uniqueMessages[uniqueMessages.length - 1];
 
@@ -1560,7 +1552,9 @@ function threadForStorage(
   storageThreads.set(source, byLimit);
   const cached = byLimit.get(maxMessages);
   if (cached) return cached;
-  let thread = withoutMemoryOnlyPlaceholders(source);
+  let thread = source.messages.some(isMemoryOnlyPlaceholder)
+    ? withMessages(source, source.messages.map(messageForStorage))
+    : source;
   // Threads are sorted by timestamp, oldest first. A confirmed received message
   // can be read again from the chain while its key is held. A sent one opens
   // only with the receiver's keys, so this may be the only copy.
@@ -1598,9 +1592,9 @@ function storedSize(address: string, thread: MessageThread): number {
 }
 
 /**
- * What to save of these threads: only those that have messages, and never a
- * memory-only placeholder. Every thread keeps its newest message and all
- * sent ones, even if that is over the size limit.
+ * What to save of these threads: only those that have messages. Every thread
+ * keeps its newest message and all sent ones, even if that is over the size
+ * limit.
  */
 function threadsForStorage(
   threads: Record<string, MessageThread>
