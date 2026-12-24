@@ -1221,6 +1221,23 @@ describe('WATCH accounts follow the signing route (TASK-425)', () => {
     );
   });
 
+  it('a WATCH rekeyed to an airgap signer can send, by QR', async () => {
+    mockActiveAccount = { id: 'watch', address: 'WATCH', type: 'watch' };
+    jest.mocked(SecureKeyManager.resolveSigningRoute).mockResolvedValue({
+      kind: 'remote-signer',
+      signingAddress: 'AIRGAP',
+      rekeyedTo: 'AIRGAP',
+    });
+    const screen = await render(<SendScreen />);
+    await settle();
+    expect(
+      screen.getByText(
+        '🔑 This account is rekeyed to an airgap signer. You can send transactions by scanning QR codes with it.'
+      )
+    ).toBeTruthy();
+    expect(screen.queryByText(/This is a watch-only account/)).toBeNull();
+  });
+
   // Fills a valid recipient and a spendable amount, so the only remaining
   // reason the Send button could be disabled is the WATCH gate.
   const fillSendable = async (screen: Awaited<ReturnType<typeof render>>) => {
@@ -1253,6 +1270,15 @@ describe('WATCH accounts follow the signing route (TASK-425)', () => {
         ledgerAccount: {},
         signerAddress: 'LEDGER',
         viaRekey: true,
+      },
+      false,
+    ],
+    [
+      'remote-signer',
+      {
+        kind: 'remote-signer',
+        signingAddress: 'AIRGAP',
+        rekeyedTo: 'AIRGAP',
       },
       false,
     ],

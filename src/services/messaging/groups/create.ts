@@ -97,7 +97,6 @@ async function creatorSigner(account: string, networkId: NetworkId) {
   if (route.kind !== 'software')
     throw new GroupMemberError(account, 'unsupported-route');
 
-  // A direct remote signer also resolves to the software route.
   const signer = await MultiAccountWalletService.findAccountByAddress(
     route.signingAddress
   );

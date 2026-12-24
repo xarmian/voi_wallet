@@ -128,6 +128,21 @@ export async function buildAsaOptOutTransaction(
   return optOutTxn;
 }
 
+const AIRGAP_ASSET_COPY =
+  "Adding or removing assets isn't available for air-gapped accounts yet.";
+
+/**
+ * Whether an airgap signer signs for `address`. Opt-in and opt-out sign
+ * directly and offer no QR code, so such an account is refused up front.
+ */
+async function isSignedByAirgap(
+  address: string,
+  networkId: NetworkId
+): Promise<boolean> {
+  const route = await SecureKeyManager.resolveSigningRoute(address, networkId);
+  return route.kind === 'remote-signer';
+}
+
 /**
  * Validate if account can opt-in to an asset
  * Checks for sufficient balance to cover MBR increase
@@ -164,6 +179,10 @@ export async function validateAsaOptIn(
         valid: false,
         error: 'Already opted into this asset',
       };
+    }
+
+    if (await isSignedByAirgap(address, id)) {
+      return { valid: false, error: AIRGAP_ASSET_COPY };
     }
 
     // Calculate MBR cost for opt-in (0.1 ALGO/VOI per asset)
@@ -229,9 +248,8 @@ export async function validateAsaOptOut(
   networkId?: NetworkId
 ): Promise<{ valid: boolean; error?: string; warning?: string }> {
   try {
-    const networkService = networkId
-      ? NetworkService.getInstance(networkId)
-      : NetworkService.getInstance(getActiveNetworkId());
+    const id = networkId ?? getActiveNetworkId();
+    const networkService = NetworkService.getInstance(id);
 
     const accountInfo = await networkService
       .getAlgodClient()
@@ -247,6 +265,10 @@ export async function validateAsaOptOut(
         valid: false,
         error: 'Not opted into this asset',
       };
+    }
+
+    if (await isSignedByAirgap(address, id)) {
+      return { valid: false, error: AIRGAP_ASSET_COPY };
     }
 
     const balance = assetHolding.amount || 0;

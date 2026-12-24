@@ -7,6 +7,7 @@ import {
   LedgerDeviceNotConnectedError,
   LedgerAccountError,
   AuthenticationRequiredError,
+  RemoteSignerRequiredError,
 } from '@/types/wallet';
 import type { NetworkId } from '@/types/network';
 import { getRekeyStateStrict } from '@/store/walletStore';
@@ -37,10 +38,7 @@ import { classifyProposal } from '@/services/messaging/groups/proposalShape';
 import { messagingNetworkId } from '@/services/messaging/messagingNetwork';
 import { sameBytes } from '@/services/transactions/groupAssembly';
 import { findNetworkConfig, getNetworkConfig } from '@/services/network/config';
-import {
-  findFalconSigner,
-  findOwnKeySigner,
-} from '@/services/wallet/ownKeyCustody';
+import { findAuthoritySigner } from '@/services/wallet/ownKeyCustody';
 import { redactError } from '@/utils/logRedaction';
 import {
   isUserRejection,
@@ -111,6 +109,13 @@ export type SigningRoute =
       /** The post-quantum (FALCON) record whose entropy signs. */
       signingAccountId: string;
       /** That record's address: the sender, or its on-chain auth address. */
+      signingAddress: string;
+      rekeyedTo?: string;
+    }
+  | {
+      /** A paired airgap account signs, by QR code: no key for it is here. */
+      kind: 'remote-signer';
+      /** That account's address: the sender, or its on-chain auth address. */
       signingAddress: string;
       rekeyedTo?: string;
     }
@@ -479,27 +484,9 @@ export class SecureKeyManager {
     if (rekeyInfo.isRekeyed && rekeyInfo.authAddress) {
       signingAddress = rekeyInfo.authAddress;
 
-      // Rekeyed to a post-quantum record: found BEFORE the Ledger and own-key
-      // lookups, so a Falcon signer's entropy never reaches ed25519 code.
-      const falconSigner = findFalconSigner(signingAddress, wallet.accounts);
-      if (falconSigner) {
-        return this.falconRoute(
-          falconSigner.id,
-          falconSigner.address,
-          rekeyedTo
-        );
-      }
+      const signer = await findAuthoritySigner(signingAddress, wallet.accounts);
 
-      // Find the signing account in our wallet: a Ledger, or a record whose own
-      // key we hold, a retained REKEYED key included (TASK-425 U3).
-      const signingAccount =
-        wallet.accounts.find(
-          (acc) =>
-            acc.address.toUpperCase() === signingAddress.toUpperCase() &&
-            acc.type === AccountType.LEDGER
-        ) ?? (await findOwnKeySigner(signingAddress, wallet.accounts));
-
-      if (!signingAccount) {
+      if (!signer) {
         return {
           kind: 'unavailable',
           reason:
@@ -508,15 +495,27 @@ export class SecureKeyManager {
         };
       }
 
+      if (signer.kind === 'falcon') {
+        return this.falconRoute(
+          signer.account.id,
+          signer.account.address,
+          rekeyedTo
+        );
+      }
+
       // If the signing account is a Ledger account, sign using Ledger
-      if (signingAccount.type === AccountType.LEDGER) {
+      if (signer.kind === 'ledger') {
         return {
           kind: 'ledger',
-          ledgerAccount: signingAccount as LedgerAccountMetadata,
+          ledgerAccount: signer.account,
           signerAddress: signingAddress,
           viaRekey: true,
           rekeyedTo,
         };
+      }
+
+      if (signer.kind === 'airgap') {
+        return { kind: 'remote-signer', signingAddress, rekeyedTo };
       }
 
       // Standard auth account: its key signs, and it returns HERE rather than
@@ -556,6 +555,11 @@ export class SecureKeyManager {
         viaRekey: false,
         rekeyedTo,
       };
+    }
+
+    // An airgap account's key is on its signer, never here.
+    if (account.type === AccountType.REMOTE_SIGNER) {
+      return { kind: 'remote-signer', signingAddress, rekeyedTo };
     }
 
     return { kind: 'software', signingAddress, rekeyedTo };
@@ -619,6 +623,15 @@ export class SecureKeyManager {
           throw new PostQuantumUnsupportedError(route.reason);
         }
         throw new Error(route.reason);
+      }
+
+      // Signed by QR code on another device: refused before any key or Ledger.
+      if (route.kind === 'remote-signer') {
+        throw new RemoteSignerRequiredError({
+          accountAddress: address,
+          message:
+            'An airgap signer signs for this account. Use QR-based signing instead.',
+        });
       }
 
       // A Falcon signer's entropy never reaches ed25519 or Ledger code.
@@ -849,15 +862,14 @@ export class SecureKeyManager {
         };
       }
 
+      const authoritySigner = rekey.authAddress
+        ? await findAuthoritySigner(rekey.authAddress, wallet.accounts)
+        : undefined;
+
       // A post-quantum signer: the record itself, or the record an account is
       // rekeyed to. canSign follows the signing route (Falcon readiness, and a
       // post-quantum record rekeyed on chain can't sign).
-      if (
-        isPostQuantumRecord(account) ||
-        (rekey.isRekeyed &&
-          rekey.authAddress &&
-          findFalconSigner(rekey.authAddress, wallet.accounts))
-      ) {
+      if (isPostQuantumRecord(account) || authoritySigner?.kind === 'falcon') {
         const route = await this.resolveSigningRoute(address, networkId);
         return {
           canSign: route.kind === 'falcon',
@@ -914,16 +926,22 @@ export class SecureKeyManager {
       }
 
       const signingAddress = rekey.authAddress ?? address;
-      const signer =
-        wallet.accounts.find(
-          (acc) =>
-            acc.address === signingAddress &&
-            [AccountType.LEDGER, AccountType.REMOTE_SIGNER].includes(acc.type)
-        ) ?? (await findOwnKeySigner(signingAddress, wallet.accounts));
+      const signer = rekey.isRekeyed
+        ? authoritySigner
+        : await findAuthoritySigner(address, wallet.accounts);
+      // The strict rekey state compares addresses exactly, so a signer whose
+      // record differs only in case is answered here; a Ledger still needs a
+      // known device.
+      const canSign =
+        rekey.canSign ||
+        (signer?.kind === 'ledger'
+          ? (await this.getLedgerSigningInfo(signer.account.id))
+              .isDeviceAvailable
+          : signer !== undefined);
       return {
-        canSign: rekey.canSign,
+        canSign,
         signingAddress,
-        signingAccountId: signer?.id,
+        signingAccountId: signer?.account.id,
         isRekeyed: rekey.isRekeyed,
         authAddress: rekey.authAddress,
         scheme: 'ed25519',

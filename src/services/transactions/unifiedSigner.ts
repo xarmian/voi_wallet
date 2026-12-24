@@ -1436,6 +1436,13 @@ export class UnifiedTransactionSigner {
       if (route.kind === 'unavailable') {
         throw new Error(route.reason);
       }
+      if (route.kind === 'remote-signer') {
+        throw new RemoteSignerRequiredError({
+          accountAddress: request.account.address,
+          message:
+            'An airgap signer signs for this account. Use QR-based signing instead.',
+        });
+      }
     }
 
     // Type-specific validation

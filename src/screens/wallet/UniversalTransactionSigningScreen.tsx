@@ -176,12 +176,15 @@ interface ParsedTransaction {
   mayTouchAssets?: boolean;
 }
 
+/** What makes a signature. An airgap signer makes it on another device. */
+type SigningMethod = 'software' | 'ledger' | 'airgap';
+
 /** How a single account will produce its signature, resolved on chain. */
 type SignerResolution =
   | {
       status: 'signable';
       account: AccountMetadata;
-      method: 'software' | 'ledger';
+      method: SigningMethod;
       /**
        * The signature it makes. A Falcon (post-quantum) key shares the
        * software auth class: one PIN serves both.
@@ -214,15 +217,18 @@ type EntrySigner =
  * strategy (PIN / biometric / a specific Ledger device) for the whole request.
  * Software keys share the wallet PIN, so any number of software accounts can be
  * served by one pass; a hardware device cannot be mixed with anything else.
+ * Airgap signers are one class of their own: one QR request names all of them.
+ * The device id isn't compared, because two accounts on one signer can carry
+ * different ids. A signer that lacks one of the keys refuses the whole request.
  */
 type AuthClass = string;
 
 function authClassOf(
   resolution: Extract<SignerResolution, { status: 'signable' }>
 ): AuthClass {
-  return resolution.method === 'software'
-    ? 'software'
-    : `device:${resolution.signingAddress}`;
+  return resolution.method === 'ledger'
+    ? `device:${resolution.signingAddress}`
+    : resolution.method;
 }
 
 /**
@@ -1009,7 +1015,10 @@ export function TransactionReview({
                 {
                   status: 'signable',
                   account: owned,
-                  method: routeInfo.kind === 'ledger' ? 'ledger' : 'software',
+                  method:
+                    routeInfo.kind === 'remote-signer'
+                      ? 'airgap'
+                      : routeInfo.kind,
                   scheme: 'ed25519',
                   signingAddress:
                     routeInfo.kind === 'ledger'
@@ -1120,7 +1129,7 @@ export function TransactionReview({
       // could sign fixes the class for the whole request.
       let primaryClass: AuthClass | null = null;
       let primary: AccountMetadata | undefined;
-      let primaryMethod: 'software' | 'ledger' = 'software';
+      let primaryMethod: SigningMethod = 'software';
       for (let i = 0; i < parsedTransactions.length; i++) {
         const sender = parsedTransactions[i].from;
         if (!sender || !base[i]?.eligible) {
@@ -1171,23 +1180,28 @@ export function TransactionReview({
             reason: `Declined — ${resolution.reason}`,
           };
         }
-        if (primaryClass !== null && authClassOf(resolution) !== primaryClass) {
-          return {
-            kind: 'declined',
-            address: sender,
-            reason:
-              'Declined — one request cannot combine hardware and other signing methods',
-          };
-        }
+        const isMixed =
+          primaryClass !== null && authClassOf(resolution) !== primaryClass;
         if (
           resolution.scheme === 'falcon' &&
-          primary?.type === AccountType.REMOTE_SIGNER
+          (primaryMethod === 'airgap' ||
+            (!isMixed && primary?.type === AccountType.REMOTE_SIGNER))
         ) {
           return {
             kind: 'declined',
             address: sender,
             reason:
               "Declined — the airgap signer can't make a post-quantum signature",
+          };
+        }
+        if (isMixed) {
+          return {
+            kind: 'declined',
+            address: sender,
+            reason:
+              primaryMethod === 'airgap' || resolution.method === 'airgap'
+                ? 'Declined — one request cannot combine the airgap signer and other signing methods'
+                : 'Declined — one request cannot combine hardware and other signing methods',
           };
         }
         return { kind: 'sign', address: sender, resolution };
@@ -1761,9 +1775,11 @@ export function TransactionReview({
           {truncateAddress(entry.address)}) ·{' '}
           {resolution.method === 'ledger'
             ? 'Ledger'
-            : resolution.scheme === 'falcon'
-              ? 'Post-quantum key'
-              : 'Software key'}
+            : resolution.method === 'airgap'
+              ? 'Airgap signer (QR)'
+              : resolution.scheme === 'falcon'
+                ? 'Post-quantum key'
+                : 'Software key'}
           {resolution.rekeyedTo
             ? ` · rekeyed to ${truncateAddress(resolution.rekeyedTo)}`
             : ''}
@@ -2009,9 +2025,11 @@ export function TransactionReview({
           <Text style={styles.accountType}>
             {resolution.method === 'ledger'
               ? 'Ledger'
-              : resolution.scheme === 'falcon'
-                ? 'Post-quantum'
-                : 'Software'}
+              : resolution.method === 'airgap'
+                ? 'Airgap'
+                : resolution.scheme === 'falcon'
+                  ? 'Post-quantum'
+                  : 'Software'}
           </Text>
         </View>
       ))}
@@ -2021,13 +2039,18 @@ export function TransactionReview({
   const usesLedger = signingAccounts.some(
     ([, resolution]) => resolution.method === 'ledger'
   );
+  const usesAirgap = signingAccounts.some(
+    ([, resolution]) => resolution.method === 'airgap'
+  );
   const signingMethod = usesLedger
     ? 'Ledger'
-    : authState.biometricEnabled
-      ? biometricLabel
-      : 'PIN';
+    : usesAirgap
+      ? 'QR code'
+      : authState.biometricEnabled
+        ? biometricLabel
+        : 'PIN';
   const signWithLabel =
-    authState.hasPin === false && !usesLedger
+    authState.hasPin === false && !usesLedger && !usesAirgap
       ? 'Sign'
       : `Sign with ${signingMethod}`;
   const signLabel = submitting
@@ -2276,7 +2299,10 @@ export function TransactionReview({
         title="Sign Transaction"
         message={canReview ? summary : ''}
         biometricOnOpen={
-          !requiresReviewUnlock && !usesLedger && authState.biometricEnabled
+          !requiresReviewUnlock &&
+          !usesLedger &&
+          !usesAirgap &&
+          authState.biometricEnabled
         }
       />
     </ColumnSafeArea>

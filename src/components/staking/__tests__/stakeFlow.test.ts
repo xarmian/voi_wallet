@@ -227,6 +227,22 @@ describe('signerBlockReason', () => {
       );
   });
 
+  it.each([
+    [AccountType.REMOTE_SIGNER, undefined],
+    [AccountType.STANDARD, 'A'],
+    [AccountType.REKEYED, 'A'],
+    [AccountType.WATCH, 'A'],
+    [AccountType.LEDGER, 'A'],
+  ])('refuses a %s account that an airgap signer signs for', (type, auth) => {
+    expect(
+      signerBlockReason(type, {
+        kind: 'remote-signer',
+        signingAddress: 'A',
+        rekeyedTo: auth,
+      })
+    ).toBe("Staking isn't available for air-gapped accounts yet.");
+  });
+
   it('says why an account that cannot sign is blocked', () => {
     expect(
       signerBlockReason(AccountType.WATCH, {

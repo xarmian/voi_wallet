@@ -2392,6 +2392,26 @@ describe('signTransaction — WATCH accounts follow the signing route (TASK-425)
     expect(mockTxService.sendTransaction).not.toHaveBeenCalled();
   });
 
+  it('refuses a WATCH account rekeyed to an airgap signer, which signs by QR', async () => {
+    const account = accountOf('watch-airgap', AccountType.WATCH);
+    mockResolveSigningRoute.mockResolvedValueOnce({
+      kind: 'remote-signer',
+      signingAddress: 'AIRGAP',
+      rekeyedTo: 'AIRGAP',
+    });
+
+    const result = await signer.signTransaction({
+      type: 'voi_transfer',
+      account,
+      transferParams: transferParams(),
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.error).toBeInstanceOf(RemoteSignerRequiredError);
+    expect(result.error).toMatchObject({ accountAddress: account.address });
+    expect(mockTxService.sendTransaction).not.toHaveBeenCalled();
+  });
+
   it('refuses when the route lookup itself fails', async () => {
     const account = accountOf('watch-offline', AccountType.WATCH);
     mockResolveSigningRoute.mockRejectedValueOnce(new Error('network down'));

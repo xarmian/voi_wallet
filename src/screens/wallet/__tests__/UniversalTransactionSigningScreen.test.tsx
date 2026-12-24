@@ -680,6 +680,145 @@ const opacityOf = (button: object) => {
   return StyleSheet.flatten(fiber.memoizedProps?.style as never)?.opacity;
 };
 
+describe('UniversalTransactionSigningScreen — airgap signers', () => {
+  const X = makeAccount('airgap-sender').addr;
+  const Y = makeAccount('airgap-second-sender').addr;
+  const AIRGAP = makeAccount('airgap-signer').addr;
+  const AIRGAP_2 = makeAccount('airgap-other-signer').addr;
+  const MIXED =
+    /Declined — one request cannot combine the airgap signer and other signing methods/;
+  const HARDWARE =
+    /Declined — one request cannot combine hardware and other signing methods/;
+  const airgapRoute = (signingAddress: string, rekeyed = true) => ({
+    kind: 'remote-signer',
+    signingAddress,
+    ...(rekeyed ? { rekeyedTo: signingAddress } : {}),
+  });
+  const software = (address: string) => ({
+    kind: 'software',
+    signingAddress: address,
+  });
+  const ledger = (address: string) => ({
+    kind: 'ledger',
+    ledgerAccount: {},
+    signerAddress: address,
+    viaRekey: false,
+  });
+  const review = (
+    senders: string[],
+    walletConnect = true,
+    label = 'Alpha'
+  ): ReturnType<typeof renderScreen> =>
+    renderScreen({
+      networkId: VOI,
+      entries: senders.map((sender, i) => ({
+        txn: b64(pay(VOI, sender, i + 1)),
+      })),
+      approved: senders,
+      reviewedAccount: { address: senders[0], label },
+      walletConnect,
+    });
+
+  beforeEach(() => {
+    mockAccounts = [walletAccount('Alpha', X), walletAccount('Beta', Y)];
+  });
+
+  it.each([
+    ['a dApp batch from a rekeyed account', true, true],
+    ['an in-app swap from a rekeyed account', false, true],
+    ['a dApp batch from an airgap account', true, false],
+    ['an in-app swap from an airgap account', false, false],
+  ])('lists %s as signed by QR code', async (_name, walletConnect, rekeyed) => {
+    mockBiometricEnabled = true;
+    if (!rekeyed) mockAccounts[0].type = 'remote_signer';
+    mockRoutes[X] = airgapRoute(rekeyed ? AIRGAP : X, rekeyed);
+    const screen = await review([X, X], walletConnect);
+
+    const button = await screen.findByRole('button', {
+      name: 'Sign with QR code',
+    });
+    expect(button).toBeEnabled();
+    expect(
+      screen.getAllByText(/Signs with Alpha .* · Airgap signer \(QR\)/)
+    ).toHaveLength(2);
+    expect(screen.getByText('Airgap')).toBeTruthy();
+    expect(screen.queryAllByText(/rekeyed to/i)).toHaveLength(rekeyed ? 3 : 0);
+    expect(screen.queryByText(/Declined/)).toBeNull();
+    expect(
+      screen.queryByText(/software|\bPIN\b|biometric|Touch ID|Face ID/i)
+    ).toBeNull();
+    expect(mockModalProps.biometricOnOpen).toBe(false);
+
+    await act(async () => {
+      await activateApproval(screen.getByText('Sign with QR code'));
+    });
+    expect(mockModalProps.visible).toBe(true);
+    expect(mockModalProps.request.account.address).toBe(X);
+    expect(mockModalProps.request.walletConnectParams).toMatchObject({
+      reviewedSigners: [X],
+      sequentialSigning: false,
+    });
+  });
+
+  it('names the QR code on the button when no PIN is set', async () => {
+    mockHasPin = false;
+    mockRoutes[X] = airgapRoute(AIRGAP);
+    const screen = await review([X]);
+    expect(await screen.findByText('Sign with QR code')).toBeTruthy();
+  });
+
+  it('sizes the button text for the QR code label', async () => {
+    mockFontScale = 3.571;
+    mockRoutes[X] = airgapRoute(AIRGAP);
+    const screen = await review([X]);
+    const label = await screen.findByText('Sign with QR code');
+    // 4 characters in the 640-point column, less 16 + 8 + 8 on each side.
+    expect(label.props.maxFontSizeMultiplier).toBeCloseTo(
+      (640 - 64) / (4 * 16 * 0.62),
+      5
+    );
+  });
+
+  it.each([
+    ['airgap first, then a software key', airgapRoute(AIRGAP), software(Y)],
+    ['a software key first, then airgap', software(X), airgapRoute(AIRGAP)],
+    ['airgap first, then a Ledger', airgapRoute(AIRGAP), ledger(Y)],
+    ['a Ledger first, then airgap', ledger(X), airgapRoute(AIRGAP)],
+  ])('%s: declines the second one', async (_name, first, second) => {
+    mockRoutes[X] = first;
+    mockRoutes[Y] = second;
+    const screen = await review([X, Y]);
+    expect(await screen.findByText(MIXED)).toBeTruthy();
+    expect(screen.getAllByText(/Signs with Alpha/)).toHaveLength(1);
+    expect(screen.queryByText(/Signs with Beta/)).toBeNull();
+    expect(screen.queryByText(HARDWARE)).toBeNull();
+  });
+
+  it('keeps the message for a Ledger beside a software key', async () => {
+    mockRoutes[X] = ledger(X);
+    mockRoutes[Y] = software(Y);
+    const screen = await review([X, Y]);
+    expect(await screen.findByText(HARDWARE)).toBeTruthy();
+    expect(screen.queryByText(MIXED)).toBeNull();
+  });
+
+  // The app gives each account moved to a signer its own device id, so two
+  // accounts on one phone can carry different ones.
+  it('signs with two airgap accounts that carry different device ids', async () => {
+    mockAccounts = [
+      { ...walletAccount('Alpha', AIRGAP), type: 'remote_signer' },
+      { ...walletAccount('Beta', AIRGAP_2), type: 'remote_signer' },
+    ].map((account, i) => ({ ...account, signerDeviceId: `device-${i}` }));
+    mockRoutes[AIRGAP] = airgapRoute(AIRGAP, false);
+    mockRoutes[AIRGAP_2] = airgapRoute(AIRGAP_2, false);
+    const screen = await review([AIRGAP, AIRGAP_2]);
+    expect(await screen.findByText(/Signs with Alpha/)).toBeTruthy();
+    expect(screen.getByText(/Signs with Beta/)).toBeTruthy();
+    expect(screen.queryByText(/Declined/)).toBeNull();
+    expect(screen.getAllByText('Airgap')).toHaveLength(2);
+  });
+});
+
 describe('UniversalTransactionSigningScreen — approve button', () => {
   const approveButton = (
     screen: Pick<Awaited<ReturnType<typeof render>>, 'getByRole'>
