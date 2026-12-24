@@ -132,7 +132,9 @@ it('checks only the matching v3 and reports the signature kind even if the note 
 it('verifies both self-signed v1 keys and sends while the node is down', async () => {
   mockAuth.mockRejectedValue(new Error('offline'));
   const verify = jest.spyOn(ed25519, 'verifyEd25519');
-  await send();
+  // Nothing is built here, so the send ends with this call.
+  mockSubmit.mockRejectedValueOnce(new Error('end of the test'));
+  await expect(send()).rejects.toThrow('end of the test');
   expect(verify).toHaveBeenCalledTimes(2);
   expect(mockAuth).not.toHaveBeenCalled();
   expect(mockSubmit).toHaveBeenCalledTimes(1);
