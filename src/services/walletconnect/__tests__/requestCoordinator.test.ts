@@ -901,6 +901,25 @@ describe('U8 v1 occupancy', () => {
     await sending;
     expect(coordinator.hasOpenV1Item()).toBe(false);
   });
+
+  it('a test reset forgets a v1 proposal whose answer is still running', async () => {
+    let finishAnswer!: () => void;
+    transport.rejectProposalV1.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishAnswer = resolve;
+        })
+    );
+    await coordinator.admit(proposal);
+    const settling = coordinator.settle(proposal, 'declined');
+    await flush();
+    expect(finishAnswer).toBeDefined();
+    expect(coordinator.hasOpenV1Item()).toBe(true);
+    coordinator.__resetForTests();
+    expect(coordinator.hasOpenV1Item()).toBe(false);
+    finishAnswer();
+    await settling;
+  });
 });
 
 // TASK-518 C2b: a request that arrives while wallet setup is unfinished (the

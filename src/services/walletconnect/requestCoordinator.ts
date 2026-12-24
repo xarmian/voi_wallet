@@ -312,10 +312,11 @@ export class RequestCoordinator {
   }
 
   /**
-   * Whether any v1 proposal or request is admitted and not yet closed, open,
-   * released or still admitting. The v1 client is a singleton: a new v1 link
-   * replaces its session, and an open request would then be answered with the
-   * new peer's key and sent to the new peer.
+   * Whether any v1 proposal or request is admitting, open or released, or is
+   * closed with its answer still running. The v1 client is a singleton: a new
+   * v1 link replaces its session, and an open request would then be answered
+   * with the new peer's key and sent to the new peer. A closed one counts until
+   * its answer ends, because that answer still uses the session.
    */
   hasOpenV1Item(): boolean {
     return [
@@ -553,6 +554,9 @@ export class RequestCoordinator {
 
   __resetForTests(): void {
     this.resetForWipe();
+    // Not in a wipe: there a running answer ends by itself and removes its own
+    // entry.
+    this.answering.clear();
   }
 
   /** TASK-469: forget every open, released and answered request; no answer is sent. */

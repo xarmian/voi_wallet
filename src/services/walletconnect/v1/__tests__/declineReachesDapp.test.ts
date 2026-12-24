@@ -40,8 +40,8 @@ jest.mock('expo-crypto', () => ({
 }));
 
 import { WalletConnectV1Client } from '../client';
-import { decryptMessage, encryptMessage } from '../crypto';
-import { WalletConnectV1Event, WalletConnectV1Response } from '../types';
+import { WalletConnectV1Event } from '../types';
+import { FakeBridge, FakeDapp, installFakeBridge } from './fakeBridge';
 
 const BRIDGE = 'https://bridge.example';
 const KEY = 'a1b2c3d4'.repeat(8);
@@ -49,114 +49,9 @@ const HANDSHAKE_TOPIC = 'handshake-topic';
 const DAPP_CLIENT_ID = 'dapp-client-id';
 const REQUEST_ID = 1700000000000001;
 
-/** Relays a publish only to the sockets subscribed to its topic. */
-class FakeBridge {
-  readonly sockets: FakeWebSocket[] = [];
-  readonly log: { from: FakeWebSocket; entry: string }[] = [];
-
-  receive(from: FakeWebSocket, data: string): void {
-    const { topic, type } = JSON.parse(data) as { topic: string; type: string };
-    if (type === 'sub') {
-      from.topics.add(topic);
-      return;
-    }
-    this.log.push({ from, entry: `pub ${topic}` });
-    this.sockets
-      .filter((socket) => socket.readyState === FakeWebSocket.OPEN)
-      .filter((socket) => socket.topics.has(topic))
-      .forEach((socket) => socket.onmessage?.({ data }));
-  }
-}
-
-let bridge: FakeBridge;
-
-class FakeWebSocket {
-  static CONNECTING = 0;
-  static OPEN = 1;
-  static CLOSING = 2;
-  static CLOSED = 3;
-  readyState = FakeWebSocket.CONNECTING;
-  readonly topics = new Set<string>();
-  onopen: (() => void) | null = null;
-  onerror: ((e: unknown) => void) | null = null;
-  onclose: ((e: { code: number }) => void) | null = null;
-  onmessage: ((e: { data: string }) => void) | null = null;
-
-  constructor() {
-    bridge.sockets.push(this);
-    queueMicrotask(() => {
-      this.readyState = FakeWebSocket.OPEN;
-      this.onopen?.();
-    });
-  }
-
-  send(data: string): void {
-    if (this.readyState !== FakeWebSocket.OPEN) throw new Error('Not open');
-    bridge.receive(this, data);
-  }
-
-  close(): void {
-    if (this.readyState === FakeWebSocket.CLOSED) return;
-    this.readyState = FakeWebSocket.CLOSED;
-    bridge.log.push({ from: this, entry: 'close' });
-    this.onclose?.({ code: 1000 });
-  }
-}
-
-/** Subscribes to its own client id only, as the reference client does. */
-class FakeDapp {
-  readonly socket = new FakeWebSocket();
-  private readonly inbox: Promise<string>[] = [];
-
-  async open(): Promise<void> {
-    this.socket.onmessage = ({ data }) => {
-      const { payload } = JSON.parse(data) as { payload: string };
-      this.inbox.push(decryptMessage(JSON.parse(payload), KEY));
-    };
-    await new Promise<void>((resolve) => {
-      this.socket.onopen = resolve;
-    });
-    this.socket.send(
-      JSON.stringify({ topic: DAPP_CLIENT_ID, type: 'sub', payload: '' })
-    );
-  }
-
-  async requestSession(): Promise<void> {
-    const request = {
-      id: REQUEST_ID,
-      jsonrpc: '2.0',
-      method: 'wc_sessionRequest',
-      params: [
-        {
-          peerId: DAPP_CLIENT_ID,
-          peerMeta: {
-            name: 'dApp',
-            description: null,
-            url: 'https://dapp.example',
-            icons: [],
-          },
-          chainId: 416001,
-        },
-      ],
-    };
-    const payload = await encryptMessage(JSON.stringify(request), KEY);
-    this.socket.send(
-      JSON.stringify({
-        topic: HANDSHAKE_TOPIC,
-        type: 'pub',
-        payload: JSON.stringify(payload),
-      })
-    );
-  }
-
-  async received(): Promise<WalletConnectV1Response[]> {
-    const messages = await Promise.all(this.inbox);
-    return messages.map((message) => JSON.parse(message));
-  }
-}
-
 describe('the answer to a v1 connection proposal', () => {
-  const original = (globalThis as { WebSocket?: unknown }).WebSocket;
+  let bridge: FakeBridge;
+  let restoreWebSocket: () => void;
   let client: WalletConnectV1Client;
   let dapp: FakeDapp;
 
@@ -167,12 +62,11 @@ describe('the answer to a v1 connection proposal', () => {
       .map(({ entry }) => entry);
 
   beforeEach(async () => {
-    bridge = new FakeBridge();
-    (globalThis as { WebSocket?: unknown }).WebSocket = FakeWebSocket;
+    ({ bridge, restore: restoreWebSocket } = installFakeBridge());
     client = new (
       WalletConnectV1Client as unknown as new () => WalletConnectV1Client
     )();
-    dapp = new FakeDapp();
+    dapp = new FakeDapp(DAPP_CLIENT_ID, KEY);
     await dapp.open();
     await client.connect({
       topic: HANDSHAKE_TOPIC,
@@ -183,14 +77,14 @@ describe('the answer to a v1 connection proposal', () => {
     const proposed = new Promise((resolve) =>
       client.once(WalletConnectV1Event.SESSION_REQUEST, resolve)
     );
-    await dapp.requestSession();
+    await dapp.requestSession(HANDSHAKE_TOPIC, REQUEST_ID);
     await proposed;
   });
 
   afterEach(async () => {
     await client.disconnect();
     dapp.socket.close();
-    (globalThis as { WebSocket?: unknown }).WebSocket = original;
+    restoreWebSocket();
   });
 
   it('reaches the dApp when the user declines', async () => {

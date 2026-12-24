@@ -32,6 +32,7 @@ import {
   parseSessionRequest,
   validateAlgoSignTxnRequest,
   extractTransactionsFromRequest,
+  SESSION_ENDED_UPDATE,
   WC_ERROR_CODES,
 } from './protocol';
 import {
@@ -128,17 +129,18 @@ export class WalletConnectV1Client extends EventEmitter {
         }
         // Clear old session data but keep storage (user might want to reconnect)
         this.sessionData = null;
-        this.clientId = null;
-        this.handshakeId = 0;
-        this.handshakeTopic = null;
       }
+      // Every connection starts with its own identity, also after one that
+      // failed or was disconnected: a client id used again would let two dApps
+      // see that they talk to the same wallet. A restored session takes its
+      // stored identity below.
+      this.clientId = null;
+      this.handshakeId = 0;
+      this.handshakeTopic = null;
 
       this.config = config;
 
-      // Generate client ID if not already set
-      if (!this.clientId) {
-        this.clientId = await generateClientId();
-      }
+      this.clientId = await generateClientId();
 
       // Create WebSocket connection
       this.socket = new WalletConnectV1WebSocket(config.bridge);
@@ -563,19 +565,46 @@ export class WalletConnectV1Client extends EventEmitter {
   }
 
   private async disconnectNow(): Promise<void> {
+    // Read once, and the socket let go of, before anything awaits: a link may
+    // start a connection meanwhile, and what the dApp still sends is dropped.
     const config = this.config;
-    if (this.socket) {
-      this.socket.destroy();
-      this.socket = null;
+    const socket = this.socket;
+    const session = this.sessionData;
+    this.socket = null;
+
+    if (socket) {
+      try {
+        // Only an approved session has an end to tell the dApp about; a
+        // declined proposal was already answered.
+        if (config && session?.connected) {
+          const encryptedUpdate = await encryptResponse(
+            createSessionUpdateMessage(SESSION_ENDED_UPDATE),
+            config.key
+          );
+          socket.publishToTopic(
+            session.peerId || config.topic,
+            encryptedUpdate
+          );
+        }
+      } catch (error) {
+        // Best effort: the user's disconnect finishes without the dApp.
+        console.error(
+          'WC v1 Client: Failed to tell the dApp about the disconnect',
+          redactError(error)
+        );
+      } finally {
+        socket.destroy();
+      }
     }
 
     // Clear session from storage
     if (config) {
-      await this.clearSession();
+      await this.clearSession(config.topic);
     }
 
-    // The storage delete awaits, and a link may have started a connection
-    // meanwhile: its config and socket are not this disconnect's to clear.
+    // The update and the storage delete await, and a link may have started a
+    // connection meanwhile: its config and socket are not this disconnect's to
+    // clear.
     if (this.config === config) {
       this.config = null;
       this.sessionData = null;
@@ -631,6 +660,9 @@ export class WalletConnectV1Client extends EventEmitter {
         console.error('WC v1 Client: No config available');
         return;
       }
+      // The user pressed Disconnect and the dApp is being told: nothing that
+      // still arrives is shown or answered.
+      if (!this.socket) return;
 
       // Parse encrypted payload
       const encryptedPayload = parseEncryptedPayload(payloadString);
@@ -840,14 +872,11 @@ export class WalletConnectV1Client extends EventEmitter {
    * Metadata is removed FIRST so it stays the commit record: the worst case is
    * an orphaned key with no pointer, which the constant slot self-heals on the
    * next pairing.
+   *
+   * The caller passes the topic it captured: by the time this runs,
+   * `this.config` may be a replacing session's.
    */
-  private async clearSession(): Promise<void> {
-    if (!this.config) {
-      return;
-    }
-
-    const topic = this.config.topic;
-
+  private async clearSession(topic: string): Promise<void> {
     try {
       await deleteV1Session(topic);
     } catch {
