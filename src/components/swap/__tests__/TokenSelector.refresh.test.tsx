@@ -344,18 +344,24 @@ describe('another account', () => {
 });
 
 describe('another network while the picker is open', () => {
-  it('never shows the tokens of the first network', async () => {
-    const view = await open();
-    expect(view.getByText('VAA')).toBeTruthy();
-    clearFrames();
+  // To Voi the balance is there at once, so only the tokens hold the list back.
+  it.each([
+    ['Voi to Algorand', VOI, VOI_TOKENS, ALGORAND, ALGORAND_TOKENS],
+    ['Algorand to Voi', ALGORAND, ALGORAND_TOKENS, VOI, VOI_TOKENS],
+  ])(
+    'never shows the tokens of the first network, from %s',
+    async (_name, from, fromTokens, to, toTokens) => {
+      const view = await open({ networkId: from });
+      expect(view.getByText(fromTokens[0].symbol)).toBeTruthy();
+      clearFrames();
 
-    await view.update({ networkId: ALGORAND });
+      await view.update({ networkId: to });
 
-    expect(view.getByText('GAA')).toBeTruthy();
-    expect(rowsOf(11)).toEqual([]);
-    expect(rowsOf(12)).toEqual([]);
-    expect(spinners()).not.toEqual([]);
-  });
+      expect(view.getByText(toTokens[0].symbol)).toBeTruthy();
+      expect(fromTokens.flatMap((t) => rowsOf(t.id))).toEqual([]);
+      expect(spinners()).not.toEqual([]);
+    }
+  );
 
   it('ignores a late token list of the first network', async () => {
     const voiTokens = deferred<SwapToken[]>();
