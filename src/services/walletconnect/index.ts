@@ -78,6 +78,9 @@ import {
  */
 let hasEverInitialized = false;
 
+/** The longest a wipe holds the WalletConnect purge to tell the dApps. */
+export const DAPP_NOTICE_TIMEOUT_MS = 2000;
+
 /** Only a new JS runtime can make a Core that lived through a wipe usable. */
 let restartRequired = false;
 
@@ -205,12 +208,20 @@ export class WalletConnectService extends EventEmitter {
    * Remove every WalletConnect session, proposal, request, pairing,
    * key, expiry, history record, relay message and relay subscription (active,
    * pending or cached for a reconnect) from this device, through the SDK's
-   * own stores. Nothing here waits on the network: the dApps are not told, and
-   * the relay close is not awaited.
+   * own stores. The relay close is not awaited.
    *
-   * The memory side is synchronous (each store drops its entry before it
-   * persists); the returned promise settles when the emptied stores have been
-   * written, so the wipe's storage sweep runs after them.
+   * With the relay connected, each v2 dApp is first told that its session
+   * ended, best effort (see tellDappsForWipe). The notice needs the session
+   * keys the purge removes, so the relay close and the purge wait for it, at
+   * most DAPP_NOTICE_TIMEOUT_MS. The app's own session list and the marker for
+   * the next launch do not wait. Otherwise nothing waits on the network and no
+   * dApp is told.
+   *
+   * The app's session list is emptied synchronously, and so are the SDK stores
+   * in memory when there is no dApp to tell and no start to wait for (each
+   * store drops its entry before it persists). The returned promise settles
+   * when the emptied stores have been written, so the wipe's storage sweep
+   * runs after them.
    *
    * A Core that lived through a wipe is never started, paired or approved on
    * again, is given no answer to send, and none of its events reach the app.
@@ -232,9 +243,23 @@ export class WalletConnectService extends EventEmitter {
    */
   purgeLocalForWipe(): Promise<void> {
     if (isCoreAlreadyConstructed()) restartRequired = true;
+    const starting = this.initializing;
+    const told = starting ? null : this.tellDappsForWipe();
+    if (told) {
+      this.forgetLocalSessions();
+      const marked = this.noteCoreThroughWipe();
+      const purged = told.then(() => {
+        this.closeRelayForWipe();
+        return this.purgeClient();
+      });
+      // Both settle before a failure of either is reported: the storage sweep
+      // must not run ahead of a purge still held by the notice.
+      return Promise.allSettled([marked, purged])
+        .then(() => Promise.all([marked, purged]))
+        .then(() => undefined);
+    }
     this.closeRelayForWipe();
     this.forgetLocalSessions();
-    const starting = this.initializing;
     if (!starting)
       return Promise.all([this.noteCoreThroughWipe(), this.purgeClient()]).then(
         () => undefined
@@ -256,6 +281,42 @@ export class WalletConnectService extends EventEmitter {
         () => undefined
       );
     });
+  }
+
+  /**
+   * Tell every connected v2 dApp that its session ended. Null when there is
+   * nobody to tell or no open relay to tell them through. The promise never
+   * rejects and settles when every disconnect has, or at the deadline. A
+   * disconnect that settles later closes the relay again: its publish and
+   * unsubscribe can reopen it.
+   */
+  private tellDappsForWipe(): Promise<void> | null {
+    try {
+      if (!this.client.isInitialized()) return null;
+      if (this.client.getCore().relayer.connected !== true) return null;
+      const signClient = this.client.getProvider().client;
+      const topics = [...signClient.session.keys];
+      if (topics.length === 0) return null;
+      const reason = getSdkError('USER_DISCONNECTED');
+      let late = false;
+      const notices = topics.map(async (topic) => {
+        try {
+          await signClient.disconnect({ topic, reason });
+        } catch {
+          // Best effort: a dApp that cannot be told does not stop the wipe.
+        }
+        if (late) this.closeRelayForWipe();
+      });
+      return withTimeout(Promise.all(notices), DAPP_NOTICE_TIMEOUT_MS, () => {
+        late = true;
+        return new Error('WalletConnect dApp notice timed out');
+      }).then(
+        () => undefined,
+        () => undefined
+      );
+    } catch {
+      return null;
+    }
   }
 
   /**

@@ -4,8 +4,9 @@ jest.mock('../wipeResidue', () => ({
 }));
 /**
  * TASK-469: a wipe removes WalletConnect state from this device through the
- * SDK's own stores, without waiting on the network, and the request bookkeeping
- * forgets the previous wallet's requests.
+ * SDK's own stores, waiting on the network only for a bounded notice to
+ * connected dApps, and the request bookkeeping forgets the previous wallet's
+ * requests.
  */
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
@@ -83,6 +84,9 @@ const mockAuthKeys = fakeStore(['PUBLIC_KEY']);
 let mockInitialized = true;
 const mockClientInitialize = jest.fn(async () => {});
 const mockSignClientPair = jest.fn(async (_args: { uri: string }) => {});
+const mockDisconnect = jest.fn(
+  async (_args: { topic: string; reason: unknown }): Promise<void> => {}
+);
 const mockCore = {
   pairing: { pairings: mockPairings },
   crypto: {
@@ -114,6 +118,7 @@ const mockCore = {
     }),
   },
   relayer: {
+    connected: false,
     transportClose: mockTransportClose,
     messages: {
       messages: mockMessages,
@@ -148,6 +153,8 @@ jest.mock('../client', () => ({
           },
           on: jest.fn(),
           pair: (args: { uri: string }) => mockSignClientPair(args),
+          disconnect: (args: { topic: string; reason: unknown }) =>
+            mockDisconnect(args),
         },
       }),
       getCore: () => mockCore,
@@ -295,6 +302,197 @@ test('the session-authenticate stores are emptied through their store API', asyn
     'PUBLIC_KEY',
     expect.anything()
   );
+});
+
+describe('telling connected dApps that the session ended', () => {
+  const service = () => WalletConnectService.getInstance();
+  const flush = () => jest.advanceTimersByTimeAsync(0);
+  const connect = (...topics: string[]) => {
+    mockCore.relayer.connected = true;
+    for (const topic of topics) {
+      mockSession.map.set(topic, {});
+      mockKeychain.set(topic, `key-${topic}`);
+    }
+  };
+  const startWipe = () => {
+    const purge = runWipeResets().pending.find(
+      (p) => p.name === 'walletconnect'
+    );
+    const outcome = { state: 'pending' };
+    purge!.done.then(
+      () => (outcome.state = 'resolved'),
+      () => (outcome.state = 'rejected')
+    );
+    return outcome;
+  };
+  beforeEach(() => {
+    jest.useFakeTimers();
+    service();
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+    mockCore.relayer.connected = false;
+    mockDisconnect.mockReset().mockImplementation(async () => {});
+    mockTransportClose.mockReset().mockImplementation(async () => {});
+    mockSession.map.clear();
+    mockKeychain.clear();
+  });
+
+  test('each session is ended once, with its key still there and the relay open, before everything is emptied', async () => {
+    connect('s1', 's2');
+    mockProposal.map.set(1, {});
+    mockPairings.map.set('p1', {});
+    mockSetExpiry('s1', 1);
+    mockHistory.set(7, { id: 7, topic: 's1' });
+    mockMessages.set('s1', {});
+    mockSubscriptions.set('sub1', { topic: 's1' });
+    const seen: unknown[] = [];
+    mockDisconnect.mockImplementation(async ({ topic }) => {
+      seen.push([
+        topic,
+        mockSession.keys.includes(topic),
+        mockKeychain.has(topic),
+        mockTransportClose.mock.calls.length,
+      ]);
+    });
+    const outcome = startWipe();
+    const reason = { code: 6000, message: 'USER_DISCONNECTED' };
+    expect(mockDisconnect.mock.calls).toEqual([
+      [{ topic: 's1', reason }],
+      [{ topic: 's2', reason }],
+    ]);
+    await flush();
+    expect(outcome.state).toBe('resolved');
+    expect(seen).toEqual([
+      ['s1', true, true, 0],
+      ['s2', true, true, 0],
+    ]);
+    expect(mockDisconnect).toHaveBeenCalledTimes(2);
+    expect(mockSession.keys).toEqual([]);
+    expect(mockProposal.keys).toEqual([]);
+    expect(mockPairings.keys).toEqual([]);
+    expect(mockKeychain.size).toBe(0);
+    expect(mockExpirer.size).toBe(0);
+    expect(mockHistory.size).toBe(0);
+    expect(mockMessages.size).toBe(0);
+    expect(mockSubscriptions.size).toBe(0);
+    expect(mockTransportClose).toHaveBeenCalledTimes(1);
+  });
+
+  test('a disconnect that never settles holds the purge for 2 seconds, not the app session list', async () => {
+    connect('s1');
+    const active = (
+      service() as unknown as { activeSessions: Map<string, unknown> }
+    ).activeSessions;
+    active.set('s1', { topic: 's1' });
+    expect(service().getActiveSessions()).toHaveLength(1);
+    mockDisconnect.mockImplementation(() => new Promise<void>(() => {}));
+    mockTransportClose.mockImplementationOnce(
+      () => new Promise<void>(() => {})
+    );
+    const outcome = startWipe();
+    expect(service().getActiveSessions()).toEqual([]);
+
+    await jest.advanceTimersByTimeAsync(1999);
+    expect(outcome.state).toBe('pending');
+    expect(mockSession.keys).toEqual(['s1']);
+    expect(mockKeychain.size).toBe(1);
+    expect(mockTransportClose).not.toHaveBeenCalled();
+
+    await jest.advanceTimersByTimeAsync(1);
+    expect(mockSession.keys).toEqual([]);
+    expect(mockKeychain.size).toBe(0);
+    expect(mockTransportClose).toHaveBeenCalledTimes(1);
+    expect(outcome.state).toBe('resolved');
+    await jest.advanceTimersByTimeAsync(WRITE_TIMEOUT_MS);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  test('each disconnect that settles after the deadline closes the relay again; one in time does not', async () => {
+    connect('early', 'late', 'lateError');
+    const finish = new Map<string, (error?: Error) => void>();
+    mockDisconnect.mockImplementation(
+      ({ topic }) =>
+        new Promise<void>((resolve, reject) => {
+          finish.set(topic, (error) => (error ? reject(error) : resolve()));
+        })
+    );
+    const outcome = startWipe();
+    await jest.advanceTimersByTimeAsync(1000);
+    finish.get('early')!();
+    await flush();
+    expect(mockTransportClose).not.toHaveBeenCalled();
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(outcome.state).toBe('resolved');
+    expect(mockTransportClose).toHaveBeenCalledTimes(1);
+
+    finish.get('late')!();
+    await flush();
+    expect(mockTransportClose).toHaveBeenCalledTimes(2);
+    finish.get('lateError')!(new Error('no matching key'));
+    await flush();
+    expect(mockTransportClose).toHaveBeenCalledTimes(3);
+  });
+
+  test('a disconnect that throws or rejects stops neither the others nor the purge', async () => {
+    connect('throws', 'rejects', 'works');
+    mockDisconnect.mockImplementation(({ topic }) => {
+      if (topic === 'throws') throw new Error('sync');
+      return topic === 'rejects'
+        ? Promise.reject(new Error('async'))
+        : new Promise((resolve) => setTimeout(resolve, 500));
+    });
+    const outcome = startWipe();
+    expect(mockDisconnect.mock.calls.map(([{ topic }]) => topic)).toEqual([
+      'throws',
+      'rejects',
+      'works',
+    ]);
+    // The failures do not cut the working one short.
+    await jest.advanceTimersByTimeAsync(499);
+    expect(outcome.state).toBe('pending');
+    expect(mockSession.keys).toHaveLength(3);
+    // Once it settles nothing waits for the deadline, and its timer is gone.
+    await jest.advanceTimersByTimeAsync(1);
+    expect(outcome.state).toBe('resolved');
+    expect(mockSession.keys).toEqual([]);
+    expect(mockKeychain.size).toBe(0);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  test('with the relay not connected no dApp is told and the stores are emptied at once', async () => {
+    connect('s1', 's2');
+    mockCore.relayer.connected = false;
+    const outcome = startWipe();
+    expect(mockSession.keys).toEqual([]);
+    expect(mockKeychain.size).toBe(0);
+    expect(mockTransportClose).toHaveBeenCalledTimes(1);
+    await flush();
+    expect(outcome.state).toBe('resolved');
+    expect(mockDisconnect).not.toHaveBeenCalled();
+  });
+
+  test('during a start no dApp is told, not even once the start finishes', async () => {
+    connect('s1');
+    (service() as unknown as { initialized: boolean }).initialized = false;
+    let finishStart: () => void = () => {};
+    mockClientInitialize.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishStart = resolve;
+        })
+    );
+    const starting = service().initialize();
+    await flush();
+    expect(mockClientInitialize).toHaveBeenCalledTimes(1);
+    const outcome = startWipe();
+    finishStart();
+    await starting;
+    await flush();
+    expect(outcome.state).toBe('resolved');
+    expect(mockSession.keys).toEqual([]);
+    expect(mockDisconnect).not.toHaveBeenCalled();
+  });
 });
 
 describe('an initialize() and a wipe at the same time', () => {
