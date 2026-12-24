@@ -28,15 +28,7 @@ import type {
   AirgapStackParamList,
   MainTabParamList,
 } from '@/navigation/AppNavigator';
-import Animated, {
-  FadeIn,
-  FadeInDown,
-  useAnimatedStyle,
-  useSharedValue,
-  withRepeat,
-  withSequence,
-  withTiming,
-} from 'react-native-reanimated';
+import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { useButtonRowStyles } from '@/hooks/useButtonRowStyles';
 import {
@@ -133,30 +125,7 @@ export default function AirgapHomeScreen() {
     }
   }, [isWalletInitialized, initialize]);
 
-  // Animation for the shield icon
-  const iconPulse = useSharedValue(1);
   const { reduced: reducedMotion, move } = useMotion();
-
-  useEffect(() => {
-    // DR-13: this is a resting screen with a permanent pulse — under Reduce
-    // Motion it must not run at all.
-    if (reducedMotion) {
-      iconPulse.value = 1;
-      return;
-    }
-    iconPulse.value = withRepeat(
-      withSequence(
-        withTiming(1.08, { duration: 1500 }),
-        withTiming(1, { duration: 1500 })
-      ),
-      -1,
-      true
-    );
-  }, [iconPulse, reducedMotion]);
-
-  const iconAnimatedStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: iconPulse.value }],
-  }));
 
   // Handlers
   const handleScanSigningRequest = useCallback(() => {
@@ -303,15 +272,13 @@ export default function AirgapHomeScreen() {
               padding="lg"
             >
               <View style={styles.heroContent}>
-                <Animated.View
-                  style={[styles.heroIconContainer, iconAnimatedStyle]}
-                >
+                <View style={styles.heroIconContainer}>
                   <Ionicons
                     name="shield-checkmark"
                     size={48}
                     color={colors.warning}
                   />
-                </Animated.View>
+                </View>
                 <Text style={styles.heroTitle}>Air-gapped Signer</Text>
                 <Text
                   style={styles.heroSubtitle}

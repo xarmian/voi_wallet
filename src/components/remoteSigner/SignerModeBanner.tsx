@@ -5,18 +5,10 @@
  * call-to-action button to scan signing requests.
  */
 
-import React, { useEffect } from 'react';
+import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@/components/common/Ionicons';
-import Animated, {
-  FadeIn,
-  FadeInDown,
-  useAnimatedStyle,
-  useSharedValue,
-  withRepeat,
-  withSequence,
-  withTiming,
-} from 'react-native-reanimated';
+import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 import { useMotion } from '@/hooks/useMotion';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
@@ -31,29 +23,7 @@ export default function SignerModeBanner({
   onScanPress,
 }: SignerModeBannerProps) {
   const styles = useThemedStyles(createStyles);
-  const iconPulse = useSharedValue(1);
-  const { reduced: reducedMotion, move, hold } = useMotion();
-
-  // Subtle pulsing animation on the shield icon
-  useEffect(() => {
-    // DR-13: no infinite pulse under Reduce Motion — park at rest scale.
-    if (reducedMotion) {
-      iconPulse.value = 1;
-      return;
-    }
-    iconPulse.value = withRepeat(
-      withSequence(
-        withTiming(1.05, { duration: hold }),
-        withTiming(1, { duration: hold })
-      ),
-      -1,
-      true
-    );
-  }, [iconPulse, reducedMotion, hold]);
-
-  const iconAnimatedStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: iconPulse.value }],
-  }));
+  const { reduced: reducedMotion, move } = useMotion();
 
   return (
     <Animated.View
@@ -66,13 +36,13 @@ export default function SignerModeBanner({
         <View style={styles.content}>
           {/* Mode indicator */}
           <View style={styles.modeRow}>
-            <Animated.View style={[styles.iconContainer, iconAnimatedStyle]}>
+            <View style={styles.iconContainer}>
               <Ionicons
                 name="shield-checkmark"
                 size={22}
                 color={styles.icon.color}
               />
-            </Animated.View>
+            </View>
             <View style={styles.textContainer}>
               <Text style={styles.title}>Signing Mode</Text>
               <Text style={styles.subtitle}>
