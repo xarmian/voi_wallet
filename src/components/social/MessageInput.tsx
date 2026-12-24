@@ -231,7 +231,7 @@ const EMOJI_CATEGORIES = [
 ];
 
 interface MessageInputProps {
-  /** False when no message was made of the text, which then comes back. */
+  /** False when no message was made of the text. An empty composer gets it back. */
   onSend: (content: string) => Promise<void | false>;
   isSending: boolean;
   /** Nothing can be sent until it is known. */

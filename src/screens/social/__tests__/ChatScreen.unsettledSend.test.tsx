@@ -274,6 +274,8 @@ it.each([
   await press(view, 'send', 'send');
   expect(sendMessage).toHaveBeenCalledTimes(1);
   expect(store().threads.FRIEND.messages).toHaveLength(1);
+  // Neither tap puts the text back, where it could be sent again.
+  expect(mockSendResults).toEqual([undefined, undefined]);
 
   // The lock is released once the send settles.
   await press(view, 'send');

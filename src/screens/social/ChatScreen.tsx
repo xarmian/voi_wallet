@@ -304,7 +304,8 @@ function Chat() {
       // could start a second send. A new send takes a synchronous lock instead.
       // The store makes one send of two taps on Retry.
       if (!isRetry) {
-        if (composeLockRef.current) return false;
+        // The first tap has the text, so this one must not give it back.
+        if (composeLockRef.current) return;
         composeLockRef.current = true;
         setIsSending(true);
       }
