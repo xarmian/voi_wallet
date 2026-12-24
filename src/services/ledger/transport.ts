@@ -1287,7 +1287,7 @@ export class LedgerTransportService {
   /** Ends a connect that lost to a newer one for another device. */
   private supersededError(): Error {
     return new LedgerDeviceNotConnectedError(
-      'Another Ledger device was connected instead'
+      'Another Ledger device was connected instead.'
     );
   }
 

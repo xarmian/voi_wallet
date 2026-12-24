@@ -1589,7 +1589,7 @@ describe('connect claim is released on every exit', () => {
         transportType === 'ble' ? mockBleTransport : mockHidTransport;
       const firstId = transportType === 'ble' ? BLE_OVERLAP_ID : USB_DEVICE_ID;
       const secondId = transportType === 'ble' ? 'ble-device-2' : '1:3';
-      const SUPERSEDED = 'Another Ledger device was connected instead';
+      const SUPERSEDED = 'Another Ledger device was connected instead.';
       let events: string[];
 
       /** Both devices are known, so their events and getConnectedDevice() work. */
