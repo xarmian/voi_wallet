@@ -73,6 +73,11 @@ interface GlassButtonProps {
   accessibilityRole?: AccessibilityRole;
 }
 
+// The glow pulses a few times, then rests. An endless pulse redraws the whole
+// screen on every frame.
+const GLOW_PULSE_COUNT = 3;
+const GLOW_RESTING_OPACITY = 0.4;
+
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 const AnimatedText = Animated.Text;
 
@@ -105,26 +110,23 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
     loading,
     dimOnPress: true,
   });
-  const glowOpacity = useSharedValue(glow ? 0.4 : 0);
+  const glowOpacity = useSharedValue(glow ? GLOW_RESTING_OPACITY : 0);
 
   // Start glow pulse if enabled
   useEffect(() => {
     if (glow && !disabled && !loading && !reducedMotion) {
-      glowOpacity.value = withRepeat(
-        withSequence(
-          withTiming(0.6, {
-            duration: 1200,
-            easing: Easing.inOut(Easing.ease),
-          }),
-          withTiming(0.3, { duration: 1200, easing: Easing.inOut(Easing.ease) })
+      const timing = { duration: 1200, easing: Easing.inOut(Easing.ease) };
+      glowOpacity.value = withSequence(
+        withRepeat(
+          withSequence(withTiming(0.6, timing), withTiming(0.3, timing)),
+          GLOW_PULSE_COUNT,
+          false
         ),
-        -1,
-        false
+        withTiming(GLOW_RESTING_OPACITY, timing)
       );
     } else if (glow && !disabled && !loading) {
-      // DR-13: under Reduce Motion the glow stays on, but static — the infinite
-      // pulse never starts, so it costs nothing and never animates.
-      glowOpacity.value = 0.4;
+      // Under Reduce Motion the glow stays on, but static.
+      glowOpacity.value = GLOW_RESTING_OPACITY;
     } else {
       glowOpacity.value = withTiming(0, timingConfigs.normal);
     }
