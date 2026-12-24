@@ -4,12 +4,9 @@ import { crypto as platformCrypto } from '@/platform';
 import { AppLockSignal } from '@/services/secure/appLockState';
 import { TransactionService } from '@/services/transactions';
 import { MultiAccountWalletService } from '@/services/wallet';
-import {
-  TransactionExpiredError,
-  TransactionPendingError,
-  TransactionRejectedError,
-} from '@/types/network';
+import { TransactionPendingError } from '@/types/network';
 import type { WalletAccount } from '@/types/wallet';
+import { cannotLand } from '../cannotLand';
 import { generateNonce } from '../crypto';
 import { messagingNetworkId } from '../messagingNetwork';
 import { assertMessagePayment } from '../notePayment';
@@ -69,15 +66,6 @@ async function waitForMembers(account: string, group: string) {
     throw Error('Group session unavailable');
 }
 const joining = new Set<string>();
-
-/** Provably not on chain. After any other error the payment may still land. */
-function cannotLand(error: unknown) {
-  const cause = error instanceof Error ? error.cause : undefined;
-  return (
-    cause instanceof TransactionRejectedError ||
-    cause instanceof TransactionExpiredError
-  );
-}
 
 async function sendGroupNote(
   ctx: SendContext,

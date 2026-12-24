@@ -202,6 +202,43 @@ describe.each([
     expect(await stopEverywhere(disk, eight, change)).toBeGreaterThan(8);
   });
 
+  // Two rows can hold one message after a save that stopped halfway.
+  it('never goes back to an older copy when one message is saved', async () => {
+    const failed = sent(1, { id: 'pending-1', status: 'failed' });
+    const held = eight.map((m) => (m.id === 'S1' ? failed : m));
+    const disk = await inRows(held);
+    disk['@messages/rows/ME/7'] = disk['@messages/rows/ME/0'];
+    const signed = sent(1, {
+      id: 'TX1',
+      status: 'pending',
+      localId: 'pending-1',
+      lastValid: 9,
+    });
+    const secure = { ...mockSecure };
+    let k = 0;
+    let isWhole: boolean;
+    do {
+      mockDisk = { ...disk };
+      mockSecure = { ...secure };
+      const app = restart();
+      await app.readThreadCache('ME');
+      calls = 0;
+      failAt = ++k;
+      const isSaved = await app.saveMessage('ME', signed);
+      failAt = Infinity;
+      isWhole = calls < k;
+      const { threads } = (await restart().readThreadCache('ME'))!;
+      const messages = Object.values(threads).flatMap((t) => t.messages);
+      expect(contents(messages)).toEqual(contents(eight));
+      const states = messages.filter((m) => m.content === signed.content);
+      // The older copy may be there too: a load shows the newer one.
+      if (isSaved) expect(states.map(({ id }) => id)).toContain('TX1');
+      if (isWhole) expect(states.map(({ id }) => id)).toEqual(['TX1']);
+    } while (!isWhole);
+    // The key, its marker, and the two rows.
+    expect(k).toBe(5);
+  });
+
   const old = JSON.stringify(threadsOf(eight));
 
   it('loses nothing in the migration of a plain old row', async () => {

@@ -133,7 +133,10 @@ beforeEach(() => {
     genesisID: getNetworkConfig(messagingNetworkId()).genesisId,
     genesisHash,
   });
-  mockSubmit.mockResolvedValue({ txId: 'TX', confirmed: true });
+  mockSubmit.mockImplementation(async (blob: Uint8Array) => ({
+    txId: algosdk.decodeSignedTransaction(blob).txn.txID(),
+    confirmed: true,
+  }));
   mockRekeyInfo.mockResolvedValue({ isRekeyed: false });
   mockReadState.mockResolvedValue({
     kind: 'v1-only',
@@ -345,7 +348,11 @@ it.each([
   expect(sig).toBeUndefined();
   expect(sgnr?.toString()).toBe(isRekeyed ? falcon.address : undefined);
   expect(txn.fee).toBe(3000n);
-  expect(message).toMatchObject({ id: 'TX', fee: 3000, status: 'confirmed' });
+  expect(message).toMatchObject({
+    id: txn.txID(),
+    fee: 3000,
+    status: 'confirmed',
+  });
   const { payload, content } = read(txn);
   expect(content).toBe('hello');
   expect(verifySender(senderAddress, payload)).toBe(true);

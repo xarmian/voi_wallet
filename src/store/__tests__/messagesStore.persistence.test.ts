@@ -7,10 +7,8 @@ import { WRITE_TIMEOUT_MS } from '@/services/secure/boundedWrites';
 import { mockThreadStorage } from '@/services/messaging/__tests__/mockThreadStorage';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { Message, MessageThread } from '@/services/messaging/types';
-import {
-  PENDING_PLACEHOLDER_PREFIX,
-  useMessagesStore,
-} from '@/store/messagesStore';
+import { PENDING_PLACEHOLDER_PREFIX } from '@/services/messaging/placeholders';
+import { useMessagesStore } from '@/store/messagesStore';
 
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
@@ -220,7 +218,7 @@ it('keeps an older failed send in a long conversation', async () => {
     status: 'failed',
   };
   await store().loadCachedThreads('ME');
-  store().addPendingMessage(failed);
+  store().addMessage(failed);
   const rows = history(250);
   await poll(rows);
   const { messages } = (await saved()).A;
@@ -228,16 +226,21 @@ it('keeps an older failed send in a long conversation', async () => {
   expect(store().threads.A.messages).toHaveLength(251);
 });
 
-it('skips repeat writes when filtering a memory-only send from a long thread', async () => {
+it('skips repeat writes while a long thread has a send that is not signed', async () => {
   await poll(history(250));
-  store().addPendingMessage({
+  store().addMessage({
     ...received(251),
     id: 'pending-local',
     direction: 'sent',
     status: 'pending',
   });
   await poll();
-  expect((await saved()).A.lastMessage?.id).toBe('A250');
+  // If the app stops now, nothing was sent.
+  expect((await saved()).A.lastMessage).toMatchObject({
+    id: 'pending-local',
+    status: 'failed',
+  });
+  expect(store().threads.A.lastMessage?.status).toBe('pending');
   await poll();
   expect(writes()).toHaveLength(0);
 });
@@ -322,7 +325,7 @@ it('keeps an older failed send and the greatest ingestion ID when the history is
     status: 'failed',
   };
   await store().loadCachedThreads('ME');
-  store().addPendingMessage(failed);
+  store().addMessage(failed);
   const rows = oversized();
   rows[0].sourceId = 500;
   await poll(rows);
@@ -766,7 +769,7 @@ it('blocks writes and sync while the key is unreadable and retries adoption afte
   await reload();
   expect(store().syncState.cursor).toBeNull();
   store().addMessage(received(8));
-  store().addPendingMessage(pending);
+  store().addMessage(pending);
   await store().markThreadAsRead('A', 'ME');
   store().toggleShowHiddenThreads();
   const threads = store().threads;
@@ -786,34 +789,32 @@ it('blocks writes and sync while the key is unreadable and retries adoption afte
   expect(store().syncState.cursor).toBe(7);
 });
 
-it('merges unsaved sends after unlock and keeps a pending placeholder only in memory', async () => {
+it('merges unsaved sends after unlock, and saves one that is not signed as failed', async () => {
   await poll([message]);
   jest.mocked(secureStorage.getItem).mockRejectedValueOnce(Error('locked'));
   await reload();
   store().addMessage(sent);
-  store().addPendingMessage(pending);
+  store().addMessage(pending);
   const other = {
     ...pending,
     threadId: 'B',
     id: PENDING_PLACEHOLDER_PREFIX + '10',
   };
-  store().addPendingMessage(other);
-  store().failPendingMessage(other.id);
+  const failed = { ...other, status: 'failed' as const };
+  store().addMessage(failed);
 
   await store().loadCachedThreads('ME');
   expect(store().threads.A.messages).toEqual([message, sent, pending]);
   expect(store().threads.A.lastMessage).toEqual(pending);
-  const failed = { ...other, status: 'failed' };
   expect(store().threads.B.messages).toEqual([failed]);
   const disk = await saved();
-  expect(disk.A.messages).toEqual([message, sent]);
-  expect(disk.A.lastMessage).toEqual(sent);
+  const unsigned = { ...pending, status: 'failed' };
+  expect(disk.A.messages).toEqual([message, sent, unsigned]);
+  expect(disk.A.lastMessage).toEqual(unsigned);
   expect(disk.B.messages).toEqual([failed]);
-  store().settlePendingMessage(pending.id, 'tx9');
-  expect(store().threads.A.lastMessage?.id).toBe('tx9');
 });
 
-it('keeps unsaved sends through repeated migration failures and filters placeholders on migration', async () => {
+it('keeps unsaved sends through repeated migration failures', async () => {
   await AsyncStorage.setItem(historyKey, legacy);
   jest
     .mocked(secureStorage.getItem)
@@ -821,7 +822,7 @@ it('keeps unsaved sends through repeated migration failures and filters placehol
     .mockRejectedValueOnce(Error('locked'));
   await reload();
   store().addMessage(sent);
-  store().addPendingMessage(pending);
+  store().addMessage(pending);
   await store().loadCachedThreads('ME');
   expect(store().threads.A.messages).toEqual([message, sent, pending]);
   expect(await AsyncStorage.getItem(historyKey)).toBe(legacy);
@@ -830,21 +831,27 @@ it('keeps unsaved sends through repeated migration failures and filters placehol
   expect(store().threads.A.messages).toEqual([message, sent, pending]);
   expect(await AsyncStorage.getItem(historyKey)).toBeNull();
   const disk = await saved();
-  expect(disk.A.messages).toEqual([message, sent]);
-  expect(disk.A.lastMessage).toEqual(sent);
+  expect(disk.A.messages).toEqual([
+    message,
+    sent,
+    { ...pending, status: 'failed' },
+  ]);
 });
 
 it('keeps a send that fails while the retry is migrating legacy history', async () => {
   await AsyncStorage.setItem(historyKey, legacy);
   jest.mocked(secureStorage.getItem).mockRejectedValueOnce(Error('locked'));
   await reload();
-  store().addPendingMessage(pending);
+  store().addMessage(pending);
+  const failed: Message = { ...pending, status: 'failed' };
   jest.mocked(secureStorage.getItem).mockImplementationOnce(async () => {
-    store().failPendingMessage(pending.id);
+    const { A } = store().threads;
+    useMessagesStore.setState({
+      threads: { A: { ...A, messages: [failed], lastMessage: failed } },
+    });
     return null;
   });
   await store().loadCachedThreads('ME');
-  const failed = { ...pending, status: 'failed' };
   expect(store().threads.A.messages).toEqual([message, failed]);
   expect((await saved()).A.messages).toEqual([message, failed]);
 });

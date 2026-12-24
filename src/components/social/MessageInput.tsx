@@ -231,6 +231,7 @@ const EMOJI_CATEGORIES = [
 ];
 
 interface MessageInputProps {
+  /** False when no message was made of the text. An empty composer gets it back. */
   onSend: (content: string) => Promise<void | false>;
   isSending: boolean;
   /** Nothing can be sent until it is known. */
@@ -292,9 +293,9 @@ export default function MessageInput({
     const content = message.trim();
     setMessage('');
     setShowEmojiPicker(false);
-    if ((await onSend(content)) === false && limit)
+    if ((await onSend(content)) === false)
       setMessage((draft) => draft || message);
-  }, [message, canSend, isOverLimit, onSend, limit]);
+  }, [message, canSend, isOverLimit, onSend]);
 
   const handleEmojiPress = useCallback((emoji: string) => {
     setMessage((prev) => prev + emoji);

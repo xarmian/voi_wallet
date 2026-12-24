@@ -12,6 +12,7 @@ import {
   MessageFeeChangedError,
   type Message,
   type MessageFeeQuote,
+  type SendMessageRequest,
 } from '@/services/messaging/types';
 
 jest.mock('@react-native-async-storage/async-storage', () =>
@@ -22,10 +23,6 @@ let mockMe = 'ME';
 let mockHeldAccount: string | undefined;
 let mockFocused = true;
 const mockMessages: Message[] = [];
-const mockSetStatus = (id: string, status: Message['status']) => {
-  const row = mockMessages.find((message) => message.id === id);
-  if (row) row.status = status;
-};
 const mockStore = {
   isInitialized: true,
   get currentUserAddress() {
@@ -36,14 +33,22 @@ const mockStore = {
   },
   fetchThreadMessages: jest.fn(),
   markThreadAsRead: jest.fn(),
-  addPendingMessage: (message: Message) => mockMessages.push(message),
-  updateMessageStatus: mockSetStatus,
-  failPendingMessage: (id: string) => mockSetStatus(id, 'failed'),
-  removePendingMessage: jest.fn(),
-  addMessage: jest.fn(),
+  sendMessage: async (request: SendMessageRequest, retryId?: string) => {
+    let row = mockMessages.find(({ id }) => id === retryId);
+    if (!row) {
+      row = { id: 'sent', content: request.content } as Message;
+      mockMessages.push(row);
+    }
+    row.status = 'pending';
+    try {
+      await mockSendMessage(request);
+    } catch (error) {
+      row.status = 'failed';
+      throw error;
+    }
+  },
 };
 jest.mock('@/store/messagesStore', () => ({
-  PENDING_PLACEHOLDER_PREFIX: 'pending-',
   useMessagesStore: Object.assign(
     (select: (state: typeof mockStore) => unknown) => select(mockStore),
     {
@@ -80,7 +85,6 @@ jest.mock('@/services/messaging', () => ({
   __esModule: true,
   default: {
     getMessageFee: (address: string) => mockGetMessageFee(address),
-    sendMessage: (request: unknown) => mockSendMessage(request),
     getOwnChatKeyStatus: async () => ({ kind: 'current', isReadable: true }),
   },
   readChatKeyState: async () => ({ kind: 'current' }),
@@ -149,13 +153,13 @@ beforeEach(() => {
   mockGetMessageFee
     .mockReset()
     .mockResolvedValue({ fee: 3000n, minFee: 1000n });
-  mockSendMessage.mockReset().mockResolvedValue({ message: { id: 'TX' } });
+  mockSendMessage.mockReset().mockResolvedValue(undefined);
   jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   jest.spyOn(console, 'error').mockImplementation(() => {});
 });
 afterEach(() => jest.restoreAllMocks());
 
-it('sends with the fee it shows, and the new message carries it', async () => {
+it('sends with the fee it shows', async () => {
   const view = await render(<ChatScreen />);
   expect(mockGetMessageFee).toHaveBeenCalledWith('ME');
   expect(view.getByText('Each message costs 0.003 VOI')).toBeTruthy();
@@ -171,7 +175,6 @@ it('sends with the fee it shows, and the new message carries it', async () => {
       },
     ],
   ]);
-  expect(mockMessages[0].fee).toBe(3000);
 });
 
 it('shows and sends the full fee for a 420-byte draft', async () => {
@@ -183,7 +186,6 @@ it('shows and sends the full fee for a 420-byte draft', async () => {
   expect(mockSendMessage).toHaveBeenCalledWith(
     expect.objectContaining({ content, maxFee: 3001n })
   );
-  expect(mockMessages[0].fee).toBe(3001);
 });
 
 it('retries a long message at the new fee without adding its surcharge twice', async () => {
@@ -304,6 +306,23 @@ describe('after a switch to another account', () => {
     await act(async () => sent.resolve());
     expect(view.getByText('hello:failed')).toBeTruthy();
     expect(view.getByText('Each message costs 0.003 VOI')).toBeTruthy();
+  });
+
+  it('a refusal says nothing of Retry once the store holds the next', async () => {
+    const sent = deferred<void>();
+    mockSendMessage.mockImplementationOnce(async () => {
+      await sent.promise;
+      throw new MessageFeeChangedError(9000n);
+    });
+    const view = await render(<ChatScreen />);
+    await write(view, 'hello');
+    await switchTo(view, 'OTHER');
+    await act(async () => sent.resolve());
+    expect(Alert.alert).toHaveBeenCalledTimes(1);
+    expect(Alert.alert).toHaveBeenCalledWith(
+      'Message Failed',
+      'The network fee changed. Nothing was sent.'
+    );
   });
 
   it('the fee of the one before is gone before the next is read', async () => {

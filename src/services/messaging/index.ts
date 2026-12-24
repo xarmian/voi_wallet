@@ -25,10 +25,12 @@ import {
   LedgerChatKeyLockedError,
   requestLedgerChatKey,
 } from './ledgerChatKey';
+import { cannotLand } from './cannotLand';
 import { chainTxId } from './chainTxId';
 import { messagingNetworkId } from './messagingNetwork';
 import { turnTaker } from './turnTaker';
 import { withMessagingDeadline } from './requestDeadline';
+import { errorKind } from '@/utils/logRedaction';
 import { withTimeout } from '@/utils/withTimeout';
 import { keyKindOf, storedKeyVerdict } from '@/utils/keyIdentity';
 import {
@@ -178,6 +180,12 @@ export interface FetchedMessages extends OpenedRows {
   /** The lowest round among those rows, or null if there were none. */
   oldestRound: number | null;
 }
+
+/** Whether a message that was submitted is on chain, or can never be. */
+export type SendAnswer =
+  | { kind: 'confirmed'; round: number }
+  | { kind: 'expired' }
+  | { kind: 'unknown' };
 
 export interface FetchedConversations extends Omit<OpenedRows, 'messages'> {
   /** Friend address -> messages, oldest first. */
@@ -418,7 +426,12 @@ export class MessagingService {
    *
    * @param request - Who sends what to whom, and the fee shown to the user
    * @param pin - Optional PIN for transaction signing
-   * @returns Transaction ID and created message object
+   * @param options.beforeSubmit - Awaited once the message is signed, with the
+   *   pending message under its transaction ID. If it rejects, nothing is
+   *   submitted.
+   * @returns Transaction ID and created message object. The message is pending
+   *   when it may have landed, whatever went wrong. So when this rejects,
+   *   nothing landed, and nothing can.
    * @throws Error if either account hasn't registered a messaging key
    * @throws ChatKeyUncheckedError if this device cannot check a signature
    * @throws ChatKeyOutOfDateError if either account must register again
@@ -427,7 +440,8 @@ export class MessagingService {
    */
   async sendMessage(
     request: SendMessageRequest,
-    pin?: string
+    pin?: string,
+    options?: { beforeSubmit?: (message: Message) => Promise<void> }
   ): Promise<SendMessageResult> {
     const { senderAddress, recipientAddress, content, maxFee } = request;
 
@@ -496,42 +510,85 @@ export class MessagingService {
       networkId,
     };
 
-    // Send the transaction. `confirmed` reflects whether the note tx actually
-    // confirmed within the wait window; propagate it so a submitted-but-
-    // unconfirmed message shows as pending instead of a premature "confirmed".
     let fee = 0n;
-    const { txId, confirmed } = await TransactionService.sendTransaction(
-      params,
-      account as unknown as WalletAccount,
-      pin,
-      undefined,
-      {
-        allowPostQuantum: true,
-        beforeSign: (txns) => {
-          if (!AppLockSignal.isUnlocked())
-            throw new Error(
-              'Your wallet locked before this was signed. Nothing was sent.'
-            );
-          fee = assertMessagePayment(txns, params, maxFee).fee;
+    let message!: Message;
+    let isSubmitted = false;
+    const beforeSubmit = options?.beforeSubmit;
+    try {
+      const { txId, confirmed } = await TransactionService.sendTransaction(
+        params,
+        account as unknown as WalletAccount,
+        pin,
+        {
+          onNetworkSubmit: () => {
+            isSubmitted = true;
+          },
         },
+        {
+          allowPostQuantum: true,
+          beforeSign: (txns) => {
+            if (!AppLockSignal.isUnlocked())
+              throw new Error(
+                'Your wallet locked before this was signed. Nothing was sent.'
+              );
+            fee = assertMessagePayment(txns, params, maxFee).fee;
+            // From here, since the signed bytes don't always decode.
+            message = {
+              id: txns[0].txID(),
+              threadId: recipientAddress,
+              direction: 'sent',
+              content,
+              timestamp: encryptedPayload.t,
+              status: 'pending',
+              fee: Number(fee),
+              lastValid: Number(txns[0].lastValid),
+            };
+          },
+          beforeSubmit: beforeSubmit && (() => beforeSubmit(message)),
+        }
+      );
+      // Don't claim a confirmation that the network hasn't given for this ID.
+      if (confirmed && txId === message.id) {
+        const { lastValid: _lastValid, ...sent } = message;
+        message = { ...sent, status: 'confirmed' };
       }
-    );
+    } catch (error) {
+      if (!isSubmitted || cannotLand(error)) throw error;
+    }
+    return { txId: message.id, message };
+  }
 
-    // Create the message object
-    const message: Message = {
-      id: txId,
-      threadId: recipientAddress,
-      direction: 'sent',
-      content,
-      timestamp: encryptedPayload.t,
-      // Don't claim confirmation the network hasn't given us; a pending
-      // message resolves to confirmed when the thread is next loaded from
-      // chain (the receive path parses on-chain txns as confirmed).
-      status: confirmed ? 'confirmed' : 'pending',
-      fee: Number(fee),
-    };
-
-    return { txId, message };
+  /**
+   * Look for a submitted message on chain. The indexer gives the match and the
+   * round it was read at in one reply, so they can't come from two servers at
+   * different heights. Never rejects.
+   */
+  async readSend({
+    id,
+    lastValid = Infinity,
+  }: Pick<Message, 'id' | 'lastValid'>): Promise<SendAnswer> {
+    try {
+      const body = await withMessagingDeadline(
+        NetworkService.getInstance(messagingNetworkId())
+          .getIndexerClient()
+          .searchForTransactions()
+          .txid(id)
+          // The decoder gives an empty list also when the reply has none.
+          .doRaw(),
+        'sent message (indexer)'
+      );
+      const reply = JSON.parse(new TextDecoder().decode(body));
+      const txns: { id?: string; 'confirmed-round'?: number }[] =
+        reply.transactions;
+      const round = txns.find((txn) => txn.id === id)?.['confirmed-round'];
+      if (round) return { kind: 'confirmed', round };
+      const readAt: unknown = reply['current-round'];
+      if (!txns.length && typeof readAt === 'number' && readAt > lastValid)
+        return { kind: 'expired' };
+    } catch (error) {
+      console.warn("Couldn't look up a sent message:", errorKind(error));
+    }
+    return { kind: 'unknown' };
   }
 
   /**

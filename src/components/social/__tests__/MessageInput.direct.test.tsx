@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render } from '@testing-library/react-native';
+import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import { ThemeProvider } from '@/contexts/ThemeContext';
 import MessageInput from '../MessageInput';
 
@@ -57,4 +57,15 @@ it('allows 850 bytes and disables Send for longer multibyte drafts', async () =>
   expect(button).toBeDisabled();
   await fireEvent.press(button);
   expect(send).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['gives the text back when no message was made of it', false, 'hi there'],
+  ['keeps the composer empty once the chat has the message', undefined, ''],
+])('%s', async (_, result, text) => {
+  const view = await composer(jest.fn().mockResolvedValue(result));
+  const input = view.getByPlaceholderText('Type a message...');
+  await fireEvent.changeText(input, 'hi there');
+  await fireEvent.press(view.getByLabelText('Send message'));
+  await waitFor(() => expect(input.props.value).toBe(text));
 });

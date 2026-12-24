@@ -111,7 +111,9 @@ describe('on the messaging network', () => {
   );
 
   it('a message is sent on it while Voi is active', async () => {
-    await send();
+    // Nothing is built here, so the send ends with this call.
+    mockSendTransaction.mockRejectedValueOnce(new Error('end of the test'));
+    await expect(send()).rejects.toThrow('end of the test');
     expect(mockSendTransaction).toHaveBeenCalledTimes(1);
     expect(mockSendTransaction.mock.calls[0][0]).toMatchObject({
       networkId: networkWithCapability('messaging'),

@@ -39,11 +39,7 @@ import { EncryptedMessages } from '@/components/social/EncryptedMessages';
 
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
-import {
-  PENDING_PLACEHOLDER_PREFIX,
-  useMessagesStore,
-  useThread,
-} from '@/store/messagesStore';
+import { useMessagesStore, useThread } from '@/store/messagesStore';
 import { useNetworkFriends } from '@/store/friendsStore';
 import { useActiveAccount } from '@/store/walletStore';
 import { ChatKeyBanner, type KeyCheck } from './ChatKeyBanner';
@@ -57,6 +53,8 @@ import {
   ChatKeyUncheckedError,
   Message,
   MessageFeeChangedError,
+  MessageNotSavedError,
+  MessagesNotLoadedError,
 } from '@/services/messaging/types';
 import MessagingService, { readChatKeyState } from '@/services/messaging';
 import { messageFeeFor } from '@/services/messaging/messageFee';
@@ -76,11 +74,7 @@ import MessagingInfoModal from '@/components/social/MessagingInfoModal';
 import { useIsMessagingEnabled } from '@/store/experimentalStore';
 import { RouteNetworkGate } from '@/components/network/NetworkSwitchPrompt';
 import { messagingNetworkId } from '@/services/messaging/messagingNetwork';
-import { toUnsettledTransactionAlert } from '@/utils/errorMapping';
 import { redactError } from '@/utils/logRedaction';
-
-// How often an open chat re-checks an unsettled placeholder (TASK-454).
-const UNSETTLED_REFRESH_MS = 30000;
 
 const NOT_CHECKED = {
   sender: 'checking' as KeyCheck,
@@ -134,8 +128,6 @@ function Chat() {
     minFee?: bigint;
   } | null>(null);
   const flatListRef = useRef<FlatList>(null);
-  // Placeholder ids with a send in flight (TASK-454).
-  const inFlightRef = useRef(new Set<string>());
   // Held by a new send from its first await until it settles (TASK-462).
   const composeLockRef = useRef(false);
 
@@ -170,8 +162,7 @@ function Chat() {
   const thread = useThread(friendAddress);
   const fetchThreadMessages = useMessagesStore((s) => s.fetchThreadMessages);
   const markThreadAsRead = useMessagesStore((s) => s.markThreadAsRead);
-  const addPendingMessage = useMessagesStore((s) => s.addPendingMessage);
-  const updateMessageStatus = useMessagesStore((s) => s.updateMessageStatus);
+  const sendMessage = useMessagesStore((s) => s.sendMessage);
   const isInitialized = useMessagesStore((s) => s.isInitialized);
   const friends = useNetworkFriends(messagingNetworkId());
 
@@ -261,23 +252,6 @@ function Chat() {
     startRun
   );
 
-  // While this chat is open with an unsettled placeholder, age it out locally:
-  // nothing else polls an open chat, so without this it could spin forever.
-  // No network call: if the send landed, its chain record arrives on the next
-  // load as usual (TASK-454).
-  const hasUnsettled = !!thread?.messages.some(
-    (m) => m.unsettled && m.status === 'pending'
-  );
-  useFocusEffect(
-    useCallback(() => {
-      if (!hasUnsettled) return undefined;
-      const timer = setInterval(() => {
-        useMessagesStore.getState().expireUnsettledPlaceholders(friendAddress);
-      }, UNSETTLED_REFRESH_MS);
-      return () => clearInterval(timer);
-    }, [hasUnsettled, friendAddress])
-  );
-
   // Mark as read when messages change
   useEffect(() => {
     if (
@@ -308,126 +282,49 @@ function Chat() {
     }
   }, [messages.length, newestId]);
 
-  // Send a message (used for both new messages and retries)
+  // Send a message (used for both new messages and retries). False when it
+  // didn't get into the chat, so only the composer still has the text.
   const sendMessageAsync = useCallback(
-    async (content: string, existingMessageId?: string) => {
+    async (
+      content: string,
+      existingMessageId?: string
+    ): Promise<void | false> => {
       if (!activeAccount?.address) {
         Alert.alert('Error', 'No active account');
-        return;
+        return false;
       }
 
       // The fee on screen at the tap is the most this send may cost.
-      if (!canSend || !feeFor || typeof messageFee !== 'bigint') return;
+      if (!canSend || !feeFor || typeof messageFee !== 'bigint') return false;
       const maxFee = feeFor(content);
 
-      // The store may switch accounts while a send is in flight. Its
-      // completion then belongs to an account the store no longer holds, so
-      // it writes nothing; the next load of that account shows the message
-      // from chain (TASK-462).
       const sender = activeAccount.address;
-      const holdsSender = () =>
-        useMessagesStore.getState().currentUserAddress === sender;
-
       const isRetry = !!existingMessageId;
       // isSending only disables the composer after a render, so a second tap
-      // could start a second send, most easily during the cold-start load
-      // below. A new send takes a synchronous lock instead.
+      // could start a second send. A new send takes a synchronous lock instead.
+      // The store makes one send of two taps on Retry.
       if (!isRetry) {
+        // The first tap has the text, so this one must not give it back.
         if (composeLockRef.current) return;
         composeLockRef.current = true;
-      }
-
-      if (!holdsSender()) {
-        // A failed load is refused like an unadopted one, so it releases the
-        // lock rather than stranding the composer (TASK-462).
-        try {
-          await useMessagesStore.getState().loadCachedThreads(sender);
-        } catch (error) {
-          console.error('Failed to load messages before sending:', error);
-        }
-        if (!holdsSender()) {
-          if (!isRetry) composeLockRef.current = false;
-          Alert.alert(
-            'Error',
-            'Messages are still loading for this account. Try again.'
-          );
-          return;
-        }
-      }
-
-      const attemptedAt = Date.now();
-      const tempId =
-        existingMessageId || `${PENDING_PLACEHOLDER_PREFIX}${Date.now()}`;
-
-      // One attempt per row at a time, and only a row that is still failed can
-      // be retried: a second tap must never race the first (TASK-454).
-      const currentThread =
-        useMessagesStore.getState().threads[friendAddress]?.messages ?? [];
-      if (isRetry) {
-        const row = currentThread.find((m) => m.id === tempId);
-        if (
-          inFlightRef.current.has(tempId) ||
-          row?.status !== 'failed' ||
-          !holdsSender()
-        ) {
-          return;
-        }
-      }
-      inFlightRef.current.add(tempId);
-
-      // If not a retry, create and add optimistic message
-      if (!isRetry) {
         setIsSending(true);
-        const pendingMessage: Message = {
-          id: tempId,
-          threadId: friendAddress,
-          direction: 'sent',
-          content,
-          timestamp: Date.now(),
-          status: 'pending',
-          fee: Number(maxFee),
-        };
-        addPendingMessage(pendingMessage);
-      } else {
-        // For retry, update status back to pending
-        updateMessageStatus(tempId, 'pending');
       }
 
       try {
-        const result = await MessagingService.sendMessage(
+        await sendMessage(
           {
-            senderAddress: activeAccount.address,
+            senderAddress: sender,
             recipientAddress: friendAddress,
             content,
             maxFee,
           },
-          undefined // No PIN needed after wallet unlock
+          existingMessageId
         );
-
-        // Remove the pending message and add the confirmed one with real transaction ID
-        if (holdsSender()) {
-          useMessagesStore.getState().removePendingMessage(tempId);
-          useMessagesStore.getState().addMessage(result.message);
-        }
       } catch (error) {
         console.error('Failed to send message:', error);
-        // It may already be on chain: a 'failed' bubble's retry button would
-        // send it twice. Keep the placeholder pending, with no retry: with a
-        // txid the chain load confirms it, without one it ages out (TASK-454).
-        if (toUnsettledTransactionAlert(error)) {
-          if (!holdsSender()) return;
-          const txId = (error as { txId?: unknown }).txId;
-          useMessagesStore
-            .getState()
-            .settlePendingMessage(
-              tempId,
-              typeof txId === 'string' && txId ? txId : undefined,
-              attemptedAt
-            );
-          return;
-        }
-        if (holdsSender()) {
-          useMessagesStore.getState().failPendingMessage(tempId);
+        if (error instanceof MessagesNotLoadedError) {
+          Alert.alert('Error', error.message);
+          return false;
         }
         // What the send found, until the next check.
         const isContactOutOfDate =
@@ -442,7 +339,10 @@ function Chat() {
         setKeyChecks((shown) =>
           shown.chat === chat ? { ...shown, ...found } : shown
         );
-        if (error instanceof MessageFeeChangedError && holdsSender()) {
+        if (
+          error instanceof MessageFeeChangedError &&
+          useMessagesStore.getState().currentUserAddress === sender
+        ) {
           const surcharge = maxFee - messageFee;
           const fee = error.fee > surcharge ? error.fee - surcharge : 0n;
           setAccountFee((shown) =>
@@ -453,8 +353,9 @@ function Chat() {
             'Message Fee Changed',
             `${subject} now costs ${formatMessageFee(error.fee)}. Your message was not sent. Tap it to retry at this fee.`
           );
-        } else if (!isRetry) {
-          // Only show alert for first-time sends, not retries
+        } else if (!isRetry || error instanceof MessageNotSavedError) {
+          // A retry goes back to failed, which says enough. But one that can't
+          // be saved never starts, so it would seem to do nothing.
           Alert.alert(
             'Message Failed',
             isContactOutOfDate
@@ -465,7 +366,6 @@ function Chat() {
           );
         }
       } finally {
-        inFlightRef.current.delete(tempId);
         if (!isRetry) {
           composeLockRef.current = false;
           setIsSending(false);
@@ -481,16 +381,13 @@ function Chat() {
       chat,
       displayName,
       friendAddress,
-      addPendingMessage,
-      updateMessageStatus,
+      sendMessage,
     ]
   );
 
   // Handle sending a new message
   const handleSend = useCallback(
-    async (content: string) => {
-      await sendMessageAsync(content);
-    },
+    (content: string) => sendMessageAsync(content),
     [sendMessageAsync]
   );
 
