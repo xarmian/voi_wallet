@@ -49,6 +49,8 @@ import { AccountBalance } from '../../types/wallet';
 import { SwapTokenIcon } from './SwapTokenIcon';
 import { getUserFacingMessage } from '@/utils/errorMapping';
 import { redactError } from '@/utils/logRedaction';
+import { fiatValueOfAsset } from '@/utils/fiatValue';
+import { formatCurrency } from '@/utils/formatting';
 import { unresolvedAssetAmount } from '@/utils/unresolvedAssets';
 
 interface TokenSelectorProps {
@@ -66,6 +68,7 @@ interface TokenSelectorProps {
 interface TokenWithBalance extends SwapToken {
   balance?: string;
   balanceFormatted?: string;
+  /** What the holding is worth, formatted. */
   usdValue?: string;
 }
 
@@ -105,6 +108,11 @@ function useResetOnChange(key: string, reset: () => void) {
   }
 }
 
+/** Undefined when there is no value to show: no usable price, or nothing held. */
+function formatHoldingValue(value: number | null): string | undefined {
+  return value ? formatCurrency(value) : undefined;
+}
+
 function enrichTokensWithBalances(
   tokens: SwapToken[],
   accountBalance: AccountBalance
@@ -122,8 +130,7 @@ function enrichTokensWithBalances(
 
         // Calculate USD value from balance and price
         const nativePrice = accountBalance.nativePrice || 0;
-        const nativeUsdValue =
-          nativePrice > 0 ? (balanceValue * nativePrice).toFixed(2) : undefined;
+        const nativeUsdValue = formatHoldingValue(balanceValue * nativePrice);
 
         return {
           ...token,
@@ -151,11 +158,6 @@ function enrichTokensWithBalances(
           const balanceValue =
             parseFloat(asaAmount.toString()) / Math.pow(10, token.decimals);
 
-          // Format USD value
-          const assetUsdValue = asaAsset?.usdValue
-            ? parseFloat(asaAsset.usdValue).toFixed(2)
-            : undefined;
-
           return {
             ...token,
             balance: asaAmount.toString(),
@@ -163,7 +165,9 @@ function enrichTokensWithBalances(
               minimumFractionDigits: 0,
               maximumFractionDigits: Math.min(token.decimals, 6),
             }),
-            usdValue: assetUsdValue,
+            usdValue: formatHoldingValue(
+              asaAsset ? fiatValueOfAsset(asaAsset) : null
+            ),
           };
         }
 
@@ -178,11 +182,6 @@ function enrichTokensWithBalances(
             parseFloat(arc200Asset.amount.toString()) /
             Math.pow(10, token.decimals);
 
-          // Format USD value
-          const assetUsdValue = arc200Asset.usdValue
-            ? parseFloat(arc200Asset.usdValue).toFixed(2)
-            : undefined;
-
           return {
             ...token,
             balance: arc200Asset.amount.toString(),
@@ -190,7 +189,7 @@ function enrichTokensWithBalances(
               minimumFractionDigits: 0,
               maximumFractionDigits: Math.min(token.decimals, 6),
             }),
-            usdValue: assetUsdValue,
+            usdValue: formatHoldingValue(fiatValueOfAsset(arc200Asset)),
           };
         }
       }
@@ -343,8 +342,8 @@ function TokenRow({
         {hasBalance ? (
           <>
             <Text style={styles.balanceAmount}>{item.balanceFormatted}</Text>
-            {item.usdValue && parseFloat(item.usdValue) > 0 && (
-              <Text style={styles.balanceUsd}>${item.usdValue}</Text>
+            {item.usdValue && (
+              <Text style={styles.balanceUsd}>{item.usdValue}</Text>
             )}
           </>
         ) : (

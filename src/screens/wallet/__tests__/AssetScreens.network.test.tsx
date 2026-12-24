@@ -4,6 +4,7 @@ import { fetchBuffered } from '@/utils/fetchBuffered';
 import { act, fireEvent, render } from '@testing-library/react-native';
 import { NetworkId } from '@/types/network';
 import { formatNativeBalance } from '@/utils/bigint';
+import { formatCurrency } from '@/utils/formatting';
 import AssetDetailScreen from '../AssetDetailScreen';
 
 const mockIsSwapAvailable = jest.fn((_networkId: NetworkId) => false);
@@ -266,6 +267,42 @@ describe('the balance lines', () => {
     expect(screen.getAllByText(/—/)).toHaveLength(2);
     expectNoZero(screen);
   });
+
+  const showHolding = (holding: { amount: bigint; usdValue?: string }) =>
+    show(7, {
+      balance: {
+        ...mockBalance,
+        assets: [{ assetId: 7, assetType: 'asa', decimals: 2, ...holding }],
+      },
+    });
+
+  it.each([undefined, '0', 'invalid'])(
+    'a held token at price %p shows that it has no price, not a zero',
+    async (usdValue) => {
+      const screen = await showHolding({ amount: 500n, usdValue });
+      expect(screen.getByText('--')).toBeTruthy();
+      expect(screen.getByLabelText('No price available')).toHaveTextContent(
+        '--'
+      );
+      expect(screen.queryByText(/\$|USD/)).toBeNull();
+      expect(screen.queryByLabelText('Price loading')).toBeNull();
+    }
+  );
+
+  it('a held token with a price shows what the holding is worth', async () => {
+    const screen = await showHolding({ amount: 50_000n, usdValue: '0.02' });
+    expect(screen.getByText(`${formatCurrency(10)} USD`)).toBeTruthy();
+    expect(screen.queryByLabelText('No price available')).toBeNull();
+  });
+
+  it.each([undefined, '2'])(
+    'a token with a zero amount at price %p shows a zero value',
+    async (usdValue) => {
+      const screen = await showHolding({ amount: 0n, usdValue });
+      expect(screen.getByText(`${formatCurrency(0)} USD`)).toBeTruthy();
+      expect(screen.queryByText('--')).toBeNull();
+    }
+  );
 
   it.each([true, false])(
     'keeps the known balance while it is refreshed (marked as old: %s)',

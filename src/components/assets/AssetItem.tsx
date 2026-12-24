@@ -8,7 +8,7 @@ import { Image } from 'expo-image';
 import { Ionicons } from '@/components/common/Ionicons';
 import { AssetBalance } from '@/types/wallet';
 import { formatAssetBalance, formatNativeBalance } from '@/utils/bigint';
-import { fiatValueOfNative } from '@/utils/fiatValue';
+import { fiatValueOfAsset, fiatValueOfNative } from '@/utils/fiatValue';
 import { formatCurrency } from '@/utils/formatting';
 import { useCurrentNetworkConfig } from '@/store/networkStore';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
@@ -68,15 +68,8 @@ function AssetItem({
   };
 
   const calculateAssetUsdValue = () => {
-    if (!asset.usdValue || !asset.amount) return '--';
-
-    const unitPrice = parseFloat(asset.usdValue);
-    const amount =
-      typeof asset.amount === 'bigint' ? Number(asset.amount) : asset.amount;
-    const normalizedBalance = amount / 10 ** asset.decimals;
-    const totalUsdValue = normalizedBalance * unitPrice;
-
-    return formatCurrency(totalUsdValue);
+    const value = asset.amount ? fiatValueOfAsset(asset) : null;
+    return value === null ? '--' : formatCurrency(value);
   };
 
   const calculateNativeUsdValue = () => {

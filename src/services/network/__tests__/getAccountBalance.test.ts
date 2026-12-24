@@ -9,6 +9,8 @@ import { NetworkService } from '../index';
 import { NetworkId } from '@/types/network';
 import VoiPriceService from '@/services/price';
 import AlgorandPriceService from '@/services/algorand-price';
+import { fiatValueOfBalance } from '@/utils/fiatValue';
+import { getNetworkConfig } from '../config';
 
 // A syntactically valid address (all-zero public key) so isValidAddress passes.
 const ADDRESS = algosdk.encodeAddress(new Uint8Array(32));
@@ -117,6 +119,22 @@ describe('NetworkService.getAccountBalance (batch + dedupe, TASK-46)', () => {
     const result = await voi.getAccountBalance(ADDRESS);
     expect(VoiPriceService.getVoiPrice).toHaveBeenCalled();
     expect(result.nativePrice).toBeUndefined();
+  });
+
+  it('keeps a very small unit price, so a large holding has a value', async () => {
+    jest
+      .mocked(AlgorandPriceService.getAssetPrices)
+      .mockResolvedValue(new Map([[1000, 0.0000001]]));
+    (service as any).algodClient = makeAlgodProbe({
+      amount: 0n,
+      minBalance: 0n,
+      assets: [{ assetId: 1000n, amount: 1_000_000_000_000_000n }],
+    }).algodClient;
+    const result = await service.getAccountBalance(ADDRESS);
+    expect(Number(result.assets[0].usdValue)).toBe(0.0000001);
+    expect(
+      fiatValueOfBalance(result, getNetworkConfig(NetworkId.ALGORAND_MAINNET))
+    ).toBeCloseTo(100);
   });
 
   it('adds Pera tiers to held ASAs and leaves unlisted holdings alone', async () => {

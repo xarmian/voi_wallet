@@ -382,7 +382,7 @@ describe('NetworkService.getAccountBalance: bounded ASA metadata pass (TASK-489)
         expect.objectContaining({
           assetId: 1001,
           decimals: 2,
-          usdValue: '4.000000',
+          usdValue: '4',
           verificationTier: 'verified',
         }),
       ]);

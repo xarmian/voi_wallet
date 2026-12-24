@@ -1264,6 +1264,46 @@ describe('the asset list', () => {
     expect(view.getByText('amount:77')).toBeTruthy();
   });
 
+  describe('by value', () => {
+    const held = (name: string, assetId: number, usdValue?: string) => ({
+      assetId,
+      amount: 1n,
+      decimals: 0,
+      name,
+      assetType: 'asa' as const,
+      usdValue,
+    });
+    const assets = [
+      held('Two', 1, '2'),
+      held('Broken', 2, 'invalid'),
+      held('Five', 3, '5'),
+      held('Unpriced', 4),
+    ];
+
+    it('sorts a holding without a usable price as worth nothing', async () => {
+      await setBalance({ assets });
+      const view = await open();
+      expect(rows(view)).toEqual([
+        'asset:VOI',
+        'asset:Five',
+        'asset:Two',
+        'asset:Broken',
+        'asset:Unpriced',
+      ]);
+    });
+
+    it('leaves out holdings without a usable price at a value threshold', async () => {
+      useWalletStore.setState({ assetFilterValueThreshold: 2 });
+      try {
+        await setBalance({ assets });
+        const view = await open();
+        expect(rows(view)).toEqual(['asset:VOI', 'asset:Five', 'asset:Two']);
+      } finally {
+        useWalletStore.setState({ assetFilterValueThreshold: null });
+      }
+    });
+  });
+
   it('opens the pressed asset on its network and account', async () => {
     const view = await open();
     await fireEvent.press(view.getByText('asset:Token Seven'));

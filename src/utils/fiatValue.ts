@@ -1,5 +1,5 @@
 import type { NetworkConfiguration } from '@/types/network';
-import type { AccountBalance } from '@/types/wallet';
+import type { AccountBalance, AssetBalance } from '@/types/wallet';
 
 /** A whole-unit number from base units, converting a BigInt explicitly. */
 function toUnits(amount: number | bigint, decimals: number): number {
@@ -14,6 +14,19 @@ export function usableNativePrice(
   return price !== undefined && Number.isFinite(price) && price > 0
     ? price
     : undefined;
+}
+
+/**
+ * What the holding is worth in USD, or null when the asset has no usable unit
+ * price (`usdValue` is the price of one token).
+ */
+export function fiatValueOfAsset(
+  asset: Pick<AssetBalance, 'amount' | 'decimals' | 'usdValue'>
+): number | null {
+  const price = usableNativePrice(parseFloat(asset.usdValue ?? ''));
+  return price === undefined
+    ? null
+    : toUnits(asset.amount, asset.decimals) * price;
 }
 
 type FiatNetwork = Pick<
@@ -48,9 +61,7 @@ export function fiatValueOfBalance(
   let total = fiatValueOfNative(balance, cfg);
   if (total === null) return null;
   for (const asset of balance.assets ?? []) {
-    const unitPrice = asset.usdValue ? parseFloat(asset.usdValue) : NaN;
-    if (Number.isFinite(unitPrice))
-      total += toUnits(asset.amount, asset.decimals) * unitPrice;
+    total += fiatValueOfAsset(asset) ?? 0;
   }
   return total;
 }

@@ -1,4 +1,4 @@
-import { fiatValueOfBalance } from '../fiatValue';
+import { fiatValueOfAsset, fiatValueOfBalance } from '../fiatValue';
 
 const cfg = {
   nativeDecimals: 6,
@@ -44,8 +44,44 @@ it('ignores assets without usable unit prices', () => {
   const assets = [
     { assetId: 1, amount: 12n, decimals: 0 },
     { assetId: 2, amount: 7, decimals: 0, usdValue: 'invalid' },
+    { assetId: 3, amount: 7, decimals: 0, usdValue: '0' },
+    { assetId: 4, amount: 7, decimals: 0, usdValue: '-1' },
   ];
   expect(fiatValueOfBalance({ ...balance, nativePrice: 3, assets }, cfg)).toBe(
     6
   );
+});
+
+describe('fiatValueOfAsset', () => {
+  it.each([50_000, 50_000n])('multiplies amount %p by its price', (amount) => {
+    expect(
+      fiatValueOfAsset({ amount, decimals: 2, usdValue: '0.02' })
+    ).toBeCloseTo(10);
+  });
+
+  it.each([undefined, '', '0', '-1', 'invalid', 'Infinity'])(
+    'does not know the value at price %p',
+    (usdValue) => {
+      expect(
+        fiatValueOfAsset({ amount: 5n, decimals: 0, usdValue })
+      ).toBeNull();
+      expect(
+        fiatValueOfAsset({ amount: 0n, decimals: 0, usdValue })
+      ).toBeNull();
+    }
+  );
+
+  it.each([0, 0n])('values a priced zero amount (%p) at 0', (amount) => {
+    expect(fiatValueOfAsset({ amount, decimals: 6, usdValue: '2' })).toBe(0);
+  });
+
+  it('values a large holding of a very cheap token', () => {
+    expect(
+      fiatValueOfAsset({
+        amount: 1_000_000_000_000_000n,
+        decimals: 6,
+        usdValue: '1e-7',
+      })
+    ).toBeCloseTo(100);
+  });
 });
