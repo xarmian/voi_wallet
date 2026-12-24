@@ -459,6 +459,22 @@ describe('the token list', () => {
     const view = await open();
     expect(view.getByText('No tokens found')).toBeTruthy();
   });
+
+  it('is loading again, not empty, on reopen after a failed first load', async () => {
+    mockGetTokens.mockResolvedValueOnce([]);
+    const view = await open();
+    expect(view.getByText('No tokens found')).toBeTruthy();
+    await view.update({ visible: false });
+    const retry = deferred<SwapToken[]>();
+    mockGetTokens.mockReturnValueOnce(retry.promise);
+
+    await view.update({ visible: true });
+    expect(view.queryByText('No tokens found')).toBeNull();
+    expect(view.getByText('Loading tokens...')).toBeTruthy();
+
+    await act(async () => retry.resolve(VOI_TOKENS));
+    expect(view.getByText('VAA')).toBeTruthy();
+  });
 });
 
 it('names what it is waiting for', async () => {

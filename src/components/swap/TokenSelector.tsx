@@ -449,6 +449,9 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
     setPrevVisible(visible);
     if (!visible) {
       setSearchQuery('');
+    } else if (catalog?.tokens.length === 0) {
+      // An empty list may be a failed load: show the new load, not 'No tokens'.
+      setCatalog(null);
     }
   }
 
