@@ -1230,8 +1230,8 @@ interface Send {
 
 // By sender and local ID. A send goes on when another account is loaded, so
 // the store can't hold it. When the sender is loaded again, its sends are laid
-// over what was read, which can be older. Once that is done, those that ended
-// are dropped.
+// over what was read, which can be older. Those that ended are dropped once
+// they are in storage.
 const sends = new Map<string, Send>();
 let lastLocalId = 0;
 
@@ -1465,13 +1465,13 @@ async function adoptAccount(
   });
 
   if (cacheUnavailable) return false;
-  dropSends(userAddress, true);
   // Migration already saved the rows unless a send changed them.
   const isSaved = migration
     ? JSON.stringify(threadsForStorage(storedThreads)) ===
       JSON.stringify(migration)
     : JSON.stringify(storedThreads) === JSON.stringify(rawStoredThreads);
-  if (!isSaved) await persistThreads(userAddress, storedThreads);
+  if (isSaved || (await persistThreads(userAddress, storedThreads)))
+    dropSends(userAddress, true);
   return get().currentUserAddress === userAddress;
 }
 

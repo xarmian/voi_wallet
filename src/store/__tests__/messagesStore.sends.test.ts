@@ -124,14 +124,15 @@ const store = useMessagesStore.getState;
 const flush = async () => {
   for (let i = 0; i < 30; i++) await new Promise((r) => setImmediate(r));
 };
+// What a failed test still holds would stop every later one.
+const held: (() => void)[] = [];
 function deferred<T = void>() {
   let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((done, fail) => {
+  const promise = new Promise<T>((done) => {
     resolve = done;
-    reject = fail;
   });
-  return { promise, resolve, reject };
+  held.push(() => resolve(undefined as T));
+  return { promise, resolve };
 }
 
 type Copy = [kind: 'local' | 'tx', status: string, content: string];
@@ -292,7 +293,9 @@ beforeEach(async () => {
   await AsyncStorage.clear();
   await switchTo(ME.addr);
 });
-afterEach(() => {
+afterEach(async () => {
+  held.splice(0).forEach((release) => release());
+  await flush();
   restores.reverse().forEach((restore) => restore());
   restores = [];
 });
@@ -807,6 +810,19 @@ describe('the chat key can not be read', () => {
   });
 });
 
+it('keeps a message that can not be saved while other accounts are shown', async () => {
+  intercept('setItem', (go, name) =>
+    isRowOf(ME.addr, name) ? Promise.reject(new Error('full')) : go()
+  );
+  expect(await send().outcome).toMatch(/could not be saved/);
+  for (let i = 0; i < 3; i++) {
+    await switchTo(OTHER.addr);
+    await switchTo(ME.addr);
+    expect(onScreen()).toEqual([['local', 'failed', 'hello']]);
+  }
+  expect(mockSubmit).not.toHaveBeenCalled();
+});
+
 describe('the account goes while its message is saved', () => {
   it.each(['removed', 'removed while another one is shown', 'wiped'])(
     '%s: nothing is submitted, and nothing is left',
@@ -908,42 +924,65 @@ describe('while a message is sent', () => {
     ]);
   });
 
-  // The whole history was saved with the message failed. The one save changes
-  // that behind its back, so the next whole save has to look again.
-  it.each([
-    ['done', false],
-    ['still running', true],
-  ])('a whole save that was %s hides no later one', async (_, isRunning) => {
-    jest.spyOn(messagingService, 'isKeyRegistered').mockResolvedValue(true);
-    jest.spyOn(messagingService, 'fetchAllConversations').mockResolvedValue({
-      conversations: new Map(),
-      failed: [],
-      confirmedIds: [],
-      stop: 'complete',
-      maxId: null,
+  describe('a whole save of what the store held before', () => {
+    beforeEach(() => {
+      jest.spyOn(messagingService, 'isKeyRegistered').mockResolvedValue(true);
+      jest.spyOn(messagingService, 'fetchAllConversations').mockResolvedValue({
+        conversations: new Map(),
+        failed: [],
+        confirmedIds: [],
+        stop: 'complete',
+        maxId: null,
+      });
     });
     // It changes nothing in the store, and saves all of that.
     const poll = () => store().fetchAllThreads(ME.addr);
-    const id = await failedMessage();
-    const gate = deferred();
-    if (isRunning)
+
+    // The one save changes storage behind the back of the whole saves, so the
+    // next of those has to look again.
+    it('is not skipped after a send', async () => {
+      const id = await failedMessage();
+      await poll();
+      const { threads } = store();
+      mockSubmit.mockImplementation(unclear);
+      await send('hello', id).outcome;
+      expect(inStorage()).toEqual([['tx', 'pending', 'hello']]);
+      useMessagesStore.setState({ threads });
+      await poll();
+      expect(inStorage()).toEqual([['local', 'failed', 'hello']]);
+    });
+
+    it('is not skipped when one was still running as a message was settled', async () => {
+      mockSubmit.mockImplementation(unclear);
+      await send().outcome;
+      const answer = deferred<unknown>();
+      mockIndexer.mockReturnValue(answer.promise);
+      const loading = store().fetchThreadMessages(ME.addr, FRIEND);
+      await flush();
+      const gate = deferred();
       intercept('setItem', async (go) => {
         await gate.promise;
         return go();
       });
-    const whole = poll();
-    if (isRunning) await flush();
-    else await whole;
-    const { threads } = store();
-    mockSubmit.mockImplementation(unclear);
-    const { outcome } = send('hello', id);
-    gate.resolve();
-    await whole;
-    await outcome;
-    expect(inStorage()).toEqual([['tx', 'pending', 'hello']]);
-    useMessagesStore.setState({ threads });
-    await poll();
-    expect(inStorage()).toEqual([['local', 'failed', 'hello']]);
+      store().addMessage({
+        id: 'R1',
+        threadId: FRIEND,
+        direction: 'received',
+        content: 'hi',
+        timestamp: 1,
+        status: 'confirmed',
+      });
+      await flush();
+      const { threads } = store();
+      answer.resolve({ 'current-round': LAST_VALID + 1, transactions: [] });
+      await flush();
+      gate.resolve();
+      await loading;
+      expect(inStorage()).toContainEqual(['local', 'failed', 'hello']);
+      useMessagesStore.setState({ threads });
+      await poll();
+      expect(inStorage()).toContainEqual(['tx', 'pending', 'hello']);
+    });
   });
 
   it.each([
@@ -1098,6 +1137,7 @@ describe('a pending message when its chat is loaded', () => {
     answer.resolve(expired);
     await loading;
     expect(onScreen()).toEqual(expected);
+    expect(inStorage()).toEqual([['tx', 'pending', 'hello']]);
   });
 
   it('is not asked about while it is being sent, or without a last round', async () => {
