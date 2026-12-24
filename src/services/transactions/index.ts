@@ -916,8 +916,9 @@ export class TransactionService {
    *   signer pass it, and for every other caller a Falcon signer refuses
    *   before any key read. `beforeSign` is called once, after the build and
    *   before any signing, with the transactions that are then signed. It must
-   *   be synchronous. What it throws ends the send and reaches the caller as
-   *   it is.
+   *   be synchronous. `beforeSubmit` is awaited after signing, before the last
+   *   cancel and network checks, so nothing was submitted while it runs. What
+   *   either throws ends the send and reaches the caller as it is.
    */
   static async sendTransaction(
     params: TransactionParams,
@@ -928,6 +929,7 @@ export class TransactionService {
       signal?: AbortSignal;
       allowPostQuantum?: true;
       beforeSign?: (txns: algosdk.Transaction[]) => void;
+      beforeSubmit?: () => Promise<void>;
       onSignedSubmit?: (
         resubmit: () => Promise<{ txId: string; confirmed: boolean }>
       ) => void;
@@ -938,7 +940,7 @@ export class TransactionService {
     // The network the send is built for; it is submitted only while active.
     const sendNetworkId = params.networkId ?? getActiveNetworkId();
     let submitted = false;
-    let refusedBeforeSign = false;
+    let refusedByCaller = false;
     try {
       const cacheKey = await TransactionService.transactionCacheKeyFor(params);
 
@@ -953,7 +955,7 @@ export class TransactionService {
             : [unsignedTxn.txn]
         );
       } catch (error) {
-        refusedBeforeSign = true;
+        refusedByCaller = true;
         throw error;
       }
 
@@ -969,6 +971,15 @@ export class TransactionService {
           options?.signal,
           { allowPostQuantum: options?.allowPostQuantum }
         );
+
+      if (options?.beforeSubmit) {
+        try {
+          await options.beforeSubmit();
+        } catch (error) {
+          refusedByCaller = true;
+          throw error;
+        }
+      }
 
       // Cancel stops the send up to here, never after it is issued.
       TransactionService.throwIfAborted(options?.signal);
@@ -1018,7 +1029,7 @@ export class TransactionService {
       return await submit();
     } catch (error) {
       // The caller's own refusal goes back to it.
-      if (refusedBeforeSign) throw error;
+      if (refusedByCaller) throw error;
       // A failure after Cancel, before the send, is the cancellation's.
       if (!submitted && options?.signal?.aborted) throw error;
       // So is a network switch before the send, which keeps its own text.

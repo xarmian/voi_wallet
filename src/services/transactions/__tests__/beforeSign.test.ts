@@ -1,11 +1,15 @@
 /**
  * sendTransaction's `beforeSign`: it sees the exact transactions that are then
  * signed, once, before any signing, and its refusal reaches the caller as it
- * was thrown. The build is real; the network and the signer are faked.
+ * was thrown. And its `beforeSubmit`, which the submit waits for. The build is
+ * real; the network and the signer are faked.
  */
 import algosdk from 'algosdk';
 import { makeAccount, paymentTxn } from '@/__tests__/fixtures/algorand';
-import { setActiveNetworkResolver } from '@/services/network/activeNetwork';
+import {
+  NetworkChangedError,
+  setActiveNetworkResolver,
+} from '@/services/network/activeNetwork';
 import { LedgerAppNotOpenError } from '@/types/wallet';
 import { NetworkId } from '@/types/network';
 
@@ -204,4 +208,103 @@ it('changes nothing for a send without it', async () => {
   mockSign.mockRejectedValue(new Error('no key'));
   await expect(send(payment())).rejects.toThrow(/^Transaction failed: /);
   expect(notifyFailure).toHaveBeenCalledTimes(1);
+});
+
+describe('beforeSubmit', () => {
+  const steps: string[] = [];
+  let active: string;
+  beforeEach(() => {
+    steps.length = 0;
+    active = NetworkId.VOI_MAINNET;
+    setActiveNetworkResolver(() => {
+      steps.push('network');
+      return active;
+    });
+    mockSign.mockImplementation(async () => {
+      steps.push('sign');
+      return new Uint8Array([1]);
+    });
+    mockSubmit.mockImplementation(async () => {
+      steps.push('submit');
+      return { txId: 'TX', confirmed: true };
+    });
+  });
+  const run = (beforeSubmit?: () => Promise<void>, signal?: AbortSignal) =>
+    TransactionService.sendTransaction(
+      payment(),
+      ACCOUNT,
+      '1234',
+      { onNetworkSubmit: () => void steps.push('onNetworkSubmit') },
+      {
+        beforeSign: () => void steps.push('beforeSign'),
+        ...(beforeSubmit ? { beforeSubmit } : {}),
+        signal,
+      }
+    );
+  /** The steps from the check before signing on. */
+  const fromSigning = () => steps.slice(steps.indexOf('beforeSign'));
+
+  it('changes nothing for a send without it', async () => {
+    await run();
+    expect(fromSigning()).toEqual([
+      'beforeSign',
+      'sign',
+      'network',
+      'onNetworkSubmit',
+      'network',
+      'submit',
+    ]);
+  });
+
+  it('is waited for after signing, before the last checks', async () => {
+    await run(async () => {
+      steps.push('beforeSubmit');
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      steps.push('saved');
+    });
+    expect(fromSigning()).toEqual([
+      'beforeSign',
+      'sign',
+      'beforeSubmit',
+      'saved',
+      'network',
+      'onNetworkSubmit',
+      'network',
+      'submit',
+    ]);
+  });
+
+  it.each([
+    ['an error', () => new Error('Not saved')],
+    [
+      'an error that reads as a user rejection',
+      () => new Error('User rejected'),
+    ],
+  ])('stops the send with %s, as it was thrown', async (_l, make) => {
+    const refusal = make();
+    const error = await run(() => Promise.reject(refusal)).catch((e) => e);
+    expect(error).toBe(refusal);
+    expect(steps).not.toContain('onNetworkSubmit');
+    expect(mockSubmit).not.toHaveBeenCalled();
+    expect(notifyFailure).not.toHaveBeenCalled();
+  });
+
+  it('a cancel while it runs stops the send', async () => {
+    const controller = new AbortController();
+    const error = await run(
+      async () => controller.abort(),
+      controller.signal
+    ).catch((e) => e);
+    expect(error.message).toBe('Signing cancelled');
+    expect(mockSubmit).not.toHaveBeenCalled();
+  });
+
+  it('a network switch while it runs stops the send', async () => {
+    const error = await run(async () => {
+      active = NetworkId.ALGORAND_MAINNET;
+    }).catch((e) => e);
+    expect(error).toBeInstanceOf(NetworkChangedError);
+    expect(steps).not.toContain('onNetworkSubmit');
+    expect(mockSubmit).not.toHaveBeenCalled();
+  });
 });
