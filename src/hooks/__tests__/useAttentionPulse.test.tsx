@@ -56,7 +56,7 @@ const renderPulse = async (active?: boolean) => {
   return { update, scale };
 };
 
-it('pulses a finite number of times and ends at its resting size', async () => {
+it('starts one finite repeat whose rounds go up and back to the resting size', async () => {
   const { scale } = await renderPulse();
 
   expect(mockWithRepeat).toHaveBeenCalledTimes(1);
