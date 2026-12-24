@@ -165,6 +165,7 @@ import { useMessagesStore } from '@/store/messagesStore';
 
 const ME = makeAccount('store-key-ring:me');
 const FRIEND = makeAccount('store-key-ring:friend');
+const OTHER = makeAccount('store-key-ring:other');
 const utf8 = (text: string) => new TextEncoder().encode(text);
 
 const oldKey = deriveSignatureKey(ME.sk, ME.addr);
@@ -238,7 +239,14 @@ const restart = () => {
   });
   return store().loadCachedThreads(ME.addr);
 };
+/** The app starts with everything up to `cursor` read, and none as history. */
 const startFrom = async (cursor: number) => {
+  const state = { cursor, keys: [oldKey.pk], floor: 0 };
+  await AsyncStorage.setItem(SYNC_KEY, JSON.stringify(state));
+  await restart();
+};
+/** The app starts with a cursor that an older version saved. */
+const startFromOldCursor = async (cursor: number) => {
   await AsyncStorage.setItem(
     `@messages/committedid/${ME.addr}`,
     String(cursor)
@@ -379,7 +387,7 @@ describe('rechecking the saved message cursor', () => {
   );
 
   it('keeps a cursor below the newest id', async () => {
-    const valid = { cursor: 100, keys: saved.keys };
+    const valid = { cursor: 100, keys: saved.keys, floor: 0 };
     await AsyncStorage.setItem(SYNC_KEY, JSON.stringify(valid));
     await restart();
     await refresh();
@@ -387,6 +395,26 @@ describe('rechecking the saved message cursor', () => {
     expect(mockFetches).toEqual([100]);
     expect(await savedSync()).toEqual(valid);
   });
+
+  it.each([
+    ['a poll', sync, 121],
+    ['a refresh', refresh, 120],
+  ])(
+    'counts new messages after %s with a state that has no floor',
+    async (_name, read, floor) => {
+      const { floor: _floor, ...old } = saved;
+      await AsyncStorage.setItem(SYNC_KEY, JSON.stringify(old));
+      await restart();
+      mockRows = [await received(120, oldKey), await received(121, oldKey)];
+      await read();
+      expect(texts()).toEqual(['message 120', 'message 121']);
+      expect(await savedSync()).toEqual({ ...saved, cursor: 121, floor });
+      await store().markThreadAsRead(FRIEND.addr, ME.addr);
+      mockRows.push(await received(122, oldKey));
+      await sync();
+      expect(store().threads[FRIEND.addr].unreadCount).toBe(1);
+    }
+  );
 
   it('leaves a lower unread floor alone when rewinding', async () => {
     await AsyncStorage.setItem(
@@ -563,7 +591,11 @@ describe('a key the account turns out to have', () => {
     mockRows.push(await received(3, oldKey));
     await sync();
     expect(texts()).toEqual(['message 1', 'message 3']);
-    expect(await savedSync()).toEqual({ cursor: 3, keys: [oldKey.pk] });
+    expect(await savedSync()).toEqual({
+      cursor: 3,
+      keys: [oldKey.pk],
+      floor: 0,
+    });
     await store().markThreadAsRead(FRIEND.addr, ME.addr);
     await carryKey();
     mockRows.push(await received(4, newKey));
@@ -629,7 +661,7 @@ describe('a key the account turns out to have', () => {
   };
   it.each<[string, () => unknown, object]>([
     ['a lock', lock, synced],
-    ['a clear', () => store().clearCache(), { ...synced, floor: undefined }],
+    ['a clear', () => store().clearCache(), { ...synced, floor: 0 }],
     [
       'a switch to another account and back',
       () => other(FRIEND.addr).then(() => other(ME.addr)),
@@ -652,7 +684,7 @@ describe('a key the account turns out to have', () => {
       AppLockSignal.setUnlocked(true);
       await sync();
       expect(texts()).toEqual(all);
-      expect({ floor: undefined, ...(await savedSync()) }).toEqual({
+      expect(await savedSync()).toEqual({
         ...after,
         keys: expect.arrayContaining(synced.keys),
       });
@@ -855,12 +887,16 @@ describe('the saved place', () => {
   });
 
   it('counts as tried with the old key when an older version saved it', async () => {
-    await startFrom(3);
+    await startFromOldCursor(3);
     mockRows = [await received(1, oldKey), await received(4, oldKey)];
     mockFetches = [];
     await sync();
-    expect(mockFetches).toEqual([3]);
-    expect(await savedSync()).toEqual({ cursor: 4, keys: [oldKey.pk] });
+    expect(mockFetches).toEqual([0]);
+    expect(await savedSync()).toEqual({
+      cursor: 4,
+      keys: [oldKey.pk],
+      floor: 3,
+    });
   });
 
   it('is the start when what was saved is damaged', async () => {
@@ -868,7 +904,7 @@ describe('the saved place', () => {
     await sync();
     await AsyncStorage.setItem(SYNC_KEY, '{');
     await restart();
-    expect(store().syncState).toEqual({ cursor: 0, keys: [] });
+    expect(store().syncState).toEqual({ cursor: 0, keys: [], floor: 0 });
   });
 
   it('never passes messages that were not saved', async () => {
@@ -1329,6 +1365,226 @@ describe('a sync of a long history', () => {
     expect(mockRecordReads).toBe(2);
     expect(texts()).toEqual([all[0], 'message 20', ...all.slice(1)]);
     expect(await savedCursor()).toBe('1610');
+  });
+});
+
+const messageFromOther = async () =>
+  rowOf(1, OTHER, ME, await noteTo(oldKey, 'message 1', OTHER));
+
+describe('the first sync of an account with more messages than one page', () => {
+  /** OTHER wrote once, before everything that FRIEND did. */
+  const setUp = async () => {
+    mockRows = [await messageFromOther(), ...unreadable(2, 250)];
+    for (const id of [20, 200]) mockRows[id - 1] = await received(id, oldKey);
+  };
+  const fromOther = () => store().threads[OTHER.addr];
+  const all = ['message 20', 'message 200'];
+  const expectAllRead = async () => {
+    expect(texts()).toEqual(all);
+    expect(fromOther()?.messages).toMatchObject([{ content: 'message 1' }]);
+    // What the newest page doesn't show is history.
+    expect(fromOther().unreadCount).toBe(0);
+    expect(store().syncState.cursor).toBe(250);
+    expect(await savedCursor()).toBe('250');
+  };
+  /** Runs `then` when the first page after the newest one is asked for. */
+  const atHistory = (then: () => unknown) => {
+    mockDuringFetch = async () => {
+      if (mockFetches.length === 2) await then();
+    };
+  };
+
+  it('shows the newest page, then reads every older message once', async () => {
+    // To the key that is tried first, because each of these takes a while.
+    const note = await noteTo(newKey, 'hello');
+    mockRows = [await messageFromOther()];
+    for (let id = 2; id <= 250; id++)
+      mockRows.push(rowOf(id, FRIEND, ME, note));
+    const decrypt = jest.spyOn(messageCrypto, 'decryptMessageV2');
+    let then: unknown;
+    atHistory(async () => {
+      then = {
+        shown: shown().map(({ sourceId }) => sourceId),
+        chats: Object.keys(store().threads),
+        saved: await savedSync(),
+        catchingUp: store().catchingUpAddress,
+      };
+    });
+    await sync();
+    expect(then).toEqual({
+      shown: Array.from({ length: 100 }, (_, i) => 151 + i),
+      chats: [FRIEND.addr],
+      saved: { cursor: 0, keys: [oldKey.pk], floor: 250 },
+      catchingUp: ME.addr,
+    });
+    expect(mockFetches).toEqual(['newest', 0, 100, 200]);
+    expect(shown().map(({ sourceId }) => sourceId)).toEqual(
+      Array.from({ length: 249 }, (_, i) => 2 + i)
+    );
+    expect(fromOther()?.messages).toMatchObject([{ content: 'message 1' }]);
+    // Each was opened once, although the newest ones were fetched twice.
+    const opened = decrypt.mock.results.filter(({ type }) => type === 'return');
+    expect(opened).toHaveLength(250);
+    expect([unread(), fromOther().unreadCount]).toEqual([100, 0]);
+    expect(await savedSync()).toEqual({
+      cursor: 250,
+      keys: [oldKey.pk],
+      floor: 250,
+    });
+    expect(store().catchingUpAddress).toBeNull();
+  });
+
+  it.each([
+    [99, ['newest'], 0],
+    [100, ['newest', 0, 100], 100],
+  ])('with %i messages in all, asks for %j', async (count, fetches, floor) => {
+    mockRows = unreadable(1, count);
+    await sync();
+    expect(mockFetches).toEqual(fetches);
+    expect(await savedSync()).toEqual({
+      cursor: count,
+      keys: [oldKey.pk],
+      floor,
+    });
+    mockFetches = [];
+    await restart();
+    await sync();
+    expect(mockFetches).toEqual([count]);
+  });
+
+  it.each(interruptions)(
+    'reads the rest after %s between the newest page and the older ones',
+    async (_event, happens) => {
+      await setUp();
+      atHistory(happens);
+      await sync();
+      expect(await savedCursor()).toBe('0');
+      await recover();
+      expect(texts()).toEqual(['message 200']);
+      mockFetches = [];
+      await sync();
+      expect(mockFetches[0]).toBe(0);
+      await expectAllRead();
+    }
+  );
+
+  it('reads everything when the newest page could not be saved at first', async () => {
+    await setUp();
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    jest.mocked(AsyncStorage.setItem).mockRejectedValueOnce(new Error('full'));
+    await sync();
+    expect(mockFetches).toEqual(['newest']);
+    expect(await savedSync()).toBeNull();
+    await sync();
+    await expectAllRead();
+  });
+
+  it('reads everything wherever the app stops', async () => {
+    await setUp();
+    const disks = [disk()];
+    const setItem = jest.mocked(AsyncStorage.setItem);
+    const write = setItem.getMockImplementation()!;
+    setItem.mockImplementation(async (...args) => {
+      await write(...args);
+      disks.push(disk());
+    });
+    await sync();
+    setItem.mockImplementation(write);
+    await expectAllRead();
+    const cursors = disks.map((d) => d[SYNC_KEY] && JSON.parse(d[SYNC_KEY]));
+    expect(new Set(cursors.map((saved) => saved?.cursor))).toEqual(
+      new Set([undefined, 0, 250])
+    );
+    for (const saved of disks) {
+      await AsyncStorage.clear();
+      await AsyncStorage.multiSet(Object.entries(saved));
+      await restart();
+      await sync();
+      await expectAllRead();
+    }
+  });
+
+  it.each([null, 1])(
+    'reads only the newest page from cursor %s while a key may be missing',
+    async (cursor) => {
+      await setUp();
+      if (cursor) await startFromOldCursor(cursor);
+      mockIndexerUp = false;
+      for (let i = 0; i < 2; i++) {
+        mockFetches = [];
+        await sync();
+        expect(mockFetches).toEqual(['newest']);
+        expect(await savedCursor()).toBe(String(cursor ?? 0));
+      }
+      mockIndexerUp = true;
+      now += 60_000;
+      mockFetches = [];
+      await sync();
+      await sync();
+      expect(mockFetches).toEqual([0, 100, 200, 250]);
+      await expectAllRead();
+    }
+  );
+
+  it('saves no cursor from the indexer, and reads everything once MIMIR is back', async () => {
+    await setUp();
+    mockMimirUp = false;
+    await sync();
+    expect(mockFetches).toEqual(['newest']);
+    expect(texts()).toEqual(['message 200']);
+    expect(await savedSync()).toBeNull();
+
+    mockMimirUp = true;
+    await sync();
+    await expectAllRead();
+  });
+
+  it('stays at the start when the indexer has to stand in for the older ones', async () => {
+    await setUp();
+    atHistory(() => (mockMimirUp = false));
+    await sync();
+    expect(mockFetches).toEqual(['newest', 0]);
+    expect(await savedCursor()).toBe('0');
+
+    mockMimirUp = true;
+    await sync();
+    await expectAllRead();
+  });
+});
+
+describe('a sync state that an older version saved', () => {
+  it.each([
+    ['with its keys', SYNC_KEY, { cursor: 250, keys: [oldKey.pk] }],
+    ['as only a cursor', `@messages/committedid/${ME.addr}`, 250],
+  ])('%s goes back once, for history', async (_name, key, state) => {
+    mockRows = [await received(100, oldKey), await received(250, oldKey)];
+    await sync();
+    await store().markThreadAsRead(FRIEND.addr, ME.addr);
+    await AsyncStorage.removeItem(SYNC_KEY);
+    await AsyncStorage.setItem(key, JSON.stringify(state));
+    mockRows.push(await messageFromOther(), await received(150, oldKey));
+    await restart();
+    jest.mocked(AsyncStorage.setItem).mockClear();
+    mockFetches = [];
+
+    await sync();
+    expect(mockFetches).toEqual([0]);
+    expect(texts()).toEqual(['message 100', 'message 150', 'message 250']);
+    expect(store().threads[OTHER.addr]?.messages).toHaveLength(1);
+    expect(store().getTotalUnreadCount()).toBe(0);
+    expect(await savedSync()).toEqual({
+      cursor: 250,
+      keys: [oldKey.pk],
+      floor: 250,
+    });
+
+    mockRows.push(await received(251, oldKey));
+    await sync();
+    await restart();
+    await sync();
+    expect(mockFetches).toEqual([0, 250, 251]);
+    expect(rewinds()).toBe(1);
+    expect(unread()).toBe(1);
   });
 });
 

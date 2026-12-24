@@ -18,6 +18,9 @@
  *   fetched, and the rows it did not reach are above the new cursor for the
  *   next poll. Not advancing on a cap stop would wedge the sync on the same
  *   prefix forever.
+ * - The first sync reads the newest messages before it has a cursor. If they
+ *   fill the page, older ones may be left, so they set no cursor here: the sync
+ *   goes on from 0 (see syncedTo).
  * - A stalled drain ('stalled-cursor': the id stopped advancing, a broken
  *   source), or a source with no ingestion id (the indexer fallback,
  *   `maxId == null`), leaves the cursor untouched so nothing below it is
