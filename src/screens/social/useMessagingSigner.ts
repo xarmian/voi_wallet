@@ -33,7 +33,8 @@ async function findMessagingSigner(
   const networkId = messagingNetworkId();
   const rekey = await getRekeyStateStrict(address, networkId);
   const route = await SecureKeyManager.resolveSigningRoute(address, networkId);
-  // The route takes a read that failed as "not rekeyed".
+  // The two reads can disagree, for example when the account is rekeyed
+  // between them.
   if (route.rekeyedTo !== rekey.authAddress)
     throw new Error('The signing route is for another rekey state');
 
