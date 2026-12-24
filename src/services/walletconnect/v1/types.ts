@@ -44,11 +44,19 @@ export interface WalletConnectV1SessionRequest {
   ];
 }
 
-export interface WalletConnectV1SessionUpdate {
-  approved: boolean;
-  chainId: number;
-  accounts: string[];
-}
+/** Either a change to a live session, or the end of it. */
+export type WalletConnectV1SessionUpdate =
+  | {
+      approved: true;
+      chainId: number;
+      accounts: string[];
+    }
+  | {
+      approved: false;
+      chainId: null;
+      networkId: null;
+      accounts: null;
+    };
 
 /**
  * WalletConnect v1 JSON-RPC Request

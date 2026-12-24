@@ -161,6 +161,17 @@ export function createSessionApprovalResponse(
 }
 
 /**
+ * The update that ends a session: on receiving it the dApp disconnects. The
+ * nulls are what the reference client sends.
+ */
+export const SESSION_ENDED_UPDATE: WalletConnectV1SessionUpdate = {
+  approved: false,
+  chainId: null,
+  networkId: null,
+  accounts: null,
+};
+
+/**
  * Create session update message
  */
 export function createSessionUpdateMessage(
