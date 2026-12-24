@@ -593,7 +593,7 @@ describe('a key the account turns out to have', () => {
     expect(rewinds()).toBe(1);
   });
 
-  it('loses nothing and goes back once, wherever the app stops', async () => {
+  it('goes back once and loses no message wherever the app stops, and an unread badge only between the rows and the chats row', async () => {
     await passMessage2();
     const disks = [disk()];
     const setItem = jest.mocked(AsyncStorage.setItem);
@@ -616,8 +616,7 @@ describe('a key the account turns out to have', () => {
       setItem.mockClear();
       await sync();
       expect(texts()).toEqual(all);
-      // The unread count has a row of its own. Between the messages and that
-      // one, the count of the new message is lost, but no message is.
+      // A crash between the rows and the chats row loses the badge.
       expect(unread()).toBe(i === 2 ? 0 : 1);
       expect(await savedSync()).toEqual(synced);
       expect(rewinds()).toBe(i === 0 ? 1 : 0);
@@ -1083,7 +1082,7 @@ describe('saved message IDs', () => {
   });
 
   it.each(['first', 'last'])(
-    'syncs on from the position of the %s copy, also after a second start',
+    'takes the position of the %s copy for history, also after a second start',
     async (holder) => {
       const message = {
         ...pending,
@@ -1095,7 +1094,7 @@ describe('saved message IDs', () => {
       for (let start = 0; start < 2; start++) {
         await restart();
         expect(shown()).toEqual([{ ...message, sourceId: 5 }]);
-        expect(store().syncState.cursor).toBe(5);
+        expect(store().syncState).toEqual({ cursor: 0, keys: [], floor: 5 });
       }
     }
   );

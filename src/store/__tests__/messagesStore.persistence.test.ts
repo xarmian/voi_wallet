@@ -17,6 +17,7 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 );
 const mockFetch = jest.fn();
 const mockNewest = jest.fn();
+const mockFetchChat = jest.fn();
 jest.mock('@/services/messaging', () => ({
   __esModule: true,
   default: {
@@ -26,11 +27,16 @@ jest.mock('@/services/messaging', () => ({
       current: { pk: 'K' },
       previous: [],
       registered: new Set(['K']),
+      signaturePk: 'K',
       complete: true,
       revoked: false,
     }),
     fetchAllConversations: (...args: unknown[]) => mockFetch(...args),
     newestMessageId: () => mockNewest(),
+    fetchMessages: async (_me: string, friend: string) => ({
+      messages: await mockFetchChat(friend),
+      confirmedIds: [],
+    }),
   },
 }));
 jest.mock('@/services/secure/appLockState', () => ({
@@ -240,11 +246,12 @@ it('recovers the greatest ingestion ID even when its message is the oldest', asy
   const rows = history(250);
   rows[0].sourceId = 500;
   await poll(rows);
-  const maxId = Math.max(...store().threads.A.messages.map((m) => m.sourceId!));
   await AsyncStorage.removeItem(syncKey);
   await reload();
   expect(store().threads.A.messages).toHaveLength(250);
-  expect(store().syncState.cursor).toBe(maxId);
+  // Other rows may never have been saved, so the sync starts over, and takes
+  // what is held for history.
+  expect(store().syncState).toEqual({ cursor: 0, keys: [], floor: 500 });
 });
 
 // Android can't read back a row near 2 MB, and has a limit for all of them. A
@@ -324,7 +331,7 @@ it('keeps an older failed send and the greatest ingestion ID when the history is
   expect(A.trimmedMaxSourceId).toBe(500);
   await AsyncStorage.removeItem(syncKey);
   await reload();
-  expect(store().syncState.cursor).toBe(500);
+  expect(store().syncState).toEqual({ cursor: 0, keys: [], floor: 500 });
 });
 
 // Only the receiver's keys open a message, so what the user wrote can't be
@@ -484,6 +491,82 @@ it('does not skip a write issued while an earlier one is still landing', async (
   }
 });
 
+describe('a first sync that is saved in several rows', () => {
+  // Three of these fill a row.
+  const content = 'x'.repeat(10_000);
+  const server = Array.from({ length: 12 }, (_, i) => ({
+    ...received(i + 1, i % 2 ? 'A' : 'B'),
+    content,
+  }));
+  /** One sync from wherever the store is, with what the server has for it. */
+  async function syncOnce() {
+    mockFetch.mockImplementation(async (_me, _ring, _limit, afterId = 0) => {
+      const conversations = new Map<string, Message[]>();
+      const rows = server.filter(({ sourceId }) => sourceId! > afterId);
+      for (const row of rows)
+        conversations.set(row.threadId, [
+          ...(conversations.get(row.threadId) ?? []),
+          row,
+        ]);
+      const maxId = rows.length ? 12 : null;
+      const rest = { confirmedIds: [], failed: [], stop: 'complete', maxId };
+      return { conversations, ...rest };
+    });
+    await store().fetchAllThreads('ME');
+    expect(store().lastError).toBeNull();
+  }
+  const disk = async () =>
+    (await AsyncStorage.multiGet(await AsyncStorage.getAllKeys())) as [
+      string,
+      string,
+    ][];
+
+  it.each([
+    ['at once', []],
+    ['after one chat was opened', ['A']],
+  ])('misses no message, wherever the app stops: %s', async (_, opened) => {
+    await store().loadCachedThreads('ME');
+    for (const friend of opened) {
+      // Read by its chat, a message has no ingestion ID.
+      mockFetchChat.mockResolvedValueOnce(
+        server
+          .filter(({ threadId }) => threadId === friend)
+          .map(({ sourceId: _sourceId, ...row }) => row)
+      );
+      await store().fetchThreadMessages('ME', friend);
+    }
+    const disks = [await disk()];
+    const set = jest.mocked(AsyncStorage.setItem);
+    const real = set.getMockImplementation()!;
+    set.mockImplementation(async (...args) => {
+      await real(...args);
+      disks.push(await disk());
+    });
+    await syncOnce();
+    set.mockImplementation(real);
+    expect(await rowKeys()).toHaveLength(4);
+    const stopped = disks.filter((saved) =>
+      saved.every(([key]) => key !== syncKey)
+    );
+    expect(stopped.length).toBeGreaterThan(3);
+
+    for (const saved of stopped) {
+      await AsyncStorage.clear();
+      await AsyncStorage.multiSet(saved);
+      await reload();
+      await syncOnce();
+      const { A, B } = store().threads;
+      const rows = saved.filter(([key]) => isRow(key)).length;
+      expect({ rows, A: ids(A.messages), B: ids(B.messages) }).toEqual({
+        rows,
+        A: ids(server.filter(({ threadId }) => threadId === 'A')),
+        B: ids(server.filter(({ threadId }) => threadId === 'B')),
+      });
+      expect(store().syncState.cursor).toBe(12);
+    }
+  });
+});
+
 const body = 'private message 📨 from a friend';
 const message = { ...received(7), content: body };
 const sent: Message = {
@@ -538,7 +621,7 @@ it('displays legacy history and replaces it with rows', async () => {
   expect(await AsyncStorage.getItem(historyKey)).toBeNull();
   expect(await AsyncStorage.getItem(rowKey)).toMatch(/^vmc1:/);
   expect(await AsyncStorage.getItem(rowKey)).not.toContain(body);
-  expect(store().syncState.cursor).toBe(7);
+  expect(store().syncState).toEqual({ cursor: 0, keys: [], floor: 7 });
 });
 
 it.each(['write', 'key read'])(
@@ -617,6 +700,59 @@ it.each([
     expect(await AsyncStorage.getItem(kept)).toBe(blob);
   }
 );
+
+it.each([
+  ['a row', rowKey],
+  ['the chats row', chatsKey],
+])(
+  'shows everything after a load that failed because the read of %s failed once',
+  async (_, key) => {
+    await poll([received(1), received(2), received(3, 'B')]);
+    const get = jest.mocked(AsyncStorage.getItem);
+    const real = get.getMockImplementation()!;
+    get.mockImplementation((name, ...rest) => {
+      if (name !== key) return real(name, ...rest);
+      get.mockImplementation(real);
+      return Promise.reject(
+        Error("Couldn't read row 0, col 0 from CursorWindow")
+      );
+    });
+    await expect(reload()).rejects.toThrow('CursorWindow');
+    expect(store().currentUserAddress).toBeNull();
+    await poll([received(4, 'B')]);
+    const { A, B } = store().threads;
+    expect(ids(A.messages)).toEqual(['A1', 'A2']);
+    expect(ids(B.messages)).toEqual(['B3', 'B4']);
+    expect([A.unreadCount, B.unreadCount]).toEqual([2, 2]);
+    await reload();
+    expect(store().threads).toEqual({ A, B });
+  }
+);
+
+it('takes the cursor of an older version for the start of what is news', async () => {
+  await AsyncStorage.setItem(historyKey, 'vmc1:too big');
+  await AsyncStorage.setItem(oldSyncKey, '60');
+  const get = jest.mocked(AsyncStorage.getItem);
+  const real = get.getMockImplementation()!;
+  get.mockImplementation((name, ...rest) =>
+    name === historyKey
+      ? Promise.reject(Error('Row too big to fit into CursorWindow'))
+      : real(name, ...rest)
+  );
+  try {
+    await reload();
+    expect(JSON.parse((await AsyncStorage.getItem(syncKey))!)).toEqual({
+      cursor: 0,
+      keys: [],
+      floor: 60,
+    });
+    await poll([received(59), received(60), received(61)]);
+    expect(store().threads.A.messages).toHaveLength(3);
+    expect(store().threads.A.unreadCount).toBe(1);
+  } finally {
+    get.mockImplementation(real);
+  }
+});
 
 it('blocks writes and sync while the key is unreadable and retries adoption after unlock', async () => {
   await poll([message]);

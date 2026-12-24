@@ -353,6 +353,44 @@ describe('messagesStore account switches (TASK-460)', () => {
     expect(store().currentUserAddress).toBe(B);
     expect(store().isKeyRegistered).toBe(false);
   });
+  it('saves the messages and their unread counts when the account changes during the save', async () => {
+    const five = [1, 2, 3, 4, 5].map((n) => msg(`ANN${n}`, 'ANN', n * 1000));
+    const ann = { ...threadOf('ANN', five), unreadCount: 5 };
+    await AsyncStorage.setItem(`@messages/${A}`, JSON.stringify({ ANN: ann }));
+    await switchTo(A);
+    const news = {
+      ...drain(500, []),
+      conversations: new Map([
+        ['ANN', [msg('ANN6', 'ANN', 6000)]],
+        ['BOB', [msg('BOB1', 'BOB', 7000)]],
+      ]),
+    };
+    mockFetchAllConversations.mockResolvedValue(news);
+    const rowsWrite = deferred<void>();
+    const hold = holdWriteOf(`@messages/rows/${A}/0`, rowsWrite.promise);
+    try {
+      const sync = store().fetchAllThreads(A);
+      await hold.reached;
+      const away = switchTo(B);
+      await away;
+      rowsWrite.resolve();
+      await sync;
+    } finally {
+      hold.restore();
+    }
+    // The sync itself was dropped, so it is done again.
+    expect(await AsyncStorage.getItem(SYNC_KEY)).toBeNull();
+    const unread = () => ({
+      ANN: store().threads.ANN.unreadCount,
+      BOB: store().threads.BOB.unreadCount,
+    });
+    await switchTo(A);
+    expect(memoryIds()).toEqual([...five.map(({ id }) => id), 'ANN6', 'BOB1']);
+    expect(unread()).toEqual({ ANN: 6, BOB: 1 });
+    await store().fetchAllThreads(A);
+    expect(unread()).toEqual({ ANN: 6, BOB: 1 });
+  });
+
   // Codex pass A #1: the rows were written, then cleared, so the cursor must
   // not be written after them.
   it('writes no durable cursor when clearCache lands while the rows persist', async () => {

@@ -353,20 +353,34 @@ describe('rows', () => {
     expect(await load()).toEqual(messages);
   });
 
-  it('leaves a row alone when its read fails once', async () => {
+  it.each([
+    ['a row', ROWS + 1],
+    ['the chats row', CHATS],
+  ])('fails the whole load when the read of %s fails once', async (_, bad) => {
     const messages = many(8);
     await start(messages);
+    await AsyncStorage.setItem(SYNC, '{"cursor":7,"keys":["K"]}');
+    // Not even a damaged row is touched.
+    await AsyncStorage.setItem(ROWS + 7, damage(disk()[ROWS + 0]));
     const before = disk();
+    let isLastRead = false;
     intercept('getItem', async (go, name) => {
-      if (name === ROWS + 1) throw new Error('busy');
-      return go();
+      if (name === bad)
+        throw new Error("Couldn't read row 0, col 0 from CursorWindow");
+      const blob = await go();
+      if (name === ROWS + 7) {
+        await new Promise((done) => setTimeout(done, 20));
+        isLastRead = true;
+      }
+      return blob;
     });
-    const held = await load();
-    expect(held).toEqual(messages.filter((_, i) => i < 3 || i > 5));
+    await expect(readThreadCache('A')).rejects.toThrow('CursorWindow');
+    // The next load must not start while these reads still run.
+    expect(isLastRead).toBe(true);
+    expect(await save([sent(9)])).toBe(false);
+    expect(changedSince(before)).toEqual([]);
     undoIntercepts();
-    expect(await save([...held, sent(9)])).toBe(true);
-    expect(changedSince(before)).toEqual([ROWS + 2]);
-    expect(await load()).toEqual([...messages, sent(9)]);
+    expect(await load()).toEqual(messages);
   });
 
   it('sets a damaged row aside and keeps the others', async () => {
@@ -422,14 +436,13 @@ describe('rows', () => {
     expect(Object.keys(disk())).toEqual(['@messages/key/A']);
   });
 
-  it('stops between rows when the account is removed', async () => {
-    const messages = many(8);
+  /** A save of three rows that waits in the middle one until released. */
+  async function saveHalfway(isCurrent: () => boolean) {
     await load();
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
     let reached!: () => void;
     const writing = new Promise<void>((resolve) => (reached = resolve));
-    let isCurrent = true;
     intercept('setItem', async (go, name) => {
       if (name === ROWS + 1) {
         reached();
@@ -437,19 +450,50 @@ describe('rows', () => {
       }
       return go();
     });
-    const saved = writeThreadCache('A', threadsOf(messages), () => isCurrent);
+    const saved = writeThreadCache('A', threadsOf(many(8)), isCurrent);
     await writing;
+    return { saved, release };
+  }
+
+  it('finishes a save that has begun before the account is removed', async () => {
+    let isCurrent = true;
+    const { saved, release } = await saveHalfway(() => isCurrent);
     isCurrent = false;
     const forgotten = forgetThreadCache('A');
     release();
-    expect(await saved).toBe(false);
-    await forgotten;
-    expect(disk()).toEqual({});
-    expect(AsyncStorage.setItem).not.toHaveBeenCalledWith(
-      ROWS + 0,
+    expect(await saved).toBe(true);
+    expect(AsyncStorage.setItem).toHaveBeenLastCalledWith(
+      CHATS,
       expect.anything()
     );
-    expect(await save(messages)).toBe(false);
+    await forgotten;
+    expect(disk()).toEqual({});
+    expect(await save(many(8))).toBe(false);
+  });
+
+  it('stops between rows when a wipe comes in between', async () => {
+    const { saved, release } = await saveHalfway(() => true);
+    openWipeWindow();
+    runWipeResets();
+    release();
+    expect(await saved).toBe(false);
+    closeWipeWindow();
+    for (const name of [ROWS + 0, CHATS])
+      expect(disk()).not.toHaveProperty([name]);
+    expect(await save(many(8))).toBe(false);
+  });
+
+  it('does not begin a save for an account that is no longer current', async () => {
+    await load();
+    let isCurrent = true;
+    jest.mocked(secureStorage.getItem).mockImplementationOnce(async () => {
+      isCurrent = false;
+      return null;
+    });
+    expect(
+      await writeThreadCache('A', threadsOf(many(8)), () => isCurrent)
+    ).toBe(false);
+    expect(disk()).toEqual({});
   });
 });
 

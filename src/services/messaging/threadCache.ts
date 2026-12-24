@@ -8,8 +8,9 @@ import { errorKind } from '@/utils/logRedaction';
 import { isUnrecoverableReadError } from '@/utils/unrecoverableRead';
 import { chainTxId } from './chainTxId';
 import { isMemoryOnlyPlaceholder } from './placeholders';
-import { parseSyncState, startOver } from './syncState';
+import { parseSyncState, startOver, type SyncState } from './syncState';
 import {
+  getCommittedIdStorageKey,
   getHiddenStorageKey,
   getStorageKey,
   getSyncStorageKey,
@@ -168,6 +169,19 @@ function parseOldRow(blob: string, key: string | null): Threads | null {
     : null;
 }
 
+/**
+ * The saved sync state, or the cursor that an older version saved. Null when
+ * there is neither.
+ */
+export async function readSyncState(
+  address: string
+): Promise<SyncState | null> {
+  const saved = await AsyncStorage.getItem(getSyncStorageKey(address));
+  if (saved) return parseSyncState(saved);
+  const cursor = await AsyncStorage.getItem(getCommittedIdStorageKey(address));
+  return cursor ? parseSyncState(`{"cursor":${cursor}}`) : null;
+}
+
 /** A chat without its messages. */
 type Chat = Pick<
   MessageThread,
@@ -241,7 +255,7 @@ export function readThreadCache(
     }
     numbers.sort((a, b) => a - b);
 
-    // One by one: a row that can't be read must not take the others with it.
+    // Each on its own: Android can't read more than about 2 MB at once.
     const wanted = ['chats', ...numbers].filter((part) =>
       names.includes(prefix + part)
     );
@@ -250,18 +264,19 @@ export function readThreadCache(
         AsyncStorage.getItem(prefix + part).finally(() => progressed(address))
       )
     );
+    // Nothing was changed yet, and the next load may read them all. Going on
+    // without one would hide its messages, or lose the unread counts.
+    const blobs = reads.map((read) => {
+      if (read.status === 'rejected') throw read.reason;
+      return read.value;
+    });
     const takeTurn = turnTaker();
     for (const [i, part] of wanted.entries()) {
       await takeTurn();
       if (wipedSince(epoch)) return null;
-      const read = reads[i];
-      if (read.status === 'rejected') {
-        // It may be read the next time. Until then nothing touches it.
-        console.warn('Thread cache row unavailable', errorKind(read.reason));
-        continue;
-      }
-      if (read.value === null || key === null) continue;
-      const value = open(read.value, key);
+      const blob = blobs[i];
+      if (blob === null || key === null) continue;
+      const value = open(blob, key);
       progressed(address);
       if (typeof part === 'string') {
         if (value === null) continue;
@@ -269,16 +284,18 @@ export function readThreadCache(
         savedChats = JSON.stringify(value);
       } else if (Array.isArray(value)) {
         rows.set(part, { messages: value, saved: true });
-      } else damaged.push([part, read.value]);
+      } else damaged.push([part, blob]);
     }
 
     if (damaged.length || (isOldUnreadable && !names.length)) {
       // What was received in a lost row is still on the chain, below the cursor.
       // Go back first: once the row is out of the way, nothing asks for that.
-      const syncKey = getSyncStorageKey(address);
-      const sync = parseSyncState((await AsyncStorage.getItem(syncKey)) ?? '');
+      const sync = (await readSyncState(address)) ?? { cursor: null };
       if (wipedSince(epoch)) return null;
-      await AsyncStorage.setItem(syncKey, JSON.stringify(startOver(sync)));
+      await AsyncStorage.setItem(
+        getSyncStorageKey(address),
+        JSON.stringify(startOver(sync))
+      );
     }
     for (const [n, blob] of damaged) {
       if (wipedSince(epoch)) return null;
@@ -429,17 +446,23 @@ async function removeOldRow(
   return true;
 }
 
-/** Resolves true only when all of `threads` is in storage. */
+/**
+ * Resolves true only when all of `threads` is in storage. `isCurrent` decides
+ * whether the save begins. Once it has, only a wipe stops it: stopped halfway,
+ * the messages would be held without their unread counts. That is safe, since a
+ * removal and a new load of this address wait until it is done.
+ */
 export function writeThreadCache(
   address: string,
   threads: Threads,
   isCurrent: () => boolean = () => true
 ): Promise<boolean> {
   const epoch = wipeEpoch();
-  const canWrite = () => !wipedSince(epoch) && isCurrent();
+  let hasBegun = false;
+  const canWrite = () => !wipedSince(epoch) && (hasBegun || isCurrent());
   return serialize(address, async () => {
-    // Never load it here. A row that can be read only now has messages that
-    // `threads` lacks, and this would remove them.
+    // Never load it here. Storage may hold messages that `threads` lacks, and
+    // this would remove them.
     const history = histories.get(address);
     if (!history || !canWrite()) return false;
     arrange(history, threads);
@@ -497,6 +520,7 @@ export function writeThreadCache(
         ? await seal(JSON.stringify(row.messages), key)
         : null;
       if (!canWrite()) return false;
+      hasBegun = true;
       if (blob === null) {
         await AsyncStorage.removeItem(prefix + n);
         history.rows.delete(n);
@@ -509,6 +533,7 @@ export function writeThreadCache(
     if (history.chats !== chats) {
       const blob = await seal(chats, key);
       if (!canWrite()) return false;
+      hasBegun = true;
       history.chats = null;
       await AsyncStorage.setItem(prefix + 'chats', blob);
       history.chats = chats;
