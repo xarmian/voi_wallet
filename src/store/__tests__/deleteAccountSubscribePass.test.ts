@@ -83,6 +83,7 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
     setItem: jest.fn(async () => {}),
     removeItem: jest.fn(async () => {}),
     multiRemove: jest.fn(async () => {}),
+    getAllKeys: jest.fn(async () => []),
     multiGet: jest.fn(async () => []),
     multiSet: jest.fn(async () => {}),
   },

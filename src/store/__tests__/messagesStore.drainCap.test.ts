@@ -104,7 +104,7 @@ const spamRow = (id: number) => ({
 });
 
 describe('messagesStore: a drain stopped at the page cap advances the cursor (TASK-491)', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     mockActiveAddress = ADDRESS;
     mockGtBounds = [];
     mockRows = Array.from({ length: NEWEST }, (_, i) =>
@@ -124,6 +124,7 @@ describe('messagesStore: a drain stopped at the page cap advances the cursor (TA
       revoked: false,
     } as never);
     // An existing cursor, so the sync drains incrementally (null = bootstrap).
+    await useMessagesStore.getState().loadCachedThreads(ADDRESS);
     useMessagesStore.setState({
       currentUserAddress: ADDRESS,
       syncState: { cursor: 0, keys: ['K'] },

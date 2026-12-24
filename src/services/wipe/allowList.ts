@@ -19,6 +19,7 @@ import {
 import {
   THREAD_KEY_MARKER_PREFIX,
   THREAD_KEY_PREFIX,
+  THREAD_ROWS_PREFIX,
 } from '@/services/messaging/threadCacheKeys';
 import { redactAddress } from '@/utils/logRedaction';
 
@@ -124,6 +125,7 @@ export function isKeptKey(key: string): boolean {
 const IDENTIFYING_PREFIXES = [
   THREAD_KEY_MARKER_PREFIX,
   THREAD_KEY_PREFIX,
+  THREAD_ROWS_PREFIX,
   '@messages/hidden/',
   '@messages/committedid/',
   '@messages/sync/',

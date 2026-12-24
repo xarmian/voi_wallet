@@ -26,21 +26,25 @@ import {
   SYNC_CHUNK_PAGES,
 } from '@/services/messaging/pagination';
 import {
-  parseSyncState,
+  startOver,
   syncedTo,
   syncStart,
   type SyncState,
 } from '@/services/messaging/syncState';
 import {
+  isMemoryOnlyPlaceholder,
+  PENDING_PLACEHOLDER_PREFIX,
+} from '@/services/messaging/placeholders';
+import {
+  clearThreadCache,
   onThreadCacheForgotten,
+  readSyncState,
   readThreadCache,
   writeThreadCache,
 } from '@/services/messaging/threadCache';
 import {
-  getCommittedIdStorageKey,
   getHiddenStorageKey,
   getSyncStorageKey,
-  threadStorageKeys,
 } from '@/services/messaging/threadCacheKeys';
 import { AppLockSignal } from '@/services/secure/appLockState';
 import { shouldSkipForOffline } from '@/services/network/offline';
@@ -88,10 +92,11 @@ const POLLING_INTERVAL_MS = 30000; // 30 seconds (used when chat is open)
 // this many messages; incremental polls drain every page in the new range.
 const CONVERSATION_FETCH_LIMIT = 100;
 
-// Android can't read back a row near 2 MB, and encrypting the history makes it
-// a third larger. A history with more JSON than this keeps fewer received
-// messages per thread: the first of these limits that fits. A smaller one is
-// saved whole, since a trimmed thread has a gap between its older sent messages.
+// Android has one limit for everything the app stores, and encrypting the
+// history makes it a third larger. Others could fill that by sending messages,
+// so a history with more JSON than this keeps fewer received messages per
+// thread: the first of these limits that fits. A smaller one is saved whole,
+// since a trimmed thread has a gap between its older sent messages.
 const MAX_PERSISTED_HISTORY_BYTES = 1_000_000;
 const PERSISTED_MESSAGES_PER_THREAD = [Infinity, 200, 100, 50, 25, 10, 1];
 
@@ -102,11 +107,7 @@ const OLDER_PAGES_PER_CALL = 5;
 // For a round that fills a page: the most rows that MIMIR gives.
 const FULL_ROUND_LIMIT = 1000;
 
-/**
- * Optimistic sent messages carry a local id with this prefix until the send
- * returns a txid (TASK-454).
- */
-export const PENDING_PLACEHOLDER_PREFIX = 'pending-';
+export { PENDING_PLACEHOLDER_PREFIX };
 
 /**
  * How long a placeholder for a send that may have landed, with no txid, keeps
@@ -1049,8 +1050,9 @@ export const useMessagesStore = create<MessagesState>()(
           const { floor = 0 } = state;
           const next = syncedTo(state, ring, fetched);
           if (!ring.complete) {
-            // Rows past the cursor are about to be saved. Without a saved cursor,
-            // the next start would take it from them (see loadSyncState).
+            // Rows past the cursor are about to be saved, but not those that no
+            // key opened yet. Without a saved state, the next start could begin
+            // at the newest messages, and pass them (see loadSyncState).
             if (!(await moveTo(next)))
               throw new Error("Couldn't save the sync state");
             if (isStale()) return abandon();
@@ -1124,8 +1126,8 @@ export const useMessagesStore = create<MessagesState>()(
           // skip the just-fetched rows below the advanced cursor.
           // A clearCache or switch while the rows were being written leaves the
           // durable cursor where it was, which is the safe direction (TASK-460).
-          // The cache checks ownership again after awaiting the key and nonce.
-          // AsyncStorage runs the resulting writes and removals in issue order.
+          // A save that has begun is finished for its account, whichever one the
+          // store holds by then. A removal or a new load waits for it.
           const rowsPersisted = await persistThreads(userAddress, newThreads);
           if (
             !rowsPersisted ||
@@ -1220,11 +1222,7 @@ export const useMessagesStore = create<MessagesState>()(
         showHiddenThreads: false,
       });
       if (currentUserAddress) {
-        // In one operation: a cursor left without its rows would skip them.
-        await AsyncStorage.multiRemove([
-          ...threadStorageKeys(currentUserAddress),
-          getHiddenStorageKey(currentUserAddress),
-        ]);
+        await clearThreadCache(currentUserAddress);
       }
     },
   }))
@@ -1375,13 +1373,6 @@ function reconcilePlaceholders(messages: Message[], now: number): Message[] {
   return messages.filter((m) => !drop.has(m.id));
 }
 
-// In-flight and unsettled placeholders are memory-only (TASK-454): a stored
-// one would reload as a spinner that nothing can resolve. A failed placeholder
-// is kept, so its retry survives a restart.
-function isMemoryOnlyPlaceholder(m: Message): boolean {
-  return m.status === 'pending' && m.id.startsWith(PENDING_PLACEHOLDER_PREFIX);
-}
-
 function withoutMemoryOnlyPlaceholders(thread: MessageThread): MessageThread {
   if (!thread.messages.some(isMemoryOnlyPlaceholder)) return thread;
   return withMessages(
@@ -1455,9 +1446,8 @@ async function adoptAccount(
     : new Set<string>();
 
   // Deduplicate messages for display. The durable sync cursor is loaded from
-  // its own key (falling back to the greatest held ingestion id) — NOT
-  // recomputed forward from these rows — so a persisted partial drain can't
-  // advance it past rows we never fetched.
+  // its own key — NOT recomputed forward from these rows — so a persisted
+  // partial drain can't advance it past rows we never fetched.
   const local = sameAccount ? get().threads : undefined;
   let storedThreads = threadsForDisplay(rawStoredThreads, local);
   // A failed read cannot install a cursor over missing rows. Stop fetches
@@ -1671,26 +1661,22 @@ async function persistThreads(
  *
  * Without a saved one (a fresh account, or a crash between the first write of
  * rows and that of the state) it falls back to the cursor an older version
- * saved, and then to the GREATEST held ingestion id rather than null. Because
- * ingestion id is monotonic, that is a safe watermark: everything with a higher
- * id (including anything that arrived during the gap) is still fetched by the
- * next `id > cursor` drain, so no message is skipped. Held rows without a
- * `sourceId` (indexer-sourced or pending) are ignored; if none have one, we
- * fall through to a bootstrap. A failed read is an error: falling back then
- * could pass messages that a missing key left unread.
+ * saved. Without that either, the held messages say nothing about where the sync
+ * was: a history is saved in several rows, and a crash can leave any of them
+ * out. So the sync starts over, and what is up to the GREATEST held ingestion id
+ * is history, not news. Held messages without a `sourceId` (indexer-sourced or
+ * pending) are ignored; if none have one, we fall through to a bootstrap, as
+ * for a fresh account. A failed read is an error: falling back then could pass
+ * messages that a missing key left unread.
  */
 async function loadSyncState(
   userAddress: string,
   threads: Record<string, MessageThread>
 ): Promise<SyncState> {
-  const saved = await AsyncStorage.getItem(getSyncStorageKey(userAddress));
-  if (saved) return parseSyncState(saved);
-  const cursor = await AsyncStorage.getItem(
-    getCommittedIdStorageKey(userAddress)
-  );
-  return cursor
-    ? parseSyncState(`{"cursor":${cursor}}`)
-    : { cursor: maxSourceIdOfThreads(threads) };
+  const saved = await readSyncState(userAddress);
+  if (saved) return saved;
+  const held = maxSourceIdOfThreads(threads);
+  return held === null ? { cursor: null } : startOver({ cursor: held });
 }
 
 /** Save an account's sync state. Returns whether it was saved. */
@@ -1726,7 +1712,7 @@ function maxSourceId(
 
 /**
  * Greatest MIMIR ingestion ID across all threads, including trimmed history.
- * Used as the safe cursor watermark when an explicit cursor is missing on load.
+ * Up to there, messages are history when no sync state is saved.
  */
 function maxSourceIdOfThreads(
   threads: Record<string, MessageThread>
