@@ -543,9 +543,9 @@ export class MessagingService {
    * @param userAddress - Current user's address
    * @param friendAddress - Friend's address
    * @param ring - The user's chat keys
-   * @param limit - Maximum number of messages to fetch
-   * @param afterRound - Only fetch messages after this round (for polling new messages)
-   * @param beforeRound - Only fetch messages before this round (for loading older messages)
+   * @param options.limit - Maximum number of messages to fetch
+   * @param options.beforeRound - Only fetch messages before this round (for loading older messages)
+   * @param options.held - IDs of messages already read, which are left out
    * @returns The decrypted messages sorted by timestamp, and what the fetch
    *   covered. If the ring is revoked by then, nothing was tried.
    */
@@ -553,9 +553,15 @@ export class MessagingService {
     userAddress: string,
     friendAddress: string,
     ring: KeyRing,
-    limit = 50,
-    afterRound?: number,
-    beforeRound?: number
+    {
+      limit = 50,
+      beforeRound,
+      held,
+    }: {
+      limit?: number;
+      beforeRound?: number;
+      held?: ReadonlySet<string>;
+    } = {}
   ): Promise<FetchedMessages> {
     const supabase = getSupabaseClient();
 
@@ -566,7 +572,6 @@ export class MessagingService {
           userAddress,
           friendAddress,
           limit,
-          afterRound,
           beforeRound
         );
 
@@ -576,7 +581,7 @@ export class MessagingService {
           ({ sourceId: _sourceId, ...row }) => row
         );
         return {
-          ...(await openRows(rows, userAddress, ring)),
+          ...(await openRows(rows, userAddress, ring, held)),
           fetched: mimirMessages.length,
           oldestRound: oldestRoundOf(mimirMessages.map((msg) => msg.round)),
         };
@@ -591,8 +596,8 @@ export class MessagingService {
       friendAddress,
       ring,
       limit,
-      afterRound,
-      beforeRound
+      beforeRound,
+      held
     );
   }
 
@@ -603,7 +608,6 @@ export class MessagingService {
     userAddress: string,
     friendAddress: string,
     limit: number,
-    afterRound?: number,
     beforeRound?: number
   ): Promise<MimirMessage[]> {
     const supabase = getSupabaseClient();
@@ -622,10 +626,6 @@ export class MessagingService {
       )
       .order('round', { ascending: false })
       .limit(limit);
-
-    if (afterRound) {
-      query = query.gt('round', afterRound);
-    }
 
     if (beforeRound) {
       query = query.lt('round', beforeRound);
@@ -651,8 +651,8 @@ export class MessagingService {
     friendAddress: string,
     ring: KeyRing,
     limit: number,
-    afterRound?: number,
-    beforeRound?: number
+    beforeRound?: number,
+    held?: ReadonlySet<string>
   ): Promise<FetchedMessages> {
     const networkService = NetworkService.getInstance(messagingNetworkId());
     const indexer = networkService.getIndexerClient();
@@ -662,10 +662,6 @@ export class MessagingService {
       .lookupAccountTransactions(userAddress)
       .txType('pay')
       .limit(limit);
-
-    if (afterRound) {
-      query = query.minRound(afterRound);
-    }
 
     if (beforeRound) {
       query = query.maxRound(beforeRound - 1);
@@ -686,7 +682,7 @@ export class MessagingService {
     );
 
     return {
-      ...(await openRows(rows, userAddress, ring)),
+      ...(await openRows(rows, userAddress, ring, held)),
       fetched: txns.length,
       oldestRound: oldestRoundOf(txns.map((txn) => txn.confirmedRound)),
     };

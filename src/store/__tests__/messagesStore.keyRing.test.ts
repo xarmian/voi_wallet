@@ -135,12 +135,16 @@ jest.mock('@/services/network', () => {
   return { NetworkService: { getInstance: () => network } };
 });
 
-import { readThreadCache } from '@/services/messaging/threadCache';
+import {
+  forgetThreadCache,
+  readThreadCache,
+} from '@/services/messaging/threadCache';
 import { mockThreadStorage } from '@/services/messaging/__tests__/mockThreadStorage';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { encodeBase64 } from 'tweetnacl-util';
 import { makeAccount } from '@/__tests__/fixtures/algorand';
 import MessagingService from '@/services/messaging';
+import * as messageCrypto from '@/services/messaging/crypto';
 import {
   deriveChatKey,
   sealPrevious,
@@ -1317,5 +1321,131 @@ describe('a sync of a long history', () => {
     expect(mockRecordReads).toBe(2);
     expect(texts()).toEqual([all[0], 'message 20', ...all.slice(1)]);
     expect(await savedCursor()).toBe('1610');
+  });
+});
+
+describe('a chat opened again', () => {
+  const open = (friend = FRIEND) =>
+    store().fetchThreadMessages(ME.addr, friend.addr);
+  /** The texts of the messages decrypted from here on. */
+  const decryptions = () => {
+    const { mock } = jest.spyOn(messageCrypto, 'decryptMessageV2');
+    return () => {
+      const opened = mock.results.filter(({ type }) => type === 'return');
+      return opened.map(({ value }) => value);
+    };
+  };
+  const statuses = (friend: typeof ME) =>
+    store().threads[friend.addr].messages.map(({ id, status }) => [id, status]);
+
+  it.each([
+    ['MIMIR', true],
+    ['the indexer', false],
+  ])('decrypts only what is new from %s', async (_source, mimirUp) => {
+    mockMimirUp = mimirUp;
+    const [first, second, late, last] = await Promise.all(
+      [1, 2, 3, 4].map((id) => received(id, oldKey))
+    );
+    mockRows = [first, second, last];
+    await open();
+    const all = ['message 1', 'message 2', 'message 4'];
+    expect(texts()).toEqual(all);
+    const before = shown();
+
+    const decrypted = decryptions();
+    await open();
+    expect(messageCrypto.decryptMessageV2).not.toHaveBeenCalled();
+    expect(shown()).toEqual(before);
+
+    // Indexed after a message that is newer than it.
+    mockRows.push(late);
+    await open();
+    expect(decrypted()).toEqual(['message 3']);
+    expect(texts()).toEqual([...all.slice(0, 2), 'message 3', all[2]]);
+    expect(await savedTexts()).toEqual(texts());
+    expect(store()).toMatchObject({ isLoading: false, lastError: null });
+  });
+
+  it.each([
+    ['received', FRIEND],
+    ['self-sent', ME],
+  ])(
+    'still confirms %s and sent messages that are not confirmed yet',
+    async (_kind, friend) => {
+      const row = async (id: number) =>
+        rowOf(id, friend, ME, await noteTo(oldKey, `message ${id}`, friend));
+      mockRows = [await row(1)];
+      await open(friend);
+      const local = { ...store().threads[friend.addr].messages[0] };
+      delete local.confirmedRound;
+      const add = (id: number, message: Partial<Message>) =>
+        store().addMessage({
+          ...local,
+          id: `TX${id}`,
+          content: `message ${id}`,
+          timestamp: 1_000_000 + id * 1_000,
+          ...message,
+        });
+      add(2, { status: 'pending' });
+      add(3, { status: 'failed' });
+      add(4, { status: 'pending', direction: 'sent' });
+      mockRows.push(await row(2), await row(3));
+      mockRows.push(
+        rowOf(4, ME, friend, await noteTo(carriedKey, 'message 4', ME))
+      );
+      const decrypted = decryptions();
+      await open(friend);
+      expect(statuses(friend)).toEqual(
+        [1, 2, 3, 4].map((id) => [`TX${id}`, 'confirmed'])
+      );
+      expect(decrypted().sort()).toEqual(['message 2', 'message 3']);
+    }
+  );
+
+  it.each<[string, () => unknown]>([
+    ['its history was cleared', () => forgetThreadCache(ME.addr)],
+    [
+      'the account was switched away and back without its last save',
+      async () => {
+        await AsyncStorage.removeItem(`@messages/${ME.addr}`);
+        await switchTo(FRIEND.addr);
+      },
+    ],
+  ])('holds every message when %s during the fetch', async (_event, loses) => {
+    mockRows = [await received(1, oldKey), await received(2, oldKey)];
+    await open();
+    mockRows.push(await received(3, oldKey));
+    mockFetches = [];
+    const loading: boolean[] = [];
+    mockDuringFetch = async () => {
+      mockDuringFetch = () => loading.push(store().isLoading);
+      await loses();
+      await switchTo(ME.addr);
+      expect(shown()).toEqual([]);
+    };
+    await open();
+    expect(texts()).toEqual(['message 1', 'message 2', 'message 3']);
+    expect(await savedTexts()).toEqual(texts());
+    expect(mockFetches).toEqual(['newest', 'newest']);
+    expect(loading).toEqual([true]);
+    expect(store()).toMatchObject({ isLoading: false, lastError: null });
+  });
+
+  it('asks for its newest messages, wherever the sync is, and takes no sync position from them', async () => {
+    mockRows = [await received(1, oldKey)];
+    await sync();
+    const { syncState } = store();
+    expect(syncState.cursor).toBe(1);
+    mockRows.push(...unreadable(2, 60), await received(61, oldKey));
+    mockFetches = [];
+    const fetchMessages = jest.spyOn(MessagingService, 'fetchMessages');
+    await open();
+    expect(mockFetches).toEqual(['newest']);
+    const { messages, fetched } = await fetchMessages.mock.results[0].value;
+    expect(fetched).toBe(50);
+    expect(messages).toMatchObject([{ id: 'TX61', content: 'message 61' }]);
+    expect(messages[0]).not.toHaveProperty('sourceId');
+    expect(shown().map(({ sourceId }) => sourceId)).toEqual([1, undefined]);
+    expect(store().syncState).toBe(syncState);
   });
 });
