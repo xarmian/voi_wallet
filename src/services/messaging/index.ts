@@ -117,7 +117,7 @@ import {
   type BuiltRegistration,
   type PreparedRegistration,
 } from './registration';
-import { drainByCursor, type DrainStop } from './pagination';
+import { drainByCursor, type FetchStop } from './pagination';
 
 /**
  * MIMIR messages table row structure
@@ -190,7 +190,7 @@ export type SendAnswer =
 export interface FetchedConversations extends Omit<OpenedRows, 'messages'> {
   /** Friend address -> messages, oldest first. */
   conversations: Map<string, Message[]>;
-  stop: DrainStop;
+  stop: FetchStop;
   maxId: number | null;
 }
 
@@ -755,16 +755,17 @@ export class MessagingService {
    * @param ring - The user's chat keys
    * @param limit - Maximum number of messages to fetch
    * @param afterId - MIMIR ingestion id to sync after (incremental). Undefined
-   *   bootstraps from the newest window.
+   *   reads only the newest `limit` messages.
    * @param held - IDs of messages already read, which are left out
    * @param maxPages - Where an incremental fetch stops with 'page-cap'
    * @returns `conversations` (friend address -> messages); `failed` and
    *   `confirmedIds`, what they leave out; `stop`, why the
-   *   drain ended ('complete', 'page-cap', or 'stalled-cursor'; see
-   *   drainByCursor), where only a stalled drain forbids advancing the durable
-   *   cursor; and `maxId`, the greatest MIMIR ingestion id fetched (null when the
-   *   source has no ingestion id, e.g. the indexer fallback, so the cursor isn't
-   *   advanced).
+   *   fetch ended: 'complete', 'page-cap' or 'stalled-cursor' for a drain (see
+   *   drainByCursor), where only a stalled one forbids advancing the durable
+   *   cursor, or 'newest-window' when the newest messages fill the limit, so
+   *   that older ones may be left; and `maxId`, the greatest MIMIR ingestion id
+   *   fetched (null when the source has no ingestion id, e.g. the indexer
+   *   fallback, so the cursor isn't advanced).
    */
   async fetchAllConversations(
     userAddress: string,
@@ -855,7 +856,7 @@ export class MessagingService {
     maxPages?: number
   ): Promise<{
     messages: MimirMessage[];
-    stop: DrainStop;
+    stop: FetchStop;
     maxId: number | null;
   }> {
     const supabase = getSupabaseClient();
@@ -863,9 +864,8 @@ export class MessagingService {
       throw new Error('Supabase not configured');
     }
 
-    // Bootstrap (afterId undefined): the newest `limit` messages by round, as
-    // before. We commit the greatest ingestion id fetched as the durable
-    // cursor; older history is loaded on demand via pagination.
+    // No afterId: the newest `limit` messages by round, to have those first. A
+    // full page may leave older ones, which the caller then drains from 0.
     if (afterId === undefined) {
       const { data, error } = await withMessagingDeadline(
         supabase
@@ -881,7 +881,8 @@ export class MessagingService {
         throw new Error(`MIMIR query failed: ${error.message}`);
       }
       const messages = (data as MimirMessage[]) || [];
-      return { messages, stop: 'complete', maxId: maxRowId(messages) };
+      const stop = messages.length < limit ? 'complete' : 'newest-window';
+      return { messages, stop, maxId: maxRowId(messages) };
     }
 
     // Incremental sync: page forward by the BIGSERIAL ingestion id

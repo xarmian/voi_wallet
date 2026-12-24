@@ -3,6 +3,7 @@ import {
   useMessagesStore,
   type OlderMessagesRead,
 } from '@/store/messagesStore';
+import { isReadingHistory } from '@/services/messaging/syncState';
 import type { Message } from '@/services/messaging/types';
 
 /** How far back one chat of one account was read. */
@@ -43,16 +44,17 @@ export function useOlderMessages(
     paging.isReading = true;
     setReading(paging);
     // Messages sent from here have no round. The first one that has may share
-    // it with messages that weren't read.
-    const first = messages?.find(({ confirmedRound }) => confirmedRound);
-    const answer = await useMessagesStore
-      .getState()
-      .fetchOlderMessages(
-        userAddress,
-        friendAddress,
-        paging.beforeRound ??
-          (first?.confirmedRound && first.confirmedRound + 1)
-      );
+    // it with messages that weren't read. While there may be a gap above it,
+    // start at the newest: what is held already is passed over.
+    const { syncState, fetchOlderMessages } = useMessagesStore.getState();
+    const first = isReadingHistory(syncState)
+      ? undefined
+      : messages?.find(({ confirmedRound }) => confirmedRound);
+    const answer = await fetchOlderMessages(
+      userAddress,
+      friendAddress,
+      paging.beforeRound ?? (first?.confirmedRound && first.confirmedRound + 1)
+    );
     Object.assign(paging, answer, { isReading: false });
     setReading((current) => (current === paging ? null : current));
   };

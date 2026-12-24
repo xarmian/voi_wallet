@@ -177,6 +177,24 @@ describe.each(['MIMIR', 'the indexer'])('from %s', (source) => {
     expect(chat.messages.some((m) => 'sourceId' in m)).toBe(false);
   });
 
+  it('a sync with no cursor says when the newest messages may not be all', async () => {
+    // Six rows, of which two are shown.
+    const stopAt = async (limit: number, afterId?: number) =>
+      (
+        await messagingService.fetchAllConversations(
+          ME.addr,
+          RING,
+          limit,
+          afterId
+        )
+      ).stop;
+    expect(await stopAt(7)).toBe('complete');
+    expect(await stopAt(6)).toBe(
+      source === 'MIMIR' ? 'newest-window' : 'complete'
+    );
+    expect(await stopAt(7, 0)).toBe('complete');
+  });
+
   it('a note to yourself is both read and confirmed', async () => {
     serve(source, [[ME, ME, await note(CURRENT, 'to me', ME)]]);
     const { conversations, confirmedIds } =

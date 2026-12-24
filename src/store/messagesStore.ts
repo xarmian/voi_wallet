@@ -28,6 +28,7 @@ import {
   SYNC_CHUNK_PAGES,
 } from '@/services/messaging/pagination';
 import {
+  isReadingHistory,
   startOver,
   syncedTo,
   syncStart,
@@ -93,8 +94,9 @@ function useVisibleThreads(): Record<string, MessageThread> {
 
 const POLLING_INTERVAL_MS = 30000; // 30 seconds (used when chat is open)
 
-// Page size for conversation fetches. A full sync pulls the newest window of
-// this many messages; incremental polls drain every page in the new range.
+// Page size for conversation fetches. A first sync pulls the newest window of
+// this many messages, then drains from the oldest; later ones drain every page
+// in the new range.
 const CONVERSATION_FETCH_LIMIT = 100;
 
 // Android has one limit for everything the app stores, and encrypting the
@@ -114,8 +116,7 @@ const FULL_ROUND_LIMIT = 1000;
 
 // Addresses with a fetchAllThreads currently in flight. Concurrent fetches for
 // the SAME account (e.g. a focus fetch overlapping a poll or pull-to-refresh)
-// are coalesced so two bootstraps can't each commit a different newest window
-// and skip the gap between them.
+// are coalesced so two of them can't read and count the same messages.
 const inFlightThreadFetches = new Map<
   string,
   { recheck: boolean; done: Promise<void> }
@@ -249,8 +250,9 @@ interface MessagesState {
   // are saved, and is the incremental `afterId` (query `id > cursor`). A new
   // object for every load, so a sync can tell that it was replaced.
   syncState: SyncState;
-  // The account whose sync is going back over messages it has passed before,
-  // because a key was gained. That can take a while. Null for any other sync.
+  // The account whose sync is reading its history: what is older than the first
+  // page, or what it goes back over (see syncStart). That can take a while. Null
+  // for any other sync.
   catchingUpAddress: string | null;
   hiddenThreads: Set<string>; // Set of hidden friend addresses
   showHiddenThreads: boolean; // Toggle to show hidden threads in the list
@@ -808,8 +810,8 @@ export const useMessagesStore = create<MessagesState>()(
       if (!AppLockSignal.isUnlocked()) {
         return;
       }
-      // Coalesce concurrent fetches for the same account so overlapping
-      // bootstraps can't each commit a different window and skip the gap.
+      // Coalesce concurrent fetches for the same account so that no two read
+      // and count the same messages.
       const running = inFlightThreadFetches.get(userAddress);
       if (running) {
         if (!recheck) return;
@@ -875,11 +877,11 @@ export const useMessagesStore = create<MessagesState>()(
           ).catch(() => null);
           if (isStale()) return abandon();
           if (newest !== null && isImpossibleCursor(state.cursor, newest)) {
-            const { floor } = state;
+            const { cursor, floor = cursor } = state;
             await moveTo({
               ...state,
               cursor: 0,
-              floor: floor === undefined ? undefined : Math.min(floor, newest),
+              floor: Math.min(floor, newest),
             });
           }
         }
@@ -891,7 +893,8 @@ export const useMessagesStore = create<MessagesState>()(
         // the newest window is recovered rather than skipped. An ingestion id is
         // exact/unique, so no boundary overlap is needed. When there is no
         // committed cursor yet (first sync for this account), afterId is
-        // undefined and the service bootstraps from the newest window. The
+        // undefined and the service reads the newest window. Once a full one is
+        // saved, the cursor is 0 and the loop drains from the oldest. The
         // service drains the range so a burst of more than the page limit can't
         // be truncated, and returns `stop` + `maxId` so we advance the durable
         // cursor through the rows it fetched (see syncedTo). A long range is
@@ -905,10 +908,7 @@ export const useMessagesStore = create<MessagesState>()(
           // Saved before the fetch, so it is done once wherever the app stops.
           // If the write fails, the next start goes back again.
           const start = syncStart(state, ring);
-          const isCatchingUp =
-            ring.complete &&
-            start.cursor !== null &&
-            start.cursor < (start.floor ?? 0);
+          const isCatchingUp = ring.complete && isReadingHistory(start);
           set({ catchingUpAddress: isCatchingUp ? userAddress : null });
           if (start !== state) await moveTo(start);
           const maxPages = Math.min(SYNC_CHUNK_PAGES, pagesLeft);
@@ -936,10 +936,10 @@ export const useMessagesStore = create<MessagesState>()(
           }
           const { floor = 0 } = state;
           const next = syncedTo(state, ring, fetched);
-          if (!ring.complete) {
+          if (!ring.complete && next.cursor !== null) {
             // Rows past the cursor are about to be saved, but not those that no
-            // key opened yet. Without a saved state, the next start could begin
-            // at the newest messages, and pass them (see loadSyncState).
+            // key opened yet. The state saved before them makes the next sync
+            // read those again (see syncedTo).
             if (!(await moveTo(next)))
               throw new Error("Couldn't save the sync state");
             if (isStale()) return abandon();
@@ -1018,7 +1018,8 @@ export const useMessagesStore = create<MessagesState>()(
           )
             break;
           await moveTo(next);
-          if (fetched.stop !== 'page-cap') break;
+          if (fetched.stop !== 'page-cap' && fetched.stop !== 'newest-window')
+            break;
         }
         set(doneLoading(loading));
       } catch (error) {
@@ -1659,8 +1660,8 @@ async function persistThreads(
  * was: a history is saved in several rows, and a crash can leave any of them
  * out. So the sync starts over, and what is up to the GREATEST held ingestion id
  * is history, not news. Held messages without a `sourceId` (indexer-sourced or
- * pending) are ignored; if none have one, we fall through to a bootstrap, as
- * for a fresh account. A failed read is an error: falling back then could pass
+ * pending) are ignored; if none have one, there is no cursor yet, as for a
+ * fresh account. A failed read is an error: falling back then could pass
  * messages that a missing key left unread.
  */
 async function loadSyncState(
@@ -1757,8 +1758,7 @@ export function useTotalUnreadCount(): number {
 }
 
 /**
- * Whether the active account's messages are being read again from the start
- * (reactive)
+ * Whether the active account's history is being read from the start (reactive)
  */
 export function useIsCatchingUp(): boolean {
   const catchingUp = useMessagesStore((state) => state.catchingUpAddress);

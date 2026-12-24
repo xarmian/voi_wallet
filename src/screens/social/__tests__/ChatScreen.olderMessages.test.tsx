@@ -15,6 +15,7 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 const mockFetchOlder = jest.fn();
 const mockStore = {
   isInitialized: true,
+  syncState: { cursor: 9, floor: 0 },
   fetchThreadMessages: jest.fn(),
   fetchOlderMessages: (...args: unknown[]) => mockFetchOlder(...args),
   markThreadAsRead: jest.fn(),
@@ -113,6 +114,7 @@ beforeEach(() => {
   mockMe = 'ME';
   mockFriend = 'FRIEND';
   mockMessages = [message('OLD', 40), message('NEW', 50)];
+  mockStore.syncState = { cursor: 9, floor: 0 };
 });
 
 it('starts at the oldest message with a round, then goes on from the last read', async () => {
@@ -130,6 +132,19 @@ it('starts at the newest when no message has a round', async () => {
   const view = await render(<ChatScreen />);
   await reachEnd(view);
   expect(starts()).toStrictEqual([undefined]);
+});
+
+it.each([
+  ['the newest message while history is read from the oldest on', 5, undefined],
+  ['the newest message before any of that history was saved', 0, undefined],
+  ['the oldest message once the history is read', 9, 41],
+])('starts at %s', async (_name, cursor, start) => {
+  mockStore.syncState = { cursor, floor: 9 };
+  const view = await render(<ChatScreen />);
+  await reachEnd(view);
+  expect(starts()).toStrictEqual([start]);
+  await reachEnd(view);
+  expect(starts()).toEqual([20]);
 });
 
 it('waits for another scroll after a read that was cut short', async () => {

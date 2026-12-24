@@ -38,6 +38,12 @@ export const SYNC_CHUNK_PAGES = 5;
 export type DrainStop = 'complete' | 'page-cap' | 'stalled-cursor';
 
 /**
+ * Why a fetch stopped. 'newest-window' is no drain: it is a full page of the
+ * newest rows, so there may be older ones, and it moves no cursor.
+ */
+export type FetchStop = DrainStop | 'newest-window';
+
+/**
  * Drain a keyset-paginated source ordered by a strictly-increasing, unique
  * cursor (e.g. a primary-key id), oldest first.
  *

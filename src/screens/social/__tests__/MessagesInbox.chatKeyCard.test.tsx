@@ -257,7 +257,7 @@ const threadOf = (content: string) => {
 const saveSync = (keys: string[], address = 'ME') =>
   AsyncStorage.setItem(
     `@messages/sync/${address}`,
-    JSON.stringify({ cursor: 5, keys })
+    JSON.stringify({ cursor: 5, keys, floor: 0 })
   );
 const fetched = (over = {}) => ({
   conversations: new Map(),

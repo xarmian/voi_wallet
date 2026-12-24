@@ -13,7 +13,7 @@ import { computeSyncCursor } from './syncCursor';
 export interface SyncState {
   /**
    * A MIMIR ingestion id (see syncCursor). Null before the first sync, which
-   * starts at the newest messages; 0 starts at the oldest.
+   * reads the newest messages first; 0 starts at the oldest.
    */
   readonly cursor: number | null;
   /**
@@ -21,7 +21,11 @@ export interface SyncState {
    * version saved the cursor: it knew only the signature key.
    */
   readonly keys?: readonly string[];
-  /** Messages at or below this id are history, and don't count as unread. */
+  /**
+   * Messages at or below this id are history, and don't count as unread. 0 when
+   * none are. Missing in a state that an older version saved: its first sync
+   * may have passed older messages without reading them.
+   */
   readonly floor?: number;
 }
 
@@ -46,7 +50,7 @@ export function parseSyncState(saved: string): SyncState {
   } catch {
     // Not JSON.
   }
-  return { cursor: 0, keys: [] };
+  return { cursor: 0, keys: [], floor: 0 };
 }
 
 /**
@@ -60,15 +64,16 @@ export const startOver = ({ cursor, floor }: SyncState): SyncState => ({
 });
 
 /**
- * Where to sync from with `ring`: `state` itself, or the start if the account
- * has a key that the messages already passed were not tried with. That key is
- * then listed, so the sync goes back only once for it.
+ * Where to sync from with `ring`: `state` itself, or the start if it may have
+ * passed messages that were never read (it has no floor), or that were not
+ * tried with a key the account has. The new state has a floor and lists that
+ * key, so the sync goes back only once for each.
  */
 export function syncStart(state: SyncState, ring: KeyRing): SyncState {
   if (!ring.complete || state.cursor === null) return state;
   const tried = triedKeys(state, ring);
   const gained = registeredKeys(ring).filter((pk) => !tried.includes(pk));
-  if (gained.length === 0) return state;
+  if (gained.length === 0 && state.floor !== undefined) return state;
   return {
     cursor: 0,
     keys: [...tried, ...gained],
@@ -85,20 +90,38 @@ export function syncedTo(
   const { stop, maxId, failed } = fetched;
   if (!ring.complete) {
     // A key still to come may open what failed, so the cursor stays. Without
-    // one, the next sync has to start at the oldest: the newest messages may
-    // not reach back to these by then.
-    return state.cursor === null
-      ? { cursor: 0, keys: [], floor: maxId ?? undefined }
+    // one, the next sync starts at the oldest, which reads these again. The
+    // indexer has no id to tell history by, so then it is still a first sync.
+    return state.cursor === null && maxId !== null
+      ? { cursor: 0, keys: [], floor: maxId }
       : state;
   }
+  if (stop === 'newest-window') {
+    // Older messages may be left. They are read next, from the oldest on.
+    return { cursor: 0, keys: registeredKeys(ring), floor: maxId ?? 0 };
+  }
   const cursor = computeSyncCursor({ previous: state.cursor, stop, maxId });
-  if (cursor === state.cursor) return state;
-  if (state.cursor === null) return { cursor, keys: registeredKeys(ring) };
+  if (cursor === null) return state;
+  if (state.cursor === null)
+    return { cursor, keys: registeredKeys(ring), floor: 0 };
+  // Nothing is above a complete read, so a floor there is from ids that are
+  // gone. It would keep new messages from counting as unread. A read that found
+  // nothing from the oldest on says nothing about the ids.
+  const isAllRead = stop === 'complete' && maxId !== null && cursor > 0;
+  const floor = isAllRead ? Math.min(state.floor ?? 0, cursor) : state.floor;
+  if (cursor === state.cursor && floor === state.floor) return state;
   const tried = triedKeys(state, ring);
   const inRing = ringKeys(ring);
   // What failed was not tried with a key that this ring lacks.
   const keys = failed.length
     ? tried.filter((pk) => inRing.includes(pk))
     : tried;
-  return { ...state, cursor, keys };
+  return { cursor, keys, floor };
 }
+
+/**
+ * Whether history is still to be read, from the oldest message on. Until then a
+ * chat can hold its oldest and its newest messages, but not all between.
+ */
+export const isReadingHistory = ({ cursor, floor = 0 }: SyncState): boolean =>
+  cursor !== null && cursor < floor;
