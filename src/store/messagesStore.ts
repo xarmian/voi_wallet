@@ -32,6 +32,11 @@ import {
   type SyncState,
 } from '@/services/messaging/syncState';
 import {
+  isMemoryOnlyPlaceholder,
+  PENDING_PLACEHOLDER_PREFIX,
+} from '@/services/messaging/placeholders';
+import {
+  clearThreadCache,
   onThreadCacheForgotten,
   readThreadCache,
   writeThreadCache,
@@ -40,7 +45,6 @@ import {
   getCommittedIdStorageKey,
   getHiddenStorageKey,
   getSyncStorageKey,
-  threadStorageKeys,
 } from '@/services/messaging/threadCacheKeys';
 import { AppLockSignal } from '@/services/secure/appLockState';
 import { shouldSkipForOffline } from '@/services/network/offline';
@@ -88,10 +92,11 @@ const POLLING_INTERVAL_MS = 30000; // 30 seconds (used when chat is open)
 // this many messages; incremental polls drain every page in the new range.
 const CONVERSATION_FETCH_LIMIT = 100;
 
-// Android can't read back a row near 2 MB, and encrypting the history makes it
-// a third larger. A history with more JSON than this keeps fewer received
-// messages per thread: the first of these limits that fits. A smaller one is
-// saved whole, since a trimmed thread has a gap between its older sent messages.
+// Android has one limit for everything the app stores, and encrypting the
+// history makes it a third larger. Others could fill that by sending messages,
+// so a history with more JSON than this keeps fewer received messages per
+// thread: the first of these limits that fits. A smaller one is saved whole,
+// since a trimmed thread has a gap between its older sent messages.
 const MAX_PERSISTED_HISTORY_BYTES = 1_000_000;
 const PERSISTED_MESSAGES_PER_THREAD = [Infinity, 200, 100, 50, 25, 10, 1];
 
@@ -102,11 +107,7 @@ const OLDER_PAGES_PER_CALL = 5;
 // For a round that fills a page: the most rows that MIMIR gives.
 const FULL_ROUND_LIMIT = 1000;
 
-/**
- * Optimistic sent messages carry a local id with this prefix until the send
- * returns a txid (TASK-454).
- */
-export const PENDING_PLACEHOLDER_PREFIX = 'pending-';
+export { PENDING_PLACEHOLDER_PREFIX };
 
 /**
  * How long a placeholder for a send that may have landed, with no txid, keeps
@@ -1124,8 +1125,8 @@ export const useMessagesStore = create<MessagesState>()(
           // skip the just-fetched rows below the advanced cursor.
           // A clearCache or switch while the rows were being written leaves the
           // durable cursor where it was, which is the safe direction (TASK-460).
-          // The cache checks ownership again after awaiting the key and nonce.
-          // AsyncStorage runs the resulting writes and removals in issue order.
+          // The rows are written one by one, and each checks ownership first.
+          // A removal waits for the row being written, then removes them all.
           const rowsPersisted = await persistThreads(userAddress, newThreads);
           if (
             !rowsPersisted ||
@@ -1220,11 +1221,7 @@ export const useMessagesStore = create<MessagesState>()(
         showHiddenThreads: false,
       });
       if (currentUserAddress) {
-        // In one operation: a cursor left without its rows would skip them.
-        await AsyncStorage.multiRemove([
-          ...threadStorageKeys(currentUserAddress),
-          getHiddenStorageKey(currentUserAddress),
-        ]);
+        await clearThreadCache(currentUserAddress);
       }
     },
   }))
@@ -1373,13 +1370,6 @@ function reconcilePlaceholders(messages: Message[], now: number): Message[] {
   if (expired.length === 0) return messages;
   const drop = new Set(expired.map((m) => m.id));
   return messages.filter((m) => !drop.has(m.id));
-}
-
-// In-flight and unsettled placeholders are memory-only (TASK-454): a stored
-// one would reload as a spinner that nothing can resolve. A failed placeholder
-// is kept, so its retry survives a restart.
-function isMemoryOnlyPlaceholder(m: Message): boolean {
-  return m.status === 'pending' && m.id.startsWith(PENDING_PLACEHOLDER_PREFIX);
 }
 
 function withoutMemoryOnlyPlaceholders(thread: MessageThread): MessageThread {

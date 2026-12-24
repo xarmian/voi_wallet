@@ -76,6 +76,7 @@ import {
 } from '@walletconnect/sign-client';
 
 import { redactError } from '@/utils/logRedaction';
+import { isUnrecoverableReadError } from '@/utils/unrecoverableRead';
 
 // ---------------------------------------------------------------------------
 // Storage keys — DERIVED from the packages' exported constants (DR-6), never
@@ -634,31 +635,6 @@ async function readAllowlistedKey(key: string): Promise<ReadResult> {
   } catch (error) {
     return { status: 'error', error };
   }
-}
-
-/**
- * Errors that mean the ROW ITSELF is larger than the transport can carry, so no
- * number of retries will ever return it: Android's SQLite blob/CursorWindow
- * size refusal, the exact condition the main key's recovery delete exists for.
- *
- * Deliberately NARROW. Symptoms that merely CO-OCCUR with an oversized row —
- * "Couldn't read row 0, col 0 from CursorWindow", a failed cursor window
- * allocation — also occur under plain memory pressure, so they are excluded:
- * matching them would let a transient blip destroy real de-duplication state.
- * Everything unmatched leaves the key untouched and is retried at the next cold
- * start, which costs an unbounded store for one more boot and nothing else.
- *
- * There is no typed error to match on here — `AsyncStorage` surfaces the native
- * message as a plain `Error` — so text is the only available signal.
- */
-const UNRECOVERABLE_READ_ERROR = /row too big|blobtoobig/i;
-
-function isUnrecoverableReadError(error: unknown): boolean {
-  const text =
-    error instanceof Error
-      ? `${error.name}: ${error.message}`
-      : String(error ?? '');
-  return UNRECOVERABLE_READ_ERROR.test(text);
 }
 
 /**

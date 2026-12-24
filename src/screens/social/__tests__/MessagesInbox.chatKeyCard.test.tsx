@@ -332,7 +332,8 @@ it('does not render the inbox again when only the store error changes', async ()
   // it finish so only the store change below can render.
   await waitFor(async () => {
     expect(store().isLoading).toBe(false);
-    expect(await AsyncStorage.getItem('@messages/ME')).toMatch(/^vmc1:/);
+    expect(await AsyncStorage.getItem('@messages/rows/ME/0')).toMatch(/^vmc1:/);
+    expect(await AsyncStorage.getItem('@messages/ME')).toBeNull();
   });
   await act(async () => {});
   onRender.mockClear();

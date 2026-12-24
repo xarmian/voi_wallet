@@ -272,6 +272,7 @@ test('the scan sees the population (guards against a scan that silently finds no
     '@messages/groups/group/',
     '@messages/groups/notes/',
     '@messages/',
+    '@messages/rows/',
     'voi_messages_key_',
     'voi_wallet_pin',
     'experimental-features',

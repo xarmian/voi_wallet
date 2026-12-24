@@ -106,7 +106,8 @@ describe('messagesStore pending placeholders (TASK-454)', () => {
   beforeEach(async () => {
     mockActiveAddress = USER;
     await AsyncStorage.clear();
-    useMessagesStore.setState({ threads: {}, currentUserAddress: USER });
+    useMessagesStore.setState({ threads: {}, currentUserAddress: null });
+    await store().loadCachedThreads(USER);
     mockFetchMessages.mockReset().mockResolvedValue([]);
     mockFetchAllConversations.mockReset().mockResolvedValue({
       conversations: new Map(),

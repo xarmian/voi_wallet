@@ -86,6 +86,10 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
     removeItem: async (key: string) => {
       mockPlain.delete(key);
     },
+    multiRemove: async (keys: string[]) => {
+      keys.forEach((key) => mockPlain.delete(key));
+    },
+    getAllKeys: async () => [...mockPlain.keys()],
   },
 }));
 jest.mock('@/services/wallet', () => ({
@@ -293,8 +297,12 @@ import React from 'react';
 import { act, render } from '@testing-library/react-native';
 import { Platform } from 'react-native';
 import { encodeBase64 } from 'tweetnacl-util';
-import { writeThreadCache } from '@/services/messaging/threadCache';
+import {
+  readThreadCache,
+  writeThreadCache,
+} from '@/services/messaging/threadCache';
 import ThemedWebView from '@/components/common/ThemedWebView';
+import { redactKeyName } from '../allowList';
 import { wipeAllLocalData } from '../index';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { registerWipeReset } from '../gate';
@@ -422,9 +430,10 @@ describe('secure leftovers', () => {
   test('finds a reused iOS thread key after its history is cleared', async () => {
     const name = 'voi_messages_key_' + ADDRESS;
     const marker = '@messages/key/' + ADDRESS;
-    const blob = '@messages/' + ADDRESS;
+    const blob = '@messages/rows/' + ADDRESS + '/chats';
     const key = encodeBase64(new Uint8Array(32));
     mockSecure.set(name, key);
+    await readThreadCache(ADDRESS);
     await expect(writeThreadCache(ADDRESS, {})).resolves.toBe(true);
     expect([...mockPlain.keys()]).toEqual([marker, blob]);
     expect(mockSecure.get(name)).toBe(key);
@@ -434,8 +443,25 @@ describe('secure leftovers', () => {
     expect(mockPlain.has(marker)).toBe(false);
 
     mockSecure.set(name, key);
+    // A wipe also ends what was loaded.
+    await expect(writeThreadCache(ADDRESS, {})).resolves.toBe(false);
+    await readThreadCache(ADDRESS);
     await writeThreadCache(ADDRESS, {});
     expect(mockPlain.get(marker)).toBe('1');
+  });
+
+  test('sweeps history rows, and names one that stays without the address', async () => {
+    const rows = ['0', '12', 'x3', 'chats'].map(
+      (part) => `@messages/rows/${ADDRESS}/${part}`
+    );
+    seed(Object.fromEntries(rows.map((row) => [row, 'vmc1:row'])));
+    mockStickyKeys = new Set([rows[2]]);
+    const error = await wipeAllLocalData().catch((e: unknown) => e);
+    expect(rows.filter((row) => mockPlain.has(row))).toEqual([rows[2]]);
+    expect((error as WipeIncompleteError).keys).toEqual([
+      '@messages/rows/AAAAAA…[redacted]',
+    ]);
+    for (const row of rows) expect(redactKeyName(row)).not.toContain(ADDRESS);
   });
 
   test('deletes thread keys with no Android sentinel, including a key without rows', async () => {

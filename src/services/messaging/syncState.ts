@@ -50,6 +50,16 @@ export function parseSyncState(saved: string): SyncState {
 }
 
 /**
+ * After saved messages were lost: from the oldest again. What was passed before
+ * is history.
+ */
+export const startOver = ({ cursor, floor }: SyncState): SyncState => ({
+  cursor: 0,
+  keys: [],
+  floor: Math.max(cursor ?? 0, floor ?? 0),
+});
+
+/**
  * Where to sync from with `ring`: `state` itself, or the start if the account
  * has a key that the messages already passed were not tried with. That key is
  * then listed, so the sync goes back only once for it.

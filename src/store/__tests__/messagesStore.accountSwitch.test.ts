@@ -271,15 +271,13 @@ describe('messagesStore account switches (TASK-460)', () => {
     const unread = threadOf(FA, [msg('A-OLD', FA)]);
     unread.unreadCount = 4;
     useMessagesStore.setState({ threads: { [FA]: unread } });
-    await AsyncStorage.setItem(
-      `@messages/${A}`,
-      JSON.stringify({ [FA]: unread })
-    );
-    const before = await AsyncStorage.getItem(`@messages/${A}`);
+    const chats = `@messages/rows/${A}/chats`;
+    const before = await AsyncStorage.getItem(chats);
+    expect(before).not.toBeNull();
 
     await store().markThreadAsRead(FA, B);
     expect(store().threads[FA].unreadCount).toBe(4);
-    expect(await AsyncStorage.getItem(`@messages/${A}`)).toBe(before);
+    expect(await AsyncStorage.getItem(chats)).toBe(before);
 
     await store().markThreadAsRead(FA, A);
     expect(store().threads[FA].unreadCount).toBe(0);
@@ -292,8 +290,9 @@ describe('messagesStore account switches (TASK-460)', () => {
     const restore = holdReadOf(`@messages/${A}`, aRead.promise);
     try {
       const aLoad = switchTo(A);
-      await store().clearCache();
+      const cleared = store().clearCache();
       aRead.resolve();
+      await cleared;
       await aLoad;
     } finally {
       restore();
@@ -362,12 +361,13 @@ describe('messagesStore account switches (TASK-460)', () => {
       drain(500, [msg('A-NEW', FA, 2000)])
     );
     const rowsWrite = deferred<void>();
-    const hold = holdWriteOf(`@messages/${A}`, rowsWrite.promise);
+    const hold = holdWriteOf(`@messages/rows/${A}/0`, rowsWrite.promise);
     try {
       const sync = store().fetchAllThreads(A);
       await hold.reached;
-      await store().clearCache();
+      const cleared = store().clearCache();
       rowsWrite.resolve();
+      await cleared;
       await sync;
     } finally {
       hold.restore();
