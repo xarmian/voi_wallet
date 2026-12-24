@@ -81,7 +81,13 @@ describe.each([
     expect(view.getByText(formatCurrency(10))).toBeTruthy();
   });
 
-  it.each([undefined, '0', 'invalid', '0.000001'])(
+  it('shows a value below one cent as in the asset list', async () => {
+    const view = await showAsset({ ...token, usdValue: '0.000001' });
+    expect(view.getByText(formatCurrency(0.0005))).toBeTruthy();
+    expect(view.getByText(/^<.*0\.01$/)).toBeTruthy();
+  });
+
+  it.each([undefined, '0', 'invalid'])(
     'shows no dollar line at price %p',
     async (usdValue) => {
       const view = await showAsset({ ...token, usdValue });

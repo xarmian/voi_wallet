@@ -108,9 +108,9 @@ function useResetOnChange(key: string, reset: () => void) {
   }
 }
 
-/** Undefined when there is no value, or one that rounds to $0.00. */
+/** Undefined when there is no value to show: no usable price, or nothing held. */
 function formatHoldingValue(value: number | null): string | undefined {
-  return value !== null && value >= 0.005 ? formatCurrency(value) : undefined;
+  return value ? formatCurrency(value) : undefined;
 }
 
 function enrichTokensWithBalances(
