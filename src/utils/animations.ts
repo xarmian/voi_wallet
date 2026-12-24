@@ -9,8 +9,6 @@ import {
   useAnimatedStyle,
   withSpring,
   withTiming,
-  withSequence,
-  withRepeat,
   interpolate,
   Easing,
   ReduceMotion,
@@ -18,7 +16,6 @@ import {
   WithSpringConfig,
   WithTimingConfig,
 } from 'react-native-reanimated';
-import { useReducedMotion } from '@/hooks/useReducedMotion';
 
 /**
  * Reduce Motion policy for the shared configs (PLAN-12 DR-13, item 2).
@@ -29,9 +26,10 @@ import { useReducedMotion } from '@/hooks/useReducedMotion';
  * that the policy is visible at the choke point rather than implied — and so a
  * future config never silently opts out by omission.
  *
- * NOTE: this only covers animations that *flow through* these configs. Direct
- * `withRepeat` loops with inline durations bypass them entirely and must gate
- * themselves on `useReducedMotion()` — see DR-13 item 3.
+ * NOTE: this only covers animations that *flow through* these configs. The
+ * hooks below that pass an inline config rely on Reanimated's default, which is
+ * the same policy. Nothing here repeats; a repeating animation must check
+ * `useReducedMotion()` itself.
  */
 const REDUCE_MOTION_POLICY = ReduceMotion.System;
 
@@ -135,61 +133,6 @@ export function usePressAnimation(
 }
 
 /**
- * Hook for glow pulse animation (for buttons, active elements)
- * Creates a subtle pulsing glow effect
- */
-export function useGlowPulse(
-  minOpacity: number = 0.3,
-  maxOpacity: number = 0.6,
-  duration: number = 2000
-) {
-  const glowOpacity = useSharedValue(minOpacity);
-  const reducedMotion = useReducedMotion();
-
-  const startPulse = useCallback(() => {
-    // DR-13: an infinite pulse must not start at all under Reduce Motion —
-    // park the value at its resting opacity instead.
-    if (reducedMotion) {
-      glowOpacity.value = minOpacity;
-      return;
-    }
-    glowOpacity.value = withRepeat(
-      withSequence(
-        withTiming(maxOpacity, {
-          duration: duration / 2,
-          easing: Easing.inOut(Easing.ease),
-          reduceMotion: REDUCE_MOTION_POLICY,
-        }),
-        withTiming(minOpacity, {
-          duration: duration / 2,
-          easing: Easing.inOut(Easing.ease),
-          reduceMotion: REDUCE_MOTION_POLICY,
-        })
-      ),
-      -1, // Repeat infinitely
-      false, // Don't reverse
-      undefined,
-      REDUCE_MOTION_POLICY
-    );
-  }, [glowOpacity, minOpacity, maxOpacity, duration, reducedMotion]);
-
-  const stopPulse = useCallback(() => {
-    glowOpacity.value = withTiming(minOpacity, timingConfigs.normal);
-  }, [glowOpacity, minOpacity]);
-
-  const animatedStyle = useAnimatedStyle(() => ({
-    opacity: glowOpacity.value,
-  }));
-
-  return {
-    animatedStyle,
-    startPulse,
-    stopPulse,
-    glowOpacity,
-  };
-}
-
-/**
  * Hook for entrance animation (fade + slide in)
  */
 export function useEntranceAnimation(
@@ -254,45 +197,6 @@ export function useNumberTransition(
     animatedValue,
     setValue,
     setValueInstant,
-  };
-}
-
-/**
- * Hook for shimmer loading effect
- * Creates a horizontal shimmer animation
- */
-export function useShimmer(duration: number = 1500) {
-  const shimmerPosition = useSharedValue(-1);
-  const reducedMotion = useReducedMotion();
-
-  const startShimmer = useCallback(() => {
-    // DR-13: skip the infinite sweep entirely under Reduce Motion.
-    if (reducedMotion) {
-      shimmerPosition.value = -1;
-      return;
-    }
-    shimmerPosition.value = withRepeat(
-      withTiming(1, {
-        duration,
-        easing: Easing.linear,
-        reduceMotion: REDUCE_MOTION_POLICY,
-      }),
-      -1,
-      false,
-      undefined,
-      REDUCE_MOTION_POLICY
-    );
-  }, [shimmerPosition, duration, reducedMotion]);
-
-  const stopShimmer = useCallback(() => {
-    shimmerPosition.value = -1;
-  }, [shimmerPosition]);
-
-  // Returns a value from -1 to 1 for interpolation
-  return {
-    shimmerPosition,
-    startShimmer,
-    stopShimmer,
   };
 }
 
