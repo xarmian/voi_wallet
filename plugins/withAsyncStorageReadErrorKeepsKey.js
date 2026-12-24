@@ -2,7 +2,8 @@ const fs = require('fs');
 const path = require('path');
 const { withDangerousMod } = require('expo/config-plugins');
 
-// Keep an AsyncStorage key when its file exists but cannot be read (iOS).
+// Keep an AsyncStorage key when its file exists but cannot be read, and never
+// let a write that failed look saved (iOS).
 //
 // AsyncStorage on iOS keeps a value over 1024 characters in its own file;
 // manifest.json only names the key. _getValueForKey in RNCAsyncStorage.mm
@@ -17,11 +18,28 @@ const { withDangerousMod } = require('expo/config-plugins');
 // only when there was no error (the file does not exist). A failed read is then
 // reported every time, and a later read can still succeed.
 //
+// The other edits are for writes. Chat history removes one copy of a message
+// once another one reads back, so what reads back must be on disk:
+//  - _writeEntry put a long value in the cache before it looked at the file
+//    error. A failed write then read back as the new value until the app was
+//    restarted. The value is now cached only when its file was written.
+//  - _writeManifest left the manifest in memory ahead of the one on disk when it
+//    failed. The next write of a new key then saw nothing to change, skipped the
+//    manifest and reported success, and the key was gone after a restart. The
+//    next call now reads the manifest from disk again.
+//  - _writeEntry deleted the file of a value that became short before the
+//    manifest that holds the short value was saved. A crash in between lost
+//    both. multiSet and multiMerge now delete the file after that.
+//  - multiRemove deleted a file only if the manifest pointed to it. A crash just
+//    before the later deletion above leaves a file that it doesn't point to, and
+//    Delete Everything would miss it. It now deletes the file of every key.
+//
 // This edits node_modules, so it must fail loudly rather than do nothing:
 //  - it throws unless AsyncStorage is exactly the version this was written for
 //    (re-read RNCAsyncStorage.mm on a bump; drop this plugin if upstream fixed it);
-//  - it throws unless the anchor snippet is found exactly once.
-// It is idempotent (a marker) so repeated prebuilds don't stack edits.
+//  - it throws unless every anchor snippet is found exactly once, and on a file
+//    that has only some of the edits.
+// It is idempotent (the markers) so repeated prebuilds don't stack edits.
 //
 // It takes effect only where the RNCAsyncStorage pod is compiled from source:
 // Expo can link a precompiled framework instead, which would ignore the patch.
@@ -29,9 +47,9 @@ const { withDangerousMod } = require('expo/config-plugins');
 // Remove that entry together with this plugin.
 
 const EXPECTED_VERSION = '2.2.0';
-const MARKER =
-  'a read error means the file is there but unreadable, so keep the key';
 
+const READ_MARKER =
+  'a read error means the file is there but unreadable, so keep the key';
 const READ_ANCHOR = `            value = RCTReadFile(filePath, key, errorOut);
             if (value) {
                 [RCTGetCache() setObject:value forKey:key cost:value.length];
@@ -41,7 +59,7 @@ const READ_ANCHOR = `            value = RCTReadFile(filePath, key, errorOut);
                 [_manifest removeObjectForKey:key];
             }
 `;
-const READ_REPLACEMENT = `            // ${MARKER}: the next
+const READ_REPLACEMENT = `            // ${READ_MARKER}: the next
             // manifest save would otherwise drop it for good
             NSDictionary *readError = nil;
             value = RCTReadFile(filePath, key, &readError);
@@ -57,32 +75,172 @@ const READ_REPLACEMENT = `            // ${MARKER}: the next
             }
 `;
 
+const CACHE_MARKER = 'a value that is not in its file must not read back';
+const CACHE_ANCHOR = `    [value writeToFile:filePath atomically:YES encoding:NSUTF8StringEncoding error:&error];
+    [RCTGetCache() setObject:value forKey:key cost:value.length];
+`;
+const CACHE_REPLACEMENT = `    [value writeToFile:filePath atomically:YES encoding:NSUTF8StringEncoding error:&error];
+    // ${CACHE_MARKER}: the old
+    // file is still whole after a failed write, so the next read gives the old value
+    if (error) {
+        [RCTGetCache() removeObjectForKey:key];
+    } else {
+        [RCTGetCache() setObject:value forKey:key cost:value.length];
+    }
+`;
+
+const MANIFEST_MARKER = 'memory must not claim more than the disk holds';
+const MANIFEST_ANCHOR = `        errorOut = RCTMakeError(@"Failed to write manifest file.", error, nil);
+        RCTAppendError(errorOut, errors);
+`;
+const MANIFEST_REPLACEMENT = `        errorOut = RCTMakeError(@"Failed to write manifest file.", error, nil);
+        RCTAppendError(errorOut, errors);
+        // ${MANIFEST_MARKER}: the next call
+        // reads the manifest again, or a second write of a new key would find it there and skip
+        // the manifest
+        _haveSetup = NO;
+`;
+
+const SHORT_VALUE_MARKER =
+  'the old file is the only saved copy until the manifest is saved';
+const SHORT_VALUE_ANCHOR = `            // If the value already existed but wasn't inlined, remove the old file.
+            [[NSFileManager defaultManager] removeItemAtPath:filePath error:nil];
+            [RCTGetCache() removeObjectForKey:key];
+`;
+const SHORT_VALUE_REPLACEMENT = `            // ${SHORT_VALUE_MARKER},
+            // so the caller removes it after that
+            [RCTGetCache() removeObjectForKey:key];
+`;
+
+const OLD_FILES_MARKER =
+  'call this only once the manifest that holds the short values is saved';
+const OLD_FILES_ANCHOR = `- (NSDictionary *)_appendItemForKey:(NSString *)key
+`;
+const OLD_FILES_REPLACEMENT = `// Deletes the files of values that became short:
+// ${OLD_FILES_MARKER}
+- (void)_removeFilesOfShortValues:(NSArray<NSArray<NSString *> *> *)kvPairs
+{
+    for (NSArray<NSString *> *entry in kvPairs) {
+        if (entry.count == 2 && [_manifest[entry[0]] isKindOfClass:[NSString class]]) {
+            [[NSFileManager defaultManager] removeItemAtPath:[self _filePathForKey:entry[0]]
+                                                       error:nil];
+        }
+    }
+}
+
+${OLD_FILES_ANCHOR}`;
+
+// multiSet and multiMerge end the same way, so each anchor starts at the call
+// that tells them apart.
+const SET_MARKER =
+  'multiSet: a manifest that was not saved still needs the old files';
+const SET_ANCHOR = `        NSDictionary *keyError = [self _writeEntry:entry changedManifest:&changedManifest];
+        RCTAppendError(keyError, &errors);
+    }
+    if (changedManifest) {
+        [self _writeManifest:&errors];
+    }
+`;
+const SET_REPLACEMENT = `        NSDictionary *keyError = [self _writeEntry:entry changedManifest:&changedManifest];
+        RCTAppendError(keyError, &errors);
+    }
+    // ${SET_MARKER}
+    if (changedManifest && ![self _writeManifest:&errors]) {
+        [self _removeFilesOfShortValues:kvPairs];
+    }
+`;
+const MERGE_MARKER =
+  'multiMerge: a manifest that was not saved still needs the old files';
+const MERGE_ANCHOR = `                keyError = [self _writeEntry:entry changedManifest:&changedManifest];
+            }
+        }
+        RCTAppendError(keyError, &errors);
+    }
+    if (changedManifest) {
+        [self _writeManifest:&errors];
+    }
+`;
+const MERGE_REPLACEMENT = `                keyError = [self _writeEntry:entry changedManifest:&changedManifest];
+            }
+        }
+        RCTAppendError(keyError, &errors);
+    }
+    // ${MERGE_MARKER}
+    if (changedManifest && ![self _writeManifest:&errors]) {
+        [self _removeFilesOfShortValues:kvPairs];
+    }
+`;
+
+const REMOVE_MARKER =
+  'a crash can leave a file that the manifest does not point to';
+const REMOVE_ANCHOR = `            if (_manifest[key] == (id)kCFNull) {
+                NSString *filePath = [self _filePathForKey:key];
+                [[NSFileManager defaultManager] removeItemAtPath:filePath error:nil];
+                [RCTGetCache() removeObjectForKey:key];
+            }
+            if (_manifest[key]) {
+`;
+const REMOVE_REPLACEMENT = `            // ${REMOVE_MARKER},
+            // and a removal must not leave a value behind
+            NSString *filePath = [self _filePathForKey:key];
+            [[NSFileManager defaultManager] removeItemAtPath:filePath error:nil];
+            [RCTGetCache() removeObjectForKey:key];
+            if (_manifest[key]) {
+`;
+
+const EDITS = [
+  ['read', READ_MARKER, READ_ANCHOR, READ_REPLACEMENT],
+  ['cache', CACHE_MARKER, CACHE_ANCHOR, CACHE_REPLACEMENT],
+  ['manifest', MANIFEST_MARKER, MANIFEST_ANCHOR, MANIFEST_REPLACEMENT],
+  [
+    'short value',
+    SHORT_VALUE_MARKER,
+    SHORT_VALUE_ANCHOR,
+    SHORT_VALUE_REPLACEMENT,
+  ],
+  ['old files', OLD_FILES_MARKER, OLD_FILES_ANCHOR, OLD_FILES_REPLACEMENT],
+  ['multiSet', SET_MARKER, SET_ANCHOR, SET_REPLACEMENT],
+  ['multiMerge', MERGE_MARKER, MERGE_ANCHOR, MERGE_REPLACEMENT],
+  ['multiRemove', REMOVE_MARKER, REMOVE_ANCHOR, REMOVE_REPLACEMENT],
+].map(([name, marker, anchor, replacement]) => ({
+  name,
+  marker,
+  anchor,
+  replacement,
+}));
+
 function countOf(haystack, needle) {
   return haystack.split(needle).length - 1;
 }
 
 function patchSource(source) {
-  if (source.includes(MARKER)) {
-    // The marker is only the edit's first line, so it does not prove the rest.
-    // Accept the file as already patched only if the whole edit is present byte
-    // for byte. This is not an integrity check of the whole file: damage
-    // elsewhere is left to the Objective-C compile. A file with the marker but
-    // not the whole edit (an interrupted write, or output of an older version
-    // of this plugin) stops the build here.
-    if (!source.includes(READ_REPLACEMENT)) {
+  if (EDITS.some(({ marker }) => source.includes(marker))) {
+    // A marker is only one line of an edit, so it does not prove the rest.
+    // Accept the file as already patched only if every edit is present byte for
+    // byte. This is not an integrity check of the whole file: damage elsewhere
+    // is left to the Objective-C compile. A file with only some of the edits
+    // (an interrupted write, or output of an older version of this plugin)
+    // stops the build here.
+    if (EDITS.some(({ replacement }) => countOf(source, replacement) !== 1)) {
       throw new Error(
-        'withAsyncStorageReadErrorKeepsKey: RNCAsyncStorage.mm carries the marker but not the whole current edit (partial or older patch). Run `npm ci` (it removes node_modules and reinstalls AsyncStorage unpatched) and rebuild.'
+        'withAsyncStorageReadErrorKeepsKey: RNCAsyncStorage.mm carries a marker but not the whole current edit (partial or older patch). Run `npm ci` (it removes node_modules and reinstalls AsyncStorage unpatched) and rebuild.'
       );
     }
     return source;
   }
-  const n = countOf(source, READ_ANCHOR);
-  if (n !== 1) {
-    throw new Error(
-      `withAsyncStorageReadErrorKeepsKey: expected the read anchor once in RNCAsyncStorage.mm, found ${n}. AsyncStorage changed; re-read it.`
-    );
+  for (const { name, anchor } of EDITS) {
+    const n = countOf(source, anchor);
+    if (n !== 1) {
+      throw new Error(
+        `withAsyncStorageReadErrorKeepsKey: expected the ${name} anchor once in RNCAsyncStorage.mm, found ${n}. AsyncStorage changed; re-read it.`
+      );
+    }
   }
-  return source.replace(READ_ANCHOR, () => READ_REPLACEMENT);
+  return EDITS.reduce(
+    (patched, { anchor, replacement }) =>
+      patched.replace(anchor, () => replacement),
+    source
+  );
 }
 
 function patchAsyncStorage(packageDir) {
@@ -127,5 +285,4 @@ module.exports = withAsyncStorageReadErrorKeepsKey;
 module.exports.patchSource = patchSource;
 module.exports.patchAsyncStorage = patchAsyncStorage;
 module.exports.EXPECTED_VERSION = EXPECTED_VERSION;
-module.exports.READ_ANCHOR = READ_ANCHOR;
-module.exports.READ_REPLACEMENT = READ_REPLACEMENT;
+module.exports.EDITS = EDITS;

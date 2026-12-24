@@ -338,7 +338,8 @@ export default {
       withExpoUpdatesEmbeddedAssetWins,
       // iOS: an AsyncStorage key stays in the manifest when its file exists but
       // cannot be read (one failed read otherwise loses the stored value for
-      // good). Throws if AsyncStorage changes.
+      // good), and a write that failed never looks saved. Throws if
+      // AsyncStorage changes.
       withAsyncStorageReadErrorKeepsKey,
     ]
   }

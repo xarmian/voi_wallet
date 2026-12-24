@@ -8,6 +8,10 @@
  * loss permanent although the file is intact. The plugin patches
  * RNCAsyncStorage.mm so the key is removed only when the file does not exist.
  *
+ * Writes had the opposite fault: one that failed could look saved until the app
+ * was restarted, and a value that became short could be lost in a crash. The
+ * plugin's other edits stop both.
+ *
  * This reads source text: no unit test can run the Objective-C. It proves (a)
  * the patch applies to the REAL pinned AsyncStorage file, (b) it is idempotent,
  * (c) it fails loudly on a changed file or version instead of doing nothing,
@@ -31,8 +35,12 @@ const plugin =
     patchSource: (source: string) => string;
     patchAsyncStorage: (packageDir: string) => string;
     EXPECTED_VERSION: string;
-    READ_ANCHOR: string;
-    READ_REPLACEMENT: string;
+    EDITS: {
+      name: string;
+      marker: string;
+      anchor: string;
+      replacement: string;
+    }[];
   };
 const appConfig = require('../../../app.config.js').default as {
   expo: { plugins: unknown[] };
@@ -44,18 +52,28 @@ const MARKER =
 const UPSTREAM_SHA256 =
   'd6572b20a7e3405db4ceb43b39c28e4d2f3fef65ea7e5ffeea30e06651865c8d';
 const PATCHED_SHA256 =
-  '1bf44b9dcaf41fde7cb720bc5ff57f7b9c2c51afae8065734611edbb433ddf44';
+  'de04dec871a0ce7441b6746b7e9da0181069628c0cdb49f550da0cb727c4f0d7';
 
 const realPackageDir = path.dirname(
   require.resolve('@react-native-async-storage/async-storage/package.json')
 );
 
-// An iOS prebuild leaves the installed file patched. Undo the edit in memory so
-// the suite gives the same answer before and after one; the golden hash below
-// proves the result is upstream's file.
-const original = fs
-  .readFileSync(path.join(realPackageDir, SOURCE_REL), 'utf8')
-  .replace(plugin.READ_REPLACEMENT, () => plugin.READ_ANCHOR);
+/** `source` with the given edits applied, or undone. */
+const apply = (source: string, edits = plugin.EDITS) =>
+  edits.reduce((s, e) => s.replace(e.anchor, () => e.replacement), source);
+const undo = (source: string) =>
+  plugin.EDITS.reduce(
+    (s, e) => s.replace(e.replacement, () => e.anchor),
+    source
+  );
+
+// An iOS prebuild leaves the installed file patched, by this version of the
+// plugin or an older one. Undo each edit in memory so the suite gives the same
+// answer before and after one; the golden hash below proves the result is
+// upstream's file.
+const original = undo(
+  fs.readFileSync(path.join(realPackageDir, SOURCE_REL), 'utf8')
+);
 
 /** A throwaway, unpatched copy of the parts of AsyncStorage the plugin touches. */
 const tempDirs: string[] = [];
@@ -73,14 +91,22 @@ function copyPackage(mutate?: (dir: string) => void): string {
   return dir;
 }
 
-/** The body of _getValueForKey:errorOut:, up to its closing brace. */
-function getValueForKeyOf(source: string): string {
-  const start = source.indexOf(
-    '- (NSString *)_getValueForKey:(NSString *)key errorOut:'
-  );
+/** The method that starts with `signature`, up to its closing brace. */
+function methodOf(source: string, signature: string): string {
+  const start = source.indexOf(signature);
   expect(start).toBeGreaterThan(-1);
   return source.slice(start, source.indexOf('\n}\n', start) + 3);
 }
+const getValueForKeyOf = (source: string) =>
+  methodOf(source, '- (NSString *)_getValueForKey:(NSString *)key errorOut:');
+const writeEntryOf = (source: string) =>
+  methodOf(source, '- (NSDictionary *)_writeEntry:');
+/** Without comments, and with every run of white space as one space. */
+const code = (source: string) =>
+  source
+    .replace(/\/\/.*$/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim();
 
 describe('withAsyncStorageReadErrorKeepsKey', () => {
   afterAll(() => {
@@ -126,42 +152,88 @@ describe('withAsyncStorageReadErrorKeepsKey', () => {
     );
   });
 
+  it('caches a long value only when its file was written', () => {
+    // Upstream caches it first, so a failed write reads back as saved.
+    expect(code(writeEntryOf(original))).toContain(
+      'error:&error]; [RCTGetCache() setObject:value forKey:key cost:value.length]; if (error)'
+    );
+    const body = code(writeEntryOf(plugin.patchSource(original)));
+    expect(body).toContain(
+      'error:&error]; if (error) { [RCTGetCache() removeObjectForKey:key]; } else { [RCTGetCache() setObject:value forKey:key cost:value.length]; } if (error)'
+    );
+    expect(body.split('setObject')).toHaveLength(2);
+  });
+
+  it('reads the manifest from disk again when it could not be saved', () => {
+    const signature = '- (NSDictionary *)_writeManifest:';
+    expect(methodOf(original, signature)).not.toContain('_haveSetup');
+    expect(code(methodOf(plugin.patchSource(original), signature))).toContain(
+      'if (error) { errorOut = RCTMakeError(@"Failed to write manifest file.", error, nil); RCTAppendError(errorOut, errors); _haveSetup = NO; }'
+    );
+    // That is what makes the next call read it.
+    expect(code(methodOf(original, '- (NSDictionary *)_ensureSetup'))).toMatch(
+      /if \(!_haveSetup\) \{.*_manifest = RCTJSONParseMutable\(serialized, &error\);.*_haveSetup = YES; \}/
+    );
+  });
+
+  it('keeps the file of a value that became short until the manifest is saved', () => {
+    expect(writeEntryOf(original)).toContain('removeItemAtPath');
+    const patched = plugin.patchSource(original);
+    expect(writeEntryOf(patched)).not.toContain('removeItemAtPath');
+    expect(code(writeEntryOf(patched))).toContain(
+      'if (_manifest[key] == (id)kCFNull) { [RCTGetCache() removeObjectForKey:key]; } *changedManifest = YES; _manifest[key] = value;'
+    );
+    for (const method of ['multiSet', 'multiMerge'])
+      expect(code(methodOf(patched, `RCT_EXPORT_METHOD(${method}:`))).toContain(
+        'if (changedManifest && ![self _writeManifest:&errors]) { [self _removeFilesOfShortValues:kvPairs]; } callback('
+      );
+    // Only a value that the manifest itself now holds: nil and kCFNull are not
+    // strings.
+    expect(
+      code(methodOf(patched, '- (void)_removeFilesOfShortValues:'))
+    ).toContain(
+      'if (entry.count == 2 && [_manifest[entry[0]] isKindOfClass:[NSString class]]) { [[NSFileManager defaultManager] removeItemAtPath:[self _filePathForKey:entry[0]] error:nil]; }'
+    );
+  });
+
+  it('removes the file of a key even if the manifest does not point to it', () => {
+    const signature = 'RCT_EXPORT_METHOD(multiRemove:';
+    const removal =
+      'NSString *filePath = [self _filePathForKey:key]; [[NSFileManager defaultManager] removeItemAtPath:filePath error:nil]; [RCTGetCache() removeObjectForKey:key];';
+    expect(code(methodOf(original, signature))).toContain(
+      `if (_manifest[key] == (id)kCFNull) { ${removal} }`
+    );
+    expect(code(methodOf(plugin.patchSource(original), signature))).toContain(
+      `if (!keyError) { ${removal} if (_manifest[key]) {`
+    );
+  });
+
   it('leaves every other line of the file unchanged', () => {
-    const before = original.split('\n');
-    const after = plugin.patchSource(original).split('\n');
-    // Trim the common head and tail; what is left is the whole change.
-    // Bounded, so two equal files fail the assertions instead of looping forever.
-    const shortest = Math.min(before.length, after.length);
-    let head = 0;
-    while (head < shortest && before[head] === after[head]) head++;
-    let tail = 0;
-    while (
-      tail < shortest - head &&
-      before[before.length - 1 - tail] === after[after.length - 1 - tail]
-    )
-      tail++;
-    const trimmed = (lines: string[]) =>
-      lines.slice(head, lines.length - tail).map((line) => line.trim());
-    const unchanged = [
-      'if (value) {',
-      '[RCTGetCache() setObject:value forKey:key cost:value.length];',
-    ];
-    expect(trimmed(before)).toEqual([
-      'value = RCTReadFile(filePath, key, errorOut);',
-      ...unchanged,
-      '} else {',
-    ]);
-    expect(trimmed(after)).toEqual([
-      `// ${MARKER}: the next`,
-      '// manifest save would otherwise drop it for good',
-      'NSDictionary *readError = nil;',
-      'value = RCTReadFile(filePath, key, &readError);',
-      'if (readError && errorOut) {',
-      '*errorOut = readError;',
-      '}',
-      ...unchanged,
-      '} else if (!readError) {',
-    ]);
+    // Cut both files at the edits. What lies between must be the same.
+    const patched = plugin.patchSource(original);
+    const inOrder = [...plugin.EDITS].sort(
+      (a, b) => original.indexOf(a.anchor) - original.indexOf(b.anchor)
+    );
+    let before = original;
+    let after = patched;
+    for (const { anchor, replacement } of inOrder) {
+      const [head, ...tail] = before.split(anchor);
+      const [patchedHead, ...patchedTail] = after.split(replacement);
+      expect(tail).toHaveLength(1);
+      expect(patchedTail).toHaveLength(1);
+      expect(patchedHead).toBe(head);
+      [before] = tail;
+      [after] = patchedTail;
+    }
+    expect(after).toBe(before);
+    expect(undo(patched)).toBe(original);
+  });
+
+  it('finds the upstream file whichever edits the installed one carries', () => {
+    const [read] = plugin.EDITS;
+    expect(plugin.EDITS).toHaveLength(8);
+    for (const edits of [[], [read], plugin.EDITS])
+      expect(undo(apply(original, edits))).toBe(original);
   });
 
   it('produces exactly the Objective-C that was reviewed', () => {
@@ -200,6 +272,28 @@ describe('withAsyncStorageReadErrorKeepsKey', () => {
       expect(() => plugin.patchAsyncStorage(dir)).toThrow();
       expect(fs.readFileSync(path.join(dir, SOURCE_REL), 'utf8')).toBe(damaged);
     }
+    // (3) Only some of the edits: the read edit alone, which is what an older
+    // version of this plugin left, and each edit alone or missing.
+    const incomplete = plugin.EDITS.flatMap((edit) => [
+      apply(original, [edit]),
+      apply(
+        original,
+        plugin.EDITS.filter((other) => other !== edit)
+      ),
+    ]);
+    // (4) Any edit that lost its last line of code.
+    const cut = plugin.EDITS.map(({ replacement }) =>
+      patched.replace(replacement, () =>
+        replacement.replace(/\n[^\n]*[^\s{}][^\n]*(\n[\s{}]*)$/, '$1')
+      )
+    );
+    for (const damaged of [...incomplete, ...cut]) {
+      expect(damaged).not.toBe(patched);
+      expect(damaged).not.toBe(original);
+      expect(() => plugin.patchSource(damaged)).toThrow(
+        /partial or older patch.*npm ci/
+      );
+    }
     // The complete patch is still accepted unchanged.
     expect(plugin.patchSource(patched)).toBe(patched);
   });
@@ -221,7 +315,10 @@ describe('withAsyncStorageReadErrorKeepsKey', () => {
   it('is idempotent', () => {
     const once = plugin.patchSource(original);
     expect(plugin.patchSource(once)).toBe(once);
-    expect(once.split(MARKER)).toHaveLength(2);
+    for (const { marker, replacement } of plugin.EDITS) {
+      expect(once.split(marker)).toHaveLength(2);
+      expect(once.split(replacement)).toHaveLength(2);
+    }
   });
 
   it('patches a copy of the real package on disk, twice, without stacking', () => {
@@ -241,6 +338,18 @@ describe('withAsyncStorageReadErrorKeepsKey', () => {
     expect(() => plugin.patchSource(original + original)).toThrow(
       /read anchor once.*found 2/
     );
+    // Each edit has to find its place, and only one.
+    for (const { name, anchor } of plugin.EDITS) {
+      const without = original.replace(anchor, '');
+      const twice = original.replace(anchor, () => anchor + anchor);
+      for (const [source, n] of [
+        [without, 0],
+        [twice, 2],
+      ] as const)
+        expect(() => plugin.patchSource(source)).toThrow(
+          `expected the ${name} anchor once in RNCAsyncStorage.mm, found ${n}.`
+        );
+    }
     // A changed line inside the anchor is a failure and writes nothing.
     const changed = original.replace(
       'value = RCTReadFile(filePath, key, errorOut);',
