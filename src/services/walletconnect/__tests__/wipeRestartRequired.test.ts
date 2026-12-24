@@ -15,6 +15,9 @@ const mockReject = jest.fn(async () => {});
 const mockEligibility = jest.fn();
 const mockClose = jest.fn(async () => {});
 const mockHeartbeatStop = jest.fn();
+const mockDisconnect = jest.fn(async (): Promise<void> => {});
+const mockSessionDelete = jest.fn(async () => {});
+let mockSessionTopics: string[] = [];
 const mockCore = {
   heartbeat: { stop: mockHeartbeatStop },
   pairing: { pairings: mockStore() },
@@ -22,6 +25,7 @@ const mockCore = {
   expirer: { keys: [] },
   history: { values: [] },
   relayer: {
+    connected: false,
     transportClose: mockClose,
     messages: { messages: new Map() },
     subscriber: {
@@ -44,7 +48,12 @@ jest.mock('../client', () => ({
       getCore: () => mockCore,
       getProvider: () => ({
         client: {
-          session: mockStore(),
+          session: {
+            keys: mockSessionTopics,
+            getAll: () => [],
+            delete: mockSessionDelete,
+          },
+          disconnect: mockDisconnect,
           proposal: mockStore(),
           pendingRequest: mockStore(),
           auth: {
@@ -185,6 +194,9 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockStorage.clear();
   mockInitialized = false;
+  mockSessionTopics = [];
+  mockCore.relayer.connected = false;
+  mockDisconnect.mockReset().mockResolvedValue(undefined);
   delete (globalThis as Record<string, unknown>)._walletConnectCore_;
   mockInitialize.mockImplementation(async () => {
     (globalThis as Record<string, unknown>)._walletConnectCore_ = mockCore;
@@ -541,4 +553,50 @@ test('kill before OK: real wipe preserves the marker, no reload; cold launch swe
   await load().service.initialize();
   expect(mockInitialize).toHaveBeenCalledTimes(2);
   expect(reloadAppAsync).not.toHaveBeenCalled();
+});
+
+test('a dApp notice that never settles delays the real wipe 2 seconds at most, with the marker written first', async () => {
+  jest.useFakeTimers();
+  const { service } = load();
+  await service.initialize();
+  mockCore.relayer.connected = true;
+  mockSessionTopics = ['t'];
+  mockDisconnect.mockImplementation(() => new Promise<void>(() => {}));
+  const { wipeAllLocalData } =
+    require('@/services/wipe') as typeof import('@/services/wipe');
+  let outcome: unknown = 'pending';
+  wipeAllLocalData().then(
+    () => (outcome = 'complete'),
+    (error: unknown) => (outcome = error)
+  );
+  await jest.advanceTimersByTimeAsync(1999);
+  expect(mockDisconnect).toHaveBeenCalledTimes(1);
+  expect(mockStorage.get(MARKER)).toBe('1');
+  expect(mockSessionDelete).not.toHaveBeenCalled();
+  expect(outcome).toBe('pending');
+  await jest.advanceTimersByTimeAsync(1);
+  expect(outcome).toBe('complete');
+  expect(mockSessionDelete).toHaveBeenCalledTimes(1);
+  expect(mockStorage.get(MARKER)).toBe('1');
+});
+test('a marker write that fails while dApps are told is reported only once the purge has run', async () => {
+  jest.useFakeTimers();
+  const { service } = load();
+  await service.initialize();
+  mockCore.relayer.connected = true;
+  mockSessionTopics = ['t'];
+  mockDisconnect.mockImplementation(() => new Promise<void>(() => {}));
+  jest
+    .spyOn(storage(), 'setItem')
+    .mockRejectedValueOnce(new Error('marker failed'));
+  let outcome: unknown = 'pending';
+  service.purgeLocalForWipe().then(
+    () => (outcome = 'resolved'),
+    (error: Error) => (outcome = error.message)
+  );
+  await jest.advanceTimersByTimeAsync(1999);
+  expect(outcome).toBe('pending');
+  await jest.advanceTimersByTimeAsync(1);
+  expect(mockSessionDelete).toHaveBeenCalledTimes(1);
+  expect(outcome).toBe('marker failed');
 });
