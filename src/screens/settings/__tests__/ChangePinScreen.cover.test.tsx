@@ -201,3 +201,23 @@ it('says how to unlock while still covered when the outcome is unknown', async (
     resetCoveredAlertsForTests();
   }
 });
+
+it('says once that the first PIN is set, and OK works over the lock it causes', async () => {
+  const native = jest.mocked(Alert.alert);
+  installCoveredAlerts();
+  try {
+    storage.getCredentialSource.mockResolvedValueOnce(null);
+    mockNavigation.goBack.mockClear();
+    await render(<ChangePinScreen />);
+    await enter(newPin);
+    await enter(newPin);
+    expect(native.mock.calls.map(([title]) => title)).toEqual(['Security Set']);
+    // A wallet that had no PIN locks once it has one; the cover comes up
+    // under the alert.
+    await act(async () => setCovered(true));
+    await act(async () => native.mock.calls[0][2]?.[0].onPress?.());
+    expect(mockNavigation.goBack).toHaveBeenCalledTimes(1);
+  } finally {
+    resetCoveredAlertsForTests();
+  }
+});

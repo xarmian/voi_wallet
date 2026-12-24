@@ -250,7 +250,9 @@ export default function ChangePinScreen() {
 
         await recheckAuthState();
 
-        Alert.alert(
+        // Each outcome shows even over the lock screen: it says which secret
+        // unlocks the wallet, and a first PIN locks it at once.
+        showAlertOverLock(
           isInitialSetup ? 'Security Set' : 'Updated',
           isInitialSetup
             ? `Your ${noun(newSource)} has been set up.`
@@ -270,13 +272,12 @@ export default function ChangePinScreen() {
           setNewPin('');
           setConfirmPin('');
           navigation.goBack();
-          // Over the lock screen: it says which secret unlocks the wallet.
           showAlertOverLock(
             "Couldn't confirm the change",
             `We couldn't confirm whether your new ${noun(newSource)} was saved, so the wallet is now locked. Unlock with your new ${noun(newSource)} first. If it isn't accepted, use your old ${noun(currentSource)}. If you use biometric unlock, turn it back on in Settings after unlocking.`
           );
         } else {
-          Alert.alert(
+          showAlertOverLock(
             'Error',
             `Failed to update: ${error instanceof Error ? error.message : 'Unknown error'}`
           );

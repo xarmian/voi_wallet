@@ -126,8 +126,8 @@ export function installCoveredAlerts(): void {
 /**
  * Shows an alert at once, whatever the cover, and its buttons always run. Only
  * for alerts that belong to the locked state itself: the lock and recovery
- * screens' own, the Delete Everything notices, and the one that says how to
- * unlock after a PIN change that could not be confirmed.
+ * screens' own, the Delete Everything notices, and how setting or changing the
+ * PIN ended.
  */
 export function showAlertOverLock(...args: AlertArgs): void {
   if (installed) installed.show(...args);
