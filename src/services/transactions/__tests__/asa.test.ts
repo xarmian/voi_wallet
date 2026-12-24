@@ -11,11 +11,7 @@ jest.mock('@/services/network', () => ({
 jest.mock('@/services/secure/keyManager', () => ({
   SecureKeyManager: {
     signTransaction: jest.fn(),
-    // An ed25519 signer: the builders resolve the fee scheme from it.
-    resolveSigningRoute: async (address: string) => ({
-      kind: 'software',
-      signingAddress: address,
-    }),
+    resolveSigningRoute: jest.fn(),
   },
 }));
 
@@ -34,6 +30,7 @@ import {
 const mockGetInstance = NetworkService.getInstance as unknown as jest.Mock;
 const mockSignTransaction =
   SecureKeyManager.signTransaction as unknown as jest.Mock;
+const mockResolveRoute = jest.mocked(SecureKeyManager.resolveSigningRoute);
 
 const ADDRESS = algosdk.generateAccount().addr.toString();
 const ASSET_ID = 31566704;
@@ -65,6 +62,11 @@ function serviceWith(assets: { assetId: number; amount: number }[]) {
 beforeEach(() => {
   jest.clearAllMocks();
   mockSignTransaction.mockResolvedValue(new Uint8Array([1]));
+  // An ed25519 signer: the builders resolve the fee scheme from it.
+  mockResolveRoute.mockImplementation(async (address) => ({
+    kind: 'software',
+    signingAddress: address,
+  }));
 });
 
 describe('ASA opt-in/opt-out signing network (TASK-425)', () => {
@@ -164,4 +166,40 @@ describe('ASA opt-in with too little balance', () => {
     const result = await validateAsaOptIn(ADDRESS, ASSET_ID);
     expect(result.error).toContain('Need 0.1 ALGO for');
   });
+});
+
+describe('an account an airgap signer signs for', () => {
+  const error =
+    "Adding or removing assets isn't available for air-gapped accounts yet.";
+  const NET = NetworkId.VOI_MAINNET;
+
+  // The screens validate before they ask for the PIN.
+  it.each([
+    ['opt-in', validateAsaOptIn, submitAsaOptIn, []],
+    [
+      'opt-out',
+      validateAsaOptOut,
+      submitAsaOptOut,
+      [{ assetId: ASSET_ID, amount: 0 }],
+    ],
+  ])(
+    'is refused before anything is signed: %s',
+    async (_name, validate, submit, assets) => {
+      mockGetInstance.mockReturnValue(serviceWith(assets));
+      mockResolveRoute.mockResolvedValue({
+        kind: 'remote-signer',
+        signingAddress: CREATOR,
+        rekeyedTo: CREATOR,
+      });
+      await expect(validate(ADDRESS, ASSET_ID, NET)).resolves.toEqual({
+        valid: false,
+        error,
+      });
+      expect(mockResolveRoute).toHaveBeenLastCalledWith(ADDRESS, NET);
+      await expect(submit(ASSET_ID, ADDRESS, NET, '1234')).rejects.toThrow(
+        error
+      );
+      expect(mockSignTransaction).not.toHaveBeenCalled();
+    }
+  );
 });

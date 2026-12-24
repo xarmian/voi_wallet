@@ -217,9 +217,9 @@ type EntrySigner =
  * strategy (PIN / biometric / a specific Ledger device) for the whole request.
  * Software keys share the wallet PIN, so any number of software accounts can be
  * served by one pass; a hardware device cannot be mixed with anything else.
- * Airgap signers are one class of their own: one QR exchange signs for all of
- * them. The device id isn't compared, because two accounts on one signer can
- * carry different ids.
+ * Airgap signers are one class of their own: one QR request names all of them.
+ * The device id isn't compared, because two accounts on one signer can carry
+ * different ids. A signer that lacks one of the keys refuses the whole request.
  */
 type AuthClass = string;
 
