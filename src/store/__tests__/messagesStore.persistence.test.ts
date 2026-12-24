@@ -165,20 +165,20 @@ it('writes an empty history again after clearing and adopting the same account',
   expect(writes()).toHaveLength(1);
 });
 
-it('saves the newest 200 messages and leaves short threads and session history intact', async () => {
+it('saves every message of a long conversation while the history is small', async () => {
   const rows = history(250);
   const short = history(10, 'B');
   await poll([...rows].reverse().concat(short));
   const disk = await saved();
   expect(store().threads.A.messages).toEqual(rows);
-  expect(disk.A.messages).toHaveLength(200);
-  expect(disk.A).toEqual({ ...store().threads.A, messages: rows.slice(-200) });
+  expect(disk.A.messages).toHaveLength(250);
+  expect(disk.A).toEqual(store().threads.A);
   expect(disk.B).toEqual(store().threads.B);
   await poll();
   expect(writes()).toHaveLength(0);
 });
 
-it('keeps an older failed send alongside the newest 200 messages', async () => {
+it('keeps an older failed send in a long conversation', async () => {
   const failed: Message = {
     id: 'pending-retry',
     threadId: 'A',
@@ -192,8 +192,7 @@ it('keeps an older failed send alongside the newest 200 messages', async () => {
   const rows = history(250);
   await poll(rows);
   const { messages } = (await saved()).A;
-  expect(messages).toHaveLength(201);
-  expect(messages).toEqual([failed, ...rows.slice(-200)]);
+  expect(messages).toEqual([failed, ...rows]);
   expect(store().threads.A.messages).toHaveLength(251);
 });
 
@@ -211,16 +210,190 @@ it('skips repeat writes when filtering a memory-only send from a long thread', a
   expect(writes()).toHaveLength(0);
 });
 
-it('recovers the greatest ingestion ID even when its timestamp falls outside the cap', async () => {
+it('recovers the greatest ingestion ID even when its message is the oldest', async () => {
   const rows = history(250);
   rows[0].sourceId = 500;
   await poll(rows);
   const maxId = Math.max(...store().threads.A.messages.map((m) => m.sourceId!));
   await AsyncStorage.removeItem(syncKey);
   await reload();
-  expect(store().threads.A.messages).toHaveLength(200);
+  expect(store().threads.A.messages).toHaveLength(250);
   expect(store().syncState.cursor).toBe(maxId);
 });
+
+// Android can't read back a row near 2 MB. A sealed row is ASCII, so its
+// length is its size.
+const MAX_ROW_LENGTH = 1_400_000;
+const FRIENDS = ['A', 'B', 'C', 'D', 'E', 'F'];
+const ids = (messages: Message[]) => messages.map((m) => m.id);
+const longHistory = (count: number, content: string, threadId = 'A') =>
+  history(count, threadId).map((m) => ({ ...m, content }));
+// About 2.4 MB, although no conversation is over 200 messages.
+const oversized = (content = 'x'.repeat(10_000)) =>
+  FRIENDS.flatMap((friend) => longHistory(40, content, friend));
+const rowLength = async () => (await AsyncStorage.getItem(historyKey))!.length;
+
+it('saves fewer messages of every conversation when the history is too large', async () => {
+  const rows = oversized();
+  await poll(rows);
+  expect(writes()).toHaveLength(1);
+  expect(await rowLength()).toBeLessThan(MAX_ROW_LENGTH);
+  const disk = await saved();
+  expect(Object.keys(disk)).toEqual(FRIENDS);
+  for (const friend of FRIENDS) {
+    const all = ids(rows.filter((m) => m.threadId === friend));
+    expect(ids(disk[friend].messages)).toEqual(all.slice(-10));
+    expect(disk[friend].lastMessage?.id).toBe(all[39]);
+    expect(ids(store().threads[friend].messages)).toEqual(all);
+    expect(store().threads[friend].unreadCount).toBe(40);
+  }
+});
+
+it.each([200, 100, 50, 25, 10, 1])(
+  'keeps %i messages of a conversation when that is the most that fits',
+  async (cap) => {
+    // The last message is saved twice: in the list and as lastMessage.
+    const content = 'x'.repeat(900_000 / (cap + 1));
+    const rows = longHistory(cap * 3, content);
+    await poll(rows);
+    expect(ids((await saved()).A.messages)).toEqual(ids(rows.slice(-cap)));
+    expect(await rowLength()).toBeLessThan(MAX_ROW_LENGTH);
+  }
+);
+
+it('keeps the newest message of every conversation even if that is too large', async () => {
+  const content = 'x'.repeat(300_000);
+  await poll([...longHistory(2, content), ...longHistory(2, content, 'B')]);
+  const disk = await saved();
+  expect(ids(disk.A.messages)).toEqual(['A2']);
+  expect(ids(disk.B.messages)).toEqual(['B2']);
+});
+
+it('keeps an older failed send and the greatest ingestion ID when the history is too large', async () => {
+  const failed: Message = {
+    id: 'pending-retry',
+    threadId: 'A',
+    direction: 'sent',
+    content: 'retry',
+    timestamp: 0,
+    status: 'failed',
+  };
+  await store().loadCachedThreads('ME');
+  store().addPendingMessage(failed);
+  const rows = oversized();
+  rows[0].sourceId = 500;
+  await poll(rows);
+  const { A } = await saved();
+  expect(ids(A.messages)).toEqual([failed.id, ...ids(rows.slice(30, 40))]);
+  expect(A.trimmedMaxSourceId).toBe(500);
+  await AsyncStorage.removeItem(syncKey);
+  await reload();
+  expect(store().syncState.cursor).toBe(500);
+});
+
+// Only the receiver's keys open a message, so what the user wrote can't be
+// read again from the chain.
+const asSent = (message: Message): Message => ({
+  ...message,
+  direction: 'sent',
+  sourceId: undefined,
+});
+
+it.each([
+  ['long', () => history(250), 250],
+  ['too large', oversized, 10],
+])(
+  'keeps every sent message of a conversation that is %s, also after a restart',
+  async (_size, makeRows, kept) => {
+    const rows = makeRows();
+    const mine = [asSent(rows[0]), asSent(rows[5])];
+    await store().loadCachedThreads('ME');
+    mine.forEach((message) => store().addMessage(message));
+    await poll(rows.filter((row) => mine.every(({ id }) => id !== row.id)));
+    await reload();
+    const chat = rows.filter((row) => row.threadId === 'A');
+    const held = store().threads.A.messages;
+    expect(held.filter((m) => m.direction === 'sent')).toMatchObject(
+      mine.map(({ id, content }) => ({ id, content, direction: 'sent' }))
+    );
+    expect(ids(store().threads.A.messages)).toEqual(
+      ids(chat).filter(
+        (id, i) => i >= chat.length - kept || ids(mine).includes(id)
+      )
+    );
+  }
+);
+
+it('keeps every sent message when it migrates a legacy history that is too large', async () => {
+  const rows = longHistory(250, 'x'.repeat(10_000)).map((row, i) =>
+    i < 20 ? asSent(row) : row
+  );
+  await AsyncStorage.setItem(
+    historyKey,
+    JSON.stringify({
+      A: {
+        friendAddress: 'A',
+        messages: rows,
+        lastMessageTimestamp: 0,
+        unreadCount: 0,
+      },
+    })
+  );
+  await reload();
+  expect(ids((await saved()).A.messages)).toEqual([
+    ...ids(rows.slice(0, 20)),
+    ...ids(rows.slice(-50)),
+  ]);
+});
+
+it('skips repeat writes while the history is too large', async () => {
+  await poll(oversized());
+  expect((await saved()).A.messages.length).toBeLessThan(40);
+  await poll();
+  expect(writes()).toHaveLength(0);
+  await poll([received(41)]);
+  expect(writes()).toHaveLength(1);
+  await poll();
+  expect(writes()).toHaveLength(0);
+});
+
+it('measures the history in bytes, not characters', async () => {
+  // 720,000 characters, but three times as many bytes.
+  await poll(oversized('あ'.repeat(3_000)));
+  expect(await rowLength()).toBeLessThan(MAX_ROW_LENGTH);
+  expect(Object.keys(await saved())).toEqual(FRIENDS);
+});
+
+it.each([
+  ['too large', oversized, 10],
+  ['small but long', () => history(250), 250],
+])(
+  'migrates a legacy history that is %s within the limit and keeps all of it in memory',
+  async (_size, makeRows, kept) => {
+    const rows = makeRows();
+    const threads: Record<string, MessageThread> = {};
+    for (const message of rows) {
+      const thread = (threads[message.threadId] ??= {
+        friendAddress: message.threadId,
+        messages: [],
+        lastMessageTimestamp: 0,
+        unreadCount: 0,
+      });
+      thread.messages.push(message);
+    }
+    await AsyncStorage.setItem(historyKey, JSON.stringify(threads));
+    await reload();
+    expect(await rowLength()).toBeLessThan(MAX_ROW_LENGTH);
+    const disk = await saved();
+    expect(Object.keys(disk)).toEqual(Object.keys(threads));
+    for (const [friend, { messages }] of Object.entries(threads)) {
+      expect(ids(disk[friend].messages)).toEqual(ids(messages.slice(-kept)));
+      expect(ids(store().threads[friend].messages)).toEqual(ids(messages));
+    }
+    await poll();
+    expect(writes()).toHaveLength(0);
+  }
+);
 
 it('excludes older history from unread counts when a recheck drains from zero', async () => {
   await poll(history(250).slice(-200));

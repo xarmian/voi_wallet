@@ -87,7 +87,13 @@ const POLLING_INTERVAL_MS = 30000; // 30 seconds (used when chat is open)
 // Page size for conversation fetches. A full sync pulls the newest window of
 // this many messages; incremental polls drain every page in the new range.
 const CONVERSATION_FETCH_LIMIT = 100;
-const MAX_PERSISTED_MESSAGES_PER_THREAD = 200;
+
+// Android can't read back a row near 2 MB, and encrypting the history makes it
+// a third larger. A history with more JSON than this keeps fewer received
+// messages per thread: the first of these limits that fits. A smaller one is
+// saved whole, since a trimmed thread has a gap between its older sent messages.
+const MAX_PERSISTED_HISTORY_BYTES = 1_000_000;
+const PERSISTED_MESSAGES_PER_THREAD = [Infinity, 200, 100, 50, 25, 10, 1];
 
 // Page size when reading back through a chat, and how many pages one call reads
 // while they show nothing new.
@@ -1460,9 +1466,7 @@ async function adoptAccount(
     ? await loadSyncState(userAddress, storedThreads)
     : { cursor: null };
   if (!isCurrent()) return false;
-  const migration = cache?.legacy
-    ? nonEmptyThreads(storedThreads, withoutMemoryOnlyPlaceholders)
-    : null;
+  const migration = cache?.legacy ? threadsForStorage(storedThreads) : null;
   const migrated = migration
     ? await writeThreadCache(userAddress, migration, isCurrent)
     : true;
@@ -1555,18 +1559,28 @@ function deduplicateThreads(threads: Record<string, MessageThread>) {
 
 // Filtering or trimming can create a new object. Reuse it while the immutable
 // source thread is unchanged, including on polls after a failed write.
-const storageThreads = new WeakMap<MessageThread, MessageThread>();
+const storageThreads = new WeakMap<MessageThread, Map<number, MessageThread>>();
 
-function threadForStorage(source: MessageThread): MessageThread {
-  const cached = storageThreads.get(source);
+function threadForStorage(
+  source: MessageThread,
+  maxMessages: number
+): MessageThread {
+  const byLimit =
+    storageThreads.get(source) ?? new Map<number, MessageThread>();
+  storageThreads.set(source, byLimit);
+  const cached = byLimit.get(maxMessages);
   if (cached) return cached;
   let thread = withoutMemoryOnlyPlaceholders(source);
-  // Threads are sorted by timestamp, oldest first. Keep older sends that
-  // still need confirmation or can be retried.
-  const start = thread.messages.length - MAX_PERSISTED_MESSAGES_PER_THREAD;
+  // Threads are sorted by timestamp, oldest first. A confirmed received message
+  // can be read again from the chain while its key is held. A sent one opens
+  // only with the receiver's keys, so this may be the only copy.
+  const start = thread.messages.length - maxMessages;
   if (start > 0) {
     const messages = thread.messages.filter(
-      (message, i) => i >= start || message.status !== 'confirmed'
+      (message, i) =>
+        i >= start ||
+        message.direction === 'sent' ||
+        message.status !== 'confirmed'
     );
     // A late-indexed row can have an old timestamp and the highest ID.
     const maxId = maxSourceId(thread.messages, thread.trimmedMaxSourceId);
@@ -1575,8 +1589,44 @@ function threadForStorage(source: MessageThread): MessageThread {
       thread.trimmedMaxSourceId = maxId;
     else delete thread.trimmedMaxSourceId;
   }
-  storageThreads.set(source, thread);
+  byLimit.set(maxMessages, thread);
   return thread;
+}
+
+// Stored threads are immutable too, so a poll measures only the changed ones.
+const storedSizes = new WeakMap<MessageThread, number>();
+
+/** UTF-8 size of a stored thread's JSON, with its key and separators. */
+function storedSize(address: string, thread: MessageThread): number {
+  let size = storedSizes.get(thread);
+  if (size === undefined) {
+    const json = JSON.stringify({ [address]: thread });
+    size = new TextEncoder().encode(json).length;
+    storedSizes.set(thread, size);
+  }
+  return size;
+}
+
+/**
+ * What to save of these threads: only those that have messages, and never a
+ * memory-only placeholder. Every thread keeps its newest message and all
+ * sent ones, even if that is over the size limit.
+ */
+function threadsForStorage(
+  threads: Record<string, MessageThread>
+): Record<string, MessageThread> {
+  let result: Record<string, MessageThread> = {};
+  for (const maxMessages of PERSISTED_MESSAGES_PER_THREAD) {
+    result = nonEmptyThreads(threads, (thread) =>
+      threadForStorage(thread, maxMessages)
+    );
+    const size = Object.entries(result).reduce(
+      (sum, [address, thread]) => sum + storedSize(address, thread),
+      0
+    );
+    if (size <= MAX_PERSISTED_HISTORY_BYTES) break;
+  }
+  return result;
 }
 
 /**
@@ -1591,9 +1641,7 @@ async function persistThreads(
 ): Promise<boolean> {
   if (cacheUnavailable || !storeHolds(userAddress)) return false;
   try {
-    // Only persist threads that have actual messages, and never a
-    // memory-only placeholder (TASK-454)
-    const threadsToSave = nonEmptyThreads(threads, threadForStorage);
+    const threadsToSave = threadsForStorage(threads);
     if (
       lastWrite?.address === userAddress &&
       sameThreads(threadsToSave, lastWrite.threads)
