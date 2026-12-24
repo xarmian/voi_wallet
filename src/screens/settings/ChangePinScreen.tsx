@@ -27,6 +27,7 @@ import { useThemeColors, useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { useAuth } from '@/contexts/AuthContext';
 import { PinChangeOutcomeUnknownError } from '@/types/wallet';
+import { showAlertOverLock } from '@/utils/coveredAlerts';
 
 const PASSPHRASE_MIN = AccountSecureStorage.PASSPHRASE_MIN_LENGTH;
 
@@ -269,7 +270,8 @@ export default function ChangePinScreen() {
           setNewPin('');
           setConfirmPin('');
           navigation.goBack();
-          Alert.alert(
+          // Over the lock screen: it says which secret unlocks the wallet.
+          showAlertOverLock(
             "Couldn't confirm the change",
             `We couldn't confirm whether your new ${noun(newSource)} was saved, so the wallet is now locked. Unlock with your new ${noun(newSource)} first. If it isn't accepted, use your old ${noun(currentSource)}. If you use biometric unlock, turn it back on in Settings after unlocking.`
           );
