@@ -16,6 +16,8 @@ import {
 } from './types';
 import { redactAddress, redactError } from '@/utils/logRedaction';
 
+const CACHE_LIFETIME_MS = 5 * 60 * 1000;
+
 export class EnvoiService implements NameProvider {
   readonly unresolvedMessage = 'Name not found';
 
@@ -24,6 +26,7 @@ export class EnvoiService implements NameProvider {
   private cache: EnvoiCache;
   private pendingNameRequests: Map<string, Promise<EnvoiNameInfo | null>>;
   private pendingAddressRequests: Map<string, Promise<EnvoiNameInfo | null>>;
+  private lastSweepAt = 0;
 
   private constructor(baseUrl: string) {
     this.config = {
@@ -65,6 +68,8 @@ export class EnvoiService implements NameProvider {
     if (!addresses.length) {
       return results;
     }
+
+    this.sweepCacheIfDue();
 
     // Filter valid addresses and check cache
     const validAddresses: string[] = [];
@@ -205,6 +210,8 @@ export class EnvoiService implements NameProvider {
       return null;
     }
 
+    this.sweepCacheIfDue();
+
     const cached = this.cache.namesByAddress.get(address);
     if (cached && !this.isCacheExpired(cached)) {
       if (!cached.isLoading) {
@@ -292,16 +299,12 @@ export class EnvoiService implements NameProvider {
 
       return nameInfo;
     } catch (error) {
+      // If a sweep removed the entry, a failure must not come back as a fresh
+      // "no name".
       const cached = this.cache.namesByAddress.get(address);
       if (cached) {
         this.cache.namesByAddress.set(address, {
           ...cached,
-          isLoading: false,
-        });
-      } else {
-        this.cache.namesByAddress.set(address, {
-          data: null,
-          timestamp: Date.now(),
           isLoading: false,
         });
       }
@@ -329,6 +332,8 @@ export class EnvoiService implements NameProvider {
     if (typeof name !== 'string' || !name.trim()) {
       return null;
     }
+
+    this.sweepCacheIfDue();
 
     const normalizedName = name.toLowerCase().trim();
     const pending = this.pendingAddressRequests.get(normalizedName);
@@ -542,21 +547,24 @@ export class EnvoiService implements NameProvider {
   }
 
   /**
-   * Clear cache entries older than 5 minutes
+   * Runs on every lookup, so it only compares times until a sweep is due.
    */
-  clearExpiredCache(): void {
+  private sweepCacheIfDue(): void {
     const now = Date.now();
-    const expireTime = 5 * 60 * 1000; // 5 minutes
+    if (now - this.lastSweepAt < CACHE_LIFETIME_MS) return;
+    this.lastSweepAt = now;
+    this.clearExpiredCache();
+  }
 
-    for (const [key, entry] of this.cache.namesByAddress.entries()) {
-      if (now - entry.timestamp > expireTime) {
-        this.cache.namesByAddress.delete(key);
-      }
-    }
-
-    for (const [key, entry] of this.cache.addressesByName.entries()) {
-      if (now - entry.timestamp > expireTime) {
-        this.cache.addressesByName.delete(key);
+  private clearExpiredCache(): void {
+    for (const entries of [
+      this.cache.namesByAddress,
+      this.cache.addressesByName,
+    ]) {
+      for (const [key, entry] of entries) {
+        if (this.isCacheExpired(entry)) {
+          entries.delete(key);
+        }
       }
     }
   }
@@ -617,9 +625,7 @@ export class EnvoiService implements NameProvider {
   }
 
   private isCacheExpired(entry: EnvoiCacheEntry): boolean {
-    const now = Date.now();
-    const maxAge = 5 * 60 * 1000; // 5 minutes
-    return now - entry.timestamp > maxAge;
+    return Date.now() - entry.timestamp > CACHE_LIFETIME_MS;
   }
 }
 
