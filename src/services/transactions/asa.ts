@@ -7,6 +7,7 @@ import {
   getActiveNetworkId,
 } from '@/services/network/activeNetwork';
 import { getNetworkConfig } from '@/services/network/config';
+import { boundedNodeRead } from '@/services/network/nodeRead';
 import { applyFalconPerByteFee, senderFeeParams } from './pqFees';
 
 export interface AsaOptInParams {
@@ -86,10 +87,9 @@ export async function buildAsaOptOutTransaction(
   // Get asset info if creator not provided
   let assetCreator = creator;
   if (!assetCreator) {
-    const assetInfo = await networkService
-      .getAlgodClient()
-      .getAssetByID(assetId)
-      .do();
+    const assetInfo = await boundedNodeRead(
+      networkService.getAlgodClient().getAssetByID(assetId).do()
+    );
     // algosdk >=3.8 types Asset.params as optional. Without params there is
     // no creator to close out to, and algosdk would reject the undefined
     // receiver anyway, so fail here with the not-found error.
@@ -100,10 +100,9 @@ export async function buildAsaOptOutTransaction(
   }
 
   // Get account info to determine balance
-  const accountInfo = await networkService
-    .getAlgodClient()
-    .accountInformation(from)
-    .do();
+  const accountInfo = await boundedNodeRead(
+    networkService.getAlgodClient().accountInformation(from).do()
+  );
   const assetHolding = accountInfo.assets?.find((asset) => {
     const holdingId = Number(asset.assetId);
     return holdingId === assetId;
@@ -157,10 +156,9 @@ export async function validateAsaOptIn(
     const networkService = NetworkService.getInstance(id);
 
     // Check if already opted in
-    const accountInfo = await networkService
-      .getAlgodClient()
-      .accountInformation(address)
-      .do();
+    const accountInfo = await boundedNodeRead(
+      networkService.getAlgodClient().accountInformation(address).do()
+    );
 
     if (!accountInfo) {
       return {
@@ -251,10 +249,9 @@ export async function validateAsaOptOut(
     const id = networkId ?? getActiveNetworkId();
     const networkService = NetworkService.getInstance(id);
 
-    const accountInfo = await networkService
-      .getAlgodClient()
-      .accountInformation(address)
-      .do();
+    const accountInfo = await boundedNodeRead(
+      networkService.getAlgodClient().accountInformation(address).do()
+    );
     const assetHolding = accountInfo.assets?.find((asset) => {
       const holdingId = Number(asset.assetId);
       return holdingId === assetId;
