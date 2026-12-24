@@ -38,7 +38,6 @@ import {
 import { AppModal } from '@/components/common/AppModal';
 import { ErrorStateView } from '@/components/common/ErrorStateView';
 import { StatusRegion } from '@/components/common/StatusRegion';
-import { Image } from 'expo-image';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useTheme } from '../../contexts/ThemeContext';
 import { Theme } from '../../constants/themes';
@@ -47,10 +46,7 @@ import { NetworkId } from '../../types/network';
 import { useWalletStore } from '../../store/walletStore';
 import { NetworkService } from '../../services/network';
 import { AccountBalance } from '../../types/wallet';
-import {
-  getTokenImageSource,
-  type TokenImageSource,
-} from '../../utils/tokenImages';
+import { SwapTokenIcon } from './SwapTokenIcon';
 import { getUserFacingMessage } from '@/utils/errorMapping';
 import { redactError } from '@/utils/logRedaction';
 import { unresolvedAssetAmount } from '@/utils/unresolvedAssets';
@@ -301,9 +297,6 @@ function TokenRow({
     item.id,
     peraEnabled
   );
-  const imageSource: TokenImageSource = details?.logoUrl
-    ? { type: 'uri', uri: details.logoUrl }
-    : getTokenImageSource(item, networkId);
   const tier = details?.tier ?? item.verificationTier;
 
   return (
@@ -314,24 +307,13 @@ function TokenRow({
     >
       {/* Token Icon */}
       <View style={styles.tokenIconContainer}>
-        {imageSource ? (
-          imageSource.type === 'uri' ? (
-            <Image
-              source={{ uri: imageSource.uri }}
-              style={styles.tokenIcon}
-              contentFit="cover"
-              cachePolicy="memory-disk"
-              recyclingKey={imageSource.uri}
-              placeholder={require('../../../assets/icon.png')}
-            />
-          ) : (
-            <Image source={imageSource.source} style={styles.tokenIcon} />
-          )
-        ) : (
-          <View style={styles.tokenIconPlaceholder}>
-            <Text style={styles.tokenIconText}>{item.symbol[0]}</Text>
-          </View>
-        )}
+        <SwapTokenIcon
+          token={item}
+          networkId={networkId}
+          size={40}
+          fontSize={18}
+          logoUrl={details?.logoUrl}
+        />
       </View>
 
       {/* Token Info */}
@@ -958,24 +940,6 @@ const createStyles = (theme: Theme) =>
     tokenIconContainer: {
       width: 40,
       height: 40,
-    },
-    tokenIcon: {
-      width: 40,
-      height: 40,
-      borderRadius: 20,
-    },
-    tokenIconPlaceholder: {
-      width: 40,
-      height: 40,
-      borderRadius: 20,
-      backgroundColor: `${theme.colors.primary}20`,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    tokenIconText: {
-      fontSize: 18,
-      fontWeight: '700',
-      color: theme.colors.primaryDark,
     },
     tokenInfo: { flexGrow: 1, flexBasis: 112, gap: 2 },
     tokenNameRow: {

@@ -19,7 +19,6 @@ import {
   Pressable,
 } from 'react-native';
 import { AppModal } from '@/components/common/AppModal';
-import { Image } from 'expo-image';
 import { Ionicons } from '@/components/common/Ionicons';
 import { Theme } from '../../constants/themes';
 import {
@@ -29,7 +28,7 @@ import {
 } from '../../services/swap/types';
 import { useNetworkStore } from '../../store/networkStore';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
-import { getTokenImageSource } from '../../utils/tokenImages';
+import { SwapTokenIcon } from './SwapTokenIcon';
 
 interface RouteDetailModalProps {
   visible: boolean;
@@ -237,47 +236,6 @@ export const RouteDetailModal: React.FC<RouteDetailModalProps> = ({
     }
   };
 
-  const renderTokenIcon = (
-    token: SwapToken | undefined,
-    fallbackSymbol: string
-  ) => {
-    if (!token) {
-      return (
-        <View style={styles.tokenIcon}>
-          <Text style={styles.tokenIconText}>{fallbackSymbol[0]}</Text>
-        </View>
-      );
-    }
-
-    const imageSource = getTokenImageSource(token, currentNetwork);
-
-    if (imageSource) {
-      if (imageSource.type === 'uri') {
-        return (
-          <Image
-            source={{ uri: imageSource.uri }}
-            style={styles.tokenIcon}
-            contentFit="cover"
-            cachePolicy="memory-disk"
-            recyclingKey={imageSource.uri}
-            placeholder={require('../../../assets/icon.png')}
-          />
-        );
-      } else {
-        return <Image source={imageSource.source} style={styles.tokenIcon} />;
-      }
-    }
-
-    // Fallback to placeholder
-    return (
-      <View style={styles.tokenIcon}>
-        <Text style={styles.tokenIconText}>
-          {token.symbol?.[0] || fallbackSymbol[0]}
-        </Text>
-      </View>
-    );
-  };
-
   const translateY = slideAnim.interpolate({
     inputRange: [0, 1],
     outputRange: [600, 0],
@@ -382,7 +340,12 @@ export const RouteDetailModal: React.FC<RouteDetailModalProps> = ({
                         {/* Token Pair */}
                         <View style={styles.tokenPair}>
                           <View style={styles.tokenInfo}>
-                            {renderTokenIcon(step.tokenIn, inputToken.symbol)}
+                            <SwapTokenIcon
+                              token={step.tokenIn}
+                              networkId={currentNetwork}
+                              size={28}
+                              fallbackSymbol={inputToken.symbol}
+                            />
                             <View style={styles.tokenFigures}>
                               <Text style={styles.tokenSymbol}>
                                 {step.tokenIn?.symbol || inputToken.symbol}
@@ -403,7 +366,12 @@ export const RouteDetailModal: React.FC<RouteDetailModalProps> = ({
                           />
 
                           <View style={styles.tokenInfo}>
-                            {renderTokenIcon(step.tokenOut, outputToken.symbol)}
+                            <SwapTokenIcon
+                              token={step.tokenOut}
+                              networkId={currentNetwork}
+                              size={28}
+                              fallbackSymbol={outputToken.symbol}
+                            />
                             <View style={styles.tokenFigures}>
                               <Text style={styles.tokenSymbol}>
                                 {step.tokenOut?.symbol || outputToken.symbol}
@@ -619,19 +587,6 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
       gap: theme.spacing.xs,
       width: '100%',
-    },
-    tokenIcon: {
-      width: 28,
-      height: 28,
-      borderRadius: 14,
-      backgroundColor: theme.colors.primary + '20',
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    tokenIconText: {
-      fontSize: theme.typography.body.fontSize,
-      fontWeight: '700',
-      color: theme.colors.primaryDark,
     },
     tokenSymbol: {
       fontSize: theme.typography.body.fontSize,
