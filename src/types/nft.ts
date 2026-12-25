@@ -57,6 +57,8 @@ export interface NFTIndexerResponse {
 export interface NFTCollectionResponse {
   currentRound: number;
   tokens: NFTToken[];
+  /** Set when some held assets couldn't be looked up, so NFTs may be missing. */
+  incomplete?: true;
   nextToken?: string;
 }
 

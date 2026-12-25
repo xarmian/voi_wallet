@@ -41,9 +41,16 @@ import { safeDappText } from '@/utils/dappText';
 import { useCurrentNetwork } from '@/store/networkStore';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { GlassCard } from '@/components/common/GlassCard';
+import { ErrorStateView } from '@/components/common/ErrorStateView';
 
 type TabType = 'my-nfts' | 'browse-collections';
 type ViewMode = 'my-nfts' | 'browse-collections' | 'collection-tokens';
+
+/** `open` starts from nothing; `refresh` keeps what is shown until it succeeds. */
+type Load = 'open' | 'refresh' | 'more';
+
+const LOAD_ERROR = "Couldn't load your NFTs.";
+const COLLECTION_LOAD_ERROR = "Couldn't load this collection's NFTs.";
 
 // NFTScreen lives in the NFT stack but can also navigate up to the Settings
 // tab (account management) and to root-level import screens.
@@ -86,10 +93,19 @@ function NetworkNFTs({ currentNetwork }: { currentNetwork: string }) {
   const [owned, setOwned] = useState<{
     accountKey: string;
     tokens: NFTToken[];
+    incomplete: boolean;
   } | null>(null);
-  const myNFTs = owned?.accountKey === accountKey ? owned.tokens : [];
+  const [ownedFailure, setOwnedFailure] = useState<{
+    accountKey: string;
+    error: unknown;
+  } | null>(null);
+  // Counts loads, so an older one's failure says nothing about the newest.
+  const ownedRun = useRef(0);
+  const hasMyNFTs = owned?.accountKey === accountKey;
+  const myNFTs = hasMyNFTs ? owned.tokens : [];
+  const myNFTsFailed = ownedFailure?.accountKey === accountKey;
   // With no active account there is nothing to load.
-  const isLoadingMyNFTs = !!address && owned?.accountKey !== accountKey;
+  const isLoadingMyNFTs = !!address && !hasMyNFTs && !myNFTsFailed;
   const [imageErrors, setImageErrors] = useState<Set<string>>(new Set());
   const [settingThemeNFT, setSettingThemeNFT] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -104,6 +120,10 @@ function NetworkNFTs({ currentNetwork }: { currentNetwork: string }) {
   const [loadingMoreTokens, setLoadingMoreTokens] = useState(false);
   const [nextTokensToken, setNextTokensToken] = useState<string | undefined>();
   const [hasMoreTokens, setHasMoreTokens] = useState(false);
+  const [tokensError, setTokensError] = useState<unknown>(null);
+  // Counts openings and refreshes of a collection; only the newest one's
+  // answers count.
+  const tokensRun = useRef(0);
 
   // Modals
   const [isAccountModalVisible, setIsAccountModalVisible] = useState(false);
@@ -124,15 +144,20 @@ function NetworkNFTs({ currentNetwork }: { currentNetwork: string }) {
   const loadMyNFTs = useCallback(() => {
     if (!address) return;
 
+    const run = ++ownedRun.current;
     return NFTService.fetchUserNFTs(address, currentNetwork)
-      .then(({ tokens }) => {
-        if (activeKeyRef.current === accountKey)
-          setOwned({ accountKey, tokens });
-      })
-      .catch(() => {
+      .then(({ tokens, incomplete = false }) => {
         if (activeKeyRef.current !== accountKey) return;
-        setOwned({ accountKey, tokens: [] });
-        Alert.alert('Error', 'Failed to load your NFTs. Please try again.');
+        if (incomplete && tokens.length === 0) {
+          throw new Error('No held asset could be looked up');
+        }
+        setOwned({ accountKey, tokens, incomplete });
+        setOwnedFailure(null);
+      })
+      .catch((error) => {
+        if (activeKeyRef.current !== accountKey || ownedRun.current !== run)
+          return;
+        setOwnedFailure({ accountKey, error });
       });
   }, [address, currentNetwork, accountKey]);
 
@@ -144,38 +169,43 @@ function NetworkNFTs({ currentNetwork }: { currentNetwork: string }) {
 
   useEffect(() => {
     if (selectedCollection && viewMode === 'collection-tokens') {
-      loadCollectionTokens(true);
+      loadCollectionTokens('open');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- loadCollectionTokens also tracks the page cursor, which must not reset pagination.
   }, [selectedCollection, viewMode, address, currentNetwork]);
 
   const loadCollectionTokens = useCallback(
-    async (reset = false) => {
+    async (load: Load) => {
       if (!selectedCollection) return;
 
+      const reset = load !== 'more';
+      const run = reset ? ++tokensRun.current : tokensRun.current;
+      const isCurrent = () =>
+        activeKeyRef.current === accountKey && tokensRun.current === run;
+      setLoadingMoreTokens(!reset);
+      if (load === 'open') {
+        setIsLoadingCollectionTokens(true);
+        setCollectionTokens([]);
+        setNextTokensToken(undefined);
+        setHasMoreTokens(false);
+        setTokensError(null);
+        // Drop the previous account's badges until this account's load lands.
+        setOwnershipMap(new Set());
+      }
+
+      // Only the Owned badges need this, so the items don't wait for it.
+      if (reset && address) {
+        NFTService.fetchUserNFTs(address, currentNetwork)
+          .then(({ tokens }) => {
+            if (isCurrent())
+              setOwnershipMap(NFTService.createOwnershipMap(tokens));
+          })
+          .catch((error) =>
+            console.error('Failed to check NFT ownership:', error)
+          );
+      }
+
       try {
-        if (reset) {
-          setIsLoadingCollectionTokens(true);
-          setCollectionTokens([]);
-          setNextTokensToken(undefined);
-          setHasMoreTokens(false);
-          // Drop the previous account's badges until this account's load lands.
-          setOwnershipMap(new Set());
-
-          // Load user's NFTs for ownership check
-          if (address) {
-            const userNFTs = await NFTService.fetchUserNFTs(
-              address,
-              currentNetwork
-            );
-            if (activeKeyRef.current !== accountKey) return;
-            const ownership = NFTService.createOwnershipMap(userNFTs.tokens);
-            setOwnershipMap(ownership);
-          }
-        } else {
-          setLoadingMoreTokens(true);
-        }
-
         const response = await NFTService.fetchTokensByCollection(
           currentNetwork,
           selectedCollection.contractId,
@@ -184,10 +214,11 @@ function NetworkNFTs({ currentNetwork }: { currentNetwork: string }) {
             nextToken: reset ? undefined : nextTokensToken,
           }
         );
-        if (activeKeyRef.current !== accountKey) return;
+        if (!isCurrent()) return;
 
         if (reset) {
           setCollectionTokens(response.tokens);
+          setTokensError(null);
         } else {
           setCollectionTokens((prev) => [...prev, ...response.tokens]);
         }
@@ -195,14 +226,18 @@ function NetworkNFTs({ currentNetwork }: { currentNetwork: string }) {
         setNextTokensToken(response.nextToken);
         setHasMoreTokens(!!response.nextToken);
       } catch (error) {
-        if (activeKeyRef.current !== accountKey) return;
+        if (!isCurrent()) return;
         console.error('Failed to load collection tokens:', error);
-        Alert.alert(
-          'Error',
-          'Failed to load collection tokens. Please try again.'
-        );
+        if (reset) {
+          setTokensError(error);
+        } else {
+          Alert.alert(
+            'Error',
+            'Failed to load collection tokens. Please try again.'
+          );
+        }
       } finally {
-        if (activeKeyRef.current === accountKey) {
+        if (isCurrent()) {
           setIsLoadingCollectionTokens(false);
           setLoadingMoreTokens(false);
         }
@@ -216,7 +251,7 @@ function NetworkNFTs({ currentNetwork }: { currentNetwork: string }) {
     if (viewMode === 'my-nfts') {
       await loadMyNFTs();
     } else if (viewMode === 'collection-tokens') {
-      await loadCollectionTokens(true);
+      await loadCollectionTokens('refresh');
     }
     setRefreshing(false);
   };
@@ -259,6 +294,7 @@ function NetworkNFTs({ currentNetwork }: { currentNetwork: string }) {
   };
 
   const handleBackToCollections = () => {
+    tokensRun.current++;
     setSelectedCollection(null);
     setViewMode('browse-collections');
     setCollectionTokens([]);
@@ -268,10 +304,11 @@ function NetworkNFTs({ currentNetwork }: { currentNetwork: string }) {
   const handleLoadMoreTokens = () => {
     if (
       !loadingMoreTokens &&
+      !refreshing &&
       hasMoreTokens &&
       viewMode === 'collection-tokens'
     ) {
-      loadCollectionTokens(false);
+      loadCollectionTokens('more');
     }
   };
 
@@ -445,8 +482,24 @@ function NetworkNFTs({ currentNetwork }: { currentNetwork: string }) {
     [theme, nftProvider]
   );
 
+  const renderLoadError = (
+    error: unknown,
+    fallbackMessage: string,
+    variant: 'block' | 'inline'
+  ) => (
+    <ErrorStateView
+      error={error}
+      fallbackMessage={fallbackMessage}
+      onRetry={onRefresh}
+      variant={variant}
+      style={styles.loadError}
+      testID="nfts-error"
+    />
+  );
+
   const renderContent = () => {
     if (viewMode === 'my-nfts') {
+      const hasNone = myNFTs.length === 0;
       if (isLoadingMyNFTs) {
         return (
           <View style={[styles.loadingContainer, tabBar.aboveBar]}>
@@ -466,24 +519,39 @@ function NetworkNFTs({ currentNetwork }: { currentNetwork: string }) {
       }
 
       return (
-        <NFTGridView
-          nfts={myNFTs}
-          onNFTPress={handleNFTPress}
-          onNFTLongPress={handleNFTPressLong}
-          theme={theme}
-          refreshing={refreshing}
-          onRefresh={onRefresh}
-          ListEmptyComponent={renderEmptyState}
-          ListFooterComponent={
-            networkCapability(currentNetwork, 'assetMetadata') &&
-            myNFTs.some((token) => token.asa?.source === 'pera') ? (
-              <PeraAttribution />
-            ) : undefined
-          }
-          processingNFTKey={settingThemeNFT}
-          imageErrors={imageErrors}
-          onImageError={handleImageError}
-        />
+        <>
+          {!hasNone &&
+            (myNFTsFailed
+              ? renderLoadError(ownedFailure.error, LOAD_ERROR, 'inline')
+              : owned?.incomplete &&
+                renderLoadError(
+                  null,
+                  "Some NFTs couldn't be loaded.",
+                  'inline'
+                ))}
+          <NFTGridView
+            nfts={myNFTs}
+            onNFTPress={handleNFTPress}
+            onNFTLongPress={handleNFTPressLong}
+            theme={theme}
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            ListEmptyComponent={
+              myNFTsFailed
+                ? renderLoadError(ownedFailure.error, LOAD_ERROR, 'block')
+                : renderEmptyState
+            }
+            ListFooterComponent={
+              networkCapability(currentNetwork, 'assetMetadata') &&
+              myNFTs.some((token) => token.asa?.source === 'pera') ? (
+                <PeraAttribution />
+              ) : undefined
+            }
+            processingNFTKey={settingThemeNFT}
+            imageErrors={imageErrors}
+            onImageError={handleImageError}
+          />
+        </>
       );
     } else if (viewMode === 'browse-collections') {
       return (
@@ -514,27 +582,40 @@ function NetworkNFTs({ currentNetwork }: { currentNetwork: string }) {
       }
 
       return (
-        <NFTGridView
-          nfts={collectionTokens}
-          onNFTPress={handleNFTPress}
-          onNFTLongPress={handleNFTPressLong}
-          theme={theme}
-          refreshing={refreshing}
-          onRefresh={onRefresh}
-          onEndReached={handleLoadMoreTokens}
-          processingNFTKey={settingThemeNFT}
-          imageErrors={imageErrors}
-          onImageError={handleImageError}
-          showOwnedBadge={true}
-          ownershipMap={ownershipMap}
-          ListFooterComponent={
-            loadingMoreTokens ? (
-              <View style={styles.loadingMoreContainer}>
-                <ActivityIndicator size="small" color={theme.colors.primary} />
-              </View>
-            ) : undefined
-          }
-        />
+        <>
+          {!!tokensError &&
+            collectionTokens.length > 0 &&
+            renderLoadError(tokensError, COLLECTION_LOAD_ERROR, 'inline')}
+          <NFTGridView
+            nfts={collectionTokens}
+            ListEmptyComponent={
+              tokensError
+                ? renderLoadError(tokensError, COLLECTION_LOAD_ERROR, 'block')
+                : undefined
+            }
+            onNFTPress={handleNFTPress}
+            onNFTLongPress={handleNFTPressLong}
+            theme={theme}
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            onEndReached={handleLoadMoreTokens}
+            processingNFTKey={settingThemeNFT}
+            imageErrors={imageErrors}
+            onImageError={handleImageError}
+            showOwnedBadge={true}
+            ownershipMap={ownershipMap}
+            ListFooterComponent={
+              loadingMoreTokens ? (
+                <View style={styles.loadingMoreContainer}>
+                  <ActivityIndicator
+                    size="small"
+                    color={theme.colors.primary}
+                  />
+                </View>
+              ) : undefined
+            }
+          />
+        </>
       );
     }
 
@@ -548,7 +629,9 @@ function NetworkNFTs({ currentNetwork }: { currentNetwork: string }) {
           title="NFTs"
           subtitle={
             viewMode === 'my-nfts'
-              ? `${myNFTs.length} NFT${myNFTs.length !== 1 ? 's' : ''}`
+              ? isLoadingMyNFTs || (myNFTsFailed && myNFTs.length === 0)
+                ? undefined
+                : `${myNFTs.length} NFT${myNFTs.length !== 1 ? 's' : ''}`
               : viewMode === 'collection-tokens' && selectedCollection
                 ? safeDappText(selectedCollection.name)
                 : 'Browse Collections'
@@ -610,6 +693,7 @@ function NetworkNFTs({ currentNetwork }: { currentNetwork: string }) {
 }
 
 const styles = StyleSheet.create({
+  loadError: { marginHorizontal: 16, marginVertical: 8 },
   tabContainer: {
     paddingHorizontal: 16,
     paddingTop: 12,

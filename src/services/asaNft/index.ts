@@ -51,6 +51,8 @@ interface Media {
 
 // Each network shares its slots across accounts and overlapping refreshes.
 // Cache only asset data. Ownership and freeze status come from the current account.
+// A lookup that found nothing gives null. With `failureTtl` one that failed does
+// too, for that long; without it, the lookup rejects and the next get repeats it.
 class LookupCache<T> {
   private readonly entries = new Map<
     string | number,
@@ -58,7 +60,10 @@ class LookupCache<T> {
   >();
   private readonly queue: (() => void)[] = [];
   private active = 0;
-  constructor(private readonly limit: number) {}
+  constructor(
+    private readonly limit: number,
+    private readonly failureTtl?: number
+  ) {}
 
   get(key: string | number, load: () => Promise<T | null>): Promise<T | null> {
     const existing = this.entries.get(key);
@@ -70,8 +75,12 @@ class LookupCache<T> {
         entry.expires = Date.now() + ASA_NFT.RESOLVED_TTL_MS;
         return value;
       },
-      () => {
-        entry.expires = Date.now() + ASA_NFT.RETRY_DELAY_MS;
+      (error) => {
+        if (this.failureTtl === undefined) {
+          this.entries.delete(key);
+          throw error;
+        }
+        entry.expires = Date.now() + this.failureTtl;
         return null;
       }
     );
@@ -93,8 +102,14 @@ class LookupCache<T> {
 
 class State {
   params = new LookupCache<Candidate>(ASA_NFT.PARAMS_CONCURRENCY);
-  media = new LookupCache<Media>(ASA_NFT.METADATA_CONCURRENCY);
-  notes = new LookupCache<Arc69Metadata>(ASA_NFT.NOTE_CONCURRENCY);
+  media = new LookupCache<Media>(
+    ASA_NFT.METADATA_CONCURRENCY,
+    ASA_NFT.RETRY_DELAY_MS
+  );
+  notes = new LookupCache<Arc69Metadata>(
+    ASA_NFT.NOTE_CONCURRENCY,
+    ASA_NFT.RETRY_DELAY_MS
+  );
 }
 const states = new Map<NetworkId, State>();
 function stateFor(networkId: NetworkId) {
@@ -197,6 +212,9 @@ export async function fetchOwnedAsaNfts(
       ).catch(() => undefined)
     : undefined;
   const results: (NFTToken | undefined)[] = new Array(holdings.length);
+  // Holdings known to be an NFT or not. The others were not looked up: the
+  // lookup failed or the time ran out.
+  const answered = new Set<number>();
 
   // Each pass stops waiting independently while shared lookups fill the caches.
   async function beforeDeadline<T>(
@@ -223,9 +241,13 @@ export async function fetchOwnedAsaNfts(
     const params = await beforeDeadline(
       state.params.get(id, () => getCandidate(service, id))
     );
+    if (params === null) answered.add(index);
     if (!params || Date.now() >= deadline) return;
     const tier = (await tiers)?.get(id);
-    if (tier === 'suspicious') return;
+    if (tier === 'suspicious') {
+      answered.add(index);
+      return;
+    }
     const { url, name, unitName, creator, total } = params;
     const arc19 = url.startsWith('template-ipfs://');
     const arc3 = isArc3(name, url);
@@ -258,10 +280,15 @@ export async function fetchOwnedAsaNfts(
       metadata: { name: name ?? 'Token #' + id },
     };
     // Publish the on-chain fallback before any potentially slow media request.
-    if (url) results[index] = base;
+    if (url) {
+      results[index] = base;
+      answered.add(index);
+    }
     const details = pera
       ? await beforeDeadline(pera.getAssetDetails(id))
       : undefined;
+    // Without a URL only these details can tell that it is an NFT.
+    if (Date.now() < deadline) answered.add(index);
     if (details?.tier === 'suspicious') {
       results[index] = undefined;
       return;
@@ -316,6 +343,7 @@ export async function fetchOwnedAsaNfts(
   return {
     currentRound,
     tokens: results.filter((token): token is NFTToken => !!token),
+    ...(answered.size < holdings.length && { incomplete: true as const }),
   };
 }
 

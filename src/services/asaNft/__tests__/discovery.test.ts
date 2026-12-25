@@ -467,6 +467,74 @@ it('resolves the metadata URI for a Pera ARC-3 collectible without a URL fragmen
   });
   expect(ipfs).not.toHaveBeenCalled();
 });
+describe('an incomplete list', () => {
+  const ids = (result: { tokens: { contractId: number }[] }) =>
+    result.tokens.map((token) => token.contractId);
+
+  it('is flagged when a lookup failed, and the next load asks for it again at once', async () => {
+    getAccountInfo.mockResolvedValue(account(holding(1), holding(2)));
+    getAssetInfo.mockImplementation(async (id: number) => {
+      if (id === 2) throw new Error('rate limited');
+      return asset(id);
+    });
+    const first = await load();
+    expect(ids(first)).toEqual([1]);
+    expect(first.incomplete).toBe(true);
+
+    getAssetInfo.mockImplementation(async (id: number) => asset(id));
+    const second = await load();
+    expect(ids(second)).toEqual([1, 2]);
+    expect(second.incomplete).toBeUndefined();
+    // Only the failed lookup was made again.
+    expect(getAssetInfo.mock.calls.map(([id]) => id)).toEqual([1, 2, 2]);
+  });
+
+  it('is flagged when the time budget ran out before a lookup answered', async () => {
+    getAccountInfo.mockResolvedValue(account(holding(1), holding(2)));
+    getAssetInfo.mockImplementation((id: number) =>
+      id === 2 ? new Promise(() => {}) : Promise.resolve(asset(id))
+    );
+    const loading = load();
+    await jest.advanceTimersByTimeAsync(20000);
+    const result = await loading;
+    expect(ids(result)).toEqual([1]);
+    expect(result.incomplete).toBe(true);
+  });
+
+  it.each<[string, () => void]>([
+    [
+      'an asset that is no NFT',
+      () => getAssetInfo.mockResolvedValue(asset(2001, { decimals: 6 })),
+    ],
+    [
+      'a deleted asset',
+      () => getAssetInfo.mockResolvedValue({ ...asset(2001), deleted: true }),
+    ],
+    ['an asset that is gone', () => getAssetInfo.mockResolvedValue(null)],
+    [
+      'an asset without a URL',
+      () => getAssetInfo.mockResolvedValue(asset(2001, { url: '' })),
+    ],
+    [
+      'an asset hidden as suspicious',
+      () => details.set(2001, { verification_tier: 'suspicious' }),
+    ],
+    ['missing metadata', () => ipfs.mockRejectedValue(new Error('offline'))],
+  ])('is not flagged for %s', async (_name, arrange) => {
+    arrange();
+    const result = await load();
+    expect(result.incomplete).toBeUndefined();
+  });
+
+  it('is not flagged for a picture that is slower than the time budget', async () => {
+    ipfs.mockImplementation(() => new Promise(() => {}));
+    const loading = load();
+    await jest.advanceTimersByTimeAsync(20000);
+    const result = await loading;
+    expect(result.tokens).toHaveLength(1);
+    expect(result.incomplete).toBeUndefined();
+  });
+});
 it('retains the asset verification tier when the chain document fails', async () => {
   details.set(2001, { verification_tier: 'verified' });
   ipfs.mockRejectedValue(new Error('offline'));

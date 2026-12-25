@@ -33,10 +33,17 @@ import { safeDappText } from '@/utils/dappText';
 import CollectionBrowser from '@/components/nft/CollectionBrowser';
 import NFTGridView from '@/components/nft/NFTGridView';
 import { NFTBackground } from '@/components/common/NFTBackground';
+import { ErrorStateView } from '@/components/common/ErrorStateView';
 import UniversalHeader from '@/components/common/UniversalHeader';
 
 type TabType = 'my-nfts' | 'browse-collections';
 type ViewMode = 'my-nfts' | 'browse-collections' | 'collection-tokens';
+
+/** `open` starts from nothing; `refresh` keeps what is shown until it succeeds. */
+type Load = 'open' | 'refresh' | 'more';
+
+const LOAD_ERROR = "Couldn't load your NFTs.";
+const COLLECTION_LOAD_ERROR = "Couldn't load this collection's NFTs.";
 
 export default function NFTThemeSettingsScreen() {
   const tabBar = useTabBarLayout();
@@ -62,8 +69,22 @@ export default function NFTThemeSettingsScreen() {
   const [viewMode, setViewMode] = useState<ViewMode>('my-nfts');
 
   // My NFTs data
-  const [myNFTs, setMyNFTs] = useState<NFTToken[]>([]);
-  const [isLoadingMyNFTs, setIsLoadingMyNFTs] = useState(true);
+  const [owned, setOwned] = useState<{
+    address: string;
+    tokens: NFTToken[];
+  } | null>(null);
+  const [ownedFailure, setOwnedFailure] = useState<{
+    address: string;
+    error: unknown;
+  } | null>(null);
+  // Counts loads, so an older one's failure says nothing about the newest.
+  const ownedRun = useRef(0);
+  const hasMyNFTs = !!owned && owned.address === activeAccount?.address;
+  const myNFTs = hasMyNFTs ? owned.tokens : [];
+  const myNFTsFailed =
+    !!ownedFailure && ownedFailure.address === activeAccount?.address;
+  const isLoadingMyNFTs = !hasMyNFTs && !myNFTsFailed;
+  const [refreshing, setRefreshing] = useState(false);
   const [processingNFT, setProcessingNFT] = useState<string | null>(null);
 
   // Collection tokens data
@@ -76,6 +97,10 @@ export default function NFTThemeSettingsScreen() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [nextToken, setNextToken] = useState<string | undefined>();
   const [hasMore, setHasMore] = useState(false);
+  const [tokensError, setTokensError] = useState<unknown>(null);
+  // Counts openings and reloads of a collection; only the newest one's
+  // answers count.
+  const tokensRun = useRef(0);
 
   // Load my NFTs on open and when the active account changes
   useEffect(() => {
@@ -98,16 +123,16 @@ export default function NFTThemeSettingsScreen() {
     setSelectedCollection(null);
   }
 
-  const loadMyNFTs = useCallback(async () => {
+  const loadMyNFTs = async () => {
     if (!activeAccount || themeNetwork === undefined) return;
 
     // Guard against a mid-flight account switch: a slow previous-account fetch
     // must not overwrite the newer account's list (same race as the collection
     // load below).
     const requestAddress = activeAccount.address;
+    const run = ++ownedRun.current;
 
     try {
-      setIsLoadingMyNFTs(true);
       const response = await NFTService.fetchUserNFTs(
         activeAccount.address,
         themeNetwork
@@ -116,47 +141,55 @@ export default function NFTThemeSettingsScreen() {
       const nftsWithImages = response.tokens.filter((token) =>
         NFTService.hasValidImage(token)
       );
-      setMyNFTs(nftsWithImages);
+      setOwned({ address: requestAddress, tokens: nftsWithImages });
+      setOwnedFailure(null);
     } catch (error) {
-      if (activeAccountAddressRef.current !== requestAddress) return;
+      if (
+        activeAccountAddressRef.current !== requestAddress ||
+        ownedRun.current !== run
+      )
+        return;
       console.error('Failed to load NFTs:', error);
-      Alert.alert('Error', 'Failed to load NFTs. Please try again.');
-    } finally {
-      if (activeAccountAddressRef.current === requestAddress) {
-        setIsLoadingMyNFTs(false);
-      }
+      setOwnedFailure({ address: requestAddress, error });
     }
-  }, [activeAccount, themeNetwork]);
+  };
 
   const loadCollectionTokens = useCallback(
-    async (reset = false) => {
+    async (load: Load) => {
       if (!selectedCollection || themeNetwork === undefined) return;
 
       // Address this load is for; compared against the live ref after each await
       // so a slow previous-account fetch can never overwrite a newer account's
       // ownership map / token list.
       const requestAddress = activeAccount?.address;
+      const reset = load !== 'more';
+      const run = reset ? ++tokensRun.current : tokensRun.current;
+      const isCurrent = () =>
+        activeAccountAddressRef.current === requestAddress &&
+        tokensRun.current === run;
+      setLoadingMore(!reset);
+      if (load === 'open') {
+        setIsLoadingCollectionTokens(true);
+        setCollectionTokens([]);
+        setNextToken(undefined);
+        setHasMore(false);
+        setTokensError(null);
+        setOwnershipMap(new Set());
+      }
+
+      // Only the Owned badges need this, so the items don't wait for it.
+      if (reset && requestAddress) {
+        NFTService.fetchUserNFTs(requestAddress, themeNetwork)
+          .then(({ tokens }) => {
+            if (isCurrent())
+              setOwnershipMap(NFTService.createOwnershipMap(tokens));
+          })
+          .catch((error) =>
+            console.error('Failed to check NFT ownership:', error)
+          );
+      }
 
       try {
-        if (reset) {
-          setIsLoadingCollectionTokens(true);
-          setCollectionTokens([]);
-          setNextToken(undefined);
-
-          // Load user's NFTs for ownership check
-          if (activeAccount) {
-            const userNFTs = await NFTService.fetchUserNFTs(
-              activeAccount.address,
-              themeNetwork
-            );
-            if (activeAccountAddressRef.current !== requestAddress) return;
-            const ownership = NFTService.createOwnershipMap(userNFTs.tokens);
-            setOwnershipMap(ownership);
-          }
-        } else {
-          setLoadingMore(true);
-        }
-
         const response = await NFTService.fetchTokensByCollection(
           themeNetwork,
           selectedCollection.contractId,
@@ -165,10 +198,11 @@ export default function NFTThemeSettingsScreen() {
             nextToken: reset ? undefined : nextToken,
           }
         );
-        if (activeAccountAddressRef.current !== requestAddress) return;
+        if (!isCurrent()) return;
 
         if (reset) {
           setCollectionTokens(response.tokens);
+          setTokensError(null);
         } else {
           setCollectionTokens((prev) => [...prev, ...response.tokens]);
         }
@@ -176,15 +210,20 @@ export default function NFTThemeSettingsScreen() {
         setNextToken(response.nextToken);
         setHasMore(!!response.nextToken);
       } catch (error) {
+        if (!isCurrent()) return;
         console.error('Failed to load collection tokens:', error);
-        Alert.alert(
-          'Error',
-          'Failed to load collection tokens. Please try again.'
-        );
+        if (reset) {
+          setTokensError(error);
+        } else {
+          Alert.alert(
+            'Error',
+            'Failed to load collection tokens. Please try again.'
+          );
+        }
       } finally {
-        // Only the load that still owns the active account clears the spinners,
-        // so a bailed stale load can't flip loading state under the newer one.
-        if (activeAccountAddressRef.current === requestAddress) {
+        // Only the newest load clears the spinners, so a bailed stale load
+        // can't flip loading state under the newer one.
+        if (isCurrent()) {
           setIsLoadingCollectionTokens(false);
           setLoadingMore(false);
         }
@@ -202,7 +241,7 @@ export default function NFTThemeSettingsScreen() {
   // body re-checks activeAccountAddressRef after each await.
   useEffect(() => {
     if (selectedCollection && viewMode === 'collection-tokens') {
-      loadCollectionTokens(true);
+      loadCollectionTokens('open');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on collection/viewMode/activeAccount?.address so ownership rebuilds on account switch; loadCollectionTokens omitted on purpose (its nextToken-tracking identity would double-fire the reset load) and is read at the current commit.
   }, [selectedCollection, viewMode, activeAccount?.address, themeNetwork]);
@@ -212,7 +251,18 @@ export default function NFTThemeSettingsScreen() {
     setViewMode('collection-tokens');
   };
 
+  const onRefresh = async () => {
+    setRefreshing(true);
+    if (viewMode === 'my-nfts') {
+      await loadMyNFTs();
+    } else if (viewMode === 'collection-tokens') {
+      await loadCollectionTokens('refresh');
+    }
+    setRefreshing(false);
+  };
+
   const handleBackToCollections = () => {
+    tokensRun.current++;
     setSelectedCollection(null);
     setViewMode('browse-collections');
     setCollectionTokens([]);
@@ -247,8 +297,13 @@ export default function NFTThemeSettingsScreen() {
   };
 
   const handleLoadMore = () => {
-    if (!loadingMore && hasMore && viewMode === 'collection-tokens') {
-      loadCollectionTokens(false);
+    if (
+      !loadingMore &&
+      !refreshing &&
+      hasMore &&
+      viewMode === 'collection-tokens'
+    ) {
+      loadCollectionTokens('more');
     }
   };
 
@@ -322,6 +377,21 @@ export default function NFTThemeSettingsScreen() {
     );
   };
 
+  const renderLoadError = (
+    error: unknown,
+    fallbackMessage: string,
+    variant: 'block' | 'inline'
+  ) => (
+    <ErrorStateView
+      error={error}
+      fallbackMessage={fallbackMessage}
+      onRetry={onRefresh}
+      variant={variant}
+      style={styles.loadError}
+      testID="nfts-error"
+    />
+  );
+
   const renderContent = () => {
     if (viewMode === 'my-nfts' || themeNetwork === undefined) {
       if (isLoadingMyNFTs && themeNetwork !== undefined) {
@@ -345,31 +415,42 @@ export default function NFTThemeSettingsScreen() {
 
       // Custom rendering to show selected badge
       return (
-        <NFTGridView
-          nfts={myNFTs}
-          onNFTPress={handleNFTSelect}
-          theme={theme}
-          processingNFTKey={processingNFT}
-          ListEmptyComponent={
-            <GlassSurface level={2} style={styles.emptyState}>
-              <View style={styles.tile}>
-                <Ionicons
-                  name="images-outline"
-                  size={36}
-                  color={theme.colors.primaryDark}
-                />
-              </View>
-              <Text
-                style={[
-                  styles.emptyStateText,
-                  { color: theme.colors.textSecondary },
-                ]}
-              >
-                No NFTs with images found
-              </Text>
-            </GlassSurface>
-          }
-        />
+        <>
+          {myNFTsFailed &&
+            myNFTs.length > 0 &&
+            renderLoadError(ownedFailure.error, LOAD_ERROR, 'inline')}
+          <NFTGridView
+            nfts={myNFTs}
+            onNFTPress={handleNFTSelect}
+            theme={theme}
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            processingNFTKey={processingNFT}
+            ListEmptyComponent={
+              myNFTsFailed ? (
+                renderLoadError(ownedFailure.error, LOAD_ERROR, 'block')
+              ) : (
+                <GlassSurface level={2} style={styles.emptyState}>
+                  <View style={styles.tile}>
+                    <Ionicons
+                      name="images-outline"
+                      size={36}
+                      color={theme.colors.primaryDark}
+                    />
+                  </View>
+                  <Text
+                    style={[
+                      styles.emptyStateText,
+                      { color: theme.colors.textSecondary },
+                    ]}
+                  >
+                    No NFTs with images found
+                  </Text>
+                </GlassSurface>
+              )
+            }
+          />
+        </>
       );
     } else if (viewMode === 'browse-collections') {
       return (
@@ -402,25 +483,37 @@ export default function NFTThemeSettingsScreen() {
       }
 
       return (
-        <NFTGridView
-          nfts={collectionTokens}
-          onNFTPress={handleNFTSelect}
-          theme={theme}
-          processingNFTKey={processingNFT}
-          onEndReached={handleLoadMore}
-          showOwnedBadge={true}
-          ownershipMap={ownershipMap}
-          ListFooterComponent={
-            loadingMore ? (
-              <View style={styles.loadingMoreContainer}>
-                <ActivityIndicator
-                  size="small"
-                  color={theme.colors.primaryDark}
-                />
-              </View>
-            ) : undefined
-          }
-        />
+        <>
+          {!!tokensError &&
+            collectionTokens.length > 0 &&
+            renderLoadError(tokensError, COLLECTION_LOAD_ERROR, 'inline')}
+          <NFTGridView
+            nfts={collectionTokens}
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            ListEmptyComponent={
+              tokensError
+                ? renderLoadError(tokensError, COLLECTION_LOAD_ERROR, 'block')
+                : undefined
+            }
+            onNFTPress={handleNFTSelect}
+            theme={theme}
+            processingNFTKey={processingNFT}
+            onEndReached={handleLoadMore}
+            showOwnedBadge={true}
+            ownershipMap={ownershipMap}
+            ListFooterComponent={
+              loadingMore ? (
+                <View style={styles.loadingMoreContainer}>
+                  <ActivityIndicator
+                    size="small"
+                    color={theme.colors.primaryDark}
+                  />
+                </View>
+              ) : undefined
+            }
+          />
+        </>
       );
     }
 
@@ -497,6 +590,7 @@ const createStyles = (theme: Theme) =>
     collectionHeaderSub: {
       fontSize: 13,
     },
+    loadError: { marginHorizontal: theme.spacing.md, marginVertical: 8 },
     loadingContainer: {
       marginHorizontal: theme.spacing.md,
       marginVertical: 'auto',
