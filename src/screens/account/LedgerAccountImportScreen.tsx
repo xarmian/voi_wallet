@@ -262,6 +262,25 @@ const LedgerAccountImportScreen: React.FC<Props> = ({ navigation, route }) => {
     }
   }, [isOnboarding, navigation]);
 
+  const continueAfterImport = useCallback(() => {
+    const attempt = async () => {
+      try {
+        await completeAfterImport();
+      } catch (error) {
+        console.error('Ledger onboarding completion failed:', error);
+        Alert.alert(
+          "Couldn't Continue",
+          "The next step couldn't be opened. Accounts you imported are saved. Try again.",
+          [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Try Again', onPress: attempt },
+          ]
+        );
+      }
+    };
+    return attempt();
+  }, [completeAfterImport]);
+
   const handleScanAccounts = useCallback(async () => {
     const device = ensureDeviceConnected();
     if (!device) {
@@ -481,11 +500,7 @@ const LedgerAccountImportScreen: React.FC<Props> = ({ navigation, route }) => {
       if (isOnboarding) {
         alertButtons.unshift({
           text: 'Continue',
-          onPress: () => {
-            completeAfterImport().catch((error) => {
-              console.error('Ledger onboarding completion failed:', error);
-            });
-          },
+          onPress: continueAfterImport,
         });
       }
 
@@ -507,7 +522,7 @@ const LedgerAccountImportScreen: React.FC<Props> = ({ navigation, route }) => {
   }, [
     accountLabels,
     accounts,
-    completeAfterImport,
+    continueAfterImport,
     dispatch,
     ensureDeviceConnected,
     handleScanAccounts,
@@ -552,11 +567,7 @@ const LedgerAccountImportScreen: React.FC<Props> = ({ navigation, route }) => {
         Alert.alert('All Done!', message, [
           {
             text: 'Continue',
-            onPress: () => {
-              completeAfterImport().catch((error) => {
-                console.error('Ledger onboarding completion failed:', error);
-              });
-            },
+            onPress: continueAfterImport,
           },
         ]);
       } else {
@@ -565,7 +576,7 @@ const LedgerAccountImportScreen: React.FC<Props> = ({ navigation, route }) => {
         ]);
       }
     },
-    [completeAfterImport, isOnboarding, navigation]
+    [continueAfterImport, isOnboarding, navigation]
   );
 
   const handleSkipAuthDiscovery = useCallback(() => {
@@ -576,15 +587,11 @@ const LedgerAccountImportScreen: React.FC<Props> = ({ navigation, route }) => {
         { text: 'Cancel', style: 'cancel' },
         {
           text: isOnboarding ? 'Skip and Continue' : 'Skip',
-          onPress: () => {
-            completeAfterImport().catch((error) => {
-              console.error('Ledger onboarding completion failed:', error);
-            });
-          },
+          onPress: continueAfterImport,
         },
       ]
     );
-  }, [completeAfterImport, isOnboarding]);
+  }, [continueAfterImport, isOnboarding]);
 
   const deviceSummary = useMemo(() => {
     if (!selectedDevice) {
