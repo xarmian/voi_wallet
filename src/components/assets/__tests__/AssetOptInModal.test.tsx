@@ -338,3 +338,22 @@ describe('a check that settles after its asset is no longer selected', () => {
     expect(view.queryByText(/timed out/)).toBeNull();
   });
 });
+
+it('a failed ticker search says so, not that there is no such asset', async () => {
+  jest.spyOn(console, 'error').mockImplementation(() => {});
+  jest
+    .spyOn(global, 'fetch')
+    .mockResolvedValueOnce({
+      ok: true,
+      text: async () => JSON.stringify({ assets: [] }),
+    } as Response)
+    .mockResolvedValueOnce({
+      ok: false,
+      status: 429,
+      statusText: 'Too Many Requests',
+      text: async () => '',
+    } as Response);
+  const view = await search('USDC');
+  expect(view.getByText(/^Error searching for assets: /)).toBeTruthy();
+  expect(view.queryByText('No assets found')).toBeNull();
+});

@@ -2310,14 +2310,18 @@ export class NetworkService {
 
         const unitResponse = await this.indexerSearchGet(unitUrl);
 
-        if (unitResponse.ok) {
-          const unitData = await unitResponse.json();
-
-          return {
-            assets: (unitData.assets || []).map(toAssetSearchResult),
-            nextToken: unitData.nextToken,
-          };
+        if (!unitResponse.ok) {
+          throw new Error(
+            `HTTP ${unitResponse.status}: ${unitResponse.statusText}`
+          );
         }
+
+        const unitData = await unitResponse.json();
+
+        return {
+          assets: (unitData.assets || []).map(toAssetSearchResult),
+          nextToken: unitData.nextToken,
+        };
       }
 
       return {
