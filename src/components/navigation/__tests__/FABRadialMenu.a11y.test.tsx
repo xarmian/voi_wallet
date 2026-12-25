@@ -1,6 +1,6 @@
 import React from 'react';
 import { StyleSheet } from 'react-native';
-import { fireEvent, render } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 
 import { FABRadialMenu } from '../FABRadialMenu';
 
@@ -11,8 +11,9 @@ jest.mock('@/store/groupsStore', () => ({
   useGroupUnreadCount: () => mockGroups,
 }));
 
+const mockNavigate = jest.fn();
 jest.mock('@react-navigation/native', () => ({
-  useNavigation: () => ({ navigate: jest.fn() }),
+  useNavigation: () => ({ navigate: mockNavigate }),
 }));
 
 jest.mock('react-native-safe-area-context', () => ({
@@ -33,7 +34,7 @@ jest.mock('@/store/walletStore', () => ({
   useActiveAccount: () => null,
 }));
 
-// The FAB's items follow the active network: Voi, which has them all.
+// The FAB's items follow the active network: Voi, which has all but Staking.
 jest.mock('@/store/networkStore', () => ({
   useCurrentNetworkConfig: () =>
     require('@/services/network/config').getNetworkConfig('voi-mainnet'),
@@ -174,8 +175,137 @@ describe('FABRadialMenu accessibility', () => {
 });
 
 describe('FABRadialMenu items', () => {
+  const LABELS = [
+    'Discover',
+    'Swap Tokens',
+    'Send Tokens',
+    'Receive Tokens',
+    'Claim Tokens',
+    'Messages',
+  ];
+
+  beforeEach(() => {
+    mockNavigate.mockClear();
+  });
+
   afterEach(() => {
     mockFontScale = 1;
+  });
+
+  // The closed menu's cards lie invisible behind the button. At a large text
+  // size they are wide enough to reach the tabs on either side of it.
+  it.each(LABELS)(
+    'leaves taps to the tab bar while closed: %s',
+    async (label) => {
+      mockFontScale = 2;
+      const { getByLabelText } = await render(<FABRadialMenu />);
+
+      await fireEvent.press(getByLabelText(label));
+
+      expect(mockNavigate).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(LABELS)(
+    'opens its screen from the open menu, then takes no more taps: %s',
+    async (label) => {
+      const { getByTestId, getByLabelText } = await render(<FABRadialMenu />);
+
+      await fireEvent.press(getByTestId('fab-button'));
+      await fireEvent.press(getByLabelText(label));
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
+
+      await fireEvent.press(getByLabelText(label));
+      expect(mockNavigate).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  // A card opens its screen only when the closing animation ends. So these open
+  // the menu all the way, and let it close before they look.
+  describe('while the menu closes', () => {
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
+
+    const letItSettle = () =>
+      act(async () => {
+        jest.advanceTimersByTime(3000);
+      });
+
+    // Its animated pointerEvents stay at the closed value here, which would
+    // block a press, so the tap is sent as a click.
+    const tapBackdrop = (
+      getByTestId: Awaited<ReturnType<typeof render>>['getByTestId']
+    ) => {
+      const backdrop = getByTestId('fab-backdrop', {
+        includeHiddenElements: true,
+      });
+      return fireEvent(backdrop.children[0] as typeof backdrop, 'click', {
+        stopPropagation: jest.fn(),
+      });
+    };
+
+    it('leaves taps to the tab bar once the button closes it', async () => {
+      const { getByTestId, getByLabelText } = await render(<FABRadialMenu />);
+
+      await fireEvent.press(getByTestId('fab-button'));
+      await letItSettle();
+      await fireEvent.press(getByTestId('fab-button'));
+      await fireEvent.press(getByLabelText('Receive Tokens'));
+      await letItSettle();
+
+      expect(mockNavigate).not.toHaveBeenCalled();
+    });
+
+    // The second tap of a double tap goes through the card to the backdrop.
+    it('still opens the card when the next tap lands on the backdrop', async () => {
+      const { getByTestId, getByLabelText } = await render(<FABRadialMenu />);
+
+      await fireEvent.press(getByTestId('fab-button'));
+      await letItSettle();
+      await fireEvent.press(getByLabelText('Send Tokens'));
+      await tapBackdrop(getByTestId);
+      await letItSettle();
+
+      expect(mockNavigate).toHaveBeenCalledTimes(1);
+      expect(mockNavigate).toHaveBeenCalledWith(
+        'Main',
+        expect.objectContaining({
+          params: expect.objectContaining({ screen: 'Send' }),
+        })
+      );
+    });
+
+    it('closes from the backdrop without opening a screen', async () => {
+      const { getByTestId } = await render(<FABRadialMenu />);
+
+      await fireEvent.press(getByTestId('fab-button'));
+      await letItSettle();
+      await tapBackdrop(getByTestId);
+      await letItSettle();
+
+      expect(getByTestId('fab-button').props.accessibilityLabel).toBe(
+        'Open actions menu'
+      );
+      expect(mockNavigate).not.toHaveBeenCalled();
+    });
+
+    it('opens the card that was tapped first', async () => {
+      const { getByTestId, getByLabelText } = await render(<FABRadialMenu />);
+
+      await fireEvent.press(getByTestId('fab-button'));
+      await letItSettle();
+      await fireEvent.press(getByLabelText('Send Tokens'));
+      await fireEvent.press(getByLabelText('Receive Tokens'));
+      await letItSettle();
+
+      expect(mockNavigate).toHaveBeenCalledTimes(1);
+      expect(mockNavigate).toHaveBeenCalledWith(
+        'Main',
+        expect.objectContaining({
+          params: expect.objectContaining({ screen: 'Send' }),
+        })
+      );
+    });
   });
 
   it.each([
