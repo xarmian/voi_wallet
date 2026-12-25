@@ -57,7 +57,8 @@ export class EnvoiService implements NameProvider {
   }
 
   /**
-   * Resolve VOI names for multiple addresses at once
+   * Resolve VOI names for multiple addresses at once. An address whose lookup
+   * failed is left out.
    */
   async getNames(
     addresses: string[]
@@ -145,15 +146,24 @@ export class EnvoiService implements NameProvider {
       });
 
       const forwardAddresses = new Map<string, string>();
+      const unchecked = new Set<string>();
       await Promise.all(
         [...names].map(async (name) => {
-          const forward = await this.getAddress(name);
-          if (forward) forwardAddresses.set(name, forward.address);
+          try {
+            const forward = await this.getAddress(name);
+            if (forward) forwardAddresses.set(name, forward.address);
+          } catch {
+            unchecked.add(name);
+          }
         })
       );
 
       // Write the reverse results after all forward lookups update the cache.
       for (const { address, entry } of entries) {
+        if (unchecked.has(entry?.name)) {
+          this.dropPlaceholder(this.cache.namesByAddress, address);
+          continue;
+        }
         let nameInfo: EnvoiNameInfo | null = null;
         if (
           entry &&
@@ -179,16 +189,8 @@ export class EnvoiService implements NameProvider {
 
       return results;
     } catch (error) {
-      // Clear loading state on error
       for (const address of uncachedAddresses) {
-        const cached = this.cache.namesByAddress.get(address);
-        if (cached) {
-          this.cache.namesByAddress.set(address, {
-            ...cached,
-            isLoading: false,
-          });
-        }
-        results.set(address, null);
+        this.dropPlaceholder(this.cache.namesByAddress, address);
       }
 
       if (error instanceof EnvoiApiError) {
@@ -204,7 +206,12 @@ export class EnvoiService implements NameProvider {
   /**
    * Resolve VOI name for a given address
    */
-  async getName(address: string): Promise<EnvoiNameInfo | null> {
+  getName(address: string): Promise<EnvoiNameInfo | null> {
+    // The failure is logged where it happens.
+    return this.lookUpName(address).catch(() => null);
+  }
+
+  async lookUpName(address: string): Promise<EnvoiNameInfo | null> {
     if (!algosdk.isValidAddress(address)) {
       return null;
     }
@@ -298,34 +305,26 @@ export class EnvoiService implements NameProvider {
 
       return nameInfo;
     } catch (error) {
-      // If a sweep removed the entry, a failure must not come back as a fresh
-      // "no name".
-      const cached = this.cache.namesByAddress.get(address);
-      if (cached) {
-        this.cache.namesByAddress.set(address, {
-          ...cached,
-          isLoading: false,
-        });
-      }
+      this.dropPlaceholder(this.cache.namesByAddress, address);
 
       if (error instanceof EnvoiApiError) {
         console.warn('Envoi API error:', error.message);
-        return null;
+      } else {
+        console.error(
+          'Failed to resolve Envoi name:',
+          redactAddress(address),
+          redactError(error)
+        );
       }
-
-      console.error(
-        'Failed to resolve Envoi name:',
-        redactAddress(address),
-        redactError(error)
-      );
-      return null;
+      throw error;
     } finally {
       this.pendingNameRequests.delete(address);
     }
   }
 
   /**
-   * Resolve address for a given VOI name
+   * Resolve address for a given VOI name. Null means that the name does not
+   * exist; a failed lookup rejects.
    */
   async getAddress(name: string): Promise<EnvoiNameInfo | null> {
     if (typeof name !== 'string' || !name.trim()) {
@@ -391,22 +390,23 @@ export class EnvoiService implements NameProvider {
         (item: any) => (item?.name || '').toLowerCase() === normalizedName
       );
 
-      if (!entry?.address) {
-        throw new EnvoiApiError('Address not found for Envoi name');
+      if (!entry?.address || !algosdk.isValidAddress(entry.address)) {
+        console.warn('Envoi has no usable address for a name');
+        this.cache.addressesByName.set(normalizedName, {
+          data: null,
+          timestamp: Date.now(),
+          isLoading: false,
+        });
+        return null;
       }
 
       const nameInfo: EnvoiNameInfo = {
         name: entry.name,
-        address: entry.address || '',
+        address: entry.address,
         avatar: entry.metadata?.avatar,
         bio: entry.metadata?.bio,
         socialLinks: entry.metadata,
       };
-
-      // Validate the address
-      if (!algosdk.isValidAddress(nameInfo.address)) {
-        throw new EnvoiApiError('Invalid address returned from Envoi API');
-      }
 
       // Cache the result
       this.cache.addressesByName.set(normalizedName, {
@@ -424,22 +424,14 @@ export class EnvoiService implements NameProvider {
 
       return nameInfo;
     } catch (error) {
-      // Clear loading state on error
-      const cached = this.cache.addressesByName.get(normalizedName);
-      if (cached) {
-        this.cache.addressesByName.set(normalizedName, {
-          ...cached,
-          isLoading: false,
-        });
-      }
+      this.dropPlaceholder(this.cache.addressesByName, normalizedName);
 
       if (error instanceof EnvoiApiError) {
         console.warn('Envoi API error:', error.message);
-        return null;
+      } else {
+        console.error('Failed to resolve Envoi address:', redactError(error));
       }
-
-      console.error('Failed to resolve Envoi address:', redactError(error));
-      return null;
+      throw error;
     }
   }
 
@@ -546,6 +538,17 @@ export class EnvoiService implements NameProvider {
   }
 
   /**
+   * After a failed lookup: without the entry written before the request, the
+   * next one asks again. An answer that arrived meanwhile stays.
+   */
+  private dropPlaceholder(
+    entries: Map<string, EnvoiCacheEntry>,
+    key: string
+  ): void {
+    if (entries.get(key)?.isLoading) entries.delete(key);
+  }
+
+  /**
    * Runs on every lookup, so it only compares times until a sweep is due.
    */
   private sweepCacheIfDue(): void {
@@ -583,8 +586,7 @@ export class EnvoiService implements NameProvider {
   private async fetchWithRetry(url: string): Promise<BufferedResponse> {
     // TASK-191: offline → skip the ladder instead of burning every attempt and
     // its backoff. A plain Error matches what the exhausted ladder throws, so
-    // the callers that turn a failure into `null` (name unresolved) behave
-    // exactly as they do today — just sooner.
+    // callers treat it as the same failure — just sooner.
     if (shouldSkipForOffline('envoi')) {
       throw new Error(
         'Offline: skipped request without attempting the network'

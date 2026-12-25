@@ -1,3 +1,4 @@
+import { NAME_LOOKUP_FAILED_TEXT } from '@/services/names/types';
 import type { NetworkId } from './network';
 
 export interface FriendNetworkName {
@@ -82,6 +83,12 @@ export class FriendNotFoundError extends FriendError {
 export class InvalidEnvoiNameError extends FriendError {
   constructor(name: string) {
     super(`Invalid or unresolved name "${name}"`, 'INVALID_ENVOI_NAME');
+  }
+}
+
+export class NameLookupFailedError extends FriendError {
+  constructor() {
+    super(NAME_LOOKUP_FAILED_TEXT, 'NAME_LOOKUP_FAILED');
   }
 }
 

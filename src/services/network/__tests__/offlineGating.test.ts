@@ -332,7 +332,8 @@ describe('offline gating of retry ladders (TASK-191)', () => {
           cache: { namesByAddress: Map<string, { isLoading: boolean }> };
         }
       ).cache.namesByAddress;
-      expect(cache.get(address)?.isLoading).toBe(false);
+      // No entry is left, so the next lookup asks again.
+      expect(cache.has(address)).toBe(false);
 
       const pending = (
         envoi as unknown as { pendingNameRequests: Map<string, unknown> }

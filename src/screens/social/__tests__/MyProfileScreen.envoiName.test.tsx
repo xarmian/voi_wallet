@@ -1,0 +1,76 @@
+import React from 'react';
+import { fireEvent, render } from '@testing-library/react-native';
+import MyProfileScreen from '../MyProfileScreen';
+
+const mockReload = jest.fn(async () => {});
+let mockName: {
+  nameInfo: { name: string } | null;
+  isLoading: boolean;
+  failed: boolean;
+};
+jest.mock('@/store/walletStore', () => ({
+  useActiveAccount: () => ({ id: 'a', address: 'ADDR', type: 'standard' }),
+  useAccountEnvoiName: () => ({ ...mockName, reload: mockReload }),
+}));
+jest.mock('@/services/wallet/falconAddressCopy', () => ({}));
+jest.mock('expo-clipboard', () => ({}));
+jest.mock('@/store/networkStore', () => ({
+  useCurrentNetworkConfig: () =>
+    require('@/services/network/config').NETWORK_REGISTRY[0],
+}));
+jest.mock('@react-navigation/native', () => ({
+  useNavigation: () => ({ goBack: jest.fn() }),
+}));
+jest.mock('@/contexts/ThemeContext', () => ({
+  useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
+}));
+jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
+jest.mock('react-native-safe-area-context', () => ({
+  SafeAreaView: ({ children }: { children: React.ReactNode }) => children,
+}));
+jest.mock('@/components/common/UniversalHeader', () => () => null);
+jest.mock('@/components/envoi/EnvoiProfileCard', () => () => null);
+jest.mock('@/components/common/NFTBackground', () => ({
+  NFTBackground: ({ children }: { children: React.ReactNode }) => children,
+}));
+
+const NONE = 'You have not linked an Envoi name to this account yet.';
+const REGISTER = 'Register at envoi.sh';
+const FAILED = "Couldn't check your Envoi name.";
+
+it('says that a failed lookup could not be checked, with Retry', async () => {
+  mockName = { nameInfo: null, isLoading: false, failed: true };
+  const view = await render(<MyProfileScreen />);
+  expect(view.getByText(FAILED)).toBeTruthy();
+  expect(view.queryByText(NONE)).toBeNull();
+  expect(view.queryByText(REGISTER)).toBeNull();
+  await fireEvent.press(view.getByText('Retry'));
+  expect(mockReload).toHaveBeenCalledTimes(1);
+});
+
+it('claims nothing while the name is loading', async () => {
+  mockName = { nameInfo: null, isLoading: true, failed: false };
+  const view = await render(<MyProfileScreen />);
+  for (const text of [FAILED, NONE, REGISTER])
+    expect(view.queryByText(text)).toBeNull();
+});
+
+it('offers to register when the account has no name', async () => {
+  mockName = { nameInfo: null, isLoading: false, failed: false };
+  const view = await render(<MyProfileScreen />);
+  expect(view.getByText(NONE)).toBeTruthy();
+  expect(view.getByText(REGISTER)).toBeTruthy();
+  expect(view.queryByText(FAILED)).toBeNull();
+});
+
+it('shows a known name', async () => {
+  mockName = {
+    nameInfo: { name: 'alice.voi' },
+    isLoading: false,
+    failed: false,
+  };
+  const view = await render(<MyProfileScreen />);
+  expect(view.getByText('alice.voi')).toBeTruthy();
+  for (const text of [FAILED, NONE, REGISTER])
+    expect(view.queryByText(text)).toBeNull();
+});

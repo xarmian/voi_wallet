@@ -123,6 +123,39 @@ describe('EnvoiService.getNames', () => {
   });
 });
 
+describe('a failed forward lookup', () => {
+  const bob = { name: 'bob.voi', address: addressB };
+  beforeEach(() => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+
+  it('takes only its own name out of a batch, and is asked again', async () => {
+    let bobFails = true;
+    mockLookups([alice, bob], (name) =>
+      name === alice.name
+        ? respond([alice])
+        : bobFails
+          ? respond([], 503)
+          : respond([bob])
+    );
+    const results = await envoi.getNames([addressA, addressB]);
+    expect(results.get(addressA)).toMatchObject(alice);
+    expect(results.has(addressB)).toBe(false);
+
+    bobFails = false;
+    await expect(envoi.getName(addressB)).resolves.toMatchObject(bob);
+  });
+
+  it('shows no unverified name, and is asked again', async () => {
+    let fails = true;
+    mockLookups([alice], () => (fails ? respond([], 503) : respond([alice])));
+    await expect(envoi.getName(addressA)).resolves.toBeNull();
+    fails = false;
+    await expect(envoi.getName(addressA)).resolves.toMatchObject(alice);
+  });
+});
+
 describe('EnvoiService.getAddress', () => {
   it('shares an in-flight request for the same normalized name', async () => {
     let resolveFetch!: (response: MockResponse) => void;

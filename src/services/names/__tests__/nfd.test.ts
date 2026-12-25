@@ -23,6 +23,7 @@ const avatar = 'https://images.nf.domains/avatar/alice';
 const response = (body: unknown, status = 200) =>
   ({ status, ok: status === 200, json: async () => body }) as Response;
 const fetchImpl = jest.fn<Promise<Response>, [unknown, RequestInit?]>();
+const FAILED = 'NFDomains lookup failed.';
 let service: NfdNameService;
 
 beforeEach(() => {
@@ -99,9 +100,9 @@ describe('forward resolution', () => {
     fetchImpl
       .mockResolvedValueOnce(response(null, 429))
       .mockRejectedValueOnce(new Error(apiUrl + owned.name + depositAccount));
-    await expect(service.getAddress(owned.name)).resolves.toBeNull();
+    await expect(service.getAddress(owned.name)).rejects.toThrow(FAILED);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
-    await expect(service.getAddress(owned.name)).resolves.toBeNull();
+    await expect(service.getAddress(owned.name)).rejects.toThrow(FAILED);
     expect(fetchImpl).toHaveBeenCalledTimes(2);
     expect(console.warn).toHaveBeenCalledTimes(2);
     const [[message]] = jest.mocked(console.warn).mock.calls;
@@ -121,8 +122,9 @@ describe('forward resolution', () => {
     jest.useFakeTimers();
     fetchImpl.mockReturnValueOnce(new Promise(() => {}));
     const result = service.getAddress(owned.name);
+    result.catch(() => {});
     jest.advanceTimersByTime(10000);
-    await expect(result).resolves.toBeNull();
+    await expect(result).rejects.toThrow(FAILED);
     expect(fetchImpl.mock.calls[0][1]?.signal?.aborted).toBe(true);
     await expect(service.getAddress(owned.name)).resolves.toMatchObject({
       address: depositAccount,
@@ -208,6 +210,15 @@ describe('reverse resolution', () => {
       owned.name
     );
     expect(fetchImpl).toHaveBeenCalledTimes(3);
+  });
+
+  it('tells a failed lookup from an address without a name', async () => {
+    fetchImpl.mockResolvedValueOnce(response(null, 429));
+    await expect(service.lookUpName(depositAccount)).rejects.toThrow(FAILED);
+    fetchImpl.mockResolvedValueOnce(response(null, 500));
+    await expect(service.getName(depositAccount)).resolves.toBeNull();
+    fetchImpl.mockResolvedValueOnce(response(null, 404));
+    await expect(service.lookUpName(depositAccount)).resolves.toBeNull();
   });
 
   it('shares one pending request and prefers the verified avatar', async () => {
@@ -534,7 +545,7 @@ it('skips offline requests without caching the failure', async () => {
     .mocked(shouldSkipForOffline)
     .mockReturnValueOnce(true)
     .mockReturnValueOnce(true);
-  await expect(service.getAddress(owned.name)).resolves.toBeNull();
+  await expect(service.getAddress(owned.name)).rejects.toThrow(FAILED);
   await expect(service.getName(depositAccount)).resolves.toBeNull();
   expect(shouldSkipForOffline).toHaveBeenCalledWith('nfd');
   expect(fetchImpl).not.toHaveBeenCalled();

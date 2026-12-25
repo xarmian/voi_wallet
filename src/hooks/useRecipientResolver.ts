@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { getNameProvider, type NameSearchResult } from '@/services/names';
+import { NAME_LOOKUP_FAILED_TEXT } from '@/services/names/types';
 import { useFriendsStore, useNetworkFriends } from '@/store/friendsStore';
 import type { NetworkId } from '@/types/network';
 import { isLikelyEnvoiName, resolveAddressOrName } from '@/utils/address';
@@ -157,7 +158,7 @@ export function useRecipientResolver(
         }
       } catch (error) {
         console.error('Failed to resolve recipient:', redactError(error));
-        finish({ error: 'Failed to resolve' });
+        finish({ error: NAME_LOOKUP_FAILED_TEXT });
       }
     };
     const timer = setTimeout(() => void resolve(), RESOLVE_DELAY_MS);

@@ -1027,6 +1027,21 @@ describe('one address book across networks', () => {
     );
     expect(setItem).not.toHaveBeenCalled();
   });
+  it.each([
+    ['alice.algo', ALGO],
+    ['alice.voi', VOI],
+  ])(
+    'says that %s could not be looked up when the lookup fails',
+    async (name, network) => {
+      const lookup = network === VOI ? mockGetAddress : mockNfd.getAddress;
+      lookup.mockRejectedValueOnce(new Error('503'));
+      const text =
+        "Couldn't look up this name. Check your connection and try again.";
+      await expect(store().addFriend(name, network)).rejects.toThrow(text);
+      expect(store()).toMatchObject({ isLoading: false, lastError: text });
+      expect(setItem).not.toHaveBeenCalled();
+    }
+  );
   it('still resolves Voi names through Envoi', async () => {
     const row = await store().addFriend('alice.voi', VOI);
     expect(EnvoiService.forNetwork).toHaveBeenCalledWith(VOI);

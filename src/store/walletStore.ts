@@ -322,6 +322,8 @@ interface AccountUIState {
    */
   transactionsLoadScope: string | null;
   envoiName?: NameInfo | null;
+  /** The last name lookup failed, so a missing name says nothing. */
+  envoiNameFailed?: boolean;
   isEnvoiLoading: boolean;
   // Pagination state for transactions
   transactionsPagination?: {
@@ -2392,13 +2394,34 @@ export const useWalletStore = create<WalletState>()(
         set({
           accountStates: {
             ...accountStates,
-            [accountId]: { ...accountState, isEnvoiLoading: true },
+            [accountId]: {
+              ...accountState,
+              isEnvoiLoading: true,
+              envoiNameFailed: false,
+            },
           },
         });
 
         const nameProvider = getActiveNameProvider();
-        const envoiName =
-          (await nameProvider?.getName(account.address)) ?? null;
+        let envoiName: NameInfo | null;
+        try {
+          envoiName = (await nameProvider?.lookUpName(account.address)) ?? null;
+        } catch {
+          if (wipedSince(epoch) || getActiveNetworkId() !== networkId) return;
+          // The saved name and avatar stay: nothing is known about them.
+          set((state) => ({
+            accountStates: {
+              ...state.accountStates,
+              [accountId]: {
+                ...(state.accountStates[accountId] ??
+                  createInitialAccountState()),
+                isEnvoiLoading: false,
+                envoiNameFailed: true,
+              },
+            },
+          }));
+          return;
+        }
         if (wipedSince(epoch) || getActiveNetworkId() !== networkId) return;
 
         const nextAvatarUrl = envoiName?.avatar ?? undefined;
@@ -2546,6 +2569,7 @@ export const useWalletStore = create<WalletState>()(
 
         if (getNetworkConfig(networkId).capabilities.envoi) {
           for (const { id, address } of accountsToLoad) {
+            if (!results.has(address)) continue;
             const envoiName = results.get(address) || null;
             try {
               const accountMetadata =
@@ -2583,6 +2607,7 @@ export const useWalletStore = create<WalletState>()(
             nextAccountStates[id] = {
               ...(nextAccountStates[id] ?? createInitialAccountState()),
               envoiName: results.get(address) || null,
+              envoiNameFailed: !!nameProvider && !results.has(address),
               isEnvoiLoading: false,
             };
           }
@@ -3013,6 +3038,7 @@ export const useWalletStore = create<WalletState>()(
               isBalanceLoading: false,
               isBackgroundRefreshing: false,
               envoiName: undefined,
+              envoiNameFailed: false,
               isEnvoiLoading: false,
               recentTransactions: [],
               recentTransactionsScope: null,
@@ -3427,6 +3453,7 @@ const envoiNameCache = new Map<
     result: {
       nameInfo: NameInfo | null;
       isLoading: boolean;
+      failed: boolean;
       reload: () => Promise<void>;
     };
   }
@@ -3458,6 +3485,7 @@ export const useAccountEnvoiName = (accountId: string) =>
     const result = Object.freeze({
       nameInfo: accountState.envoiName ?? null,
       isLoading: accountState.isEnvoiLoading,
+      failed: !!accountState.envoiNameFailed,
       reload: reloadFunction,
     });
 

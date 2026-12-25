@@ -5,8 +5,8 @@ import type { AccountMetadata, Wallet } from '@/types/wallet';
 import { useWalletStore } from '../walletStore';
 
 let mockNetworkId: NetworkId;
-const mockNfd = { getName: jest.fn(), getNames: jest.fn() };
-const mockEnvoi = { getName: jest.fn(), getNames: jest.fn() };
+const mockNfd = { lookUpName: jest.fn(), getNames: jest.fn() };
+const mockEnvoi = { lookUpName: jest.fn(), getNames: jest.fn() };
 jest.mock('@/services/names/nfd', () => ({
   NfdNameService: { forNetwork: () => mockNfd },
 }));
@@ -101,7 +101,7 @@ function setupWallet(avatar?: typeof savedAvatar) {
       },
     },
   });
-  mockNfd.getName.mockResolvedValue(algo);
+  mockNfd.lookUpName.mockResolvedValue(algo);
   mockNfd.getNames.mockResolvedValue(new Map([[address, algo]]));
 }
 
@@ -109,7 +109,7 @@ it('clears names and loading flags synchronously for every account', async () =>
   setupWallet();
   await store().loadEnvoiName(id);
   expect(store().accountStates[id].envoiName).toEqual(algo);
-  mockNfd.getName.mockResolvedValueOnce(null);
+  mockNfd.lookUpName.mockResolvedValueOnce(null);
   const pending = store().loadEnvoiName('acc-2');
   await Promise.resolve();
   expect(store().accountStates['acc-2'].isEnvoiLoading).toBe(true);
@@ -147,7 +147,7 @@ describe.each(['single', 'batch'])('%s lookup', (mode) => {
   ])('preserves the Envoi avatar with %s', async (_, result) => {
     setupWallet(savedAvatar);
     const accounts = store().wallet!.accounts;
-    mockNfd.getName.mockResolvedValue(result);
+    mockNfd.lookUpName.mockResolvedValue(result);
     mockNfd.getNames.mockResolvedValue(
       result ? new Map([[address, result]]) : new Map()
     );
@@ -171,12 +171,12 @@ describe.each(['single', 'batch'])('%s lookup', (mode) => {
     expect(mockAccounts[0].avatarUrl).toBe(savedAvatar.avatarUrl);
 
     await switchToVoi();
-    mockEnvoi.getName.mockResolvedValue(result);
+    mockEnvoi.lookUpName.mockResolvedValue(result);
     mockEnvoi.getNames.mockResolvedValue(new Map([[address, result]]));
     await load();
 
     if (mode === 'single') {
-      expect(mockEnvoi.getName).toHaveBeenCalledWith(address);
+      expect(mockEnvoi.lookUpName).toHaveBeenCalledWith(address);
     } else {
       expect(mockEnvoi.getNames).toHaveBeenCalledWith([address]);
     }
@@ -185,13 +185,35 @@ describe.each(['single', 'batch'])('%s lookup', (mode) => {
     expect(mockAccounts[0].avatarUrl).toBe(result?.avatar);
   });
 
+  it('a failed lookup is marked, keeps the saved avatar, and clears after a good one', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    setupWallet(savedAvatar);
+    mockNetworkId = NetworkId.VOI_MAINNET;
+    if (mode === 'single')
+      mockEnvoi.lookUpName.mockRejectedValueOnce(new Error('503'));
+    else mockEnvoi.getNames.mockResolvedValueOnce(new Map());
+    await load();
+    expect(store().accountStates[id].envoiName ?? null).toBeNull();
+    expect(store().accountStates[id]).toMatchObject({
+      envoiNameFailed: true,
+      isEnvoiLoading: false,
+    });
+    expect(store().wallet!.accounts[0]).toMatchObject(savedAvatar);
+    expect(mockUpdateAccountMetadata).not.toHaveBeenCalled();
+
+    mockEnvoi.lookUpName.mockResolvedValueOnce(null);
+    await store().loadEnvoiName(id);
+    expect(store().accountStates[id].envoiNameFailed).toBe(false);
+    jest.mocked(console.error).mockRestore();
+  });
+
   it('ignores a result from the previous network', async () => {
     setupWallet();
     let finish!: () => void;
     const pending = new Promise<void>((resolve) => {
       finish = resolve;
     });
-    mockNfd.getName.mockReturnValue(pending.then(() => algo));
+    mockNfd.lookUpName.mockReturnValue(pending.then(() => algo));
     mockNfd.getNames.mockReturnValue(
       pending.then(() => new Map([[address, algo]]))
     );
