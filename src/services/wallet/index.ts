@@ -2443,6 +2443,25 @@ export class MultiAccountWalletService {
     }, readEpoch);
   }
 
+  /** Saves the given settings over the saved ones; returns all of them. */
+  static async updateWalletSettings(
+    update: Partial<WalletSettings>
+  ): Promise<WalletSettings> {
+    const readEpoch = walletResetEpoch;
+    let saved = null as WalletSettings | null;
+    await this.storeWallet((wallet) => {
+      if (!wallet) throw new Error('No wallet found');
+      saved = { ...wallet.settings, ...update };
+      wallet.settings = saved;
+      return wallet;
+    }, readEpoch);
+    // A reset since the read skips the write (storeWallet): nothing was saved.
+    if (!saved || readEpoch !== walletResetEpoch) {
+      throw new Error('Could not save the setting: the wallet was reset');
+    }
+    return { ...this.getDefaultWalletSettings(), ...saved };
+  }
+
   /**
    * TASK-424: `expected` is what the caller checked before confirming. It is
    * re-validated here, against this read, and (for a keyless deletion) inside

@@ -2691,24 +2691,11 @@ export const useWalletStore = create<WalletState>()(
 
     // Wallet settings
     updateWalletSettings: async (settingsUpdate: Partial<WalletSettings>) => {
-      try {
-        const { wallet } = get();
-        if (!wallet) return;
-
-        const updatedWallet = {
-          ...wallet,
-          settings: { ...wallet.settings, ...settingsUpdate },
-        };
-
-        set({ wallet: updatedWallet });
-
-        // TODO: Implement server-side settings update
-        // await MultiAccountWalletService.updateWalletSettings(settingsUpdate);
-      } catch (error) {
-        // Revert on error
-        await get().refresh();
-        throw error;
-      }
+      const settings =
+        await MultiAccountWalletService.updateWalletSettings(settingsUpdate);
+      set((state) =>
+        state.wallet ? { wallet: { ...state.wallet, settings } } : state
+      );
     },
 
     // Token metadata cache management
