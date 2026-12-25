@@ -24,13 +24,13 @@ import {
   type WalletConnectV1SessionData,
 } from './types';
 
-const ROW_PREFIX = `${WC_V1_SESSION_STORAGE_KEY}:`;
+const rowName = (topic: string) => `${WC_V1_SESSION_STORAGE_KEY}:${topic}`;
 
 async function storedTopics(): Promise<string[]> {
   const names = await AsyncStorage.getAllKeys();
   return names
-    .filter((name) => name.startsWith(ROW_PREFIX))
-    .map((name) => name.slice(ROW_PREFIX.length));
+    .filter((name) => name.startsWith(rowName('')))
+    .map((name) => name.slice(rowName('').length));
 }
 
 /** The row of an approved connection with every field a reconnect needs. */
@@ -57,10 +57,7 @@ export async function loadStoredSessions(
   if (Platform.OS === 'web' && detectPlatform() === 'extension') {
     // The extension keeps no v1 session across a reload.
     const topics = await storedTopics();
-    await deleteV1Sessions(
-      topics.map((topic) => ROW_PREFIX + topic),
-      { dropSlot: true }
-    );
+    await deleteV1Sessions(topics.map(rowName), { dropSlot: true });
     return [];
   }
 
@@ -68,7 +65,7 @@ export async function loadStoredSessions(
   const open = new Set(openTopics());
   const topics = (await storedTopics()).filter((topic) => !open.has(topic));
   const rows = await Promise.all(
-    topics.map((topic) => AsyncStorage.getItem(ROW_PREFIX + topic))
+    topics.map((topic) => AsyncStorage.getItem(rowName(topic)))
   );
   // After the rows: an approval stores its key before its row.
   const keys = new Map(
@@ -110,10 +107,7 @@ export async function loadStoredSessions(
     // Also a malformed key, which is still key material at rest.
     if (inlineKey && secured) {
       try {
-        await AsyncStorage.setItem(
-          ROW_PREFIX + topic,
-          JSON.stringify(metadata)
-        );
+        await AsyncStorage.setItem(rowName(topic), JSON.stringify(metadata));
       } catch {
         console.error('WC v1: Failed to take the key out of a stored session');
       }
