@@ -62,7 +62,7 @@ jest.mock('expo-crypto', () => ({
 }));
 
 import { WalletConnectV1Client } from '../client';
-import { WC_V1_SESSION_KEY_SLOT, WC_V1_SESSION_STORAGE_KEY } from '../config';
+import { WC_V1_SESSION_STORAGE_KEY } from '../config';
 import { WalletConnectV1Event } from '../types';
 import {
   FakeBridge,
