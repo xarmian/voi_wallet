@@ -31,6 +31,7 @@ import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useButtonRowStyles } from '@/hooks/useButtonRowStyles';
 import { FIT_ONE_LINE, useEnlargedText } from '@/hooks/useEnlargedText';
 import { Theme } from '@/constants/themes';
+import { isAssetListIncomplete } from '@/utils/unresolvedAssets';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useActiveAccount, useActiveAccountBalance } from '@/store/walletStore';
 import { useCurrentNetworkConfig } from '@/store/networkStore';
@@ -268,11 +269,19 @@ function ReceiveContent({
         asset.assetType === 'arc200' &&
         (asset.contractId === routeAssetId || asset.assetId === routeAssetId)
     );
+  // It may be an ARC-200 token, or one whose decimals are unknown. The native
+  // token must not take its place.
+  const routeAssetMissing =
+    !!routeAssetId &&
+    !assets?.some((asset) => asset.assetId === routeAssetId) &&
+    (!accountBalance || isAssetListIncomplete(accountBalance));
   const unavailable = !prefix
     ? "Payment requests aren't available on this network."
     : isArc200
       ? 'Payment requests work for the native token and standard assets.'
-      : null;
+      : routeAssetMissing
+        ? "This token isn't loaded right now, so you can't request an amount of it."
+        : null;
 
   const tokens = useMemo(() => {
     const native = {
