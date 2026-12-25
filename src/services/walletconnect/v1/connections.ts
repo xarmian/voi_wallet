@@ -106,7 +106,7 @@ export class WalletConnectV1Connections extends EventEmitter {
       for (const session of sessions) this.restore(session);
       if (sessions.length > 0) this.emit(WalletConnectV1Event.CHANGED);
     } catch {
-      // On iOS the keys can't be read while the phone is locked.
+      // The keys of a locked iPhone, for one. Tried again on the next `active`.
       console.warn('WC v1: Stored connections could not be read yet');
     }
   }

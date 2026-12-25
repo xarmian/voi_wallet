@@ -116,7 +116,7 @@ export const V1_UNANSWERED_TOAST = {
 
 export const V1_FULL_ALERT = {
   title: 'Too Many Connections',
-  message: `You can stay connected to ${V1_MAX_CONNECTIONS} sites this way. Disconnect one under WalletConnect Sessions, then open the link again.`,
+  message: `You can stay connected to ${V1_MAX_CONNECTIONS} sites this way. Disconnect one in Settings, under Connected dApps, then open the link again.`,
 };
 
 export interface DeepLinkRoute {

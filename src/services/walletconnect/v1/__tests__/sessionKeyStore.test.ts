@@ -5,7 +5,7 @@
 //   - an entry is only ever read, replaced or removed under its own topic,
 //   - a malformed entry fails closed and the others stay,
 //   - every change runs after the one before it,
-//   - what an unreadable slot means on Android and on iOS,
+//   - that an unreadable slot is left as it is until an approval,
 //   - and that no key material ever reaches a console call.
 
 jest.mock('@/platform', () => {
@@ -37,7 +37,6 @@ jest.mock('@/platform', () => {
   };
 });
 
-import { Platform } from 'react-native';
 import {
   closeWipeWindow,
   openWipeWindow,
@@ -290,24 +289,13 @@ describe('an unreadable slot', () => {
   const unreadable = new Error(
     'Secure storage read failed: a stored item is present but unreadable'
   );
-  const realOS = Platform.OS;
   beforeEach(() => {
     jest.spyOn(console, 'warn').mockImplementation(() => {});
     platformMock.__secure.set(WC_V1_SESSION_KEY_SLOT, 'unreadable');
     platformMock.__throwOnGet(unreadable);
   });
-  afterEach(() => {
-    Platform.OS = realOS;
-  });
 
-  it('on Android is deleted and reads as empty', async () => {
-    Platform.OS = 'android';
-    await expect(readSessionKeys()).resolves.toEqual([]);
-    expect(slot()).toBeUndefined();
-  });
-
-  it('on iOS throws from a read and stays', async () => {
-    Platform.OS = 'ios';
+  it('throws from a read and stays', async () => {
     await expect(readSessionKeys()).rejects.toThrow(unreadable);
     await expect(removeSessionKey(TOPIC_A)).rejects.toThrow(unreadable);
     await expect(keepSessionKeys(async () => [])).rejects.toThrow(unreadable);
@@ -315,8 +303,7 @@ describe('an unreadable slot', () => {
     expect(slot()).toBe('unreadable');
   });
 
-  it('on iOS is replaced by a put that has the keys of the open connections', async () => {
-    Platform.OS = 'ios';
+  it('is replaced by a put that has the keys of the open connections', async () => {
     const open = [
       { topic: TOPIC_A, key: KEY_A },
       { topic: TOPIC_B, key: KEY_B },

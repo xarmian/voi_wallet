@@ -25,7 +25,6 @@
  * not provably key-free, so none are passed through.
  */
 
-import { Platform } from 'react-native';
 import { secureStorage } from '@/platform';
 import { wipeEpoch, wipedSince } from '@/services/wipe/gate';
 import { WC_V1_SESSION_KEY_SLOT } from './config';
@@ -98,26 +97,13 @@ function parseKeys(raw: string): V1SessionKey[] {
 }
 
 /**
- * Read the slot, inside the chain. What an unreadable slot means is decided
- * here only. On iOS the read throws: the phone may be locked, and the keys are
- * readable again later. Elsewhere the item is lost (the Android adapter throws
- * when an item it recorded no longer decrypts), so the slot is deleted and
- * reads as empty, and `lost` says that it held something.
+ * Read the slot, inside the chain. Throws when it is unreadable, and nothing is
+ * deleted for that: an iPhone may be locked, and Android reports a passing
+ * keystore error the same way as an item that is lost. The slot holds the keys
+ * of every connection, so only an approval replaces it (see putSessionKey).
  */
-async function readSlot(): Promise<{
-  keys: V1SessionKey[];
-  stored: boolean;
-  lost?: boolean;
-}> {
-  let raw: string | null;
-  try {
-    raw = await secureStorage.getItem(WC_V1_SESSION_KEY_SLOT);
-  } catch (error) {
-    if (Platform.OS === 'ios') throw error;
-    console.warn('WC v1 SessionKeyStore: deleting an unreadable slot');
-    await secureStorage.deleteItem(WC_V1_SESSION_KEY_SLOT).catch(() => {});
-    return { keys: [], stored: false, lost: true };
-  }
+async function readSlot(): Promise<{ keys: V1SessionKey[]; stored: boolean }> {
+  const raw = await secureStorage.getItem(WC_V1_SESSION_KEY_SLOT);
   return raw
     ? { keys: parseKeys(raw), stored: true }
     : { keys: [], stored: false };
@@ -135,7 +121,7 @@ async function writeSlot(keys: V1SessionKey[], epoch: number): Promise<void> {
   await secureStorage.deleteItem(WC_V1_SESSION_KEY_SLOT);
 }
 
-/** The stored keys. Throws only when the slot is unreadable on iOS. */
+/** The stored keys. Throws when the slot is unreadable. */
 export function readSessionKeys(): Promise<V1SessionKey[]> {
   return inChain(async () => (await readSlot()).keys);
 }
@@ -160,15 +146,10 @@ export function putSessionKey(
     }
     if (wipedSince(epoch)) return false;
     let keys: V1SessionKey[];
-    let lost: boolean | undefined;
     try {
-      ({ keys, lost } = await readSlot());
+      ({ keys } = await readSlot());
     } catch (error) {
       if (!openKeys) throw error;
-      keys = [];
-      lost = true;
-    }
-    if (lost && openKeys) {
       console.warn('WC v1 SessionKeyStore: replacing an unreadable slot');
       keys = openKeys().filter((entry) => entry.topic !== topic);
     }
@@ -187,7 +168,7 @@ export function putSessionKey(
 /**
  * Keep the entries `keep` names and write only when that changes something. A
  * slot that holds no usable entry is deleted. Throws, and writes nothing, when
- * the slot is unreadable on iOS.
+ * the slot is unreadable.
  */
 async function filterSlot(keep: (topic: string) => boolean): Promise<void> {
   const epoch = wipeEpoch();

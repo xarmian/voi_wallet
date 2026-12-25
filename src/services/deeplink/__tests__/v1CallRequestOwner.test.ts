@@ -232,7 +232,7 @@ describe('DeepLinkService v1 call_request owner (TASK-257)', () => {
     expect(alert.mock.calls.map(([title, body]) => [title, body])).toEqual([
       [
         'Too Many Connections',
-        'You can stay connected to 10 sites this way. Disconnect one under WalletConnect Sessions, then open the link again.',
+        'You can stay connected to 10 sites this way. Disconnect one in Settings, under Connected dApps, then open the link again.',
       ],
     ]);
     expect(nav.navigate).not.toHaveBeenCalled();

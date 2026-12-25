@@ -1200,7 +1200,6 @@ export class WalletConnectService extends EventEmitter {
     this.emit('sessions_changed');
   }
 
-  /** The dApp ended its v1 session, which the v1 client no longer holds. */
   private onSessionExpire(
     event: SignClientTypes.EventArguments['session_expire']
   ): void {

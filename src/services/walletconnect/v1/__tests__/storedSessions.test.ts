@@ -23,7 +23,6 @@ jest.mock('expo-crypto', () => ({
     new Uint8Array(jest.requireActual('crypto').randomBytes(count)),
 }));
 
-import { Platform } from 'react-native';
 import { WC_V1_SESSION_KEY_SLOT } from '../config';
 import { installFakeBridge } from './fakeBridge';
 import { fail, hold, resetStorage, rows, secure, state } from './fakeStorage';
@@ -203,25 +202,12 @@ describe('stored v1 connections', () => {
   });
 
   describe('when the slot can not be read', () => {
-    const realOS = Platform.OS;
-    afterEach(() => {
-      Platform.OS = realOS;
-    });
-
     beforeEach(() => {
       store({ 'topic-a': keyOf(1), 'topic-b': keyOf(2) });
       state.slotUnreadable = true;
     });
 
-    it('on Android deletes the rows and the slot', async () => {
-      Platform.OS = 'android';
-      await start();
-      expect(wallet.topics()).toEqual([]);
-      expect(rows.size + secure.size).toBe(0);
-    });
-
-    it('on iOS deletes nothing and restores both when the app is active again', async () => {
-      Platform.OS = 'ios';
+    it('deletes nothing and restores both when the app is active again', async () => {
       await start();
       expect(wallet.topics()).toEqual([]);
       expect(rows.size).toBe(2);
@@ -238,8 +224,7 @@ describe('stored v1 connections', () => {
       expect(storedKeys()).toHaveLength(2);
     });
 
-    it('on iOS restores both after a start in the background', async () => {
-      Platform.OS = 'ios';
+    it('restores both after a start in the background', async () => {
       controlAppState('background');
       await start();
       expect(wallet.topics()).toEqual([]);
@@ -250,17 +235,22 @@ describe('stored v1 connections', () => {
       expect(wallet.openSockets()).toHaveLength(2);
     });
 
-    it('on iOS still pairs, and a later load leaves that connection alone', async () => {
-      Platform.OS = 'ios';
+    it('still pairs, and a later load leaves that connection alone', async () => {
       await start();
       await wallet.pair('topic-c', keyOf(3), 3);
       state.slotUnreadable = false;
-      // Held at the last step, so the approval is stored while the load runs.
-      const listed = hold('keyList');
-      listed.release();
+      // Held at the last step, where the leftover keys are found, until the
+      // approval has written its row. The key it stores waits for that step.
+      const first = hold('keyList');
       const loading = wallet.connections.load();
-      await listed.reached;
-      await Promise.all([loading, wallet.approve('topic-c', 3)]);
+      await first.reached;
+      const last = hold('keyList');
+      first.release();
+      await last.reached;
+      const approving = wallet.approve('topic-c', 3);
+      await settle();
+      last.release();
+      await Promise.all([loading, approving]);
       await settle();
       expect(wallet.topics().sort()).toEqual(['topic-a', 'topic-b', 'topic-c']);
       expect(wallet.openSockets()).toHaveLength(3);
@@ -271,8 +261,7 @@ describe('stored v1 connections', () => {
       ]);
     });
 
-    it('on iOS leaves a pairing on the topic of a stored row alone when it loads later', async () => {
-      Platform.OS = 'ios';
+    it('leaves a pairing on the topic of a stored row alone when it loads later', async () => {
       await start();
       const dapp = await wallet.pair('topic-a', keyOf(3), 3);
       state.slotUnreadable = false;
@@ -286,25 +275,20 @@ describe('stored v1 connections', () => {
       expect(storedKeys()).toHaveLength(2);
     });
 
-    it.each(['ios', 'android'] as const)(
-      'on %s an approval writes a new list with the keys of the open connections',
-      async (os) => {
-        Platform.OS = os;
-        state.slotUnreadable = false;
-        await start();
-        state.slotUnreadable = true;
-        await wallet.connect('topic-c', keyOf(3));
-        expect(storedKeys()).toEqual([
-          { topic: 'topic-a', key: keyOf(1) },
-          { topic: 'topic-b', key: keyOf(2) },
-          { topic: 'topic-c', key: keyOf(3) },
-        ]);
-        expect(storedTopics()).toEqual(['topic-a', 'topic-b', 'topic-c']);
-      }
-    );
+    it('an approval writes a new list with the keys of the open connections', async () => {
+      state.slotUnreadable = false;
+      await start();
+      state.slotUnreadable = true;
+      await wallet.connect('topic-c', keyOf(3));
+      expect(storedKeys()).toEqual([
+        { topic: 'topic-a', key: keyOf(1) },
+        { topic: 'topic-b', key: keyOf(2) },
+        { topic: 'topic-c', key: keyOf(3) },
+      ]);
+      expect(storedTopics()).toEqual(['topic-a', 'topic-b', 'topic-c']);
+    });
 
-    it('on iOS a removal writes nothing, and the next start cleans up', async () => {
-      Platform.OS = 'ios';
+    it('a removal writes nothing, and the next start cleans up', async () => {
       state.slotUnreadable = false;
       await start();
       state.slotUnreadable = true;

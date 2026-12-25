@@ -63,6 +63,8 @@ export class WalletConnectV1Client extends EventEmitter {
   private clientId: string | null = null;
   private handshakeId: number = 0;
   private ended = false;
+  // Set by the one approval a connection can have. One that fails ends it.
+  private approving = false;
   // A client made before or during a wipe never stores anything after it.
   private readonly epoch = wipeEpoch();
   // The store and the disconnect in progress: a delete waits for the store, so
@@ -163,6 +165,8 @@ export class WalletConnectV1Client extends EventEmitter {
     if (!this.config || !this.socket || !this.clientId || !this.sessionData) {
       throw new Error('Client not connected');
     }
+    if (this.approving) throw new Error('Connection was already approved');
+    this.approving = true;
     const config = this.config;
     const socket = this.socket;
     const clientId = this.clientId;

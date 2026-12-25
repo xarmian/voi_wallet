@@ -29,7 +29,10 @@ export interface WalletConnectV1SessionData {
   peerMeta: WalletConnectV1PeerMeta | null;
   handshakeId: number;
   handshakeTopic: string;
-  /** When the connection was approved (ms). A stored row may lack it. */
+  /**
+   * When the connection was approved (ms). A row stored by an earlier version
+   * holds its last start instead, or lacks it.
+   */
   updatedAt?: number;
 }
 

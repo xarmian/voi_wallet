@@ -119,6 +119,17 @@ describe('v1 session answers', () => {
     expect(only.destroy).toHaveBeenCalledTimes(1);
   });
 
+  it('approveSession answers once when it is called twice', async () => {
+    const only = installSession(client, 'topic-s1', 'peer-s1');
+    const first = client.approveSession(['ADDR'], undefined, 1);
+    await expect(client.approveSession(['ADDR'], undefined, 1)).rejects.toThrow(
+      'Connection was already approved'
+    );
+    mockReleaseAccounts();
+    await first;
+    expect(only.publishToTopic).toHaveBeenCalledTimes(1);
+  });
+
   it('approveSession publishes nothing when the connection ended meanwhile, and leaves another alone', async () => {
     const old = installSession(client, 'topic-s1', 'peer-s1');
     const other = new WalletConnectV1Client();
