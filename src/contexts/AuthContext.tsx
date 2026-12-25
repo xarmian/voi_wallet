@@ -139,7 +139,7 @@ export interface AuthContextType {
   /**
    * TASK-504: verify the device's OLD PIN for a restore that runs before any
    * account exists (the onboarding restore on a device whose credential
-   * survived). The same checks as `unlock` (wipe-pending refusal, `verifyPin`
+   * survived). The same checks as `unlock` (wipe-pending refusal, `checkPin`
    * and its persistent throttle, the credential kind, the vault fill), with
    * three differences: it does NOT start the post-unlock migration sweep (a key
    * storage write outside restore), it does NOT change the session or lock
@@ -188,6 +188,8 @@ export interface AuthContextType {
 export type RestoreUnlockResult =
   | { status: 'verified'; epoch: number }
   | { status: 'invalid' }
+  /** The PIN could not be checked, so it is not known to be wrong. */
+  | { status: 'unreadable' }
   | { status: 'wipe_pending' }
   /** The screen left or the app backgrounded while the PIN was being checked:
    *  nothing was put in the vault. */
@@ -1313,8 +1315,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (await refuseUnlockWhilePendingWipe()) {
         return { status: 'wipe_pending' };
       }
-      const isValid = await AccountSecureStorage.verifyPin(secret);
-      if (!isValid) return { status: 'invalid' };
+      const check = await AccountSecureStorage.checkPin(secret);
+      if (check === 'unreadable') return { status: 'unreadable' };
+      if (check !== 'verified') return { status: 'invalid' };
       const source =
         (await AccountSecureStorage.getCredentialSource()) ?? 'pin';
       // The verify is asynchronous. If the screen was left, the app went to
@@ -1325,7 +1328,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return { status: 'verified', epoch: SessionKeyVault.currentEpoch() };
     } catch (error) {
       console.error('Failed to verify the old PIN:', redactError(error));
-      return { status: 'invalid' };
+      return { status: 'unreadable' };
     }
   };
 

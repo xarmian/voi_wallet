@@ -4,7 +4,7 @@
 // biometric-enabled flag. The old-PIN step may read that item, on a tap, and
 // feed its secret to the SAME verifier as PIN entry (unlockForRestore).
 //
-// Real AuthProvider, AccountSecureStorage (verifyPin, its throttle, the flag and
+// Real AuthProvider, AccountSecureStorage (checkPin, its throttle, the flag and
 // item readers) and SessionKeyVault; only the platform is in memory, with an
 // operation log so every write to the item or the flag is visible.
 //
@@ -379,10 +379,10 @@ describe('canOfferBiometricForRestore', () => {
 });
 
 describe('unlockForRestoreWithBiometrics', () => {
-  it('verified: the saved secret goes through verifyPin and fills the vault as PIN entry does', async () => {
+  it('verified: the saved secret goes through checkPin and fills the vault as PIN entry does', async () => {
     seedItem(OLD_PIN);
     const auth = await bootAuth();
-    const verifySpy = jest.spyOn(AccountSecureStorage, 'verifyPin');
+    const verifySpy = jest.spyOn(AccountSecureStorage, 'checkPin');
     const migrateSpy = jest.spyOn(
       AccountSecureStorage,
       'migrateAllAccountsToV2'
@@ -421,7 +421,7 @@ describe('unlockForRestoreWithBiometrics', () => {
     seedItem(OLD_PIN);
     const auth = await bootAuth();
     arrange();
-    const verifySpy = jest.spyOn(AccountSecureStorage, 'verifyPin');
+    const verifySpy = jest.spyOn(AccountSecureStorage, 'checkPin');
     expect(await unlockWithItem(auth)).toEqual({ status: 'unavailable' });
     expect(getItemWithAuth).not.toHaveBeenCalled();
     expect(verifySpy).not.toHaveBeenCalled();
@@ -462,7 +462,7 @@ describe('unlockForRestoreWithBiometrics', () => {
     seedItem(OLD_PIN);
     const auth = await bootAuth();
     mockPlatform.__kv.set(WIPE_INTENT, '1');
-    const verifySpy = jest.spyOn(AccountSecureStorage, 'verifyPin');
+    const verifySpy = jest.spyOn(AccountSecureStorage, 'checkPin');
     expect(await unlockWithItem(auth)).toEqual({ status: 'wipe_pending' });
     expect(getItemWithAuth).not.toHaveBeenCalled();
     expect(verifySpy).not.toHaveBeenCalled();
@@ -478,7 +478,7 @@ describe('unlockForRestoreWithBiometrics', () => {
       JSON.stringify({ failCount: 5, lockoutUntil, lastFailAt: Date.now() })
     );
     const auth = await bootAuth();
-    const verifySpy = jest.spyOn(AccountSecureStorage, 'verifyPin');
+    const verifySpy = jest.spyOn(AccountSecureStorage, 'checkPin');
     expect(await unlockWithItem(auth)).toEqual({ status: 'locked' });
     expect(getItemWithAuth).not.toHaveBeenCalled();
     expect(verifySpy).not.toHaveBeenCalled();
@@ -489,7 +489,7 @@ describe('unlockForRestoreWithBiometrics', () => {
 
   it('item absent: no_item, nothing verified', async () => {
     const auth = await bootAuth();
-    const verifySpy = jest.spyOn(AccountSecureStorage, 'verifyPin');
+    const verifySpy = jest.spyOn(AccountSecureStorage, 'checkPin');
     expect(await unlockWithItem(auth)).toEqual({ status: 'no_item' });
     expect(getItemWithAuth).toHaveBeenCalledTimes(1);
     expect(verifySpy).not.toHaveBeenCalled();
@@ -500,7 +500,7 @@ describe('unlockForRestoreWithBiometrics', () => {
   it('item corrupt: no_item, nothing verified, the item is left as it was', async () => {
     mockPlatform.__secure.set(ITEM, '{not json');
     const auth = await bootAuth();
-    const verifySpy = jest.spyOn(AccountSecureStorage, 'verifyPin');
+    const verifySpy = jest.spyOn(AccountSecureStorage, 'checkPin');
     expect(await unlockWithItem(auth)).toEqual({ status: 'no_item' });
     expect(verifySpy).not.toHaveBeenCalled();
     expect(mockPlatform.__secure.get(ITEM)).toBe('{not json');
@@ -511,7 +511,7 @@ describe('unlockForRestoreWithBiometrics', () => {
     seedItem(OLD_PIN);
     const auth = await bootAuth();
     mockPlatform.__flags.authRead = 'throw';
-    const verifySpy = jest.spyOn(AccountSecureStorage, 'verifyPin');
+    const verifySpy = jest.spyOn(AccountSecureStorage, 'checkPin');
     expect(await unlockWithItem(auth)).toEqual({
       status: 'biometric_cancelled',
     });
@@ -522,11 +522,11 @@ describe('unlockForRestoreWithBiometrics', () => {
     expectSecretNeverLogged();
   });
 
-  it('stale item (an older PIN): invalid, vault empty, counted as one wrong attempt by verifyPin', async () => {
+  it('stale item (an older PIN): invalid, vault empty, counted as one wrong attempt by checkPin', async () => {
     seedItem(STALE_PIN);
     const auth = await bootAuth();
     const before = await AccountSecureStorage.getPinThrottleState();
-    const verifySpy = jest.spyOn(AccountSecureStorage, 'verifyPin');
+    const verifySpy = jest.spyOn(AccountSecureStorage, 'checkPin');
     expect(await unlockWithItem(auth)).toEqual({ status: 'invalid' });
     expect(verifySpy).toHaveBeenCalledWith(STALE_PIN);
     expect(SessionKeyVault.isUnlocked()).toBe(false);
@@ -541,7 +541,7 @@ describe('unlockForRestoreWithBiometrics', () => {
   it('screen left while verifying (isCurrent false after the verify): cancelled, vault empty', async () => {
     seedItem(OLD_PIN);
     const auth = await bootAuth();
-    const verifySpy = jest.spyOn(AccountSecureStorage, 'verifyPin');
+    const verifySpy = jest.spyOn(AccountSecureStorage, 'checkPin');
     // Current until the verify has started, then left.
     const isCurrent = jest.fn(() => verifySpy.mock.calls.length === 0);
     expect(await unlockWithItem(auth, isCurrent)).toEqual({
@@ -556,7 +556,7 @@ describe('unlockForRestoreWithBiometrics', () => {
   it('step already left before the read: cancelled, no prompt, no verify', async () => {
     seedItem(OLD_PIN);
     const auth = await bootAuth();
-    const verifySpy = jest.spyOn(AccountSecureStorage, 'verifyPin');
+    const verifySpy = jest.spyOn(AccountSecureStorage, 'checkPin');
     const isCurrent = jest.fn(() => false);
     expect(await unlockWithItem(auth, isCurrent)).toEqual({
       status: 'cancelled',
@@ -571,7 +571,7 @@ describe('unlockForRestoreWithBiometrics', () => {
   it('step left during the prompt: cancelled, no verify, vault empty', async () => {
     seedItem(OLD_PIN);
     const auth = await bootAuth();
-    const verifySpy = jest.spyOn(AccountSecureStorage, 'verifyPin');
+    const verifySpy = jest.spyOn(AccountSecureStorage, 'checkPin');
     let current = true;
     getItemWithAuth.mockImplementationOnce(async (k: string) => {
       // The person taps "I don't remember it" while the OS sheet is up.
@@ -604,9 +604,9 @@ describe('a lock during an old-PIN check', () => {
   });
 
   function lockDuringVerify(auth: { current: AuthContextType }) {
-    const verify = AccountSecureStorage.verifyPin.bind(AccountSecureStorage);
+    const verify = AccountSecureStorage.checkPin.bind(AccountSecureStorage);
     return jest
-      .spyOn(AccountSecureStorage, 'verifyPin')
+      .spyOn(AccountSecureStorage, 'checkPin')
       .mockImplementationOnce(async (secret: string) => {
         const valid = await verify(secret);
         auth.current.lock();
@@ -649,7 +649,7 @@ describe('a lock during an old-PIN check', () => {
       auth.current.lock();
       return mockPlatform.__secure.get(k) ?? null;
     });
-    const verifySpy = jest.spyOn(AccountSecureStorage, 'verifyPin');
+    const verifySpy = jest.spyOn(AccountSecureStorage, 'checkPin');
     expect(await unlockWithItem(auth, () => true)).toEqual({
       status: 'cancelled',
     });

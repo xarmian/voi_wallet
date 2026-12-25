@@ -34,6 +34,7 @@ import {
 } from '@/types/wallet';
 import { getAccountSecret, clearAccountSecret } from '@/utils/accountQRParser';
 import { nextNumberedAccountLabel } from '@/utils/accountLabel';
+import { pinUnreadableText, pinUnreadableTitle } from '@/utils/pinUnreadable';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
@@ -79,6 +80,9 @@ const PIN_ALREADY_SET_MESSAGE =
 const ADDING_ACCOUNT_SUBTITLE =
   'Set a PIN to protect this wallet. Your account is added as soon as the PIN is set.';
 
+const BIOMETRIC_NOT_ON_MESSAGE =
+  "Biometric unlock wasn't turned on. You can turn it on in Settings.";
+
 const secretNoun = (source: SecretSource) =>
   source === 'passphrase' ? 'passphrase' : 'PIN';
 
@@ -97,7 +101,7 @@ const secretNotRemovableMessage = (source: SecretSource) => {
 };
 
 // The kind of the stored credential, to show the right field. A failed read
-// shows the PIN field; verifyPin checks against the stored kind either way.
+// shows the PIN field; checkPin checks against the stored kind either way.
 async function readExistingSecretSource(): Promise<SecretSource> {
   try {
     return (await AccountSecureStorage.getCredentialSource()) ?? 'pin';
@@ -176,6 +180,9 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
     mode: SecretSource;
   } | null>(null);
   const vaultEpochAtCommitRef = useRef<number | null>(null);
+  // Set when switching biometrics on failed, until the user has been told. A
+  // ref, so a retry after a failed import still tells it at the end.
+  const biometricNotOnRef = useRef(false);
   // Set once the existing secret was removed here; the screen then only sets
   // a new one.
   const secretRemovedRef = useRef(false);
@@ -357,6 +364,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
     // convenience write is best-effort: if it fails (e.g. the OS auth is
     // cancelled at write), biometrics is left disabled and onboarding proceeds.
     setSetupStep('Configuring security...');
+    biometricNotOnRef.current = false;
     if (biometricEnabled) {
       try {
         await AccountSecureStorage.setBiometricSecret(
@@ -367,6 +375,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
         await AccountSecureStorage.setBiometricEnabled(true);
       } catch {
         console.warn('Failed to enable biometric convenience during setup');
+        biometricNotOnRef.current = true;
         await AccountSecureStorage.setBiometricEnabled(false);
       }
     } else {
@@ -435,6 +444,23 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
     }
   };
 
+  // `message`, plus the line about biometrics if that is still to be told. In
+  // one alert: on Android a second alert replaces the first.
+  const withBiometricNotice = (message: string): string => {
+    if (!biometricNotOnRef.current) return message;
+    biometricNotOnRef.current = false;
+    return `${message}\n\n${BIOMETRIC_NOT_ON_MESSAGE}`;
+  };
+
+  const showSetupDone = (successMessage: string | null) => {
+    if (successMessage) {
+      Alert.alert('Success', withBiometricNotice(successMessage));
+    } else if (biometricNotOnRef.current) {
+      biometricNotOnRef.current = false;
+      Alert.alert('Biometric Unlock', BIOMETRIC_NOT_ON_MESSAGE);
+    }
+  };
+
   const finishCreate = async () => {
     setSetupStep('Finalizing...');
     await useWalletStore.getState().refresh();
@@ -447,11 +473,12 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
         index: 0,
         routes: [{ name: 'Main', params: { screen: 'Home' } }],
       });
-      Alert.alert('Success', 'New account created successfully!');
+      showSetupDone('New account created successfully!');
     } else {
       // Reset, not navigate: a pushed Main would leave CreateWallet, still
       // holding the phrase, under Home where back could reach it.
       navigation.reset({ index: 0, routes: [{ name: 'Main' }] });
+      showSetupDone(null);
     }
   };
 
@@ -571,7 +598,18 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
         // Use the existing credential: verify it through the throttled check
         // and store nothing. The import below then runs unchanged.
         setSetupStep(`Checking ${secretLabel}...`);
-        if (!(await AccountSecureStorage.verifyPin(pin))) {
+        const check = await AccountSecureStorage.checkPin(pin);
+        if (check === 'unreadable') {
+          // Before the throttle read: that read may fail too, and it would then
+          // report a lockout.
+          setPin('');
+          Alert.alert(
+            pinUnreadableTitle(secretLabel),
+            pinUnreadableText(secretLabel)
+          );
+          return;
+        }
+        if (check !== 'verified') {
           let lockedOut = false;
           try {
             const throttle = await AccountSecureStorage.getPinThrottleState();
@@ -732,7 +770,9 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
             if (result.postQuantumFailed) {
               Alert.alert(
                 'Account partly added',
-                phrasePartialImportCopy(result.postQuantumFailed)
+                withBiometricNotice(
+                  phrasePartialImportCopy(result.postQuantumFailed)
+                )
               );
             } else if (addingAccount) {
               successMessage = 'Account imported successfully!';
@@ -872,7 +912,9 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
         if (failedCount > 0) {
           Alert.alert(
             'Import Warning',
-            `${successCount} accounts imported successfully. ${failedCount} accounts failed to import.`
+            withBiometricNotice(
+              `${successCount} accounts imported successfully. ${failedCount} accounts failed to import.`
+            )
           );
         }
       } else if (source === 'ledger') {
@@ -897,7 +939,6 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
           index: 0,
           routes: [{ name: 'Main', params: { screen: 'Home' } }],
         });
-        if (successMessage) Alert.alert('Success', successMessage);
       } else {
         // TASK-800: a reset, not a navigate, as finishCreate does. A pushed
         // Main keeps the onboarding import screen mounted under Home, and
@@ -905,6 +946,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
         // screenshot until the app restarts.
         navigation.reset({ index: 0, routes: [{ name: 'Main' }] });
       }
+      showSetupDone(successMessage);
     } catch (error) {
       if (source === 'create') {
         showCreateRetry(handleComplete, error);

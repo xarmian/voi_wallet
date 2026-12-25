@@ -278,9 +278,7 @@ describe('clearAll drops the biometric-convenience item', () => {
 
 describe('changePin resyncs the biometric-convenience item + vault (Codex P2)', () => {
   it('refreshes the convenience item to the NEW secret when biometrics enabled', async () => {
-    jest
-      .spyOn(AccountSecureStorage, 'verifyPin')
-      .mockResolvedValue(true as unknown as boolean);
+    jest.spyOn(AccountSecureStorage, 'checkPin').mockResolvedValue('verified');
     mockPlatform.__kv.set(BIOMETRIC_ENABLED_KEY, 'true');
     // Old convenience item wrapped the OLD PIN.
     await AccountSecureStorage.setBiometricSecret('111111', 'pin', 'x');
@@ -303,9 +301,7 @@ describe('changePin resyncs the biometric-convenience item + vault (Codex P2)', 
   });
 
   it('DISABLES biometrics (clears item + flag) when the refresh write fails — no stale secret', async () => {
-    jest
-      .spyOn(AccountSecureStorage, 'verifyPin')
-      .mockResolvedValue(true as unknown as boolean);
+    jest.spyOn(AccountSecureStorage, 'checkPin').mockResolvedValue('verified');
     mockPlatform.__kv.set(BIOMETRIC_ENABLED_KEY, 'true');
     await AccountSecureStorage.setBiometricSecret('111111', 'pin', 'x');
 
@@ -328,9 +324,7 @@ describe('changePin resyncs the biometric-convenience item + vault (Codex P2)', 
   });
 
   it('no-ops when there is NO convenience item (item read returns null)', async () => {
-    jest
-      .spyOn(AccountSecureStorage, 'verifyPin')
-      .mockResolvedValue(true as unknown as boolean);
+    jest.spyOn(AccountSecureStorage, 'checkPin').mockResolvedValue('verified');
     // Gate is the ITEM, not the flag: with no item present, getBiometricSecret
     // returns null and the refresh is a no-op — nothing stale to handle.
     mockPlatform.secureStorage.setItemWithAuth.mockClear();
@@ -346,9 +340,7 @@ describe('changePin resyncs the biometric-convenience item + vault (Codex P2)', 
   });
 
   it('FAIL-SAFE: item-read failure during changePin clears the item + disables biometrics — no stale secret survives, changePin still resolves', async () => {
-    jest
-      .spyOn(AccountSecureStorage, 'verifyPin')
-      .mockResolvedValue(true as unknown as boolean);
+    jest.spyOn(AccountSecureStorage, 'checkPin').mockResolvedValue('verified');
     mockPlatform.__kv.set(BIOMETRIC_ENABLED_KEY, 'true');
     // A stale OLD-secret item is present...
     await AccountSecureStorage.setBiometricSecret('111111', 'pin', 'x');
@@ -374,9 +366,7 @@ describe('changePin resyncs the biometric-convenience item + vault (Codex P2)', 
   });
 
   it('flag is the reliable gate: setBiometricEnabled(false) is awaited even if the cleanup delete rejects', async () => {
-    jest
-      .spyOn(AccountSecureStorage, 'verifyPin')
-      .mockResolvedValue(true as unknown as boolean);
+    jest.spyOn(AccountSecureStorage, 'checkPin').mockResolvedValue('verified');
     mockPlatform.__kv.set(BIOMETRIC_ENABLED_KEY, 'true');
     await AccountSecureStorage.setBiometricSecret('111111', 'pin', 'x');
 
@@ -407,9 +397,7 @@ describe('changePin resyncs the biometric-convenience item + vault (Codex P2)', 
   });
 
   it('rotates the SessionKeyVault to the new secret when the session is unlocked', async () => {
-    jest
-      .spyOn(AccountSecureStorage, 'verifyPin')
-      .mockResolvedValue(true as unknown as boolean);
+    jest.spyOn(AccountSecureStorage, 'checkPin').mockResolvedValue('verified');
     // Simulate a live, unlocked session holding the OLD secret.
     SessionKeyVault.set('111111', 'pin');
     const rotateSpy = jest.spyOn(SessionKeyVault, 'rotate');
@@ -423,9 +411,7 @@ describe('changePin resyncs the biometric-convenience item + vault (Codex P2)', 
   });
 
   it('does NOT rotate the vault when the session is locked', async () => {
-    jest
-      .spyOn(AccountSecureStorage, 'verifyPin')
-      .mockResolvedValue(true as unknown as boolean);
+    jest.spyOn(AccountSecureStorage, 'checkPin').mockResolvedValue('verified');
     expect(SessionKeyVault.isUnlocked()).toBe(false);
     const rotateSpy = jest.spyOn(SessionKeyVault, 'rotate');
 

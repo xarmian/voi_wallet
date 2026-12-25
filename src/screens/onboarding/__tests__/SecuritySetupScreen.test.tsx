@@ -44,6 +44,7 @@ import {
   type HostInstance,
   type MeasureInWindowOnSuccessCallback,
 } from 'react-native';
+import * as LocalAuthentication from 'expo-local-authentication';
 import { AccountSecureStorage } from '@/services/secure';
 import { FoundKeyNeedsPinError } from '@/services/secure/AccountSecureStorage';
 import { MultiAccountWalletService } from '@/services/wallet';
@@ -1464,6 +1465,63 @@ describe('SecuritySetupScreen — found accounts need the existing PIN', () => {
     await screen.unmount();
   });
 
+  it.each([
+    [
+      'pin',
+      'Enter PIN',
+      '246810',
+      "Couldn't Check Your PIN",
+      "Couldn't read the stored PIN. Try again in a moment.",
+      'Incorrect PIN',
+    ],
+    [
+      'passphrase',
+      'Enter passphrase',
+      'fake passphrase not real',
+      "Couldn't Check Your Passphrase",
+      "Couldn't read the stored passphrase. Try again in a moment.",
+      'Incorrect passphrase',
+    ],
+  ] as const)(
+    'an existing %s that could not be read is not a wrong one, and the throttle is not read',
+    async (kind, placeholder, entry, title, text, incorrect) => {
+      foundKeyNeedsPin();
+      jest
+        .mocked(AccountSecureStorage.getCredentialSource)
+        .mockResolvedValue(kind);
+      const checkPin = jest
+        .spyOn(AccountSecureStorage, 'checkPin')
+        .mockResolvedValue('unreadable');
+      const { screen, navigation } = await renderScreen({
+        mnemonicSecretId: storeMnemonicSecret(FAKE_MNEMONIC),
+        source: 'create',
+      });
+      await screen.findByText(/already has a/);
+
+      for (let i = 0; i < 5; i++) {
+        await submitExisting(screen, entry, placeholder);
+        expect(screen.getByPlaceholderText(placeholder).props.value).toBe('');
+      }
+      expect(jest.mocked(Alert.alert).mock.calls).toEqual(
+        Array(5).fill([title, text])
+      );
+      expect(AccountSecureStorage.getPinThrottleState).not.toHaveBeenCalled();
+      expectNothingStored();
+      expect(mockImportStandardAccount).not.toHaveBeenCalled();
+
+      checkPin.mockResolvedValue('refused');
+      await submitExisting(screen, entry, placeholder);
+      expect(Alert.alert).toHaveBeenLastCalledWith(
+        incorrect,
+        expect.any(String)
+      );
+      checkPin.mockResolvedValue('verified');
+      await submitExisting(screen, entry, placeholder);
+      expect(navigation.reset).toHaveBeenCalledWith(MAIN_RESET);
+      await screen.unmount();
+    }
+  );
+
   it('a locked-out PIN says so and stores nothing', async () => {
     foundKeyNeedsPin();
     jest.mocked(AccountSecureStorage.getPinThrottleState).mockResolvedValue({
@@ -2015,4 +2073,118 @@ it('keeps the submit button above the keyboard with the focused field', async ()
     });
     wrapper.mockRestore();
   }
+});
+
+describe('biometric unlock that could not be switched on', () => {
+  const TITLE = 'Biometric Unlock';
+  const TEXT =
+    "Biometric unlock wasn't turned on. You can turn it on in Settings.";
+  const alerts = () => jest.mocked(Alert.alert).mock.calls;
+
+  /** Submits a new PIN with the biometric switch on. */
+  async function submitWithBiometrics(
+    params: Record<string, unknown>,
+    works = false
+  ) {
+    jest
+      .mocked(LocalAuthentication.hasHardwareAsync)
+      .mockResolvedValueOnce(true);
+    jest
+      .mocked(LocalAuthentication.isEnrolledAsync)
+      .mockResolvedValueOnce(true);
+    if (!works)
+      jest
+        .mocked(AccountSecureStorage.setBiometricSecret)
+        .mockRejectedValueOnce(new Error('canceled'));
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const { screen, navigation } = await renderScreen({
+      mnemonicSecretId: storeMnemonicSecret(FAKE_MNEMONIC),
+      ...params,
+    });
+    await fireEvent(screen.getByRole('switch'), 'valueChange', true);
+    await submitPin(screen);
+    expect(AccountSecureStorage.setBiometricSecret).toHaveBeenCalledTimes(1);
+    return { screen, navigation };
+  }
+
+  it.each([
+    ['create', false, [TITLE, TEXT]],
+    [
+      'create',
+      true,
+      ['Success', `New account created successfully!\n\n${TEXT}`],
+    ],
+    ['mnemonic', false, [TITLE, TEXT]],
+    [
+      'mnemonic',
+      true,
+      ['Success', `Account imported successfully!\n\n${TEXT}`],
+    ],
+    ['ledger', false, [TITLE, TEXT]],
+  ] as const)(
+    'finishes %s setup (adding: %s) and says it in one alert',
+    async (source, addingAccount, alert) => {
+      const { screen, navigation } = await submitWithBiometrics({
+        source,
+        addingAccount,
+      });
+      expect(navigation.reset).toHaveBeenCalledTimes(1);
+      expect(alerts()).toEqual([alert]);
+      await screen.unmount();
+    }
+  );
+
+  it('joins the alert of a partial import instead of replacing it', async () => {
+    mockImportResolved.mockResolvedValue({
+      added: [{ kind: 'standard', address: 'A' }],
+      alreadyPresent: [],
+      postQuantumFailed: 'no support',
+    });
+    const { screen, navigation } = await submitWithBiometrics({
+      source: 'mnemonic',
+      postQuantumPlan: 'both',
+    });
+    expect(navigation.reset).toHaveBeenCalledTimes(1);
+    expect(alerts()).toEqual([
+      ['Account partly added', expect.stringMatching(/: no support\n\n/)],
+    ]);
+    expect(alerts()[0][1]).toContain(TEXT);
+    await screen.unmount();
+  });
+
+  it('says it once, at the end, when the import fails first', async () => {
+    mockImportStandardAccount.mockRejectedValueOnce(new Error('import boom'));
+    const { screen, navigation } = await submitWithBiometrics({
+      source: 'mnemonic',
+    });
+    expect(alerts()).toEqual([
+      ['Error', expect.stringContaining('import boom')],
+    ]);
+    await fireEvent.press(screen.getByTestId('complete-setup'));
+    expect(navigation.reset).toHaveBeenCalledTimes(1);
+    expect(alerts().slice(1)).toEqual([[TITLE, TEXT]]);
+    await screen.unmount();
+  });
+
+  it('says it once, at the end, when finishing a create fails first', async () => {
+    mockRefresh.mockRejectedValueOnce(new Error('refresh failed'));
+    const { screen } = await submitWithBiometrics({ source: 'create' });
+    expect(alerts()).toEqual([
+      ['Error', expect.any(String), expect.any(Array)],
+    ]);
+    const buttons = alerts()[0][2] as { text: string; onPress: () => void }[];
+    await act(async () => buttons[1].onPress());
+    expect(alerts().slice(1)).toEqual([[TITLE, TEXT]]);
+    await screen.unmount();
+  });
+
+  it('says nothing when it was switched on', async () => {
+    const { screen, navigation } = await submitWithBiometrics(
+      { source: 'mnemonic' },
+      true
+    );
+    expect(navigation.reset).toHaveBeenCalledTimes(1);
+    expect(alerts()).toEqual([]);
+    await screen.unmount();
+  });
 });

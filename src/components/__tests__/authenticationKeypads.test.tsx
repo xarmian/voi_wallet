@@ -48,6 +48,7 @@ jest.mock('@/services/secure', () => ({
     })),
     isBiometricEnabled: jest.fn(async () => true),
     verifyPin: jest.fn(async () => false),
+    checkPin: require('@/__tests__/fixtures/checkPinMock').checkPinMock,
   },
 }));
 jest.mock('expo-local-authentication', () => ({

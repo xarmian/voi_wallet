@@ -194,12 +194,37 @@ describe('with the optional props', () => {
     expect(share).toHaveBeenCalledTimes(1);
   });
 
-  it('logs no detail when sharing fails', async () => {
+  it('says that sharing failed, with no detail shown or logged', async () => {
     jest.spyOn(Share, 'share').mockRejectedValue(new Error(PHRASE));
     const log = jest.spyOn(console, 'error').mockImplementation(() => {});
     const view = await open({ showShareOption: true });
     await fireEvent.press(view.getByText('Share'));
     await act(async () => alert.mock.calls[0][2][1].onPress());
     expect(JSON.stringify(log.mock.calls)).not.toContain('abandon');
+    expect(alert.mock.calls.slice(1)).toEqual([
+      [
+        "Couldn't Share",
+        "Your recovery phrase wasn't shared. Try again, or write it down.",
+      ],
+    ]);
+  });
+
+  it('says nothing when the share sheet is dismissed, or fails after the phrase is gone', async () => {
+    const share = jest.spyOn(Share, 'share').mockResolvedValueOnce({
+      action: Share.dismissedAction,
+      activityType: undefined,
+    });
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    const view = await open({ showShareOption: true });
+    await fireEvent.press(view.getByText('Share'));
+    const shareAnyway = alert.mock.calls[0][2][1].onPress;
+    await act(async () => shareAnyway());
+    let fail!: (error: Error) => void;
+    share.mockReturnValueOnce(new Promise((_, reject) => (fail = reject)));
+    await act(async () => void shareAnyway());
+    await view.unmount();
+    await act(async () => fail(new Error(PHRASE)));
+    expect(share).toHaveBeenCalledTimes(2);
+    expect(alert).toHaveBeenCalledTimes(1);
   });
 });

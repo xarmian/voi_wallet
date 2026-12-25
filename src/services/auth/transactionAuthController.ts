@@ -117,6 +117,8 @@ export interface TransactionAuthState_Interface {
   pinAttempts: number;
   maxPinAttempts: number;
   isLocked: boolean;
+  /** The last PIN entered could not be checked. Not an attempt. */
+  pinUnreadable: boolean;
 
   // Ledger-specific
   isLedgerFlow: boolean;
@@ -221,6 +223,7 @@ export class TransactionAuthController {
       pinAttempts: 0,
       maxPinAttempts: 5,
       isLocked: false,
+      pinUnreadable: false,
       isLedgerFlow: false,
       ledgerStatus: 'idle',
       ledgerDevice: null,
@@ -292,6 +295,7 @@ export class TransactionAuthController {
       previous.remoteSignerStatus !== newState.remoteSignerStatus ||
       previous.remoteSignerRequest !== newState.remoteSignerRequest ||
       previous.remoteSignerError !== newState.remoteSignerError ||
+      previous.pinUnreadable !== newState.pinUnreadable ||
       previous.requiresPin !== newState.requiresPin ||
       previous.requiresBiometric !== newState.requiresBiometric ||
       previous.biometricAvailable !== newState.biometricAvailable ||
@@ -564,6 +568,7 @@ export class TransactionAuthController {
       error: null,
       pinAttempts: 0,
       isLocked: false,
+      pinUnreadable: false,
       signingProgress: null,
       result: null,
       // Reset flow-specific flags
@@ -1608,11 +1613,16 @@ export class TransactionAuthController {
     }
 
     const generation = this.cancelledFlowGeneration;
+    this.updateState({ pinUnreadable: false });
     try {
-      const isValid = await AccountSecureStorage.verifyPin(pin);
+      const check = await AccountSecureStorage.checkPin(pin);
       if (generation !== this.cancelledFlowGeneration) return false;
 
-      if (isValid) {
+      if (check === 'unreadable') {
+        this.updateState({ pinUnreadable: true });
+        return false;
+      }
+      if (check === 'verified') {
         this.reviewFlowEnded = false;
         // Reset attempts and proceed with signing
         // If ledger flow, wait until device is ready to start signing
@@ -1627,7 +1637,11 @@ export class TransactionAuthController {
           return true;
         }
 
-        this.updateState({ pinAttempts: 0, state: 'signing' });
+        this.updateState({
+          pinAttempts: 0,
+          pinUnreadable: false,
+          state: 'signing',
+        });
         await this.startSigning(pin);
         return true;
       } else {
@@ -1649,6 +1663,7 @@ export class TransactionAuthController {
             this.updateState({
               isLocked: false,
               pinAttempts: 0,
+              pinUnreadable: false,
               error: null,
             });
           }, 30000);

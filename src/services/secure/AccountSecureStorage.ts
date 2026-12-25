@@ -74,6 +74,7 @@ import { invalidateAccountSubscribePasses } from '@/services/notifications/subsc
 import { isWipeWindowOpen } from '@/services/wipe/gate';
 import { pbkdf2Hex } from './pbkdf2Kdf';
 import { errorKind, redactAddress, redactError } from '@/utils/logRedaction';
+import { pinUnreadableText } from '@/utils/pinUnreadable';
 import {
   boundedSet,
   boundedDelete,
@@ -341,6 +342,16 @@ export interface PinThrottleState {
   /** Attempts left before the next lockout: max(0, LIMIT - failCount). */
   attemptsRemaining: number;
 }
+
+/**
+ * How a PIN or passphrase check ended (`checkPin`):
+ *   - 'verified': it matches the stored credential;
+ *   - 'refused': it does not match, is malformed for the stored kind, or entry
+ *     is locked out;
+ *   - 'unreadable': it could not be checked, because the stored credential
+ *     could not be read or the check itself failed. Never counted as an attempt.
+ */
+export type PinCheckResult = 'verified' | 'refused' | 'unreadable';
 
 type PersistedAccountMetadata = Omit<
   SecureAccountStorage,
@@ -5836,26 +5847,43 @@ export class AccountSecureStorage {
    * IMPORTANT — return type stays `boolean` by design. DOC-137 §8.4 originally
    * proposed returning a result object; Codex flagged that as dangerous because
    * `if (result)` on a truthy object reads a WRONG pin as success at every
-   * un-converted caller (AuthContext, UnifiedAuthModal, SignerAuthModal,
-   * ChangePinScreen, transactionAuthController, getPrivateKey, changePin). So
-   * the throttle is enforced INTERNALLY here and lockout details are exposed to
-   * the UI through the separate `getPinThrottleState()` read — no caller changes.
+   * un-converted caller (AuthContext, getPrivateKey, reviewGrant). So the
+   * throttle is enforced INTERNALLY, in checkPin, and lockout details are
+   * exposed to the UI through the separate `getPinThrottleState()` read. A
+   * caller that must tell a wrong secret from an unreadable one uses checkPin.
+   */
+  static async verifyPin(pin: string): Promise<boolean> {
+    return (await this.checkPin(pin)) === 'verified';
+  }
+
+  /**
+   * verifyPin's check, with the reason it did not verify (`PinCheckResult`).
+   *
+   * EVERY caller compares the result with `=== 'verified'` and never tests its
+   * truthiness: each result is a non-empty string, so `if (result)` would read
+   * a WRONG pin as success.
    *
    * The whole load-check-hash-update-save sequence runs under an in-memory
    * mutex so concurrent calls (batch signing) cannot lose an increment.
    */
-  static async verifyPin(pin: string): Promise<boolean> {
+  static async checkPin(pin: string): Promise<PinCheckResult> {
     // Malformed input never reaches the throttle: it can't unlock the wallet and
     // is not counted as an attempt. Validate against the STORED credential's kind
     // (PR7) so a passphrase credential accepts a ≥12-char passphrase while a PIN
-    // credential still rejects anything but 6 digits. No credential → reject.
-    const stored = await this.getStoredPinData();
+    // credential still rejects anything but 6 digits. No credential → unreadable.
+    let stored: StoredPinData | null;
+    try {
+      stored = await this.readStoredPinData();
+    } catch (error) {
+      console.warn('Failed to retrieve stored PIN hash', redactError(error));
+      return 'unreadable';
+    }
     if (!stored) {
-      return false;
+      return 'unreadable';
     }
     const source: SecretSource = stored.secretSource ?? 'pin';
     if (!this.isSecretFormatValid(pin, source)) {
-      return false;
+      return 'refused';
     }
 
     return this.runThrottleExclusive(async () => {
@@ -5869,17 +5897,23 @@ export class AccountSecureStorage {
         // Already locked out: refuse WITHOUT running the hash (saves the PBKDF2
         // work, no timing leak) and WITHOUT incrementing (already penalized).
         if (throttle.lockoutUntil !== null && now < throttle.lockoutUntil) {
-          return false;
+          return 'refused';
         }
 
-        const matched = await this.checkPinHash(pin);
+        // Read again inside the mutex. A failed read throws to the catch below:
+        // nothing was compared, so nothing is counted.
+        const current = await this.readStoredPinData();
+        if (!current) {
+          return 'unreadable';
+        }
+        const matched = await this.checkPinHash(pin, current);
 
         if (matched) {
           // Success — clear the throttle, AWAITING the persisted delete inside
           // the mutex, exactly like the wrong-PIN path awaits saveThrottle. Both
           // writes are serialized by the mutex, so ordering is trivially correct.
           await this.resetThrottle();
-          return true;
+          return 'verified';
         }
 
         // Failure — increment and, at the limit, arm an escalating lockout.
@@ -5910,10 +5944,10 @@ export class AccountSecureStorage {
         // a genuine keychain hang is a device-broken condition, not the
         // throttle's job to special-case.
         await this.saveThrottle(updated);
-        return false;
+        return 'refused';
       } catch {
         console.warn('PIN verification failed');
-        return false;
+        return 'unreadable';
       }
     });
   }
@@ -6277,8 +6311,17 @@ export class AccountSecureStorage {
       // v2 keys), and preserves PR6's biometric-item refresh + SessionKeyVault
       // rotation (both post-commit, inside the mutex).
       await this.runKeyMutationExclusive(async () => {
-        const isCurrentValid = await this.verifyPin(currentPin);
-        if (!isCurrentValid) {
+        const check = await this.checkPin(currentPin);
+        if (check === 'unreadable') {
+          // The stored kind is not known here. An entry shaped like a PIN is
+          // one: a passphrase is longer.
+          throw new Error(
+            pinUnreadableText(
+              this.isSecretFormatValid(currentPin, 'pin') ? 'PIN' : 'passphrase'
+            )
+          );
+        }
+        if (check !== 'verified') {
           throw new Error('Current secret is incorrect');
         }
         try {

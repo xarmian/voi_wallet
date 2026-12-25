@@ -26,6 +26,8 @@ jest.mock('@/services/secure', () => ({
     PASSPHRASE_MIN_LENGTH: 12,
     getCredentialSource: jest.fn(),
     verifyPin: jest.fn(),
+    checkPin: require('@/__tests__/fixtures/checkPinMock').checkPinMock,
+    getPinThrottleState: jest.fn(),
     setupPin: jest.fn(),
     changePin: jest.fn(),
   },
@@ -317,3 +319,60 @@ it.each(['pin', 'passphrase'] as const)(
     expectPrivacyProps(view.getByPlaceholderText(placeholder).props, expected);
   }
 );
+
+describe('a current secret that could not be checked', () => {
+  const getThrottle = jest.mocked(AccountSecureStorage.getPinThrottleState);
+
+  it.each([
+    [
+      'pin',
+      '••••••',
+      CURRENT_PIN,
+      "Couldn't Check Your PIN",
+      "Couldn't read the stored PIN. Try again in a moment.",
+      'Incorrect PIN',
+    ],
+    [
+      'passphrase',
+      'Enter passphrase',
+      NEW_PASSPHRASE,
+      "Couldn't Check Your Passphrase",
+      "Couldn't read the stored passphrase. Try again in a moment.",
+      'Incorrect passphrase',
+    ],
+  ] as const)(
+    'says so for a %s and does not read the throttle; a wrong one is still incorrect',
+    async (kind, placeholder, entry, title, text, incorrect) => {
+      jest
+        .mocked(AccountSecureStorage.getCredentialSource)
+        .mockResolvedValueOnce(kind);
+      const checkPin = jest
+        .spyOn(AccountSecureStorage, 'checkPin')
+        .mockResolvedValue('unreadable');
+      const view = await render(<ChangePinScreen />);
+      await flush();
+      for (let i = 0; i < 5; i++) {
+        await type(view, placeholder, entry);
+        await press(view, 'Next');
+        expect(view.getByPlaceholderText(placeholder).props.value).toBe('');
+      }
+      expect(jest.mocked(Alert.alert).mock.calls).toEqual(
+        Array(5).fill([title, text])
+      );
+      expect(getThrottle).not.toHaveBeenCalled();
+      expect(view.getByText(/^Enter Current/)).toBeTruthy();
+
+      checkPin.mockResolvedValue('refused');
+      getThrottle.mockResolvedValueOnce({
+        lockedUntil: null,
+        attemptsRemaining: 4,
+      });
+      await type(view, placeholder, entry);
+      await press(view, 'Next');
+      expect(Alert.alert).toHaveBeenLastCalledWith(
+        incorrect,
+        '4 attempts remaining.'
+      );
+    }
+  );
+});

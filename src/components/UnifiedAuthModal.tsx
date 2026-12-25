@@ -25,6 +25,7 @@ import { AccountSecureStorage } from '@/services/secure';
 import type { SecretSource } from '@/services/secure/SessionKeyVault';
 import { LedgerDeviceInfo } from '@/services/ledger/transport';
 import { hapticNotify } from '@/utils/haptics';
+import { pinUnreadableText, pinUnreadableTitle } from '@/utils/pinUnreadable';
 
 // Cross-platform alert helper
 const showAlert = (
@@ -314,18 +315,25 @@ export default function UnifiedAuthModal({
     setIsAuthenticating(true);
 
     try {
-      const isValid = await AccountSecureStorage.verifyPin(enteredPin);
+      const check = await AccountSecureStorage.checkPin(enteredPin);
 
       if (epoch !== coverEpoch.current || isCovered()) {
         setPin('');
         setIsAuthenticating(false);
         return;
       }
-      if (isValid) {
+      if (check === 'verified') {
         setPin('');
         setAttempts(0);
         setIsAuthenticating(false);
         onSuccess(enteredPin);
+      } else if (check === 'unreadable') {
+        setPin('');
+        hapticNotify('error');
+        showAlert(
+          pinUnreadableTitle(secretNoun),
+          pinUnreadableText(secretNoun)
+        );
       } else {
         const newAttempts = attempts + 1;
         setAttempts(newAttempts);

@@ -42,6 +42,7 @@ jest.mock('@/services/secure/AccountSecureStorage', () => ({
     getCredentialSource: jest.fn(async () => 'pin'),
     isBiometricEnabled: jest.fn(),
     verifyPin: jest.fn(),
+    checkPin: require('@/__tests__/fixtures/checkPinMock').checkPinMock,
     getBiometricSecret: jest.fn(),
     // The stored PIN credential verifies whatever biometric secret a test
     // supplies (the suites that run the real biometric unlock).
@@ -1584,6 +1585,75 @@ describe('choke-point cover gate (U3d-10)', () => {
       reviewGrant.revoke();
     }
   );
+});
+
+describe('a PIN check that could not read the stored PIN', () => {
+  const spyCheck = () => jest.spyOn(mockASS, 'checkPin');
+  let check: ReturnType<typeof spyCheck>;
+  beforeEach(() => {
+    check = spyCheck().mockResolvedValue('unreadable');
+  });
+  afterEach(() => check.mockRestore());
+
+  it('is not an attempt: 5 of them lock nothing, and a wrong PIN then counts from the first', async () => {
+    const controller = new TransactionAuthController();
+    await initFlow(controller);
+    const seen: boolean[] = [];
+    controller.subscribe((state) => seen.push(state.pinUnreadable));
+    for (let i = 0; i < 5; i++) {
+      expect(await controller.authenticateWithPin('123456')).toBe(false);
+      expect(controller.getState()).toMatchObject({
+        pinUnreadable: true,
+        pinAttempts: 0,
+        isLocked: false,
+        state: 'authenticating',
+        error: null,
+      });
+    }
+    // Subscribers hear it, and each new check starts without it.
+    expect(seen.filter((value, i) => value !== seen[i - 1])).toEqual(
+      expect.arrayContaining([true, false])
+    );
+
+    check.mockResolvedValue('refused');
+    expect(await controller.authenticateWithPin('000000')).toBe(false);
+    expect(controller.getState()).toMatchObject({
+      pinUnreadable: false,
+      pinAttempts: 1,
+      isLocked: false,
+      error: new Error('Incorrect PIN. 4 attempts remaining.'),
+    });
+
+    // An earlier wrong PIN stays counted.
+    check.mockResolvedValue('unreadable');
+    await controller.authenticateWithPin('123456');
+    expect(controller.getState()).toMatchObject({
+      pinUnreadable: true,
+      pinAttempts: 1,
+    });
+
+    // A new flow starts clean.
+    await initFlow(controller);
+    expect(controller.getState()).toMatchObject({
+      pinUnreadable: false,
+      pinAttempts: 0,
+    });
+    expect(mockSignTransaction).not.toHaveBeenCalled();
+  });
+
+  it('changes nothing once its request was cancelled', async () => {
+    const controller = new TransactionAuthController();
+    await initFlow(controller);
+    let finish!: (result: 'unreadable') => void;
+    check.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    const pending = controller.authenticateWithPin('123456');
+    controller.cancel();
+    controller.resetAfterDismiss();
+    const before = controller.getState();
+    finish('unreadable');
+    expect(await pending).toBe(false);
+    expect(controller.getState()).toEqual(before);
+  });
 });
 
 describe('PIN verification belongs to its request (U3d-10)', () => {

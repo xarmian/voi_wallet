@@ -391,7 +391,7 @@ describe("SecuritySetup: I don't know the existing PIN", () => {
     const importSpy = jest
       .spyOn(MultiAccountWalletService, 'importStandardAccount')
       .mockRejectedValueOnce(new Error('import failed'));
-    const verifySpy = jest.spyOn(AccountSecureStorage, 'verifyPin');
+    const verifySpy = jest.spyOn(AccountSecureStorage, 'checkPin');
 
     await fireEvent.changeText(screen.getByPlaceholderText('Enter PIN'), PIN);
     await fireEvent.press(screen.getByTestId('complete-setup'));
@@ -427,14 +427,14 @@ describe("SecuritySetup: I don't know the existing PIN", () => {
     expect(screen.getByPlaceholderText('Enter PIN').props.value).toBe('');
 
     // Retry with the old PIN: it is checked again and, with no credential
-    // left, refused. Nothing is imported.
+    // left, not accepted. Nothing is imported.
     alertSpy.mockClear();
     await fireEvent.changeText(screen.getByPlaceholderText('Enter PIN'), PIN);
     await fireEvent.press(screen.getByTestId('complete-setup'));
     await waitFor(() =>
       expect(alertSpy).toHaveBeenCalledWith(
-        'Incorrect PIN',
-        "That isn't this device's PIN. Try again."
+        "Couldn't Check Your PIN",
+        "Couldn't read the stored PIN. Try again in a moment."
       )
     );
     expect(verifySpy).toHaveBeenCalledTimes(2);

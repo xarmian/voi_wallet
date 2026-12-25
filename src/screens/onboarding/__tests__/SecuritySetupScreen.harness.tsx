@@ -46,6 +46,7 @@ jest.mock('@/services/secure', () => ({
     setBiometricEnabled: jest.fn(async () => {}),
     setBiometricSecret: jest.fn(async () => {}),
     verifyPin: jest.fn(),
+    checkPin: require('@/__tests__/fixtures/checkPinMock').checkPinMock,
     getCredentialSource: jest.fn(),
     getPinThrottleState: jest.fn(),
     removeCredentialForForgottenPin: jest.fn(),

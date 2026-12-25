@@ -128,6 +128,11 @@ export default function MnemonicBackupFlow({
             } catch {
               // A fixed string only: the error could echo the shared message.
               console.error('Failed to share');
+              if (!mountedRef.current) return;
+              Alert.alert(
+                "Couldn't Share",
+                "Your recovery phrase wasn't shared. Try again, or write it down."
+              );
             }
           },
         },

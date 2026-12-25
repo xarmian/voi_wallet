@@ -71,6 +71,7 @@ jest.mock('@/services/secure', () => ({
     isBiometricEnabled: jest.fn(),
     getPinTimeout: jest.fn(),
     verifyPin: jest.fn(),
+    checkPin: require('@/__tests__/fixtures/checkPinMock').checkPinMock,
     getCredentialSource: jest.fn(),
     migrateAllAccountsToV2: jest.fn(),
     releaseWalletOwnedQuarantinedIds: jest.fn(),
@@ -1308,7 +1309,24 @@ describe('AuthContext — old-PIN verify for a restore (TASK-504)', () => {
     await act(async () => {
       outcome = await result.current.unlockForRestore(TEST_PIN);
     });
-    expect(outcome).toEqual({ status: 'invalid' });
+    expect(outcome).toEqual({ status: 'unreadable' });
+    expect(mockVaultSet).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['reports an unreadable PIN', async () => 'unreadable' as const],
+    ['throws', () => Promise.reject(new Error('keychain unavailable'))],
+  ])('a check that %s says unreadable and fills nothing', async (_, check) => {
+    const spy = jest
+      .spyOn(AccountSecureStorage, 'checkPin')
+      .mockImplementationOnce(check);
+    const { result } = await mountAuth();
+    let outcome: unknown;
+    await act(async () => {
+      outcome = await result.current.unlockForRestore(TEST_PIN);
+    });
+    spy.mockRestore();
+    expect(outcome).toEqual({ status: 'unreadable' });
     expect(mockVaultSet).not.toHaveBeenCalled();
   });
 
