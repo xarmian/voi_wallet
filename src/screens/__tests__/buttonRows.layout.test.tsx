@@ -60,7 +60,8 @@ const mockBalance = {
   address: 'ADDR',
   amount: 1_000_000n,
   minBalance: 0n,
-  assets: [],
+  // The transaction row needs the decimals of its asset to show an amount.
+  assets: [{ assetId: 7, assetType: 'asa', amount: 0n, decimals: 0 }],
 };
 const mockTimestamp = new Date(2024, 0, 2).getTime();
 const mockAccountState = {
