@@ -33,7 +33,9 @@ import {
   collectExperimental,
 } from './collectors';
 import type { FreshAuthCapability } from '@/services/secure/freshAuth';
+import type { Friend } from '@/types/social';
 import { AccountType } from '@/types/wallet';
+import { redactError } from '@/utils/logRedaction';
 import { BACKUP_FILE_EXTENSION, backupDirectory } from './files';
 import { wipeEpoch, wipedSince } from '@/services/wipe/gate';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
@@ -290,7 +292,16 @@ export class BackupService {
       });
 
       // Step 3: Collect friends
-      const friends = await collectFriends();
+      let friends: Friend[] = [];
+      let friendsNotSaved = false;
+      try {
+        friends = await collectFriends();
+      } catch (error) {
+        // The keys matter more: the backup is made without the friends, and
+        // the result says so.
+        friendsNotSaved = true;
+        console.warn('Failed to collect friends list:', redactError(error));
+      }
 
       this.reportProgress({
         step: 'collecting',
@@ -377,6 +388,7 @@ export class BackupService {
         createdAt: backup.createdAt,
         totalAccountCount: collected.total,
         ...(incomplete ? { incomplete } : {}),
+        ...(friendsNotSaved ? { friendsNotSaved } : {}),
       };
     } catch (error) {
       if (error instanceof BackupError) {

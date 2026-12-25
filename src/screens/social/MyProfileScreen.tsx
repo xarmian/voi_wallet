@@ -2,7 +2,7 @@ import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import Animated from 'react-native-reanimated';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import { getBlockExplorerUrl } from '@/utils/blockExplorer';
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Alert,
   Linking,
@@ -47,9 +47,26 @@ export default function MyProfileScreen() {
   const activeAccount = useActiveAccount();
   const networkConfig = useCurrentNetworkConfig();
 
-  const { nameInfo, reload: reloadEnvoiName } = useAccountEnvoiName(
-    activeAccount?.id || ''
-  );
+  const {
+    nameInfo,
+    isLoading: isNameLoading,
+    failed: nameLookupFailed,
+    checked: nameChecked,
+    reload: reloadEnvoiName,
+  } = useAccountEnvoiName(activeAccount?.id || '');
+
+  // Home looks the name up only after the balance, which can take a while.
+  const accountId = activeAccount?.id;
+  useEffect(() => {
+    if (accountId && !nameChecked && !nameLookupFailed && !isNameLoading)
+      void reloadEnvoiName();
+  }, [
+    accountId,
+    nameChecked,
+    nameLookupFailed,
+    isNameLoading,
+    reloadEnvoiName,
+  ]);
 
   const [isRefreshing, setIsRefreshing] = useState(false);
 
@@ -254,6 +271,22 @@ export default function MyProfileScreen() {
                   Your Envoi profile is how friends find you on Voi.
                 </Text>
               </>
+            ) : nameLookupFailed ? (
+              <>
+                <Text style={styles.helperText}>
+                  {"Couldn't check your Envoi name."}
+                </Text>
+                <GlassButton
+                  variant="secondary"
+                  size="md"
+                  label="Retry"
+                  icon="refresh"
+                  onPress={() => void reloadEnvoiName()}
+                  style={{ marginTop: theme.spacing.sm }}
+                />
+              </>
+            ) : isNameLoading || !nameChecked ? (
+              <Text style={styles.helperText}>Checking your Envoi name...</Text>
             ) : (
               <>
                 <Text style={styles.helperText}>

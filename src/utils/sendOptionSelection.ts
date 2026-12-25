@@ -5,6 +5,10 @@ export interface SendOption {
   assetId: number;
 }
 
+/**
+ * The option a send is in. A manual pick that is no longer offered selects
+ * nothing: the typed amount is an amount of that asset, never of another one.
+ */
 export function chooseSendOption({
   options,
   routeNetworkId,
@@ -19,14 +23,15 @@ export function chooseSendOption({
   defaultNetwork: NetworkId;
   userPick?: SendOption | null;
 }): SendOption | null {
-  const manualOption =
-    userPick &&
-    options.find(
-      (option) =>
-        option.networkId === userPick.networkId &&
-        option.assetId === userPick.assetId
+  if (userPick) {
+    return (
+      options.find(
+        (option) =>
+          option.networkId === userPick.networkId &&
+          option.assetId === userPick.assetId
+      ) ?? null
     );
-  if (manualOption) return manualOption;
+  }
 
   const preferred = options.find(
     (option) =>

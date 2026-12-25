@@ -39,6 +39,11 @@ import {
 } from '@/store/walletStore';
 import { formatNativeBalance, formatAssetBalance } from '@/utils/bigint';
 import { fiatValueOfAsset, fiatValueOfNative } from '@/utils/fiatValue';
+import {
+  isAssetListIncomplete,
+  TOKENS_UNAVAILABLE_TEXT,
+  UNKNOWN_AMOUNT_TEXT,
+} from '@/utils/unresolvedAssets';
 import { formatCurrency } from '@/utils/formatting';
 import {
   toErrorAlert,
@@ -149,6 +154,9 @@ function AssetDetailContent() {
   const loadMoreAssetTransactions = useWalletStore(
     (state) => state.loadMoreAssetTransactions
   );
+  const loadAccountBalance = useWalletStore(
+    (state) => state.loadAccountBalance
+  );
   const accountBalance = useAccountBalance(accountId);
   const accountState = useAccountState(accountId);
   const allAccounts = useAccounts();
@@ -254,23 +262,23 @@ function AssetDetailContent() {
   };
 
   const handleTransactionPress = async (transaction: TransactionInfo) => {
+    // Undefined while the asset's details are missing: the detail screen then
+    // shows a placeholder instead of base units.
+    const decimals = effectiveBalance?.assets?.find(
+      (a) =>
+        a.assetId === assetId ||
+        (transaction.isArc200 && a.contractId === assetId)
+    )?.decimals;
     try {
       // Get the account address from the wallet service
       const account = await MultiAccountWalletService.getAccount(accountId);
-
-      // Get the asset to find decimals
-      const asset = effectiveBalance?.assets?.find(
-        (a) =>
-          a.assetId === assetId ||
-          (transaction.isArc200 && a.contractId === assetId)
-      );
 
       navigation.navigate('TransactionDetail', {
         transaction: serializeTransactionForNavigation(transaction),
         assetName,
         assetId,
         accountAddress: account.address,
-        decimals: asset?.decimals,
+        decimals,
       });
     } catch (error) {
       console.error('Failed to get account address:', error);
@@ -280,7 +288,7 @@ function AssetDetailContent() {
         assetName,
         assetId,
         accountAddress: '',
-        decimals: 0,
+        decimals,
       });
     }
   };
@@ -374,10 +382,14 @@ function AssetDetailContent() {
     );
   };
 
-  // The asset may be one of those still loading: its amount is then unknown,
-  // not 0.
+  // The asset may be one of those that are not loaded: its amount is then
+  // unknown, not 0.
   const mayBeUnresolved =
-    assetId !== 0 && !!effectiveBalance?.unresolvedAssets && !getAsset();
+    assetId !== 0 && isAssetListIncomplete(effectiveBalance) && !getAsset();
+  // Without its row the token's kind is unknown, so an empty history says
+  // nothing about it.
+  const tokenUnavailable =
+    mayBeUnresolved && !!effectiveBalance?.tokensUnavailable;
 
   // Drawn only with a loaded balance, like the USD values below.
   const getAssetBalance = (loaded: AccountBalance) => {
@@ -714,17 +726,20 @@ function AssetDetailContent() {
                     ? FIT_ONE_LINE
                     : ({ numberOfLines: 1, ellipsizeMode: 'tail' } as const))}
                 >
-                  {isOutgoing ? '-' : '+'}
                   {(() => {
+                    const sign = isOutgoing ? '-' : '+';
                     if (assetId === 0) {
-                      return `${formatBalance(tx.amount)} ${assetName}`;
+                      return `${sign}${formatBalance(tx.amount)} ${assetName}`;
                     } else {
                       const txAsset = effectiveBalance?.assets?.find(
                         (a) =>
                           a.assetId === assetId ||
                           (tx.isArc200 && a.contractId === assetId)
                       );
-                      return `${formatAssetBalance(tx.amount, txAsset?.decimals || 0)} ${txAsset?.symbol || assetName}`;
+                      if (txAsset?.decimals === undefined) {
+                        return UNKNOWN_AMOUNT_TEXT;
+                      }
+                      return `${sign}${formatAssetBalance(tx.amount, txAsset.decimals)} ${txAsset.symbol || assetName}`;
                     }
                   })()}
                 </Text>
@@ -993,6 +1008,18 @@ function AssetDetailContent() {
       );
     }
 
+    if (tokenUnavailable && !isLoadingTransactions) {
+      return (
+        <ErrorStateView
+          error={TOKENS_UNAVAILABLE_TEXT}
+          fallbackMessage="Couldn't load this token."
+          onRetry={() => void loadAccountBalance(accountId, true)}
+          style={styles.emptyTransactions}
+          testID="asset-token-unavailable"
+        />
+      );
+    }
+
     if (isLoadingTransactions) {
       return (
         <ListFooterSpinner
@@ -1012,7 +1039,10 @@ function AssetDetailContent() {
     );
   }, [
     transactionsError,
+    tokenUnavailable,
     isLoadingTransactions,
+    loadAccountBalance,
+    accountId,
     loadTransactions,
     styles.emptyTransactions,
   ]);

@@ -182,3 +182,19 @@ describe('the smallest amount', () => {
     );
   });
 });
+
+describe('a token balance that could not be read', () => {
+  it('refuses the send without saying that the token is not held', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    jest
+      .mocked((network as any).getMimirAssets)
+      .mockRejectedValue(new Error('503'));
+    await expect(validate()).resolves.toEqual([
+      "Couldn't check your balance of this token. Try again.",
+    ]);
+    jest.mocked((network as any).getMimirAssets).mockResolvedValue([]);
+    await expect(validate()).resolves.toEqual([
+      'ARC-200 token not found in account',
+    ]);
+  });
+});

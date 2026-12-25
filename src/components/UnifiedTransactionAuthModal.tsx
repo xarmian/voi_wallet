@@ -35,7 +35,7 @@ import { AnimatedQRCode, AnimatedQRScanner } from '@/components/remoteSigner';
 import { RemoteSignerService } from '@/services/remoteSigner';
 import {
   isRemoteSignerResponse,
-  RemoteSignerResponse,
+  RemoteSignerPayload,
 } from '@/types/remoteSigner';
 import { hapticNotify } from '@/utils/haptics';
 import { redactError } from '@/utils/logRedaction';
@@ -82,6 +82,7 @@ export default function UnifiedTransactionAuthModal({
   );
   const [pin, setPin] = useState('');
   const [isVerifying, setIsVerifying] = useState(false);
+  const [wrongCodeScanned, setWrongCodeScanned] = useState(false);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- A lock must discard typed digits before the Modal can reopen; this effect only follows the external cover state.
@@ -291,31 +292,44 @@ export default function UnifiedTransactionAuthModal({
 
   // Remote signer handlers
   const handleRemoteSignerScanResponse = useCallback(() => {
+    setWrongCodeScanned(false);
     controller.startRemoteSignerScan();
   }, [controller]);
 
+  // `false` keeps the scanner reading.
+  const refuseScannedCode = useCallback((reason: unknown): false => {
+    console.error('Not a signed response:', redactError(reason));
+    setWrongCodeScanned(true);
+    return false;
+  }, []);
+
   const handleRemoteSignerScanned = useCallback(
-    async (data: string) => {
+    (data: string) => {
+      let payload: RemoteSignerPayload;
       try {
-        // Decode the scanned data
-        const payload = RemoteSignerService.decodePayload(data);
-
-        if (!isRemoteSignerResponse(payload)) {
-          console.error('Scanned data is not a valid remote signer response');
-          return;
-        }
-
-        await controller.processRemoteSignerResponse(
-          payload as RemoteSignerResponse
-        );
+        payload = RemoteSignerService.decodePayload(data);
       } catch (error) {
+        return refuseScannedCode(error);
+      }
+      if (!isRemoteSignerResponse(payload)) {
+        return refuseScannedCode(new Error(`Payload type ${payload.t}`));
+      }
+
+      setWrongCodeScanned(false);
+      return controller.processRemoteSignerResponse(payload).catch((error) => {
         console.error(
           'Failed to process remote signer response:',
           redactError(error)
         );
-      }
+      });
     },
-    [controller]
+    [controller, refuseScannedCode]
+  );
+
+  // Parts of another code are arriving: the message was about the last one.
+  const handleRemoteSignerScanProgress = useCallback(
+    () => setWrongCodeScanned(false),
+    []
   );
 
   const handleRemoteSignerCancel = useCallback(() => {
@@ -641,15 +655,22 @@ export default function UnifiedTransactionAuthModal({
       return (
         <View style={styles.remoteSignerContainer}>
           <Text style={styles.remoteSignerTitle}>{remoteDisplay.title}</Text>
-          <Text style={styles.remoteSignerMessage}>
-            {remoteDisplay.message}
+          <Text
+            style={[
+              styles.remoteSignerMessage,
+              wrongCodeScanned && { color: theme.colors.error },
+            ]}
+            accessibilityLiveRegion="polite"
+          >
+            {wrongCodeScanned
+              ? "That isn't the signed response. Scan the code shown on your signer device."
+              : remoteDisplay.message}
           </Text>
           <View style={styles.scannerContainer}>
             <AnimatedQRScanner
               onScan={handleRemoteSignerScanned}
-              onError={(error) =>
-                console.error('Remote signer scan error:', error)
-              }
+              onError={refuseScannedCode}
+              onProgress={handleRemoteSignerScanProgress}
               instructionsText="Scan the signed response from your signer device"
               showProgress={true}
               compact={true}

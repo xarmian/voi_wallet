@@ -9,7 +9,7 @@
 
 import React from 'react';
 import { StyleSheet } from 'react-native';
-import { render } from '@testing-library/react-native';
+import { fireEvent, render } from '@testing-library/react-native';
 
 import ClaimableTokenItem from '../ClaimableTokenItem';
 import { lightTheme, darkTheme } from '@/constants/themes';
@@ -105,6 +105,30 @@ describe('ClaimableTokenItem unknown balance (TASK-188)', () => {
     expect(typeof style.backgroundColor).toBe('string');
     expect(style.backgroundColor).not.toMatch(/^rgba\(.*\)[0-9a-f]+$/i);
     expect(darkTheme.colors.surfaceAlt).toBe(style.backgroundColor);
+  });
+
+  it('says that the amount is unknown without decimals, and cannot be pressed', async () => {
+    const onPress = jest.fn();
+    const view = await render(
+      <ClaimableTokenItem
+        item={{ ...baseItem, tokenDecimals: undefined, ownerBalance: 500n }}
+        onPress={onPress}
+      />
+    );
+    expect(view.getByText('Unknown amount')).toBeTruthy();
+    expect(view.queryByText('100')).toBeNull();
+    expect(view.getByText('Unavailable')).toBeTruthy();
+    expect(view.queryByText('Insufficient')).toBeNull();
+    await fireEvent.press(view.getByText('Test Token'));
+    expect(onPress).not.toHaveBeenCalled();
+  });
+
+  it('shows the amount of a token with zero decimals', async () => {
+    const view = await render(
+      <ClaimableTokenItem item={baseItem} onPress={jest.fn()} />
+    );
+    expect(view.getByText('100')).toBeTruthy();
+    expect(view.queryByText('Unknown amount')).toBeNull();
   });
 
   it('renders no badge at all for a claimable item', async () => {

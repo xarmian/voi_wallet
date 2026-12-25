@@ -34,10 +34,14 @@ import {
 } from '@/services/remoteSigner/animatedQR';
 
 interface AnimatedQRScannerProps {
-  /** Called when a complete payload is decoded (static or animated) */
-  onScan: (data: string) => void;
-  /** Called when scanning fails */
-  onError?: (error: string) => void;
+  /**
+   * Called when a complete payload is decoded (static or animated). The scanner
+   * then stops, unless this returns `false`: it keeps reading, and ignores the
+   * refused code while that stays in front of the camera.
+   */
+  onScan: (data: string) => void | false | Promise<void>;
+  /** Called when scanning fails. `false` keeps the scanner reading, as above. */
+  onError?: (error: string) => void | false;
   /** Called when a frame is received (for progress updates) */
   onProgress?: (state: AnimatedQRDecodeState) => void;
   /** Custom overlay content */
@@ -105,6 +109,8 @@ export function AnimatedQRScanner({
   const lastFrameRef = useRef<string>('');
   const lastScanTimeRef = useRef<number>(0);
   const hasCompletedRef = useRef<boolean>(false);
+  // A frame of the last animated code that was refused.
+  const refusedFrameRef = useRef<string | null>(null);
 
   // Reset decoder
   const resetDecoder = useCallback(() => {
@@ -113,6 +119,7 @@ export function AnimatedQRScanner({
     setIsAnimatedMode(false);
     lastFrameRef.current = '';
     hasCompletedRef.current = false;
+    refusedFrameRef.current = null;
   }, []);
 
   const covered = useCoverPaused();
@@ -160,6 +167,12 @@ export function AnimatedQRScanner({
         const isMultipart = AnimatedQRService.isMultipartURFrame(data);
 
         if (isMultipart) {
+          if (
+            refusedFrameRef.current &&
+            AnimatedQRService.isSamePayload(refusedFrameRef.current, data)
+          )
+            return;
+
           // Multi-part animated QR - use fountain code decoder
           setIsAnimatedMode(true);
 
@@ -186,10 +199,17 @@ export function AnimatedQRScanner({
 
           if (state.isComplete) {
             hasCompletedRef.current = true;
-            if (state.isSuccess && state.data) {
-              onScan(state.data);
+            let outcome: ReturnType<typeof onScan> = undefined;
+            // A code that holds no text is '': onScan refuses it.
+            if (state.isSuccess && state.data !== undefined) {
+              outcome = onScan(state.data);
             } else if (state.error) {
-              onError?.(state.error);
+              outcome = onError?.(state.error);
+            }
+            if (outcome === false) {
+              resetDecoder();
+              lastFrameRef.current = data;
+              refusedFrameRef.current = data;
             }
           }
         } else {
@@ -197,7 +217,7 @@ export function AnimatedQRScanner({
           try {
             const decoded = AnimatedQRService.decodeSinglePartUR(data);
             hasCompletedRef.current = true;
-            onScan(decoded);
+            if (onScan(decoded) === false) hasCompletedRef.current = false;
           } catch (error) {
             console.error(
               '[AnimatedQRScanner] Single-part UR decode error:',
@@ -212,10 +232,10 @@ export function AnimatedQRScanner({
         // Regular QR code (not UR-encoded)
         // Pass through directly
         hasCompletedRef.current = true;
-        onScan(data);
+        if (onScan(data) === false) hasCompletedRef.current = false;
       }
     },
-    [onScan, onError, onProgress]
+    [onScan, onError, onProgress, resetDecoder]
   );
 
   // Handle permission

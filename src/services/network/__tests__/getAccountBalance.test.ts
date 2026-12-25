@@ -7,6 +7,7 @@ import { PeraAssetMetadataService } from '@/services/assetMetadata/pera';
 import algosdk from 'algosdk';
 import { NetworkService } from '../index';
 import { NetworkId } from '@/types/network';
+import type { AccountBalance } from '@/types/wallet';
 import VoiPriceService from '@/services/price';
 import AlgorandPriceService from '@/services/algorand-price';
 import { fiatValueOfBalance } from '@/utils/fiatValue';
@@ -769,5 +770,68 @@ describe('NetworkService rekey lookups are bounded (TASK-440 #7)', () => {
 
     expect(calls).toBe(2);
     expect(result.rekeyInfo).toEqual({ isRekeyed: false, unavailable: true });
+  });
+});
+
+describe('getAccountBalance when the token service fails', () => {
+  const voi = NetworkService.getInstance(NetworkId.VOI_MAINNET);
+  const arc200 = {
+    assetType: 'arc200',
+    contractId: 777,
+    balance: '5000000',
+    decimals: 6,
+    name: 'Token',
+    symbol: 'TKN',
+  };
+  let getAllAccountAssets: jest.SpyInstance;
+
+  beforeEach(() => {
+    getAllAccountAssets = jest.spyOn(
+      (voi as any).mimirService,
+      'getAllAccountAssets'
+    );
+    jest.spyOn(voi as any, 'getPricingData').mockResolvedValue({});
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    (voi as any).assetParamsCache.clear();
+    (voi as any).algodClient = makeAlgodProbe({
+      amount: 9n,
+      minBalance: 1n,
+      assets: makeAssets(1),
+    }).algodClient;
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  it('returns the rest and says that tokens are missing, until a read succeeds', async () => {
+    getAllAccountAssets.mockRejectedValueOnce(new Error('503'));
+    const partials: AccountBalance[] = [];
+    const failed = await voi.getAccountBalance(ADDRESS, {
+      onPartial: (balance) => partials.push(balance),
+    });
+    expect(failed).toMatchObject({ amount: 9n, tokensUnavailable: true });
+    expect(failed.assets.map((asset) => asset.assetId)).toEqual([1000]);
+    expect(partials[0].tokensUnavailable).toBe(true);
+
+    getAllAccountAssets.mockResolvedValueOnce([arc200]);
+    const good = await voi.getAccountBalance(ADDRESS);
+    expect(good).not.toHaveProperty('tokensUnavailable');
+    expect(good.assets.map((asset) => asset.assetId)).toEqual([1000, 777]);
+  });
+
+  it('does not say so for an account with no tokens', async () => {
+    getAllAccountAssets.mockResolvedValueOnce([]);
+    const balance = await voi.getAccountBalance(ADDRESS);
+    expect(balance).not.toHaveProperty('tokensUnavailable');
+  });
+
+  it('does not say so on a network without the token service', async () => {
+    const algorand = NetworkService.getInstance(NetworkId.ALGORAND_MAINNET);
+    expect((algorand as any).mimirService).toBeUndefined();
+    jest.spyOn(algorand as any, 'getPricingData').mockResolvedValue({});
+    (algorand as any).algodClient = makeAlgodProbe({
+      amount: 1n,
+      assets: [],
+    }).algodClient;
+    const balance = await algorand.getAccountBalance(ADDRESS);
+    expect(balance).not.toHaveProperty('tokensUnavailable');
   });
 });

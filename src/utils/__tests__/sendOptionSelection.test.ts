@@ -27,9 +27,23 @@ const cases: {
     expected: algo,
   },
   {
-    name: '2: falls through when a manual pick disappears',
+    name: '2: never replaces a missing manual pick with the requested asset',
     input: { userPick: otherAlgo, initialAssetId: voi.assetId },
-    expected: voi,
+    expected: null,
+  },
+  {
+    name: '2: never replaces a missing manual pick with the native token',
+    input: { options: [voiNative, algoNative], userPick: voi },
+    expected: null,
+  },
+  {
+    name: '2: never replaces a missing manual pick with the route native token',
+    input: {
+      options: [voiNative],
+      routeNetworkId: NetworkId.VOI_MAINNET,
+      userPick: voi,
+    },
+    expected: null,
   },
   {
     name: '3: selects the exact route network and asset',

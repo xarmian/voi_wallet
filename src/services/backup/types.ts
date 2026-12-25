@@ -430,6 +430,8 @@ export interface BackupResult {
   totalAccountCount: number;
   /** Set when any key was left out: the file is incomplete (TASK-504) */
   incomplete?: BackupIncomplete;
+  /** Set when the friends list could not be read: the file has no friends */
+  friendsNotSaved?: boolean;
 }
 
 /**

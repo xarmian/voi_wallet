@@ -252,6 +252,16 @@ describe('the selected row and the picker', () => {
     expect(view.queryByPlaceholderText(SEARCH)).toBeNull();
   });
 
+  it('a single token that is not the selected one can be chosen, and is not shown as the selection', async () => {
+    const onSelect = jest.fn();
+    const view = await renderSelector({ options: [options[0]], onSelect });
+    expect(view.queryByText('VOI')).toBeNull();
+    expect(view.getByText('Choose a token')).toBeTruthy();
+    await openPicker(view);
+    await fireEvent.press(view.getByRole('radio'));
+    expect(onSelect).toHaveBeenCalledWith(VOI, 0);
+  });
+
   it('says so when no token matches', async () => {
     const view = await renderSelector();
     const search = await openPicker(view);

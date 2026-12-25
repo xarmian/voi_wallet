@@ -3,7 +3,7 @@ import { Linking } from 'react-native';
 import { fetchBuffered } from '@/utils/fetchBuffered';
 import { act, fireEvent, render } from '@testing-library/react-native';
 import { NetworkId } from '@/types/network';
-import { formatNativeBalance } from '@/utils/bigint';
+import { formatAssetBalance, formatNativeBalance } from '@/utils/bigint';
 import { formatCurrency } from '@/utils/formatting';
 import AssetDetailScreen from '../AssetDetailScreen';
 
@@ -11,6 +11,7 @@ const mockIsSwapAvailable = jest.fn((_networkId: NetworkId) => false);
 let mockSwapEnabled = false;
 const mockNavigate = jest.fn();
 const mockLoad = jest.fn(async () => {});
+const mockLoadAccountBalance = jest.fn(async () => {});
 const mockGetAccountBalance = jest.fn(async () => mockBalance);
 const mockGetAssetTransactionHistory = jest.fn(async () => ({
   transactions: [],
@@ -25,7 +26,8 @@ const mockBalance = {
   assets: [],
 };
 let mockBalanceView: Record<string, unknown>;
-const mockState = { recentTransactions: [], isTransactionsLoading: false };
+let mockState: Record<string, unknown>;
+const mockGetAccount = jest.fn(async () => mockAccounts[0]);
 
 jest.mock('@react-navigation/native', () => ({
   useRoute: () => ({ params: mockParams }),
@@ -37,6 +39,7 @@ jest.mock('@/store/walletStore', () => ({
     selector({
       loadAssetTransactions: mockLoad,
       loadMoreAssetTransactions: mockLoad,
+      loadAccountBalance: mockLoadAccountBalance,
     }),
   useAccountState: () => mockState,
   useAccountBalance: () => mockBalanceView,
@@ -67,7 +70,9 @@ jest.mock('@/services/swap', () => ({
   },
 }));
 jest.mock('@/services/transactions/asa', () => ({}));
-jest.mock('@/services/wallet', () => ({ MultiAccountWalletService: {} }));
+jest.mock('@/services/wallet', () => ({
+  MultiAccountWalletService: { getAccount: () => mockGetAccount() },
+}));
 jest.mock('@/services/network', () => ({
   NetworkService: {
     getInstance: () => ({
@@ -150,6 +155,8 @@ beforeEach(() => {
   mockSwapEnabled = false;
   mockIsSwapAvailable.mockReturnValue(false);
   mockBalanceView = { balance: mockBalance };
+  mockState = { recentTransactions: [], isTransactionsLoading: false };
+  mockGetAccount.mockResolvedValue(mockAccounts[0]);
 });
 
 // A route network is the active one here; one that isn't gets the prompt.
@@ -268,6 +275,18 @@ describe('the balance lines', () => {
     expectNoZero(screen);
   });
 
+  it('a token missing while tokens could not be loaded shows a dash, and its history a retry', async () => {
+    const screen = await show(7, {
+      balance: { ...mockBalance, tokensUnavailable: true },
+    });
+    expect(screen.getAllByText(/—/)).toHaveLength(2);
+    expectNoZero(screen);
+    expect(screen.queryByText('No transactions yet')).toBeNull();
+    expect(screen.getByText("Couldn't load this token.")).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Retry' }));
+    expect(mockLoadAccountBalance).toHaveBeenCalledWith('account', true);
+  });
+
   const showHolding = (holding: { amount: bigint; usdValue?: string }) =>
     show(7, {
       balance: {
@@ -318,6 +337,71 @@ describe('the balance lines', () => {
       expect(screen.queryByText('Loading balance...')).toBeNull();
       expect(Boolean(screen.queryByLabelText('Updating balance'))).toBe(
         isRefreshingStale
+      );
+    }
+  );
+});
+
+describe('history amounts', () => {
+  const show = async (assets: Record<string, unknown>[]) => {
+    mockBalanceView = {
+      balance: { ...mockBalance, assets, tokensUnavailable: !assets.length },
+    };
+    mockState = {
+      isTransactionsLoading: false,
+      recentTransactionsScope: '7_asa',
+      recentTransactions: [
+        {
+          id: 'TX',
+          type: 'asset-transfer',
+          from: 'OTHER',
+          to: 'ADDR',
+          amount: 1500000n,
+          timestamp: 1,
+        },
+      ],
+    };
+    const screen = await render(<AssetDetailScreen />);
+    await act(async () => {});
+    return screen;
+  };
+  const held = (decimals: number) => [
+    { assetId: 7, assetType: 'asa', amount: 0n, decimals, symbol: 'GOLD' },
+  ];
+
+  it('are unknown while the details of the asset are missing', async () => {
+    const screen = await show([]);
+    expect(screen.queryByText(/1.?500.?000/)).toBeNull();
+    expect(screen.getByText('Unknown amount')).toBeTruthy();
+  });
+
+  it.each([
+    [6, 1.5],
+    [0, 1500000],
+  ])('are scaled by %s known decimals', async (decimals, amount) => {
+    const screen = await show(held(decimals));
+    expect(
+      screen.getByText(`+${formatAssetBalance(1500000n, decimals)} GOLD`)
+    ).toBeTruthy();
+    expect(
+      Number(formatAssetBalance(1500000n, decimals).replace(/,/g, ''))
+    ).toBe(amount);
+    expect(screen.queryByText('Unknown amount')).toBeNull();
+  });
+
+  it.each([
+    ['known', held(6), 6],
+    ['missing', [], undefined],
+  ])(
+    'open with %s details when the account cannot be read',
+    async (_what, assets, decimals) => {
+      jest.spyOn(console, 'error').mockImplementationOnce(() => {});
+      mockGetAccount.mockRejectedValue(new Error('unreadable'));
+      const screen = await show(assets);
+      await fireEvent.press(screen.getByText('Received'));
+      expect(mockNavigate).toHaveBeenCalledWith(
+        'TransactionDetail',
+        expect.objectContaining({ assetId: 7, accountAddress: '', decimals })
       );
     }
   );

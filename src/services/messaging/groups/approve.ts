@@ -6,7 +6,7 @@ import {
 } from './changeShape';
 import { listBytes, parseList, proposalBytes } from './groupKeys';
 import { displayList } from './trust';
-import { readMember } from './create';
+import { GroupMemberError, readMember } from './create';
 import { sameBytes } from '@/services/transactions/groupAssembly';
 import { getNetworkConfig } from '@/services/network/config';
 import algosdk from 'algosdk';
@@ -522,7 +522,15 @@ export class MemberKeyChangedError extends Error {
 export async function checkEntries(view: ChangeView) {
   const entries = [...view.added, ...view.updated.map((u) => u.after)];
   for (const entry of entries) {
-    const fresh = await readMember(entry.account).catch(() => undefined);
+    const fresh = await readMember(entry.account).catch((error) => {
+      // Not read or not verified, so nothing is known to have changed.
+      if (
+        error instanceof GroupMemberError &&
+        (error.reason === 'failed' || error.reason === 'unchecked')
+      )
+        throw error;
+      return undefined;
+    });
     if (
       !fresh ||
       fresh.signer !== entry.signer ||

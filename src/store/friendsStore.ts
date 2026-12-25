@@ -19,6 +19,7 @@ import {
   InvalidEnvoiNameError,
   InvalidAddressError,
   FriendStorageError,
+  NameLookupFailedError,
 } from '@/types/social';
 import { canonicalAddress } from '@/utils/canonicalAddress';
 import {
@@ -433,7 +434,11 @@ export const useFriendsStore = create<FriendsState>()(
       set({ isLoading: true, lastError: null });
 
       try {
-        const profile = await getNameProvider(networkId)?.getAddress(name);
+        const profile = await getNameProvider(networkId)
+          ?.getAddress(name)
+          .catch(() => {
+            throw new NameLookupFailedError();
+          });
         if (!profile) throw new InvalidEnvoiNameError(name);
 
         const base: Friend = {

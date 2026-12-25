@@ -48,6 +48,7 @@ import {
 } from '@/services/messaging/groups/proposals';
 import { event } from '@/services/messaging/groups/__tests__/proposalEvents';
 import { GroupHistory } from '@/services/messaging/groups/session';
+import { GroupMemberError } from '@/services/messaging/groups/create';
 import { registerFreshAuthPrompter } from '@/services/secure/freshAuth';
 import { formatAddress } from '@/utils/address';
 
@@ -1112,6 +1113,59 @@ it('disables approval and names the member whose new key no longer matches', asy
   ).toBeTruthy();
   expect(v.getByLabelText('Approve')).toBeDisabled();
 });
+
+it('says to try again when a member could not be read, and offers no approval', async () => {
+  mockRow.proposals = [change(rotated)];
+  mockReadMember.mockRejectedValue(
+    new GroupMemberError(rotated.members[2].account, 'failed')
+  );
+  const Review = require('../GroupProposalReviewScreen').default;
+  const v = await mount(<Review />);
+  expect(v.getByText('Check your connection and try again.')).toBeTruthy();
+  expect(v.queryByText(/key changed/)).toBeNull();
+  expect(v.queryByLabelText('Approve')).toBeNull();
+  expect(mockApproveChange).not.toHaveBeenCalled();
+});
+
+it("says that a member's key can't be checked here, and offers no approval", async () => {
+  mockRow.proposals = [change(rotated)];
+  mockReadMember.mockRejectedValue(
+    new GroupMemberError(rotated.members[2].account, 'unchecked')
+  );
+  const Review = require('../GroupProposalReviewScreen').default;
+  const v = await mount(<Review />);
+  expect(
+    v.getByText("A member's chat key can't be checked on this device.")
+  ).toBeTruthy();
+  expect(v.queryByText(/key changed/)).toBeNull();
+  expect(v.queryByLabelText('Approve')).toBeNull();
+});
+
+it.each([
+  ['failed', 'Check your connection and try again.'],
+  ['unchecked', "A member's chat key can't be checked on this device."],
+] as const)(
+  'says so when a member check is %s at the approval',
+  async (reason, text) => {
+    mockRow.proposals = [change(rotated)];
+    mockReadMember.mockResolvedValue(rotated.members[2]);
+    mockApproveChange.mockRejectedValueOnce(
+      new GroupMemberError(rotated.members[2].account, reason)
+    );
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    const unregister = registerFreshAuthPrompter(async () => true);
+    try {
+      const Review = require('../GroupProposalReviewScreen').default;
+      const v = await mount(<Review />);
+      await fireEvent.press(v.getByLabelText('Approve'));
+      expect(alert).toHaveBeenCalledWith('Group payment', text);
+      expect(v.queryByText(/key changed/)).toBeNull();
+    } finally {
+      alert.mockRestore();
+      unregister();
+    }
+  }
+);
 
 it('shows the decoded change on a waiting card with approval actions', async () => {
   mockRow.proposals = [change(rotated)];

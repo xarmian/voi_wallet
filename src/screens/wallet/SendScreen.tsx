@@ -95,6 +95,7 @@ import { NoticeSurface } from '@/components/common/NoticeSurface';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import { redactError } from '@/utils/logRedaction';
+import { isAssetListIncomplete } from '@/utils/unresolvedAssets';
 
 interface SendScreenRouteParams {
   assetName?: string;
@@ -228,6 +229,8 @@ function SendForm() {
   const friends = useNetworkFriends(selectedNetworkId);
   const [recipientInputFocused, setRecipientInputFocused] = useState(false);
   const [amount, setAmount] = useState('');
+  // The open request asks for an amount that could not be converted.
+  const [requestedAmountMissing, setRequestedAmountMissing] = useState(false);
   const [note, setNote] = useState('');
   const [estimatedFee, setEstimatedFee] = useState<number>(0);
   const [isSending, setIsSending] = useState(false);
@@ -282,11 +285,6 @@ function SendForm() {
   // A route asset of 0 (or none) is the native default, not an asset context.
   const contextAssetId = initialAssetId ? initialAssetId : null;
 
-  // Determine the effective asset ID to use - context takes precedence over selected
-  const effectiveAssetId =
-    contextAssetId !== undefined && contextAssetId !== null
-      ? contextAssetId
-      : selectedAssetId;
   const hasNoContext = contextAssetId === undefined || contextAssetId === null;
 
   // Initialize selectedAssetId to native token when no context is provided
@@ -315,6 +313,24 @@ function SendForm() {
     routeParams?.fee,
     routeParams?.isXnote,
   ]);
+
+  // A manual pick, kept only for the request it was made on: a new request
+  // starts from its own asset.
+  const [manualPick, setManualPick] = useState<{
+    routeKey: string;
+    option: SendOption;
+  } | null>(null);
+  const userPick =
+    manualPick?.routeKey === optionRouteKey ? manualPick.option : null;
+
+  // The asset the form works with: the person's pick, even while it is missing
+  // from the options, then the request's asset, then the default.
+  const effectiveAssetId = userPick
+    ? userPick.assetId
+    : (contextAssetId ?? selectedAssetId);
+  // The asset the amount on screen was entered for.
+  const amountAssetId = useRef(effectiveAssetId);
+
   // The request the prefill below last ran for (null before the first run, and
   // once the form is gone: a request for another network replaces it with the
   // switch prompt).
@@ -338,12 +354,23 @@ function SendForm() {
     setEstimatedFee(0);
   };
 
+  // Stops the request's amount from being filled in once another asset is
+  // picked: its lookup may still be running.
+  const dropRequestedAmount = useRef<() => void>(() => {});
+
   // Pre-fill form fields from payment request parameters
   useEffect(() => {
     let cancelled = false;
+    dropRequestedAmount.current = () => {
+      cancelled = true;
+    };
     if (prefilledRouteKey.current !== optionRouteKey) {
       const isFirstRun = prefilledRouteKey.current === null;
       prefilledRouteKey.current = optionRouteKey;
+      setRequestedAmountMissing(false);
+      // Not only ignored through its key: the same request can be opened again
+      // after another one.
+      setManualPick(null);
       // React Navigation updates the params of an already-open Send in place,
       // so the previous request's values would otherwise stay next to the new
       // one. Params carrying only a scanned `qrResult` fill in a recipient for
@@ -357,6 +384,10 @@ function SendForm() {
         setEstimatedFee(0);
         feeEstimateSeq.current += 1;
         setFeeRequestNonce((n) => n + 1);
+      } else if ((amountAssetId.current ?? 0) !== (effectiveAssetId ?? 0)) {
+        // The scan opened Send without the asset the amount was entered for.
+        setAmount('');
+        clearFeeEstimate();
       }
     }
     if (routeParams) {
@@ -390,11 +421,13 @@ function SendForm() {
               if (rawDecimals === undefined || rawDecimals === null) {
                 // Params unavailable (e.g. a 404 resolves to null): don't
                 // prefill a wrong-magnitude amount.
+                if (!cancelled) setRequestedAmountMissing(true);
                 return;
               }
               decimals = Number(rawDecimals);
             } catch {
               // Don't guess a wrong value: leave the field empty on failure.
+              if (!cancelled) setRequestedAmountMissing(true);
               return;
             }
           }
@@ -415,7 +448,8 @@ function SendForm() {
           }
 
           if (!cancelled) {
-            setAmount(displayAmount);
+            // The lookup can end late: an amount entered meanwhile stays.
+            setAmount((entered) => entered || displayAmount);
           }
         })();
       }
@@ -449,6 +483,10 @@ function SendForm() {
     // network the decimals are looked up on (see prefillNetworkId above).
     // eslint-disable-next-line react-hooks/exhaustive-deps -- routeParams is read at the commit where optionRouteKey (which covers every request field read here) or currentNetwork changed; a qrResult-only params change must not re-run the prefill.
   }, [optionRouteKey, currentNetwork]);
+  // After the prefill, which compares with the asset of the previous request.
+  useEffect(() => {
+    amountAssetId.current = effectiveAssetId;
+  }, [effectiveAssetId]);
 
   const activeAccount = useActiveAccount();
   // The active account's balance on the active network, as the wallet store
@@ -504,8 +542,8 @@ function SendForm() {
 
   // The options are known once the balance has loaded. Until then (the store
   // gives undefined while it loads, or after a failed load) nothing is
-  // selected: Send says an asset is still loading, and reports a generic
-  // selection error for the native token, never "Not available".
+  // selected: Send says it is still loading and loads again, never "Not
+  // available".
   const optionsBuildFinished = !!storeBalance;
 
   // With no balance in the store yet (Send opened from a link at launch, or
@@ -526,15 +564,6 @@ function SendForm() {
     if (activeAccountId) void loadAccountBalance(activeAccountId, true);
   }, [activeAccountId, loadAccountBalance]);
 
-  // A manual pick, kept only for the request it was made on: a new request
-  // starts from its own asset.
-  const [manualPick, setManualPick] = useState<{
-    routeKey: string;
-    option: SendOption;
-  } | null>(null);
-  const userPick =
-    manualPick?.routeKey === optionRouteKey ? manualPick.option : null;
-
   // Everything is on the active network, so the route asset (the native token
   // when the request names none) is selected exactly, or nothing is.
   const selectedAsset = chooseSendOption({
@@ -544,6 +573,7 @@ function SendForm() {
     defaultNetwork: currentNetwork,
     userPick,
   });
+  const pickMissing = !!userPick && !selectedAsset;
 
   // Single-network AccountBalance for the effective transaction network, stored
   // WITH the (address, networkId) identity it was loaded for. The native
@@ -556,8 +586,10 @@ function SendForm() {
   const [accountBalanceRecord, setAccountBalanceRecord] = useState<{
     address: string;
     networkId: NetworkId;
-    balance: AccountBalance;
+    /** null when the balance could not be read. */
+    balance: AccountBalance | null;
   } | null>(null);
+  const [balanceAttempt, setBalanceAttempt] = useState(0);
 
   // The network this screen actually SENDS on: the active one. Options are
   // built for it only, so `selectedAsset` is always on it too. The same value
@@ -574,12 +606,13 @@ function SendForm() {
   // UNSAFE (0n) rather than as `minBalance = 0`. This check runs during render,
   // so no stale reserve can survive even a single render after the identity
   // changes (correctness does not depend on effect ordering).
-  const accountBalance: AccountBalance | null =
+  const currentBalanceRecord =
     accountBalanceRecord &&
     accountBalanceRecord.address === activeAccount?.address &&
     accountBalanceRecord.networkId === effectiveNetworkId
-      ? accountBalanceRecord.balance
+      ? accountBalanceRecord
       : null;
+  const accountBalance = currentBalanceRecord?.balance ?? null;
 
   // Load the single-network AccountBalance for the effective transaction network
   // so the native spendable/Max math can subtract this network's minimum-balance
@@ -601,7 +634,8 @@ function SendForm() {
   useEffect(() => {
     const address = activeAccount?.address;
     const networkId = effectiveNetworkId;
-    balanceIdentityRef.current = { address, networkId };
+    const identity = { address, networkId };
+    balanceIdentityRef.current = identity;
     if (!address) return;
 
     (async () => {
@@ -612,27 +646,25 @@ function SendForm() {
           );
         // Re-check identity after the await (do not trust the dep array): a newer
         // account/network selection may have superseded this run.
-        if (
-          balanceIdentityRef.current.address !== address ||
-          balanceIdentityRef.current.networkId !== networkId
-        ) {
-          return;
-        }
+        if (balanceIdentityRef.current !== identity) return;
         setAccountBalanceRecord({ address, networkId, balance });
       } catch (error) {
-        if (
-          balanceIdentityRef.current.address !== address ||
-          balanceIdentityRef.current.networkId !== networkId
-        ) {
-          return;
-        }
+        if (balanceIdentityRef.current !== identity) return;
         console.error(
           '[SendScreen] Failed to load account balance for spendable math:',
           redactError(error)
         );
+        setAccountBalanceRecord({ address, networkId, balance: null });
       }
     })();
-  }, [activeAccount?.address, effectiveNetworkId]);
+  }, [activeAccount?.address, effectiveNetworkId, balanceAttempt]);
+
+  const retryAccountBalance = () => {
+    // The options come from the store's balance, whose read may have failed too.
+    if (activeAccountId) void loadAccountBalance(activeAccountId, true);
+    setAccountBalanceRecord(null);
+    setBalanceAttempt((attempt) => attempt + 1);
+  };
 
   // Balance is already in assetOptions - no need to fetch separately
 
@@ -736,14 +768,22 @@ function SendForm() {
     );
   };
 
+  // Without the balance and its reserve, no native amount can be judged or sent.
+  const sendsNativeToken =
+    !contextNftToken &&
+    (getCurrentAssetOption()?.assetId ?? effectiveAssetId ?? 0) === 0;
+  const nativeBalanceUnknown = sendsNativeToken && !accountBalance;
+  const nativeBalanceUnread = nativeBalanceUnknown && !!currentBalanceRecord;
+
+  const assetDetailsMissing =
+    !!effectiveAssetId && !getCurrentAssetOption() && !getCurrentAsset();
   // The balance omits held assets whose details have not loaded, and counts
-  // them. Until it is complete, an asset missing from it may still be held:
-  // its decimals and balance are unknown, not zero.
+  // them; it is marked when the tokens could not be read. Until it is complete,
+  // an asset missing from it may still be held: its decimals and balance are
+  // unknown, not zero.
   const assetStillLoading =
-    !!effectiveAssetId &&
-    !getCurrentAssetOption() &&
-    !getCurrentAsset() &&
-    (!storeBalance || !!storeBalance.unresolvedAssets);
+    assetDetailsMissing &&
+    (!storeBalance || isAssetListIncomplete(storeBalance));
 
   const getAssetBalance = () => {
     // Use selectedAsset if available (for multi-network assets)
@@ -786,7 +826,7 @@ function SendForm() {
       asset?.symbol ||
       asset?.unitName ||
       asset?.name ||
-      contextAssetName ||
+      (!userPick && contextAssetName) ||
       `Asset ${effectiveAssetId}`
     );
   };
@@ -848,7 +888,8 @@ function SendForm() {
   // Inline (as-you-type) amount validation — mirrors the recipient inline-error
   // pattern. Exact BigInt comparison against the spendable base-unit amount.
   const amountError = React.useMemo<string | null>(() => {
-    if (!amount || assetStillLoading) return null;
+    if (!amount || assetStillLoading || pickMissing || nativeBalanceUnknown)
+      return null;
     const option = getCurrentAssetOption();
     const isNative = option
       ? option.assetId === 0
@@ -865,7 +906,7 @@ function SendForm() {
     } catch {
       return 'Enter a valid amount';
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- deps hand-mirror the inputs of the helpers this memo calls (getCurrentAssetOption / getAssetDecimals / getSpendableBase): amount, accountBalance, estimatedFee, effectiveAssetId, selectedAsset, assetOptions; the memo reads assetStillLoading itself. `accountBalance` here is the identity-validated DERIVED value (it already folds in accountBalanceRecord, activeAccount.address and effectiveNetworkId), so listing it also covers the effective-network keying. Those helpers are read at the current commit; mirror any new read they gain here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- deps hand-mirror the inputs of the helpers this memo calls (getCurrentAssetOption / getAssetDecimals / getSpendableBase): amount, accountBalance, estimatedFee, effectiveAssetId, selectedAsset, assetOptions; the memo reads assetStillLoading, pickMissing and nativeBalanceUnknown itself. `accountBalance` here is the identity-validated DERIVED value (it already folds in accountBalanceRecord, activeAccount.address and effectiveNetworkId), so listing it also covers the effective-network keying. Those helpers are read at the current commit; mirror any new read they gain here.
   }, [
     amount,
     accountBalance,
@@ -874,6 +915,8 @@ function SendForm() {
     selectedAsset,
     assetOptions,
     assetStillLoading,
+    pickMissing,
+    nativeBalanceUnknown,
   ]);
 
   // Removed problematic useEffect that was causing infinite balance reloading
@@ -898,8 +941,8 @@ function SendForm() {
   // request itself, so the estimate runs one render later and prices the new
   // request's amount and note, not the previous one's.
   // While the asset is still loading its decimals and type are unknown, so the
-  // estimate waits. An asset that joins the options later, from a load or a
-  // refresh, is priced when it does.
+  // estimate waits, as it does while the picked asset is missing. An asset that
+  // joins the options later, from a load or a refresh, is priced when it does.
   // Every run discards an estimate still in flight. A new request can change
   // the options in the render before its reset lands, and the estimate that
   // starts then, for the previous amount, must not outlive the reset. An NFT
@@ -908,12 +951,17 @@ function SendForm() {
   useEffect(() => {
     if (contextNftToken) return;
     feeEstimateSeq.current += 1;
-    if (amount && parseFloat(amount) > 0 && !assetStillLoading) {
+    if (
+      amount &&
+      parseFloat(amount) > 0 &&
+      !assetStillLoading &&
+      !pickMissing
+    ) {
       // eslint-disable-next-line react-hooks/immutability -- updateFeeEstimate is declared later (see note above); the effect runs post-commit when the binding exists.
       updateFeeEstimate();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: keyed on `amount`, the request and the asset joining the options (see the notes above); updateFeeEstimate omitted on purpose.
-  }, [amount, feeRequestNonce, assetStillLoading, hasAssetOption]);
+  }, [amount, feeRequestNonce, assetStillLoading, pickMissing, hasAssetOption]);
 
   // Fee estimation for NFT transfers. Same item-3 decision: keyed on the token +
   // recipient (an NFT transfer has no user-entered amount), not on the asset/
@@ -963,7 +1011,10 @@ function SendForm() {
               // If URI contains amount and matches our current asset context
               if (parsed.params.amount && parsed.params.asset) {
                 const uriAssetId = parseInt(parsed.params.asset);
-                if (uriAssetId === effectiveAssetId) {
+                if (uriAssetId === effectiveAssetId && assetDetailsMissing) {
+                  // Without its decimals the amount can't be converted.
+                  setRequestedAmountMissing(true);
+                } else if (uriAssetId === effectiveAssetId) {
                   // Convert from smallest units to display format
                   const decimals = getAssetDecimals();
                   const rawAmount = BigInt(parsed.params.amount);
@@ -1035,6 +1086,7 @@ function SendForm() {
       route.params,
       navigation,
       effectiveAssetId,
+      assetDetailsMissing,
       getAssetDecimals,
       chooseRecipient,
     ])
@@ -1235,16 +1287,28 @@ function SendForm() {
       }
 
       if (!selectedAsset) {
-        const listIncomplete = !storeBalance || !!storeBalance.unresolvedAssets;
+        if (!storeBalance && !effectiveAssetId) {
+          // Load it again, so another try can go through.
+          void loadAccountBalance(activeAccount.id, true);
+          Alert.alert(
+            'Still loading',
+            'Your balance is still loading. Try again in a moment.'
+          );
+          return;
+        }
+        const listIncomplete =
+          !storeBalance || isAssetListIncomplete(storeBalance);
         if (effectiveAssetId && listIncomplete) {
           // Load again, so another try can find it. The store runs one load at
           // a time: this one shares a load in progress or follows it.
           void loadAccountBalance(activeAccount.id, true);
           // A list still missing some assets doesn't say which, so ask the node
           // whether this one is held. No answer means it may be. With no list
-          // yet it may be an ARC-200 token too, which the node can't rule out.
+          // yet, or one without its tokens, it may be an ARC-200 token too,
+          // which the node can't rule out.
           const mayBeHeld =
             !storeBalance ||
+            storeBalance.tokensUnavailable ||
             (await NetworkService.getInstance(effectiveNetworkId)
               .getAccountFunds(activeAccount.address, effectiveAssetId)
               .then(
@@ -1253,15 +1317,24 @@ function SendForm() {
               ));
           if (isLeft()) return;
           if (mayBeHeld) {
-            Alert.alert(
-              'Still loading',
-              "Some of this account's assets are still loading. Try again in a moment."
-            );
+            if (storeBalance?.tokensUnavailable) {
+              Alert.alert(
+                "Couldn't load this token",
+                "Some of this account's tokens couldn't be loaded. Try again in a moment."
+              );
+            } else {
+              Alert.alert(
+                'Still loading',
+                "Some of this account's assets are still loading. Try again in a moment."
+              );
+            }
             return;
           }
         }
-        // A request used on the active network is looked up there.
-        const routeNetwork = (routeParams?.networkId ??
+        // A pick is from the active network's options, and a request used on
+        // the active network is looked up there.
+        const routeNetwork = (userPick?.networkId ??
+          routeParams?.networkId ??
           (routeParams?.requestNetworkId ? currentNetwork : undefined)) as
           NetworkId | undefined;
         if (optionsBuildFinished && routeNetwork) {
@@ -1281,6 +1354,8 @@ function SendForm() {
         Alert.alert('Error', 'Asset information not available');
         return;
       }
+
+      if (nativeBalanceUnknown) return;
 
       const amountInBaseUnits = convertAmountToBaseUnits(amount);
 
@@ -1459,6 +1534,7 @@ function SendForm() {
                 !recipientAddress ||
                 (!contextNftToken && !amount) ||
                 !!amountError ||
+                nativeBalanceUnknown ||
                 isSending ||
                 (activeAccount?.type === AccountType.WATCH &&
                   (signingLoading || signingError || !watchCanSign))
@@ -1735,13 +1811,21 @@ function SendForm() {
                           : contextAssetName || 'Asset'
                       }
                       options={assetOptions}
-                      selectedAssetId={selectedAsset?.assetId}
-                      selectedNetworkId={selectedAsset?.networkId}
+                      // One missing from the options is named too: with none
+                      // named, a single option is shown as the chosen one.
+                      selectedAssetId={
+                        selectedAsset?.assetId ?? effectiveAssetId ?? undefined
+                      }
+                      selectedNetworkId={
+                        selectedAsset?.networkId ?? effectiveNetworkId
+                      }
                       onSelect={(networkId, assetId) => {
                         setManualPick({
                           routeKey: optionRouteKey,
                           option: { networkId, assetId },
                         });
+                        dropRequestedAmount.current();
+                        setRequestedAmountMissing(false);
                         setAmount(''); // Clear amount when switching assets
                         clearFeeEstimate();
                       }}
@@ -1788,6 +1872,27 @@ function SendForm() {
                 </View>
                 {amountError && (
                   <Text style={styles.errorText}>{amountError}</Text>
+                )}
+                {requestedAmountMissing && (
+                  <Text style={styles.errorText}>
+                    {
+                      "The requested amount couldn't be filled in. Check it with the person who sent the request."
+                    }
+                  </Text>
+                )}
+                {nativeBalanceUnread && (
+                  <NoticeSurface tone="error" style={styles.watchNotice}>
+                    <Text style={styles.watchAccountWarningText}>
+                      {"Couldn't check your balance"}
+                    </Text>
+                    <TouchableOpacity
+                      style={styles.retry}
+                      accessibilityRole="button"
+                      onPress={retryAccountBalance}
+                    >
+                      <Text style={styles.watchAccountWarningText}>Retry</Text>
+                    </TouchableOpacity>
+                  </NoticeSurface>
                 )}
                 {getSpendableBase() > 0n && (
                   <TouchableOpacity

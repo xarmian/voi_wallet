@@ -1,4 +1,6 @@
 import React from 'react';
+import { UR, UREncoder } from '@ngraveio/bc-ur';
+import { encode } from 'cbor-sync';
 import { act, fireEvent, render } from '@testing-library/react-native';
 import { resetCoverForTests } from '@/utils/lockCover';
 import { REMOTE_SIGNER_CONSTANTS } from '@/types/remoteSigner';
@@ -153,4 +155,69 @@ it('gives the payload to an onScan that was passed during the scan', async () =>
   expect(first).not.toHaveBeenCalled();
   expect(second).toHaveBeenCalledTimes(1);
   expect(second).toHaveBeenCalledWith(payload);
+});
+
+describe('when onScan does not accept the code', () => {
+  it('ignores the same animated code and reads the next one', async () => {
+    const wrong = AnimatedQRService.encode(`wrong ${payload}`).frames;
+    const onScan = jest.fn((data: string) =>
+      data === payload ? undefined : (false as const)
+    );
+    const onProgress = jest.fn();
+    const view = await render(
+      <AnimatedQRScanner onScan={onScan} onProgress={onProgress} />
+    );
+    for (const frame of wrong) await scan(view, frame);
+    expect(onScan).toHaveBeenCalledTimes(1);
+    expect(view.queryByText('Receiving animated QR...')).toBeNull();
+
+    onProgress.mockClear();
+    for (let i = 0; i < 3; i++)
+      for (const frame of wrong) await scan(view, frame);
+    expect(onScan).toHaveBeenCalledTimes(1);
+    expect(onProgress).not.toHaveBeenCalled();
+    expect(view.queryByText('Receiving animated QR...')).toBeNull();
+
+    for (const frame of frames) await scan(view, frame);
+    expect(onScan).toHaveBeenCalledTimes(2);
+    expect(onScan).toHaveBeenLastCalledWith(payload);
+  });
+
+  it('refuses an animated code that holds no text, and reads the next one', async () => {
+    // Another hardware wallet's export is a map, not bytes.
+    const map = Object.fromEntries(
+      Array.from({ length: 200 }, (_, i) => [`key-${i}`, i * 7919])
+    );
+    const encoder = new UREncoder(new UR(encode(map)), 200, 0, 10);
+    const onScan = jest.fn((data: string) =>
+      data === payload ? undefined : (false as const)
+    );
+    const view = await render(<AnimatedQRScanner onScan={onScan} />);
+    for (let i = 0; i < encoder.fragmentsLength; i++)
+      await scan(view, encoder.nextPart());
+    expect(onScan).toHaveBeenCalledTimes(1);
+
+    for (const frame of frames) await scan(view, frame);
+    expect(onScan).toHaveBeenCalledTimes(2);
+    expect(onScan).toHaveBeenLastCalledWith(payload);
+  });
+
+  it('ignores the same static code and reads the next one', async () => {
+    const onScan = jest.fn((data: string) =>
+      data === 'right' ? undefined : (false as const)
+    );
+    const view = await render(<AnimatedQRScanner onScan={onScan} />);
+    for (let i = 0; i < 3; i++) await scan(view, 'wrong');
+    expect(onScan).toHaveBeenCalledTimes(1);
+    await scan(view, 'right');
+    expect(onScan).toHaveBeenCalledTimes(2);
+  });
+
+  it('still stops after an accepted code', async () => {
+    const onScan = jest.fn();
+    const view = await render(<AnimatedQRScanner onScan={onScan} />);
+    await scan(view, 'first');
+    await scan(view, 'second');
+    expect(onScan).toHaveBeenCalledTimes(1);
+  });
 });

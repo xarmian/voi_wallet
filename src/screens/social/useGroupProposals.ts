@@ -8,6 +8,7 @@ import { messagingNetworkId } from '@/services/messaging/messagingNetwork';
 import { readAuthAddress } from '@/services/messaging/chatKeyRecords';
 import { blockTime } from '@/services/messaging/groups/blockTime';
 import { onGroupSessionCleared } from '@/services/messaging/groups/session';
+import { GroupMemberError } from '@/services/messaging/groups/create';
 import { checkSend } from '@/services/messaging/groups/sendReads';
 import { proposalBytes } from '@/services/messaging/groups/groupKeys';
 import {
@@ -297,7 +298,18 @@ export function errorDetails(error: unknown): string {
   return reason.length > 200 ? reason.slice(0, 197) + '...' : reason;
 }
 
+/** What to say when a member's key could not be read or verified. */
+export function memberCheckMessage(error: unknown): string | undefined {
+  if (!(error instanceof GroupMemberError)) return undefined;
+  if (error.reason === 'failed') return 'Check your connection and try again.';
+  if (error.reason === 'unchecked')
+    return "A member's chat key can't be checked on this device.";
+  return undefined;
+}
+
 function paymentErrorMessage(error: unknown) {
+  const member = memberCheckMessage(error);
+  if (member) return member;
   const message = errorMessage(error);
   if (/locked|session unavailable/i.test(message))
     return 'Your wallet is locked. Unlock it and try again.';

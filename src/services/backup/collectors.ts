@@ -605,19 +605,16 @@ async function collectAssetFilterSettings(): Promise<BackupAssetFilterSettings> 
 }
 
 /**
- * Collect friends list
+ * Collect friends list. Rejects when a saved list can't be read.
  */
 export async function collectFriends(): Promise<Friend[]> {
-  try {
-    const friendsJson = await AsyncStorage.getItem(STORAGE_KEYS.FRIENDS_LIST);
-    if (!friendsJson) {
-      return [];
-    }
-    return JSON.parse(friendsJson) as Friend[];
-  } catch (error) {
-    console.warn('Failed to collect friends list:', error);
+  const friendsJson = await AsyncStorage.getItem(STORAGE_KEYS.FRIENDS_LIST);
+  if (!friendsJson) {
     return [];
   }
+  const friends: unknown = JSON.parse(friendsJson);
+  if (!Array.isArray(friends)) throw new Error('The friends list is damaged');
+  return friends as Friend[];
 }
 
 /**

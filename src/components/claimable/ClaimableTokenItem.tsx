@@ -4,6 +4,7 @@ import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@/components/common/Ionicons';
 import { ClaimableItem } from '@/types/claimable';
+import { UNKNOWN_AMOUNT_TEXT } from '@/utils/unresolvedAssets';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { normalizeAssetImageUrl } from '@/utils/assetImages';
@@ -52,7 +53,14 @@ export default function ClaimableTokenItem({
   const [imageError, setImageError] = useState(false);
   const styles = useThemedStyles(createStyles);
 
-  const formattedAmount = formatTokenAmount(item.amount, item.tokenDecimals);
+  const { tokenDecimals } = item;
+  const amountUnknown = tokenDecimals === undefined;
+  const formattedAmount = amountUnknown
+    ? UNKNOWN_AMOUNT_TEXT
+    : formatTokenAmount(item.amount, tokenDecimals);
+  const claimUnavailable =
+    item.ownerBalanceUnknown ||
+    (amountUnknown && item.ownerBalance >= item.amount);
   const ownerDisplay = item.ownerEnvoiName || abbreviateAddress(item.owner);
 
   const renderTokenImage = () => {
@@ -146,12 +154,12 @@ export default function ClaimableTokenItem({
           {/* An unknown owner balance must never read as "Insufficient": that
             tells the user a claimable token cannot be claimed on what may be a
             transient network error (TASK-188). */}
-          {item.ownerBalanceUnknown && (
+          {claimUnavailable && (
             <View style={styles.unknownBadge} testID="claimable-unknown-badge">
               <Text style={styles.unknownText}>Unavailable</Text>
             </View>
           )}
-          {!item.isClaimable && !item.ownerBalanceUnknown && (
+          {!item.isClaimable && !claimUnavailable && (
             <View style={styles.insufficientBadge}>
               <Text style={styles.insufficientText}>Insufficient</Text>
             </View>

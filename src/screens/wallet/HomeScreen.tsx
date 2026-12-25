@@ -1300,7 +1300,7 @@ export default function HomeScreen() {
                                 {crossNetworkTotal.unavailable.length > 0 &&
                                   ` · ${crossNetworkTotal.unavailable.join(', ')} unavailable`}
                                 {crossNetworkTotal.incomplete &&
-                                  ' · still loading'}
+                                  ' · some tokens not loaded'}
                               </Text>
                             ) : crossNetworkTotal.pending ? (
                               <Text

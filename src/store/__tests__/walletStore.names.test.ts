@@ -1,12 +1,13 @@
+import { act, renderHook } from '@testing-library/react-native';
 import type { NameInfo } from '@/services/names';
 import { setActiveNetworkResolver } from '@/services/network/activeNetwork';
 import { NetworkId } from '@/types/network';
 import type { AccountMetadata, Wallet } from '@/types/wallet';
-import { useWalletStore } from '../walletStore';
+import { useAccountEnvoiName, useWalletStore } from '../walletStore';
 
 let mockNetworkId: NetworkId;
-const mockNfd = { getName: jest.fn(), getNames: jest.fn() };
-const mockEnvoi = { getName: jest.fn(), getNames: jest.fn() };
+const mockNfd = { lookUpName: jest.fn(), getNames: jest.fn() };
+const mockEnvoi = { lookUpName: jest.fn(), getNames: jest.fn() };
 jest.mock('@/services/names/nfd', () => ({
   NfdNameService: { forNetwork: () => mockNfd },
 }));
@@ -30,8 +31,11 @@ const mockUpdateAccountMetadata = jest.fn(
 );
 jest.mock('@/services/wallet', () => ({
   MultiAccountWalletService: {
-    getAccount: async (id: string) =>
-      mockAccounts.find((account) => account.id === id),
+    getAccount: async (id: string) => {
+      const found = mockAccounts.find((account) => account.id === id);
+      if (!found) throw new Error('Account not found');
+      return found;
+    },
     updateAccountMetadata: (update: Partial<AccountMetadata>) =>
       mockUpdateAccountMetadata(update),
   },
@@ -101,7 +105,7 @@ function setupWallet(avatar?: typeof savedAvatar) {
       },
     },
   });
-  mockNfd.getName.mockResolvedValue(algo);
+  mockNfd.lookUpName.mockResolvedValue(algo);
   mockNfd.getNames.mockResolvedValue(new Map([[address, algo]]));
 }
 
@@ -109,7 +113,7 @@ it('clears names and loading flags synchronously for every account', async () =>
   setupWallet();
   await store().loadEnvoiName(id);
   expect(store().accountStates[id].envoiName).toEqual(algo);
-  mockNfd.getName.mockResolvedValueOnce(null);
+  mockNfd.lookUpName.mockResolvedValueOnce(null);
   const pending = store().loadEnvoiName('acc-2');
   await Promise.resolve();
   expect(store().accountStates['acc-2'].isEnvoiLoading).toBe(true);
@@ -147,7 +151,7 @@ describe.each(['single', 'batch'])('%s lookup', (mode) => {
   ])('preserves the Envoi avatar with %s', async (_, result) => {
     setupWallet(savedAvatar);
     const accounts = store().wallet!.accounts;
-    mockNfd.getName.mockResolvedValue(result);
+    mockNfd.lookUpName.mockResolvedValue(result);
     mockNfd.getNames.mockResolvedValue(
       result ? new Map([[address, result]]) : new Map()
     );
@@ -171,12 +175,12 @@ describe.each(['single', 'batch'])('%s lookup', (mode) => {
     expect(mockAccounts[0].avatarUrl).toBe(savedAvatar.avatarUrl);
 
     await switchToVoi();
-    mockEnvoi.getName.mockResolvedValue(result);
+    mockEnvoi.lookUpName.mockResolvedValue(result);
     mockEnvoi.getNames.mockResolvedValue(new Map([[address, result]]));
     await load();
 
     if (mode === 'single') {
-      expect(mockEnvoi.getName).toHaveBeenCalledWith(address);
+      expect(mockEnvoi.lookUpName).toHaveBeenCalledWith(address);
     } else {
       expect(mockEnvoi.getNames).toHaveBeenCalledWith([address]);
     }
@@ -185,13 +189,96 @@ describe.each(['single', 'batch'])('%s lookup', (mode) => {
     expect(mockAccounts[0].avatarUrl).toBe(result?.avatar);
   });
 
+  it('a failed lookup is marked, keeps the saved avatar, and clears after a good one', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    setupWallet(savedAvatar);
+    mockNetworkId = NetworkId.VOI_MAINNET;
+    if (mode === 'single')
+      mockEnvoi.lookUpName.mockRejectedValueOnce(new Error('503'));
+    else mockEnvoi.getNames.mockResolvedValueOnce(new Map());
+    await load();
+    expect(store().accountStates[id].envoiName ?? null).toBeNull();
+    expect(store().accountStates[id]).toMatchObject({
+      envoiNameFailed: true,
+      isEnvoiLoading: false,
+    });
+    expect(store().wallet!.accounts[0]).toMatchObject(savedAvatar);
+    expect(mockUpdateAccountMetadata).not.toHaveBeenCalled();
+
+    mockEnvoi.lookUpName.mockResolvedValueOnce(null);
+    await store().loadEnvoiName(id);
+    expect(store().accountStates[id].envoiNameFailed).toBe(false);
+    jest.mocked(console.error).mockRestore();
+  });
+
+  it('tells an account that was never looked up from one without a name', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    setupWallet();
+    mockNetworkId = NetworkId.VOI_MAINNET;
+    const { result } = await renderHook(() => useAccountEnvoiName(id));
+    expect(result.current).toMatchObject({ checked: false, failed: false });
+
+    // The account can't be read: that is a failure, not an open question.
+    const saved = mockAccounts;
+    mockAccounts = [];
+    await act(async () => store().loadEnvoiName(id));
+    expect(result.current).toMatchObject({
+      checked: false,
+      failed: true,
+      isLoading: false,
+    });
+
+    mockAccounts = saved;
+    mockEnvoi.lookUpName.mockResolvedValueOnce(null);
+    await act(async () => store().loadEnvoiName(id));
+    expect(result.current).toMatchObject({
+      nameInfo: null,
+      checked: true,
+      failed: false,
+    });
+    jest.mocked(console.error).mockRestore();
+  });
+
+  it('does not take an account new to the store for one without a name', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    setupWallet();
+    const { result } = await renderHook(() => useAccountEnvoiName('acc-2'));
+    expect(result.current).toMatchObject({ checked: false, failed: false });
+
+    let finish!: (info: NameInfo | null) => void;
+    mockNfd.lookUpName.mockReturnValueOnce(
+      new Promise<NameInfo | null>((resolve) => {
+        finish = resolve;
+      })
+    );
+    let loading!: Promise<void>;
+    await act(async () => {
+      loading = store().loadEnvoiName('acc-2');
+    });
+    expect(result.current).toMatchObject({ checked: false, isLoading: true });
+    await act(async () => {
+      finish(null);
+      await loading;
+    });
+    expect(result.current).toMatchObject({ checked: true, isLoading: false });
+
+    // One that can't be read is a failure, with the rest of its state whole.
+    mockAccounts = [];
+    await act(async () => store().loadEnvoiName('acc-3'));
+    expect(store().accountStates['acc-3']).toMatchObject({
+      envoiNameFailed: true,
+      recentTransactions: [],
+    });
+    jest.mocked(console.error).mockRestore();
+  });
+
   it('ignores a result from the previous network', async () => {
     setupWallet();
     let finish!: () => void;
     const pending = new Promise<void>((resolve) => {
       finish = resolve;
     });
-    mockNfd.getName.mockReturnValue(pending.then(() => algo));
+    mockNfd.lookUpName.mockReturnValue(pending.then(() => algo));
     mockNfd.getNames.mockReturnValue(
       pending.then(() => new Map([[address, algo]]))
     );

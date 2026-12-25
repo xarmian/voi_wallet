@@ -78,7 +78,7 @@ interface NetworkStats {
   networkId: NetworkId;
   networkName: string;
   nativeBalance: bigint;
-  assetCount: number;
+  assetCount: string;
   nativeSymbol: string;
 }
 
@@ -301,11 +301,15 @@ export default function AccountInfoScreen() {
     ? fiatValueOfBalance(accountBalance, currentNetworkConfig)
     : null;
 
-  // The native token plus every held asset, those still loading included.
-  const assetCount =
+  // The native token plus every held asset, those still loading included. A
+  // minimum while tokens are missing from the balance.
+  const knownAssetCount =
     1 +
     (accountBalance?.assets?.length ?? 0) +
     (accountBalance?.unresolvedAssets ?? 0);
+  const assetCount = accountBalance?.tokensUnavailable
+    ? `${knownAssetCount}+`
+    : String(knownAssetCount);
   const unresolvedText = unresolvedAssetsText(accountBalance);
 
   const nativeToken = currentNetworkConfig.nativeToken;

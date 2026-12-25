@@ -7,6 +7,7 @@ import type { NameInfo, NameProvider, NameSearchResult } from './types';
 
 const CACHE_MS = 5 * 60 * 1000;
 const BATCH_SIZE = 20;
+const LOOKUP_FAILED = 'NFDomains lookup failed.';
 // The API refuses a longer search prefix.
 const MAX_PREFIX = 32;
 const NAME_START = /^[a-z0-9]{1,27}(?:\.[a-z0-9]{0,27}){0,2}$/;
@@ -91,12 +92,14 @@ export class NfdNameService implements NameProvider {
         // Never log the request or error, which can include a name or address.
       }
     }
-    console.warn('NFDomains lookup failed.');
+    console.warn(LOOKUP_FAILED);
     return undefined;
   }
 
   async getAddress(name: string): Promise<NameInfo | null> {
-    return (await this.resolve(name)) ?? null;
+    const value = await this.resolve(name);
+    if (value === undefined) throw new Error(LOOKUP_FAILED);
+    return value;
   }
 
   /** Undefined only when the request failed. */
@@ -197,10 +200,18 @@ export class NfdNameService implements NameProvider {
   }
 
   getName(address: string): Promise<NameInfo | null> {
+    return this.lookUpName(address).catch(() => null);
+  }
+
+  lookUpName(address: string): Promise<NameInfo | null> {
     const existing = this.pending.get(address);
     if (existing) return existing;
     const request = this.getNames([address])
-      .then((results) => results.get(address) ?? null)
+      .then((results) => {
+        const value = results.get(address);
+        if (value === undefined) throw new Error(LOOKUP_FAILED);
+        return value;
+      })
       .finally(() => this.pending.delete(address));
     this.pending.set(address, request);
     return request;

@@ -19,6 +19,7 @@ import {
 } from '../address';
 const envoiInstance = {
   getName: jest.fn(),
+  lookUpName: jest.fn(),
   getAddress: jest.fn(),
   isValidNameFormat: jest.fn(),
   getNames: jest.fn(),

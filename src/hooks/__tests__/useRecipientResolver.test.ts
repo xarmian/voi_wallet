@@ -265,7 +265,7 @@ it('reports a lookup that throws, and text that is no name or address', async ()
   await wait(1);
   expect(result.current).toMatchObject({
     address: '',
-    error: 'Failed to resolve',
+    error: "Couldn't look up this name. Check your connection and try again.",
     isResolving: false,
     isSettled: true,
   });

@@ -37,6 +37,7 @@ import KeysNotInBackupModal, {
 import {
   androidSavedAlertText,
   buildBackupReport,
+  FRIENDS_NOT_SAVED_LINE,
 } from '@/services/backup/backupReport';
 
 /**
@@ -63,6 +64,9 @@ export default function BackupWalletScreen() {
   const [progress, setProgress] = useState<BackupProgress | null>(null);
   const [backupResult, setBackupResult] = useState<BackupResult | null>(null);
   const [backupSaved, setBackupSaved] = useState(false);
+  // The share sheet resolves the same way whether the file was saved or the
+  // sheet was closed, so this never counts as saved.
+  const [backupShared, setBackupShared] = useState(false);
   const [error, setError] = useState<string | undefined>();
 
   const [acknowledged, setAcknowledged] = useState(false);
@@ -153,6 +157,7 @@ export default function BackupWalletScreen() {
         setShowProgressModal(false);
         setAcknowledged(false);
         setBackupSaved(false);
+        setBackupShared(false);
         if (result.rekeyedKeyCount) {
           Alert.alert(
             'Update required when restoring',
@@ -256,7 +261,7 @@ export default function BackupWalletScreen() {
       // iOS - use share sheet which includes "Save to Files"
       try {
         await BackupService.shareBackup(backupResult.fileUri);
-        setBackupSaved(true);
+        setBackupShared(true);
         scrollRef.current?.scrollTo({ y: 0, animated: true });
       } catch {
         Alert.alert(
@@ -271,7 +276,7 @@ export default function BackupWalletScreen() {
     if (!backupResult || needsAcknowledgement) return;
     try {
       await BackupService.shareBackup(backupResult.fileUri);
-      setBackupSaved(true);
+      setBackupShared(true);
       scrollRef.current?.scrollTo({ y: 0, animated: true });
     } catch {
       Alert.alert(
@@ -282,7 +287,22 @@ export default function BackupWalletScreen() {
   }, [backupResult, needsAcknowledgement]);
 
   const handleDone = useCallback(async () => {
-    if (!backupSaved && backupResult) {
+    const discardFileAndLeave = async () => {
+      await BackupService.cleanupTempFiles();
+      navigation.goBack();
+    };
+    if (backupSaved || !backupResult) {
+      await discardFileAndLeave();
+    } else if (backupShared) {
+      Alert.alert(
+        'Did you save your backup?',
+        "Voi Wallet can't tell whether the file was saved. If it wasn't, it will be lost when you leave.",
+        [
+          { text: 'Go Back', style: 'cancel' },
+          { text: 'I Saved It', onPress: discardFileAndLeave },
+        ]
+      );
+    } else {
       Alert.alert(
         'Backup Not Saved',
         'Your backup has not been saved yet. If you leave now, the backup file will be lost.',
@@ -291,18 +311,12 @@ export default function BackupWalletScreen() {
           {
             text: 'Discard Backup',
             style: 'destructive',
-            onPress: async () => {
-              await BackupService.cleanupTempFiles();
-              navigation.goBack();
-            },
+            onPress: discardFileAndLeave,
           },
         ]
       );
-    } else {
-      await BackupService.cleanupTempFiles();
-      navigation.goBack();
     }
-  }, [backupSaved, backupResult, navigation]);
+  }, [backupSaved, backupShared, backupResult, navigation]);
 
   // Backup is ready to save. An incomplete one is never a success state.
   if (backupResult) {
@@ -370,6 +384,11 @@ export default function BackupWalletScreen() {
                   : 'Your encrypted backup is ready. Save it to your device or share it to cloud storage.'}
               </Text>
             )}
+            {backupResult.friendsNotSaved && (
+              <Text style={[styles.friendsNotSaved, { color: colors.error }]}>
+                {FRIENDS_NOT_SAVED_LINE}
+              </Text>
+            )}
           </GlassCard>
 
           {/* Backup Details */}
@@ -411,8 +430,9 @@ export default function BackupWalletScreen() {
             <View style={styles.warningContainer}>
               <Ionicons name="alert-circle" size={20} color={colors.error} />
               <Text style={[styles.warningText, { color: colors.error }]}>
-                Your backup has not been saved yet! Save it now or it will be
-                lost.
+                {backupShared
+                  ? "Voi Wallet can't tell whether the file was saved. Check that it was before you leave."
+                  : 'Your backup has not been saved yet! Save it now or it will be lost.'}
               </Text>
             </View>
           )}
@@ -723,6 +743,12 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.textSecondary,
       textAlign: 'center',
       lineHeight: 20,
+    },
+    friendsNotSaved: {
+      fontSize: 14,
+      textAlign: 'center',
+      lineHeight: 20,
+      marginTop: theme.spacing.sm,
     },
     sectionTitle: {
       fontSize: 16,

@@ -4,6 +4,7 @@ import { fireEvent, render } from '@testing-library/react-native';
 import * as Clipboard from 'expo-clipboard';
 import { getNetworkConfig } from '@/services/network/config';
 import { verifyFalconRecord } from '@/services/wallet/falconRecordCheck';
+import type { AccountBalance } from '@/types/wallet';
 import ReceiveScreen from '../ReceiveScreen';
 
 const standard = { id: 'a', address: 'ADDR', type: 'standard' };
@@ -26,6 +27,8 @@ let mockAccount = standard;
 let mockNetwork = getNetworkConfig('voi-mainnet');
 let mockAssetId: number | undefined;
 let mockAssets = [asa, arc200];
+let mockMissing: Partial<AccountBalance> = {};
+let mockLoaded = true;
 
 jest.mock('@/services/wallet/falconRecordCheck', () => ({
   verifyFalconRecord: jest.fn(),
@@ -33,11 +36,14 @@ jest.mock('@/services/wallet/falconRecordCheck', () => ({
 jest.mock('@/store/walletStore', () => ({
   useActiveAccount: () => mockAccount,
   useActiveAccountBalance: () => ({
-    balance: {
-      address: mockAccount.address,
-      amount: 1000000n,
-      assets: mockAssets,
-    },
+    balance: mockLoaded
+      ? {
+          address: mockAccount.address,
+          amount: 1000000n,
+          assets: mockAssets,
+          ...mockMissing,
+        }
+      : undefined,
     isLoading: false,
   }),
 }));
@@ -82,6 +88,8 @@ beforeEach(() => {
   mockNetwork = getNetworkConfig('voi-mainnet');
   mockAssetId = undefined;
   mockAssets = [asa, arc200];
+  mockMissing = {};
+  mockLoaded = true;
   jest.clearAllMocks();
   jest
     .spyOn(Share, 'share')
@@ -129,8 +137,19 @@ it('defaults to a held ASA and uses its decimals even at a zero balance', async 
   );
 });
 
-it('defaults to native for an unknown ID and offers only native and held ASAs', async () => {
+it('never requests the native token in place of one the account does not hold', async () => {
   mockAssetId = 77;
+  const view = await render(<ReceiveScreen />);
+  expect(view.queryByText('Request an amount')).toBeNull();
+  expect(
+    view.getByText(
+      "This account doesn't hold this token, so you can't request an amount of it."
+    )
+  ).toBeTruthy();
+  expect(view.getByTestId('qr')).toHaveTextContent(/^ADDR$/);
+});
+
+it('defaults to native without a requested asset and offers only native and held ASAs', async () => {
   const view = await openRequest('1');
   expect(view.getByText('Requesting 1 VOI')).toBeTruthy();
   await fireEvent.press(view.getByLabelText(/VOI.*change token/i));
@@ -142,6 +161,38 @@ it('defaults to native for an unknown ID and offers only native and held ASAs', 
   expect(view.getByTestId('qr').props.children).toBe(
     'voi://ADDR?amount=125&asset=7'
   );
+});
+
+it.each<[string, Partial<AccountBalance>, boolean]>([
+  ['the tokens could not be loaded', { tokensUnavailable: true }, true],
+  ['assets are still loading', { unresolvedAssets: 1 }, true],
+  ['the balance is not loaded', {}, false],
+])(
+  'never requests the native token in place of another one when %s',
+  async (_name, missing, loaded) => {
+    mockAssetId = 77;
+    mockMissing = missing;
+    mockLoaded = loaded;
+    const view = await render(<ReceiveScreen />);
+    expect(view.queryByText('Request an amount')).toBeNull();
+    expect(
+      view.getByText(
+        "This token isn't loaded right now, so you can't request an amount of it."
+      )
+    ).toBeTruthy();
+    expect(view.getByTestId('qr')).toHaveTextContent(/^ADDR$/);
+  }
+);
+
+it('still requests a loaded token, and the native one, while others are missing', async () => {
+  mockMissing = { tokensUnavailable: true };
+  mockAssetId = asa.assetId;
+  const view = await openRequest('1');
+  expect(view.getByText('Requesting 1 TST')).toBeTruthy();
+  await view.unmount();
+  mockAssetId = undefined;
+  const native = await openRequest('1');
+  expect(native.getByText('Requesting 1 VOI')).toBeTruthy();
 });
 
 it.each([arc200.assetId, arc200.contractId])(

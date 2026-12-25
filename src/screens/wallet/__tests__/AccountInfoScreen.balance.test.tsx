@@ -252,3 +252,16 @@ it('groups the portfolio, asset count and age on the active profile', async () =
   expect(within(profile).getByText('Total Portfolio')).toBeTruthy();
   expect(within(profile).getByText(formatCurrency(16))).toBeTruthy();
 });
+
+it('says that some tokens could not be loaded, and gives the count as a minimum', async () => {
+  const { screen, total, count } = await show({
+    balance: { ...holdings, tokensUnavailable: true },
+  });
+  expect(
+    within(total).getByText("Some tokens couldn't be loaded")
+  ).toBeTruthy();
+  expect(within(count).getByText('2+')).toBeTruthy();
+  expect(
+    within(screen.getByText('Network Breakdown').parent!).getByText('2+')
+  ).toBeTruthy();
+});
