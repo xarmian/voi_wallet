@@ -1363,6 +1363,216 @@ describe('options from the active account balance', () => {
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 
+  describe('a picked token', () => {
+    const BUCK = 390001;
+    const buck: AssetBalance = {
+      assetId: 0,
+      contractId: BUCK,
+      amount: 500_000_000n,
+      decimals: 6,
+      symbol: 'BUCK',
+      assetType: 'arc200',
+    };
+    const withoutTokens = (): AccountBalance => ({
+      ...storeBalance([]),
+      tokensUnavailable: true,
+    });
+    const amountIn = (screen: Screen) =>
+      screen.getByPlaceholderText(/^0\./).props.value;
+    const show = async (screen: Screen, balance?: AccountBalance) => {
+      mockStoreBalance = balance;
+      await screen.rerender(<SendScreen />);
+      await settle();
+    };
+    /** Picks BUCK, types 100, and opens the form ready to send. */
+    const pickAndType = async () => {
+      const screen = await render(<SendScreen />);
+      await settle();
+      await prepareSend(screen);
+      await fireEvent.press(screen.getByTestId(`asset-option-${VOI}-${BUCK}`));
+      expect(amountIn(screen)).toBe('');
+      await fireEvent.changeText(screen.getByPlaceholderText(/^0\./), '100');
+      await settle();
+      return screen;
+    };
+    const expectNothingNative = (screen: Screen) => {
+      expect(selectedOf(screen)).toBe('undefined:undefined');
+      expect(screen.queryByText('Amount (VOI)')).toBeNull();
+      expect(screen.queryByText('VOI')).toBeNull();
+      expect(screen.queryByText(/^Max:/)).toBeNull();
+      expect(screen.queryByText(/^Total:/)).toBeNull();
+      expect(
+        screen.queryByText(/^(Amount|Enter an?) .*(exceeds|amount)/)
+      ).toBeNull();
+    };
+
+    beforeEach(() => {
+      mockStoreBalance = storeBalance([buck]);
+      mockRouteParams = { recipient: PAYEE };
+    });
+
+    it('is not swapped for VOI when a refresh loses it, and comes back with its amount', async () => {
+      const screen = await pickAndType();
+      mockEstimateTransactionCost.mockClear();
+      mockLoadAccountBalance.mockClear();
+
+      await show(screen, withoutTokens());
+      expectNothingNative(screen);
+      expect(amountIn(screen)).toBe('100');
+      expect(screen.getByText(`Amount (Asset ${BUCK})`)).toBeTruthy();
+
+      await pressSend();
+      expect(jest.mocked(Alert.alert).mock.calls).toEqual([
+        [
+          "Couldn't load this token",
+          "Some of this account's tokens couldn't be loaded. Try again in a moment.",
+        ],
+      ]);
+      expect(mockLoadAccountBalance.mock.calls).toEqual([['a1', true]]);
+      expect(mockEstimateTransactionCost).not.toHaveBeenCalled();
+      expect(TransactionService.validateTransaction).not.toHaveBeenCalled();
+      expect(mockNavigate).not.toHaveBeenCalled();
+
+      await show(screen, storeBalance([buck]));
+      expect(selectedOf(screen)).toBe(`${VOI}:${BUCK}`);
+      expect(amountIn(screen)).toBe('100');
+      expect(screen.getByText('Amount (BUCK)')).toBeTruthy();
+      await pressSend();
+      expect(mockNavigate).toHaveBeenCalledWith(
+        'TransactionConfirmation',
+        expect.objectContaining({
+          amount: '100',
+          assetSymbol: 'BUCK',
+          assetType: 'arc200',
+          contractId: BUCK,
+        })
+      );
+    });
+
+    it('is not swapped for the requested asset, nor named after it', async () => {
+      mockStoreBalance = storeBalance([holding(7, 'GOLD'), buck]);
+      mockRouteParams = {
+        assetId: 7,
+        networkId: VOI,
+        assetName: 'Gold Token',
+        recipient: PAYEE,
+      };
+      const screen = await pickAndType();
+      await show(screen, {
+        ...storeBalance([holding(7, 'GOLD')]),
+        tokensUnavailable: true,
+      });
+      expectNothingNative(screen);
+      expect(screen.queryByText(/Gold/i)).toBeNull();
+      expect(screen.getByText(`Amount (Asset ${BUCK})`)).toBeTruthy();
+      await pressSend();
+      expect(Alert.alert).toHaveBeenCalledWith(
+        "Couldn't load this token",
+        expect.any(String)
+      );
+      expect(mockNavigate).not.toHaveBeenCalled();
+    });
+
+    it('is said not to be held when a complete list lacks it', async () => {
+      const screen = await pickAndType();
+      mockEstimateTransactionCost.mockClear();
+      await show(screen, storeBalance([]));
+      expectNothingNative(screen);
+      expect(
+        screen.getByRole('button', { name: 'Send Transaction' })
+      ).toBeEnabled();
+      await pressSend();
+      expect(jest.mocked(Alert.alert).mock.calls).toEqual([
+        ['Not available', "You don't hold this asset on Voi Network."],
+      ]);
+      expect(mockEstimateTransactionCost).not.toHaveBeenCalled();
+      expect(mockNavigate).not.toHaveBeenCalled();
+    });
+
+    it('can be replaced by another pick, which clears the amount', async () => {
+      const screen = await pickAndType();
+      await show(screen, withoutTokens());
+      await fireEvent.press(screen.getByTestId(`asset-option-${VOI}-0`));
+      expect(selectedOf(screen)).toBe(`${VOI}:0`);
+      expect(amountIn(screen)).toBe('');
+      expect(screen.getByText('Amount (VOI)')).toBeTruthy();
+    });
+
+    it('has its fee estimated as itself, not as VOI', async () => {
+      await pickAndType();
+      expect(mockEstimateTransactionCost).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          assetType: 'arc200',
+          contractId: BUCK,
+          amount: 100_000_000n,
+        })
+      );
+    });
+
+    it('keeps its amount across a change of account, and is not swapped there', async () => {
+      const screen = await pickAndType();
+      mockActiveAccount = { id: 'a2', address: 'ADDR_OTHER' };
+      await show(screen, undefined);
+      expect(screen.queryByText('Amount (VOI)')).toBeNull();
+      await show(screen, storeBalance([]));
+      expectNothingNative(screen);
+      expect(amountIn(screen)).toBe('100');
+      await pressSend();
+      expect(Alert.alert).toHaveBeenCalledWith(
+        'Not available',
+        "You don't hold this asset on Voi Network."
+      );
+      expect(mockNavigate).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['VOI', `algorand://${PAYEE}?amount=5000000`],
+      ['the token', `algorand://${PAYEE}?amount=5000000&asset=${BUCK}`],
+    ])(
+      'gets no amount from a scanned request for %s while it is missing',
+      async (_what, qrResult) => {
+        const screen = await pickAndType();
+        await show(screen, withoutTokens());
+        mockRouteParams = { recipient: PAYEE, qrResult };
+        await show(screen, withoutTokens());
+        expect(amountIn(screen)).toBe('100');
+      }
+    );
+
+    it('says that a scanned amount for it could not be filled in', async () => {
+      const screen = await pickAndType();
+      mockRouteParams = {
+        recipient: PAYEE,
+        qrResult: `algorand://${PAYEE}?amount=5000000&asset=${BUCK}`,
+      };
+      await show(screen, withoutTokens());
+      expect(
+        screen.getByText(/^The requested amount couldn't be filled in/)
+      ).toBeTruthy();
+    });
+
+    it('leaves no amount behind when a bare scan opens Send without it', async () => {
+      const screen = await pickAndType();
+      mockRouteParams = { qrResult: PAYEE };
+      await show(screen, storeBalance([buck]));
+      expect(selectedOf(screen)).toBe(`${VOI}:0`);
+      expect(amountIn(screen)).toBe('');
+    });
+
+    it('does not return when an earlier request is opened again', async () => {
+      const first = { recipient: PAYEE, amount: '3000000' };
+      mockRouteParams = first;
+      const screen = await pickAndType();
+      mockRouteParams = { recipient: PAYEE, amount: '4000000' };
+      await show(screen, storeBalance([buck]));
+      expect(selectedOf(screen)).toBe(`${VOI}:0`);
+      mockRouteParams = first;
+      await show(screen, storeBalance([buck]));
+      expect(selectedOf(screen)).toBe(`${VOI}:0`);
+      expect(amountIn(screen)).toBe('3');
+    });
+  });
+
   it('estimates the fee when a refresh adds the asset to a cached list', async () => {
     mockStoreBalance = storeBalance([holding(5)]);
     mockRouteParams = { assetId: 7, networkId: VOI, recipient: PAYEE };

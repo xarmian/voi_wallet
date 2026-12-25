@@ -169,8 +169,21 @@ export default function NetworkAssetSelector({
     ) : null;
   };
 
-  // If only one option, show enhanced card
-  if (!compact && options.length === 1) {
+  // The selection is shown whatever opened Send: a token preselected from an
+  // asset page or a link is never off screen in a list.
+  const selected = options.find(
+    (option) =>
+      option.assetId === selectedAssetId &&
+      option.networkId === selectedNetworkId
+  );
+
+  // If only one option, show enhanced card. When another asset is selected, the
+  // option is not the selection and must stay choosable.
+  if (
+    !compact &&
+    options.length === 1 &&
+    (selected || selectedAssetId === undefined)
+  ) {
     const option = options[0];
     const config = getNetworkConfig(option.networkId);
 
@@ -211,13 +224,6 @@ export default function NetworkAssetSelector({
     );
   }
 
-  // The selection is shown whatever opened Send: a token preselected from an
-  // asset page or a link is never off screen in a list.
-  const selected = options.find(
-    (option) =>
-      option.assetId === selectedAssetId &&
-      option.networkId === selectedNetworkId
-  );
   const selectedConfig = selected
     ? getNetworkConfig(selected.networkId)
     : undefined;
