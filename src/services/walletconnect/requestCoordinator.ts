@@ -361,13 +361,23 @@ export class RequestCoordinator {
   ): Promise<'settled' | 'already-settled'> {
     // Before the first await: leaving the app ends a review, and closes the
     // connection its answer goes out on.
-    const release =
-      ref.version === 1 ? this.transport.holdV1?.(ref.topic) : undefined;
+    const release = this.holdConnection(ref);
     try {
       return await this.settleHeld(ref, reason);
     } finally {
-      release?.();
+      release();
     }
+  }
+
+  /**
+   * Keep the connection `ref` came on open for its answer, also when the app
+   * goes to the background, until the returned function is called. A v2
+   * connection needs no hold.
+   */
+  holdConnection(ref: RequestRef): () => void {
+    const release =
+      ref.version === 1 ? this.transport.holdV1?.(ref.topic) : undefined;
+    return release ?? (() => {});
   }
 
   private async settleHeld(
@@ -433,8 +443,13 @@ export class RequestCoordinator {
     const key = keyOf(ref);
     if (this.answered.has(key)) return;
     this.answered.add(key);
-    this.close(ref, reason);
-    await this.answer(ref, EXIT_ANSWERS[reason]);
+    const release = this.holdConnection(ref);
+    try {
+      this.close(ref, reason);
+      await this.answer(ref, EXIT_ANSWERS[reason]);
+    } finally {
+      release();
+    }
   }
 
   private close(ref: RequestRef, reason: ExitReason): void {

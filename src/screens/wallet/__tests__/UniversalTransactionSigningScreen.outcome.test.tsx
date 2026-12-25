@@ -1173,3 +1173,55 @@ it('U8 local signature is recorded when the signer completes', async () => {
   await h.complete();
   expect(h.controller.hasReceivedSignature()).toBe(true);
 });
+
+describe('the connection the answer goes out on', () => {
+  let releases: jest.Mock[];
+  const held = () =>
+    releases.filter((release) => !release.mock.calls.length).length;
+  beforeEach(() => {
+    releases = [];
+    jest.spyOn(coordinator, 'holdConnection').mockImplementation((ref) => {
+      expect(ref).toEqual(mockRequestRef);
+      releases.push(jest.fn());
+      return releases[releases.length - 1];
+    });
+  });
+
+  it('is held from the approval until the answer is out, also when the app is left after signing', async () => {
+    const h = await openOutcome({ locked: false, sign: false });
+    expect(releases).toHaveLength(0);
+    await activateApproval(h.signButton());
+    expect(held()).toBe(1);
+    let answered!: () => void;
+    h.onSuccess.mockImplementation(
+      () => new Promise<undefined>((done) => (answered = () => done(undefined)))
+    );
+    await h.complete();
+    expect(h.onSuccess).toHaveBeenCalledTimes(1);
+    await lapse('background');
+    expect(onEnd).not.toHaveBeenCalled();
+    expect(held()).toBe(1);
+    await act(async () => answered());
+    expect(held()).toBe(0);
+  });
+
+  it.each(['cancel', 'failure', 'background', 'unmount'] as const)(
+    'is let go of after %s',
+    async (ending) => {
+      const h = await openOutcome({ locked: false });
+      expect(held()).toBe(1);
+      if (ending === 'cancel')
+        await act(async () => h.modal().props.onCancel());
+      if (ending === 'failure')
+        await act(async () => {
+          h.callbacks().onError!(new Error('signing failed'));
+          h.finishSigner();
+        });
+      if (ending === 'background') await lapse('background');
+      if (ending === 'unmount') await h.view.unmount();
+      await act(async () => {});
+      expect(releases.length).toBeGreaterThan(0);
+      expect(held()).toBe(0);
+    }
+  );
+});

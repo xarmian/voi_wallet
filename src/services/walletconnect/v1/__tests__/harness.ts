@@ -185,6 +185,7 @@ export class Wallet {
       socket.close(1006);
     });
     await this.connections.resetForWipe();
+    appListeners.clear();
     const next = new Wallet(this.bridge);
     next.dappSockets.push(...this.dappSockets);
     return next;
@@ -196,9 +197,10 @@ export class Wallet {
   }
 }
 
-let onAppState: (next: AppStateStatus) => void = () => {};
+const appListeners = new Set<(next: AppStateStatus) => void>();
 /** Puts AppState under the test's control, as `initial`. */
 export const controlAppState = (initial: AppStateStatus): void => {
+  appListeners.clear();
   Object.defineProperty(AppState, 'currentState', {
     configurable: true,
     writable: true,
@@ -208,11 +210,11 @@ export const controlAppState = (initial: AppStateStatus): void => {
     _event: string,
     listener: (next: AppStateStatus) => void
   ) => {
-    onAppState = listener;
-    return { remove: () => {} };
+    appListeners.add(listener);
+    return { remove: () => appListeners.delete(listener) };
   }) as unknown as typeof AppState.addEventListener);
 };
 export const appState = (next: AppStateStatus): void => {
   (AppState as { currentState: AppStateStatus }).currentState = next;
-  onAppState(next);
+  [...appListeners].forEach((listener) => listener(next));
 };

@@ -1028,3 +1028,38 @@ describe('TASK-469: a wipe while an admission awaits storage', () => {
     expect(coordinator.isOpen(ref)).toBe(true);
   });
 });
+
+it('keeps the v1 connection of a request open until its answer is out, and asks nothing of a v2 one', async () => {
+  const v1 = { ...ref, version: 1 as const };
+  let held = 0;
+  const holdV1 = jest.fn((_topic: string) => {
+    held += 1;
+    return () => {
+      held -= 1;
+    };
+  });
+  let publish: () => void = () => {};
+  transport.rejectRequestV1.mockImplementation(
+    () => new Promise<void>((resolve) => (publish = resolve))
+  );
+  coordinator.setTransport({ ...transport, holdV1 });
+  for (const end of [
+    () => coordinator.settle(v1, 'declined'),
+    () => coordinator.sendError({ ...v1, id: 'other' }, 'lapsed'),
+  ]) {
+    const ending = end();
+    // Before anything is awaited.
+    expect(held).toBeGreaterThan(0);
+    await flush();
+    expect(held).toBeGreaterThan(0);
+    publish();
+    await ending;
+    expect(held).toBe(0);
+  }
+
+  expect(new Set(holdV1.mock.calls.flat())).toEqual(new Set([ref.topic]));
+  holdV1.mockClear();
+  coordinator.holdConnection(ref)();
+  await coordinator.settle(ref, 'declined');
+  expect(holdV1).not.toHaveBeenCalled();
+});

@@ -526,6 +526,8 @@ export function ConnectReview({
 
     setIsLoading(true);
     let approved = false;
+    // From here on leaving the app does not end the review.
+    const releaseConnection = ref ? coordinator.holdConnection(ref) : undefined;
     try {
       const selectedAccounts = accounts.filter((account) =>
         selectedAccountIds.has(account.id)
@@ -596,6 +598,7 @@ export function ConnectReview({
         Alert.alert('Error', message);
       }
     } finally {
+      releaseConnection?.();
       approvingRef.current = false;
       setIsLoading(false);
     }
