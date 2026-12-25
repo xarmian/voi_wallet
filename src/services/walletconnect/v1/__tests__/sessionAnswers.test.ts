@@ -65,6 +65,7 @@ const installSession = (
   internals.sessionData = {
     handshakeTopic: topic,
     peerId,
+    handshakeId: 1,
     chainId: 416001,
     connected: false,
     accounts: [],
@@ -84,7 +85,7 @@ describe('v1 session answers across a replacing link', () => {
 
   it('rejectSession refuses, publishes nothing and deletes nothing when the session was replaced', async () => {
     const old = installSession(client, 'topic-s1', 'peer-s1');
-    const answer = client.rejectSession();
+    const answer = client.rejectSession(1);
     const next = installSession(client, 'topic-s2', 'peer-s2');
     await expect(answer).rejects.toThrow('Session was replaced');
     expect(old.publishToTopic).not.toHaveBeenCalled();
@@ -97,16 +98,25 @@ describe('v1 session answers across a replacing link', () => {
 
   it('rejectSession on an unchanged session publishes to its peer and disconnects it', async () => {
     const only = installSession(client, 'topic-s1', 'peer-s1');
-    await client.rejectSession();
+    await client.rejectSession(1);
     expect(only.publishToTopic).toHaveBeenCalledTimes(1);
     expect(only.publishToTopic.mock.calls[0][0]).toBe('peer-s1');
     expect(only.destroy).toHaveBeenCalledTimes(1);
   });
 
-  it('rejectSession without session data publishes to the handshake topic and disconnects', async () => {
+  it('rejectSession without session data refuses and publishes nothing', async () => {
     const only = installSession(client, 'topic-s1', 'peer-s1');
     (client as unknown as Record<string, unknown>).sessionData = null;
-    await client.rejectSession();
+    await expect(client.rejectSession(1)).rejects.toThrow(
+      'Session request is no longer held'
+    );
+    expect(only.publishToTopic).not.toHaveBeenCalled();
+    expect(only.destroy).not.toHaveBeenCalled();
+  });
+
+  it('rejectSession of a request without a client id publishes to the handshake topic and disconnects', async () => {
+    const only = installSession(client, 'topic-s1', '');
+    await client.rejectSession(1);
     expect(only.publishToTopic).toHaveBeenCalledTimes(1);
     expect(only.publishToTopic.mock.calls[0][0]).toBe('topic-s1');
     expect(only.destroy).toHaveBeenCalledTimes(1);
@@ -114,7 +124,7 @@ describe('v1 session answers across a replacing link', () => {
 
   it('approveSession refuses, publishes nothing and keeps the replacing session when it was replaced', async () => {
     const old = installSession(client, 'topic-s1', 'peer-s1');
-    const answer = client.approveSession(['ADDR']);
+    const answer = client.approveSession(['ADDR'], undefined, 1);
     const next = installSession(client, 'topic-s2', 'peer-s2');
     await Promise.resolve();
     mockReleaseAccounts();
@@ -128,7 +138,7 @@ describe('v1 session answers across a replacing link', () => {
 
   it('approveSession on an unchanged session publishes to its peer', async () => {
     const only = installSession(client, 'topic-s1', 'peer-s1');
-    const answer = client.approveSession(['ADDR']);
+    const answer = client.approveSession(['ADDR'], undefined, 1);
     await Promise.resolve();
     mockReleaseAccounts();
     await answer;

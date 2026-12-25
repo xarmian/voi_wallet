@@ -73,6 +73,7 @@ import {
 
 const KEY = 'a1b2c3d4'.repeat(8);
 const OTHER_KEY = 'b1c2d3e4'.repeat(8);
+const REQUEST_ID = 1700000000000001;
 const STORED_CLIENT_ID = 'stored-client-id';
 const CLIENT_ID = /^[0-9a-f]{64}$/;
 
@@ -130,7 +131,7 @@ describe('a v1 Disconnect', () => {
     const proposed = new Promise((resolve) =>
       client.once(WalletConnectV1Event.SESSION_REQUEST, resolve)
     );
-    await dapp.requestSession(topic, 1700000000000001);
+    await dapp.requestSession(topic, REQUEST_ID);
     await proposed;
     return { dapp, socket };
   };
@@ -138,7 +139,7 @@ describe('a v1 Disconnect', () => {
   /** As `pair`, then approves; `clientId` is the one the dApp was given. */
   const pairAndApprove = async (topic: string, dappId: string, key = KEY) => {
     const { dapp, socket } = await pair(topic, dappId, key);
-    await client.approveSession(['ADDR']);
+    await client.approveSession(['ADDR'], undefined, REQUEST_ID);
     const [answer] = await dapp.received();
     const clientId: string = 'result' in answer ? answer.result.peerId : '';
     return { dapp, socket, clientId };
@@ -189,7 +190,7 @@ describe('a v1 Disconnect', () => {
 
   it('that ends a declined proposal sends nothing after the decline', async () => {
     const { dapp, socket } = await pair('topic-a', 'dapp-a');
-    await client.rejectSession();
+    await client.rejectSession(REQUEST_ID);
     const received = await dapp.received();
     expect(received).toHaveLength(1);
     expect(received[0]).toMatchObject({ error: { code: 5001 } });
@@ -320,7 +321,7 @@ describe('a v1 Disconnect', () => {
       await pair('topic-a', 'dapp-a');
       // A decline does not carry the client id, so it is read from the session.
       const declined = client.getSessionData()?.clientId;
-      await client.rejectSession();
+      await client.rejectSession(REQUEST_ID);
       const { clientId } = await pairAndApprove('topic-b', 'dapp-b');
       expect(declined).toMatch(CLIENT_ID);
       expect(clientId).toMatch(CLIENT_ID);

@@ -5,7 +5,10 @@ import { GlassSurface } from '@/components/common/GlassSurface';
 import { HoldToApproveButton } from '@/components/common/HoldToApproveButton';
 import RequestAgeLabel from '@/components/walletconnect/RequestAgeLabel';
 import DappVerifyNotice from '@/components/walletconnect/DappVerifyNotice';
-import { verifyVerdict } from '@/services/walletconnect/verifyContext';
+import {
+  V1_VERDICT,
+  verifyVerdict,
+} from '@/services/walletconnect/verifyContext';
 import type { DappVerify } from '@/services/walletconnect/types';
 import { stripDappText } from '@/utils/dappText';
 import {
@@ -535,11 +538,14 @@ export function TransactionReview({
 
   const { authState } = useAuth();
   const requestKey = walletConnect?.requestKey ?? '';
-  // WalletConnect Verify's verdict on this request's own website (v2 only;
-  // an in-app group has none). The verified host comes from Verify's origin,
-  // never from the dApp's metadata.
+  // WalletConnect Verify's verdict on this request's own website (v1 can't
+  // verify one; an in-app group has none). The verified host comes from
+  // Verify's origin, never from the dApp's metadata.
   const claimedUrl = stripDappText(walletConnect?.dapp?.url);
-  const verdict = verifyVerdict(walletConnect?.verify, claimedUrl);
+  const verdict =
+    walletConnect?.ref?.version === 1
+      ? V1_VERDICT
+      : verifyVerdict(walletConnect?.verify, claimedUrl);
   const verifiedDomain =
     verdict.kind === 'verified' && walletConnect?.verify
       ? verifiedHost(walletConnect.verify.origin)

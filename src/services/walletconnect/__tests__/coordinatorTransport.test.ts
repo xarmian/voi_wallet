@@ -1,7 +1,11 @@
 import { createCoordinatorTransport } from '../coordinatorTransport';
+import { EXIT_ANSWERS } from '../requestCoordinator';
 import { WalletConnectService } from '@/services/walletconnect';
 import { WalletConnectV1Client } from '@/services/walletconnect/v1';
 
+jest.mock('@react-native-async-storage/async-storage', () =>
+  require('@react-native-async-storage/async-storage/jest/async-storage-mock')
+);
 jest.mock('@/services/walletconnect', () => ({
   WalletConnectService: { getInstance: jest.fn() },
 }));
@@ -15,7 +19,7 @@ const v2 = {
 };
 const v1 = {
   rejectRequest: jest.fn(async () => {}),
-  rejectSession: jest.fn(async () => {}),
+  rejectSession: jest.fn<Promise<void>, [number, string?]>(async () => {}),
 };
 const error = { code: -32000, message: 'Request expired.' };
 beforeEach(() => {
@@ -39,7 +43,23 @@ it('DEFECT rejectProposalV2 forwards id and custom reason', async () => {
   await createCoordinatorTransport().rejectProposalV2(5, 'pairing', error);
   expect(v2.rejectProposal).toHaveBeenCalledWith(5, error);
 });
-it('DEFECT rejectProposalV1 rejects the active handshake', async () => {
-  await createCoordinatorTransport().rejectProposalV1();
-  expect(v1.rejectSession).toHaveBeenCalledWith();
-});
+it.each([
+  ['a rejection by the person', EXIT_ANSWERS.declined, undefined],
+  ['an expiry', EXIT_ANSWERS.expired, 'Request expired.'],
+  [
+    'an unsupported network',
+    EXIT_ANSWERS['unsupported-chain'],
+    'Unsupported chains.',
+  ],
+  [
+    'accounts that cannot sign',
+    EXIT_ANSWERS['unsupported-accounts'],
+    'Unsupported accounts.',
+  ],
+])(
+  'DEFECT rejectProposalV1 names the reviewed request and says why: %s',
+  async (_name, answer, message) => {
+    await createCoordinatorTransport().rejectProposalV1(7, answer);
+    expect(v1.rejectSession.mock.calls).toEqual([[7, message]]);
+  }
+);

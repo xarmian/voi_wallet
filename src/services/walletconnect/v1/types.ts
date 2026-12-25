@@ -39,7 +39,8 @@ export interface WalletConnectV1SessionRequest {
     {
       peerId: string;
       peerMeta: WalletConnectV1PeerMeta;
-      chainId?: number;
+      /** Peer input of any type: read it with `parseSessionRequest`. */
+      chainId?: unknown;
     },
   ];
 }

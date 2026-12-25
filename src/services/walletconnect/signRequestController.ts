@@ -41,6 +41,7 @@ import {
   formatAccountAddress,
 } from './utils';
 import { resolveV1Chain } from './v1/config';
+import { describeNetworkMismatch, findNetworkMismatch } from './networkCheck';
 import { WalletConnectV1Client } from './v1';
 import {
   registerNavigationCallbacks,
@@ -254,8 +255,7 @@ export class SignRequestController {
           if (!resolved) {
             throw new WalletConnectLoadError(
               'This WalletConnect v1 session uses a network this wallet cannot ' +
-                'identify (v1 sessions carry an ambiguous numeric chain id). ' +
-                'Please reconnect the dApp using WalletConnect v2.',
+                'identify (v1 sessions carry an ambiguous numeric chain id).',
               'load-failed'
             );
           }
@@ -306,6 +306,20 @@ export class SignRequestController {
           approvedAccounts,
         };
         this.binding = binding;
+
+        // DR-7: transactions for another network end the request here, before
+        // anyone reviews it or enters a PIN. The signer checks them again.
+        const mismatch = findNetworkMismatch(txns, chainNetworkId);
+        if (mismatch) {
+          throw new WalletConnectLoadError(
+            describeNetworkMismatch(
+              mismatch,
+              chainNetworkId,
+              version === 1 ? requestChainId : undefined
+            ),
+            'unsupported-chain'
+          );
+        }
 
         // Choose the account to review. DR-13 keeps signing eligibility narrow —
         // only the REVIEWED account signs — so this must pick an account that is

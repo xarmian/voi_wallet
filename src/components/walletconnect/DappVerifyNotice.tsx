@@ -1,3 +1,4 @@
+import { GlassSurface } from '@/components/common/GlassSurface';
 import { NoticeSurface } from '@/components/common/NoticeSurface';
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
@@ -38,8 +39,9 @@ const UNNAMED_WEBSITE = 'the website this dApp names';
 /**
  * WalletConnect Verify's warning on the connect or signing review: an orange card when
  * the request came from a different website than the dApp names, a red card
- * with an acknowledgement when Verify reports the website as a scam. Draws
- * nothing otherwise. The parent screen owns the acknowledgement and the gate.
+ * with an acknowledgement when Verify reports the website as a scam. Where the
+ * connection can't verify a website at all, a plain card says so. Draws nothing
+ * otherwise. The parent screen owns the acknowledgement and the gate.
  */
 export default function DappVerifyNotice({
   verdict,
@@ -52,6 +54,19 @@ export default function DappVerifyNotice({
   const styles = useThemedStyles(createStyles);
   const claimed = claimedUrl || UNNAMED_WEBSITE;
   const copy = COPY[action];
+
+  if (verdict.kind === 'unverified') {
+    return (
+      <GlassSurface level={2} style={styles.unverifiedContainer}>
+        <Text style={styles.unverifiedTitle}>Website not verified</Text>
+        <Text style={styles.unverifiedBody}>
+          {
+            "This kind of connection can't prove which website is asking. The name and address are what the site says about itself."
+          }
+        </Text>
+      </GlassSurface>
+    );
+  }
 
   if (verdict.kind === 'mismatch') {
     return (
@@ -103,6 +118,22 @@ export default function DappVerifyNotice({
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
+    unverifiedContainer: {
+      borderRadius: theme.borderRadius.xl,
+      padding: 16,
+      marginBottom: 16,
+    },
+    unverifiedTitle: {
+      fontSize: theme.typography.body.fontSize,
+      fontWeight: '600',
+      color: theme.colors.text,
+      marginBottom: 4,
+    },
+    unverifiedBody: {
+      fontSize: theme.typography.body.fontSize,
+      lineHeight: theme.typography.body.lineHeight,
+      color: theme.colors.textSecondary,
+    },
     mismatchContainer: {
       flexDirection: 'row',
       borderRadius: theme.borderRadius.xl,

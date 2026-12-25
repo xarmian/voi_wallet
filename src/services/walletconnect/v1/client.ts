@@ -37,9 +37,10 @@ import {
   WC_ERROR_CODES,
 } from './protocol';
 import {
-  resolveV1Chain,
   DEFAULT_PEER_META,
-  DEFAULT_CHAIN_ID,
+  v1PeerMeta,
+  v1ProposalChains,
+  v1SessionChainId,
   WC_V1_SESSION_STORAGE_KEY,
 } from './config';
 import { redactError } from '@/utils/logRedaction';
@@ -245,19 +246,26 @@ export class WalletConnectV1Client extends EventEmitter {
   }
 
   /**
-   * Approve session with accounts
-   * Note: chainId parameter is optional - if not provided, uses the chainId from session request
+   * Approve the session request `requestId` with accounts on `pickedChain`
+   * (CAIP-2). Without a picked chain it goes through only when the request is
+   * offered exactly one network.
    */
-  approveSession(accounts: string[], chainId?: number): Promise<void> {
+  approveSession(
+    accounts: string[],
+    pickedChain: string | undefined,
+    requestId: number | string
+  ): Promise<void> {
     return this.whileAnswering(() =>
-      this.answerApproveSession(accounts, chainId)
+      this.answerApproveSession(accounts, pickedChain, requestId)
     );
   }
 
   private async answerApproveSession(
     accounts: string[],
-    chainId?: number
+    pickedChain: string | undefined,
+    requestId: number | string
   ): Promise<void> {
+    this.assertRequestHeld(requestId);
     if (!this.config || !this.socket || !this.clientId) {
       throw new Error('Client not connected');
     }
@@ -276,30 +284,32 @@ export class WalletConnectV1Client extends EventEmitter {
     const handshakeId = this.handshakeId;
 
     try {
-      const responseChainId = chainId ?? pending.chainId;
-      const chain = resolveV1Chain(responseChainId);
-      if (!chain) throw new Error('Unsupported v1 chain');
+      const offered = v1ProposalChains(pending.chainId);
+      const chain =
+        pickedChain ?? (offered.length === 1 ? offered[0].chainId : null);
+      const responseChainId =
+        chain === null ? null : v1SessionChainId(pending.chainId, chain);
+      if (chain === null || responseChainId === null)
+        throw new Error('Unsupported v1 chain');
+      const walletMeta = pending.clientMeta ?? DEFAULT_PEER_META;
       const selected = (
         await MultiAccountWalletService.getAllAccounts()
       ).filter((account) => accounts.includes(account.address));
-      const eligibility = await resolveProposalEligibility(selected, [
-        chain.chainId,
-      ]);
+      const eligibility = await resolveProposalEligibility(selected, [chain]);
       if (eligibility.some((result) => result.errorChains.length))
         console.error('Signing authority probe failed for v1 proposal');
       accounts = eligibility
         .filter((result) => result.eligibleChains.length)
         .map(({ account }) => account.address);
       if (!accounts.length) throw new Error('No signable accounts available');
-      // Use the chain ID from the session request (dApp's requested chainId)
-      // This ensures we respond with the same chainId the dApp sent us
-      // Create approval response
+      // The answer and the stored session carry the same chain id: the one the
+      // dApp requested, unless the person picked another network for it.
       const response = createSessionApprovalResponse(
         handshakeId,
         true,
         responseChainId,
         accounts,
-        DEFAULT_PEER_META,
+        walletMeta,
         clientId
       );
 
@@ -332,7 +342,7 @@ export class WalletConnectV1Client extends EventEmitter {
         accounts,
         chainId: responseChainId,
         clientId: this.clientId,
-        clientMeta: DEFAULT_PEER_META,
+        clientMeta: walletMeta,
       };
       this.replacedSessions.delete(config.topic);
 
@@ -349,13 +359,20 @@ export class WalletConnectV1Client extends EventEmitter {
   }
 
   /**
-   * Reject session
+   * Reject the session request `requestId`. The dApp reads `message`; without
+   * one, that the user rejected the session.
    */
-  rejectSession(): Promise<void> {
-    return this.whileAnswering(() => this.answerRejectSession());
+  rejectSession(requestId: number | string, message?: string): Promise<void> {
+    return this.whileAnswering(() =>
+      this.answerRejectSession(requestId, message)
+    );
   }
 
-  private async answerRejectSession(): Promise<void> {
+  private async answerRejectSession(
+    requestId: number | string,
+    message?: string
+  ): Promise<void> {
+    this.assertRequestHeld(requestId);
     if (!this.config || !this.socket || !this.clientId) {
       throw new Error('Client not connected');
     }
@@ -365,7 +382,7 @@ export class WalletConnectV1Client extends EventEmitter {
     const config = this.config;
     const socket = this.socket;
     // The dApp listens on its own client id (peerId) only, never on the
-    // handshake topic, which is used just when there is no session data.
+    // handshake topic, which is used just when its request named no client id.
     const responseTopic = this.sessionData?.peerId || config.topic;
 
     try {
@@ -376,7 +393,8 @@ export class WalletConnectV1Client extends EventEmitter {
         0,
         [],
         DEFAULT_PEER_META,
-        this.clientId
+        this.clientId,
+        message
       );
 
       // Encrypt and send response
@@ -447,6 +465,19 @@ export class WalletConnectV1Client extends EventEmitter {
       return await run();
     } finally {
       this.answering -= 1;
+    }
+  }
+
+  /**
+   * Throws when the session request being answered is not the one this client
+   * holds, before anything is read or awaited for the answer.
+   */
+  private assertRequestHeld(requestId: number | string): void {
+    if (
+      !this.sessionData ||
+      String(this.sessionData.handshakeId) !== String(requestId)
+    ) {
+      throw new Error('Session request is no longer held');
     }
   }
 
@@ -751,6 +782,9 @@ export class WalletConnectV1Client extends EventEmitter {
 
       // Handle different request types
       if (isSessionRequest(request)) {
+        // A connection serves its first session request only. Another network
+        // or dApp needs a new link, which clears the session data.
+        if (this.sessionData) return;
         // Store the topic we received this on - we'll respond on the same topic
         if (receivedOnTopic) {
           this.handshakeTopic = receivedOnTopic;
@@ -801,18 +835,15 @@ export class WalletConnectV1Client extends EventEmitter {
   ): Promise<void> {
     const { peerId, peerMeta, chainId } = parseSessionRequest(request);
 
-    // Store the requested chain ID to respond with the same one
-    const requestedChainId = chainId || DEFAULT_CHAIN_ID;
-
     this.handshakeId = request.id;
     this.sessionData = {
       connected: false,
       accounts: [],
-      chainId: requestedChainId,
+      chainId,
       bridge: this.config!.bridge,
       key: this.config!.key,
       clientId: this.clientId!,
-      clientMeta: DEFAULT_PEER_META,
+      clientMeta: v1PeerMeta(chainId),
       peerId,
       peerMeta,
       handshakeId: request.id,
@@ -823,7 +854,7 @@ export class WalletConnectV1Client extends EventEmitter {
     this.emit(WalletConnectV1Event.SESSION_REQUEST, {
       id: request.id,
       peerMeta,
-      chainId: requestedChainId,
+      chainId,
     });
   }
 

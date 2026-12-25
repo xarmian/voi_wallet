@@ -1,6 +1,7 @@
 import React from 'react';
 import { expectNoticeSurface } from '@/components/common/__tests__/expectNoticeSurface';
 import { lightTheme, darkTheme } from '@/constants/themes';
+import { StyleSheet } from 'react-native';
 import { render } from '@testing-library/react-native';
 import DappVerifyNotice from '../DappVerifyNotice';
 import type { VerifyVerdict } from '@/services/walletconnect/verifyContext';
@@ -8,6 +9,11 @@ import type { VerifyVerdict } from '@/services/walletconnect/verifyContext';
 let mockTheme = lightTheme;
 jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: mockTheme }),
+}));
+
+const mockIcon = jest.fn(() => null);
+jest.mock('@expo/vector-icons', () => ({
+  Ionicons: () => mockIcon(),
 }));
 
 const CLAIMED = 'https://claimed.example';
@@ -116,6 +122,42 @@ describe.each([lightTheme, darkTheme])(
           theme.colors[edge],
           theme.colors[fill]
         );
+      }
+    );
+  }
+);
+
+describe.each([lightTheme, darkTheme])(
+  'a website that cannot be verified, in $mode mode',
+  (theme) => {
+    it.each(['connect', 'sign'] as const)(
+      'is a plain notice on the %s review',
+      async (action) => {
+        mockTheme = theme;
+        const view = await show({ kind: 'unverified' }, action);
+        const title = view.getByText('Website not verified');
+        const body = view.getByText(
+          "This kind of connection can't prove which website is asking. The name and address are what the site says about itself."
+        );
+        expect(StyleSheet.flatten(title.props.style).color).toBe(
+          theme.colors.text
+        );
+        expect(StyleSheet.flatten(body.props.style).color).toBe(
+          theme.colors.textSecondary
+        );
+        // No icon, nothing to press, and none of the verdict colors.
+        expect(mockIcon).not.toHaveBeenCalled();
+        expect(view.queryByRole('checkbox')).toBeNull();
+        const drawn = JSON.stringify(view.toJSON());
+        for (const color of [
+          'warning',
+          'warningLight',
+          'error',
+          'errorLight',
+          'success',
+          'successLight',
+        ] as const)
+          expect(drawn).not.toContain(`"${theme.colors[color]}"`);
       }
     );
   }

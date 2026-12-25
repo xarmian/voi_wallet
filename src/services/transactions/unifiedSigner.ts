@@ -18,7 +18,6 @@ import {
   chainIdFor,
   findNetworkConfig,
   getNetworkConfig,
-  networkByGenesisHashHex,
 } from '@/services/network/config';
 import { SecureKeyManager } from '@/services/secure/keyManager';
 import {
@@ -54,6 +53,7 @@ import {
   falconSlotsBelowFloor,
   isLapsedWalletBuiltGroup,
 } from './walletBuiltGroups';
+import { networkFromGenesisHash } from './genesisNetwork';
 
 /**
  * Error thrown when attempting to sign with a remote signer account directly.
@@ -64,6 +64,7 @@ import {
  * Re-exported so existing import paths keep working.
  */
 export { RemoteSignerRequiredError };
+export { networkFromGenesisHash };
 
 /** True for the error a signing stopped by its abort signal throws. */
 function isSigningCancelled(error: unknown): boolean {
@@ -75,25 +76,6 @@ export function signsSequentially(request: UnifiedTransactionRequest): boolean {
   return (
     request.account.type === AccountType.LEDGER ||
     request.walletConnectParams?.sequentialSigning === true
-  );
-}
-
-/**
- * Resolve the network a DECODED transaction belongs to from its genesis hash.
- * Returns `null` for an absent, malformed, or unsupported genesis hash — the
- * caller must treat that as a rejection, never as "assume the active network".
- * Exported for tests only.
- */
-export function networkFromGenesisHash(
-  genesisHash: Uint8Array | undefined
-): NetworkId | null {
-  if (!genesisHash || genesisHash.length === 0) {
-    return null;
-  }
-  // Every network the wallet knows, custom ones included (DR-7 binding).
-  return (
-    networkByGenesisHashHex(Buffer.from(genesisHash).toString('hex'))?.id ??
-    null
   );
 }
 

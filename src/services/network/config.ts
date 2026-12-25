@@ -6,6 +6,12 @@ import {
   NetworkFeatures,
 } from '@/types/network';
 
+/**
+ * Voi's numeric chain id over WalletConnect v1, which has no genesis hashes:
+ * "VOI" in ASCII. No published chain list assigns it.
+ */
+export const VOI_V1_CHAIN_ID = 5656393;
+
 export const NETWORK_REGISTRY: readonly NetworkConfiguration[] = [
   {
     id: NetworkId.VOI_MAINNET,
@@ -35,6 +41,7 @@ export const NETWORK_REGISTRY: readonly NetworkConfiguration[] = [
     },
     uriAliases: ['voi'],
     uriSchemes: ['voi'],
+    walletConnectV1ChainIds: [VOI_V1_CHAIN_ID],
     scanOnRestore: true,
     walletConnect: {
       name: 'Voi Network',

@@ -29,8 +29,9 @@ import {
 } from '@/services/walletconnect/requestRefs';
 import RequestAgeLabel from '@/components/walletconnect/RequestAgeLabel';
 import DappVerifyNotice from '@/components/walletconnect/DappVerifyNotice';
+import { NetworkChoice } from '@/components/network/NetworkChoice';
 import {
-  NO_VERDICT,
+  V1_VERDICT,
   verifyVerdict,
 } from '@/services/walletconnect/verifyContext';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -44,7 +45,7 @@ import {
 } from '@/services/walletconnect';
 import { describeClose } from '@/services/walletconnect/resultCopy';
 import { safeDappText, stripDappText } from '@/utils/signingSummary';
-import { resolveV1Chain } from '@/services/walletconnect/v1/config';
+import { v1ProposalChains } from '@/services/walletconnect/v1/config';
 import { WalletConnectV1Client } from '@/services/walletconnect/v1';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { AccountMetadata } from '@/types/wallet';
@@ -148,21 +149,41 @@ export function ConnectReview({
 
   // Determine which version we're handling
   const isV1 = version === 1 || !!v1SessionRequest;
-  // A v2 proposal for networks the wallet doesn't offer is refused on load
-  // and its review is never drawn.
-  const unofferable =
-    !isV1 &&
-    !!proposal &&
-    isProposalUnofferable(
-      proposal,
-      useExperimentalStore.getState().allowUnsupportedNetworks
-    );
+  const hasV1Request = !!v1SessionRequest;
+  const v1ProposalId = v1SessionRequest?.id;
+  // The networks a v1 request is offered: the one it states, or every one the
+  // wallet serves over v1 when it states none, for the person to pick from.
+  const v1RequestedChainId = v1SessionRequest?.chainId;
+  const v1Chains = useMemo(
+    () =>
+      hasV1Request
+        ? v1ProposalChains(v1RequestedChainId).map(({ chainId }) => chainId)
+        : [],
+    [hasV1Request, v1RequestedChainId]
+  );
+  const choosesNetwork = v1Chains.length > 1;
+  // Held with the request it was made for, as the scam acknowledgement is.
+  const [networkPick, setNetworkPick] = useState<{
+    requestId: unknown;
+    chainId: string;
+  } | null>(null);
+  const pickedChain =
+    choosesNetwork && networkPick?.requestId === v1ProposalId
+      ? (networkPick?.chainId ?? null)
+      : null;
+  // A proposal for networks the wallet doesn't offer is refused on load and
+  // its review is never drawn.
+  const unofferable = isV1
+    ? hasV1Request && v1Chains.length === 0
+    : !!proposal &&
+      isProposalUnofferable(
+        proposal,
+        useExperimentalStore.getState().allowUnsupportedNetworks
+      );
 
   const coordinator = RequestCoordinator.getInstance();
   const proposalId = proposal?.id;
   const pairingTopic = proposal?.pairingTopic;
-  const hasV1Request = !!v1SessionRequest;
-  const v1ProposalId = v1SessionRequest?.id;
   // Equivalent route params must not replay the abandonment cleanup.
   const ref = useMemo(
     () =>
@@ -202,12 +223,12 @@ export function ConnectReview({
   );
   const canReview = !requiresReviewUnlock || (grantValid && foreground);
 
-  // WalletConnect Verify's verdict on the website (v2 only; v1 has no Verify).
+  // WalletConnect Verify's verdict on the website (v1 has no Verify).
   const claimedUrl = isV1
     ? ''
     : stripDappText(proposal?.proposer.metadata?.url);
   const verdict = isV1
-    ? NO_VERDICT
+    ? V1_VERDICT
     : verifyVerdict(proposal?.verify, claimedUrl);
   // The scam acknowledgement belongs to one proposal: held as that proposal's
   // id, so a different proposal starts unticked. It is never saved, and it is
@@ -298,6 +319,13 @@ export function ConnectReview({
     new Set()
   );
 
+  // Whether the accounts held were loaded for the network that is picked.
+  const accountsMatchPick =
+    !choosesNetwork ||
+    (pickedChain !== null &&
+      approvedChains.length === 1 &&
+      approvedChains[0] === pickedChain);
+
   const generation = useRef(0);
   const inFlight = useRef(false);
 
@@ -313,7 +341,21 @@ export function ConnectReview({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reload when the proposal changes or review becomes allowed
   }, [proposal, v1SessionRequest, canReview]);
 
-  const loadAccounts = async () => {
+  const handlePickNetwork = (chainId: string) => {
+    if (checkingRef.current || approvingRef.current || decidedRef.current)
+      return;
+    if (chainId === pickedChain) return;
+    setNetworkPick({ requestId: v1ProposalId, chainId });
+    // Nothing of the earlier pick stays selected or shown while this one loads.
+    setSelectedAccountIds(new Set());
+    setAccounts([]);
+    setEligibility([]);
+    setApprovedChains([]);
+    void loadAccounts(chainId);
+  };
+
+  /** A newer call drops the results of the ones still running. */
+  const loadAccounts = async (picked: string | null = pickedChain) => {
     const current = ++generation.current;
     inFlight.current = true;
     setProbing(true);
@@ -350,12 +392,13 @@ export function ConnectReview({
         }
         return;
       }
+      // No account is read before the person has picked a network.
+      if (choosesNetwork && picked === null) return;
       const allAccounts = await MultiAccountWalletService.getAllAccounts();
-      const v1Chain = resolveV1Chain(v1SessionRequest?.chainId);
       const chains = isV1
-        ? v1Chain
-          ? [v1Chain.chainId]
-          : []
+        ? picked !== null
+          ? [picked]
+          : v1Chains
         : getProposalChains(
             proposal!,
             useExperimentalStore.getState().allowUnsupportedNetworks
@@ -414,6 +457,8 @@ export function ConnectReview({
     // A website reported as a scam connects only once the risk is
     // acknowledged for this proposal.
     if (scamBlocked) return false;
+    // The accounts shared are the ones loaded for the picked network.
+    if (!accountsMatchPick) return false;
     // TASK-438: connecting shares account addresses, so it needs review access.
     if (requiresReviewUnlock && !reviewGrant.isValid(requestKey)) return false;
     if (accounts.length === 0) {
@@ -462,6 +507,8 @@ export function ConnectReview({
 
   const handleApprove = async () => {
     if (checkingRef.current || approvingRef.current) return;
+    // Another network was picked and this render doesn't show it yet.
+    if (choosesNetwork && inFlight.current) return;
     // Taken before the first await, so a second tap while the checks run
     // returns above; released once they finish (the warning's Cancel then
     // leaves the proposal as it was).
@@ -508,8 +555,12 @@ export function ConnectReview({
         // Handle v1 session approval
         const v1Client = WalletConnectV1Client.getInstance();
         const accountAddresses = selectedAccounts.map((acc) => acc.address);
-        // Don't pass chainId - let the client use the dApp's requested chainId
-        await v1Client.approveSession(accountAddresses);
+        // The network these accounts were loaded for, and the request reviewed.
+        await v1Client.approveSession(
+          accountAddresses,
+          approvedChains[0],
+          ref.id
+        );
       } else {
         // Handle v2 session approval
         const wcService = WalletConnectService.getInstance();
@@ -629,10 +680,14 @@ export function ConnectReview({
           <Text style={styles.sectionTitle}>
             Requested Permissions and Networks
           </Text>
-          <View style={styles.permissionItem}>
-            <Ionicons name="link" size={16} color={theme.colors.textMuted} />
-            <Text style={styles.permissionText}>Networks: Voi Network</Text>
-          </View>
+          {!choosesNetwork && (
+            <View style={styles.permissionItem}>
+              <Ionicons name="link" size={16} color={theme.colors.textMuted} />
+              <Text style={styles.permissionText}>
+                Networks: {v1Chains.map(chainLabel).join(', ')}
+              </Text>
+            </View>
+          )}
           <View style={styles.permissionItem}>
             <Ionicons
               name="construct"
@@ -841,10 +896,7 @@ export function ConnectReview({
     ? v1SessionRequest?.peerMeta
     : proposal?.proposer.metadata;
   const gateNetworks = (() => {
-    if (isV1) {
-      const v1Chain = resolveV1Chain(v1SessionRequest?.chainId);
-      return v1Chain ? chainLabel(v1Chain.chainId) : 'Unknown';
-    }
+    if (isV1) return v1Chains.map(chainLabel).join(' or ') || 'Unknown';
     return proposalNetworks() || 'Unknown';
   })();
 
@@ -853,6 +905,7 @@ export function ConnectReview({
     connectBusy ||
     accounts.length === 0 ||
     selectedAccountIds.size === 0 ||
+    !accountsMatchPick ||
     scamBlocked;
 
   return (
@@ -906,7 +959,18 @@ export function ConnectReview({
               />
               {ref && <RequestAgeLabel requestRef={ref} />}
               {renderPermissions()}
-              {renderAccounts()}
+              {choosesNetwork && (
+                <NetworkChoice
+                  options={v1Chains.map((chainId) => ({
+                    chainId,
+                    name: chainLabel(chainId),
+                  }))}
+                  value={pickedChain}
+                  onChange={handlePickNetwork}
+                  disabled={isLoading}
+                />
+              )}
+              {(!choosesNetwork || pickedChain !== null) && renderAccounts()}
 
               <NoticeSurface tone="warning" style={styles.warningContainer}>
                 <Ionicons
