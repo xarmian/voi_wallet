@@ -1,6 +1,6 @@
 import React from 'react';
 import { StyleSheet } from 'react-native';
-import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 
 import { FABRadialMenu } from '../FABRadialMenu';
 
@@ -206,25 +206,58 @@ describe('FABRadialMenu items', () => {
     }
   );
 
-  it.each(LABELS)('takes one tap while open: %s', async (label) => {
-    const { getByTestId, getByLabelText } = await render(<FABRadialMenu />);
+  it.each(LABELS)(
+    'opens its screen from the open menu, then takes no more taps: %s',
+    async (label) => {
+      const { getByTestId, getByLabelText } = await render(<FABRadialMenu />);
 
-    await fireEvent.press(getByTestId('fab-button'));
-    await fireEvent.press(getByLabelText(label));
-    await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
+      await fireEvent.press(getByTestId('fab-button'));
+      await fireEvent.press(getByLabelText(label));
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
 
-    await fireEvent.press(getByLabelText(label));
-    expect(mockNavigate).toHaveBeenCalledTimes(1);
-  });
+      await fireEvent.press(getByLabelText(label));
+      expect(mockNavigate).toHaveBeenCalledTimes(1);
+    }
+  );
 
-  it('leaves taps to the tab bar again after the button closes it', async () => {
-    const { getByTestId, getByLabelText } = await render(<FABRadialMenu />);
+  // A card opens its screen only when the closing animation ends, so these let
+  // it end before they look.
+  describe('while the menu closes', () => {
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
 
-    await fireEvent.press(getByTestId('fab-button'));
-    await fireEvent.press(getByTestId('fab-button'));
-    await fireEvent.press(getByLabelText('Receive Tokens'));
+    const letItClose = () =>
+      act(async () => {
+        jest.advanceTimersByTime(3000);
+      });
 
-    expect(mockNavigate).not.toHaveBeenCalled();
+    it('leaves taps to the tab bar once the button closes it', async () => {
+      const { getByTestId, getByLabelText } = await render(<FABRadialMenu />);
+
+      await fireEvent.press(getByTestId('fab-button'));
+      await fireEvent.press(getByTestId('fab-button'));
+      await fireEvent.press(getByLabelText('Receive Tokens'));
+      await letItClose();
+
+      expect(mockNavigate).not.toHaveBeenCalled();
+    });
+
+    it('opens the card that was tapped first', async () => {
+      const { getByTestId, getByLabelText } = await render(<FABRadialMenu />);
+
+      await fireEvent.press(getByTestId('fab-button'));
+      await fireEvent.press(getByLabelText('Send Tokens'));
+      await fireEvent.press(getByLabelText('Receive Tokens'));
+      await letItClose();
+
+      expect(mockNavigate).toHaveBeenCalledTimes(1);
+      expect(mockNavigate).toHaveBeenCalledWith(
+        'Main',
+        expect.objectContaining({
+          params: expect.objectContaining({ screen: 'Send' }),
+        })
+      );
+    });
   });
 
   it.each([
