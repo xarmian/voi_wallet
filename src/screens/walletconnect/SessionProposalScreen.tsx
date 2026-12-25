@@ -947,6 +947,18 @@ export function ConnectReview({
               showsVerticalScrollIndicator={false}
             >
               {renderDAppInfo()}
+              {/* First: Connect stays off until a network is chosen. */}
+              {choosesNetwork && (
+                <NetworkChoice
+                  options={v1Chains.map((chainId) => ({
+                    chainId,
+                    name: chainLabel(chainId),
+                  }))}
+                  value={pickedChain}
+                  onChange={handlePickNetwork}
+                  disabled={isLoading}
+                />
+              )}
               <DappVerifyNotice
                 verdict={verdict}
                 claimedUrl={claimedUrl}
@@ -959,17 +971,6 @@ export function ConnectReview({
               />
               {ref && <RequestAgeLabel requestRef={ref} />}
               {renderPermissions()}
-              {choosesNetwork && (
-                <NetworkChoice
-                  options={v1Chains.map((chainId) => ({
-                    chainId,
-                    name: chainLabel(chainId),
-                  }))}
-                  value={pickedChain}
-                  onChange={handlePickNetwork}
-                  disabled={isLoading}
-                />
-              )}
               {(!choosesNetwork || pickedChain !== null) && renderAccounts()}
 
               <NoticeSurface tone="warning" style={styles.warningContainer}>

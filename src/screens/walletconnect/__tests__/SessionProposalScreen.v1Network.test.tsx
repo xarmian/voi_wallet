@@ -253,6 +253,18 @@ describe('a request that states no network', () => {
     }
   );
 
+  it('the choice comes before the notice and the permissions', async () => {
+    const { view } = await mount({ chainId: 4160 });
+    const drawn = JSON.stringify(view.toJSON());
+    const places = [
+      CHOOSE,
+      'Website not verified',
+      'Requested Permissions',
+    ].map((text) => drawn.indexOf(text));
+    expect(places).not.toContain(-1);
+    expect(places).toEqual([...places].sort((x, y) => x - y));
+  });
+
   it('the rows are radios in a radiogroup, at least 44 points high', async () => {
     const { view } = await mount({ chainId: 4160 });
     const group = view.getByLabelText(CHOOSE);
