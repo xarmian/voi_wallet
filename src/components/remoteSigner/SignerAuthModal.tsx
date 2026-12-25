@@ -37,6 +37,7 @@ import { KEYPAD_DIGIT_MAX_FONT_SIZE_MULTIPLIER } from '@/constants/accessibility
 import { AccountSecureStorage } from '@/services/secure';
 import type { SecretSource } from '@/services/secure/SessionKeyVault';
 import { hapticNotify } from '@/utils/haptics';
+import { pinUnreadableText } from '@/utils/pinUnreadable';
 
 interface SignerAuthModalProps {
   visible: boolean;
@@ -196,14 +197,18 @@ export default function SignerAuthModal({
     setError(null);
 
     try {
-      const isValid = await AccountSecureStorage.verifyPin(enteredPin);
+      const check = await AccountSecureStorage.checkPin(enteredPin);
 
       if (epoch !== coverEpoch.current || isCovered()) {
         setPin('');
         return;
       }
-      if (isValid) {
+      if (check === 'verified') {
         onSuccess(enteredPin);
+      } else if (check === 'unreadable') {
+        setPin('');
+        hapticNotify('error');
+        setError(pinUnreadableText(secretNoun));
       } else {
         const attempts = pinAttempts + 1;
         setPinAttempts(attempts);
@@ -212,7 +217,7 @@ export default function SignerAuthModal({
 
         if (attempts >= MAX_ATTEMPTS) {
           setIsLocked(true);
-          // eslint-disable-next-line react-hooks/purity -- False positive: this Date.now() runs inside handlePinSubmit, an async event handler invoked on submit (after `await verifyPin`), NOT during render. Reading the wall clock at call time to stamp the lockout expiry is correct here. No biometric/auth behavior changed.
+          // eslint-disable-next-line react-hooks/purity -- False positive: this Date.now() runs inside handlePinSubmit, an async event handler invoked on submit (after `await checkPin`), NOT during render. Reading the wall clock at call time to stamp the lockout expiry is correct here. No biometric/auth behavior changed.
           setLockUntil(Date.now() + LOCKOUT_DURATION);
           setError('Too many attempts. Try again in 30 seconds.');
         } else {

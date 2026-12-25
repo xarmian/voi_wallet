@@ -1465,6 +1465,63 @@ describe('SecuritySetupScreen — found accounts need the existing PIN', () => {
   });
 
   it('a locked-out PIN says so and stores nothing', async () => {
+  it.each([
+    [
+      'pin',
+      'Enter PIN',
+      '246810',
+      "Couldn't Check Your PIN",
+      "Couldn't read the stored PIN. Try again in a moment.",
+      'Incorrect PIN',
+    ],
+    [
+      'passphrase',
+      'Enter passphrase',
+      'fake passphrase not real',
+      "Couldn't Check Your Passphrase",
+      "Couldn't read the stored passphrase. Try again in a moment.",
+      'Incorrect passphrase',
+    ],
+  ] as const)(
+    'an existing %s that could not be read is not a wrong one, and the throttle is not read',
+    async (kind, placeholder, entry, title, text, incorrect) => {
+      foundKeyNeedsPin();
+      jest
+        .mocked(AccountSecureStorage.getCredentialSource)
+        .mockResolvedValue(kind);
+      const checkPin = jest
+        .spyOn(AccountSecureStorage, 'checkPin')
+        .mockResolvedValue('unreadable');
+      const { screen, navigation } = await renderScreen({
+        mnemonicSecretId: storeMnemonicSecret(FAKE_MNEMONIC),
+        source: 'create',
+      });
+      await screen.findByText(/already has a/);
+
+      for (let i = 0; i < 5; i++) {
+        await submitExisting(screen, entry, placeholder);
+        expect(screen.getByPlaceholderText(placeholder).props.value).toBe('');
+      }
+      expect(jest.mocked(Alert.alert).mock.calls).toEqual(
+        Array(5).fill([title, text])
+      );
+      expect(AccountSecureStorage.getPinThrottleState).not.toHaveBeenCalled();
+      expectNothingStored();
+      expect(mockImportStandardAccount).not.toHaveBeenCalled();
+
+      checkPin.mockResolvedValue('refused');
+      await submitExisting(screen, entry, placeholder);
+      expect(Alert.alert).toHaveBeenLastCalledWith(
+        incorrect,
+        expect.any(String)
+      );
+      checkPin.mockResolvedValue('verified');
+      await submitExisting(screen, entry, placeholder);
+      expect(navigation.reset).toHaveBeenCalledWith(MAIN_RESET);
+      await screen.unmount();
+    }
+  );
+
     foundKeyNeedsPin();
     jest.mocked(AccountSecureStorage.getPinThrottleState).mockResolvedValue({
       lockedUntil: Date.now() + 60_000,

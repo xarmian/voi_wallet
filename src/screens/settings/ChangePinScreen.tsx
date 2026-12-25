@@ -28,6 +28,7 @@ import { Theme } from '@/constants/themes';
 import { useAuth } from '@/contexts/AuthContext';
 import { PinChangeOutcomeUnknownError } from '@/types/wallet';
 import { showAlertOverLock } from '@/utils/coveredAlerts';
+import { pinUnreadableText, pinUnreadableTitle } from '@/utils/pinUnreadable';
 
 const PASSPHRASE_MIN = AccountSecureStorage.PASSPHRASE_MIN_LENGTH;
 
@@ -181,13 +182,21 @@ export default function ChangePinScreen() {
       const generation = coverGeneration.current;
       setIsSubmitting(true);
       try {
-        const isValid = await AccountSecureStorage.verifyPin(value);
+        const check = await AccountSecureStorage.checkPin(value);
         if (coverGeneration.current !== generation) return;
-        if (isValid) {
+        if (check === 'unreadable') {
+          // Before the throttle read: that read may fail too, and it would then
+          // report a lockout.
+          setCurrentPin('');
+          Alert.alert(
+            pinUnreadableTitle(noun(currentSource)),
+            pinUnreadableText(noun(currentSource))
+          );
+        } else if (check === 'verified') {
           setCurrentStep('new');
         } else {
           setCurrentPin('');
-          // verifyPin enforces the PERSISTENT throttle (TASK-26); read it so the
+          // checkPin enforces the PERSISTENT throttle (TASK-26); read it so the
           // lockout is real and survives reopening this screen (a local counter
           // would reset and grant free guesses — Codex P2). The service is the
           // source of truth for both the remaining-attempts copy and the lockout.

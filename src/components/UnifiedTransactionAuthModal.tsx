@@ -39,6 +39,7 @@ import {
 } from '@/types/remoteSigner';
 import { hapticNotify } from '@/utils/haptics';
 import { redactError } from '@/utils/logRedaction';
+import { pinUnreadableText } from '@/utils/pinUnreadable';
 import {
   PENDING_TRANSACTION_ALERT,
   isRequestMismatchError,
@@ -1229,6 +1230,10 @@ export default function UnifiedTransactionAuthModal({
                 {authState.isLocked ? (
                   <WholeWordText style={styles.bottomSheetError}>
                     Too many attempts. Try again in 30 seconds.
+                  </WholeWordText>
+                ) : authState.pinUnreadable ? (
+                  <WholeWordText style={styles.bottomSheetError}>
+                    {pinUnreadableText('PIN')}
                   </WholeWordText>
                 ) : authState.pinAttempts > 0 ? (
                   <WholeWordText style={styles.bottomSheetError}>

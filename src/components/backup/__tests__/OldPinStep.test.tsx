@@ -554,6 +554,51 @@ describe('OldPinStep: biometric unlock (TASK-509)', () => {
     expect(view.getByText(BIOMETRIC_CANCELLED_TEXT)).toBeTruthy();
   });
 
+  it.each([null, Date.now() + 60_000])(
+    'a stored PIN that could not be read is not a wrong one, and the throttle is not re-read (it would say %p)',
+    async (lockedUntil) => {
+      const line = "Couldn't read the stored PIN. Try again in a moment.";
+      const unreadable = async (): Promise<Result> => ({
+        status: 'unreadable',
+      });
+      const unlock = jest.fn(unreadable);
+      const { view, readLockedUntil } = await renderStep({
+        canOfferBiometric: async () => true,
+        unlockWithBiometric: unreadable,
+        unlock,
+      });
+      readLockedUntil.mockClear();
+      readLockedUntil.mockResolvedValue(lockedUntil);
+      const typed = () => view.getByLabelText('Old PIN').props.value;
+      const enter = async () => {
+        await fireEvent.changeText(view.getByLabelText('Old PIN'), '123456');
+        await fireEvent.press(view.getByText('Continue'));
+      };
+
+      for (let i = 0; i < 5; i++) {
+        await enter();
+        expect(view.getByText(line)).toBeTruthy();
+        expect(typed()).toBe('');
+      }
+      expect(unlock).toHaveBeenCalledTimes(5);
+      await fireEvent.changeText(view.getByLabelText('Old PIN'), '12');
+      await fireEvent.press(view.getByText(BIOMETRIC_UNLOCK_LABEL));
+      expect(view.getByText(line)).toBeTruthy();
+      expect(typed()).toBe('');
+      expect(view.getByText(BIOMETRIC_UNLOCK_LABEL)).toBeTruthy();
+      expect(view.queryByText(/Incorrect|Too many wrong tries/)).toBeNull();
+      expect(readLockedUntil).not.toHaveBeenCalled();
+
+      // A real wrong PIN still says so and re-reads the throttle.
+      readLockedUntil.mockResolvedValue(null);
+      unlock.mockResolvedValue({ status: 'invalid' });
+      await enter();
+      expect(view.getByText(OLD_PIN_WRONG_TEXT)).toBeTruthy();
+      expect(view.queryByText(line)).toBeNull();
+      expect(readLockedUntil).toHaveBeenCalledTimes(1);
+    }
+  );
+
   it('a wrong PIN after a biometric failure replaces the biometric line', async () => {
     const { view } = await renderStep({
       canOfferBiometric: async () => true,

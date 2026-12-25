@@ -33,6 +33,7 @@ jest.mock('@/services/secure', () => ({
   AccountSecureStorage: {
     getCredentialSource: jest.fn(async () => 'pin'),
     verifyPin: jest.fn(async () => mockPinValid),
+    checkPin: require('@/__tests__/fixtures/checkPinMock').checkPinMock,
   },
 }));
 jest.mock('@/utils/haptics', () => ({ hapticNotify: jest.fn() }));

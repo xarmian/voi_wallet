@@ -2,11 +2,15 @@
  * Words for the old-PIN step of an onboarding restore (TASK-504, DOC-507 3.4).
  * Product's copy, verbatim; pinned by tests.
  */
+import { pinUnreadableText } from '@/utils/pinUnreadable';
+
 export const OLD_PIN_NORMAL_TEXT =
   'This phone still has a PIN from before. Enter it to restore your backup.';
 
 // Matches the lock screen (product e7912207 item 6).
 export const OLD_PIN_WRONG_TEXT = 'Incorrect PIN. Try again.';
+
+export const OLD_PIN_UNREADABLE_TEXT = pinUnreadableText('PIN');
 
 /** The time left in hours and minutes, e.g. "2 hr 5 min", "5 min". */
 export function formatTimeLeft(ms: number): string {

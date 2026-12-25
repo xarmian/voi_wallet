@@ -34,6 +34,7 @@ import {
 } from '@/types/wallet';
 import { getAccountSecret, clearAccountSecret } from '@/utils/accountQRParser';
 import { nextNumberedAccountLabel } from '@/utils/accountLabel';
+import { pinUnreadableText, pinUnreadableTitle } from '@/utils/pinUnreadable';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
@@ -97,7 +98,7 @@ const secretNotRemovableMessage = (source: SecretSource) => {
 };
 
 // The kind of the stored credential, to show the right field. A failed read
-// shows the PIN field; verifyPin checks against the stored kind either way.
+// shows the PIN field; checkPin checks against the stored kind either way.
 async function readExistingSecretSource(): Promise<SecretSource> {
   try {
     return (await AccountSecureStorage.getCredentialSource()) ?? 'pin';
@@ -571,7 +572,18 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
         // Use the existing credential: verify it through the throttled check
         // and store nothing. The import below then runs unchanged.
         setSetupStep(`Checking ${secretLabel}...`);
-        if (!(await AccountSecureStorage.verifyPin(pin))) {
+        const check = await AccountSecureStorage.checkPin(pin);
+        if (check === 'unreadable') {
+          // Before the throttle read: that read may fail too, and it would then
+          // report a lockout.
+          setPin('');
+          Alert.alert(
+            pinUnreadableTitle(secretLabel),
+            pinUnreadableText(secretLabel)
+          );
+          return;
+        }
+        if (check !== 'verified') {
           let lockedOut = false;
           try {
             const throttle = await AccountSecureStorage.getPinThrottleState();

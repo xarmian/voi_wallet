@@ -30,6 +30,7 @@ import {
   BIOMETRIC_UNAVAILABLE_TEXT,
   BIOMETRIC_UNLOCK_LABEL,
   OLD_PIN_NORMAL_TEXT,
+  OLD_PIN_UNREADABLE_TEXT,
   OLD_PIN_WRONG_TEXT,
   oldPinLockedText,
 } from '@/services/backup/oldPinCopy';
@@ -168,6 +169,13 @@ export default function OldPinStep({
 
   const locked = lockedUntil !== null && tick < lockedUntil;
 
+  // The throttle is not re-read here: its read may fail too, and that arms a
+  // lockout which would replace this line with "Too many wrong tries".
+  const showUnreadable = useCallback(() => {
+    setPin('');
+    setBiometricLine(OLD_PIN_UNREADABLE_TEXT);
+  }, []);
+
   const submit = useCallback(async () => {
     if (checkInFlight.current || busy || locked || !pin) return;
     checkInFlight.current = true;
@@ -182,13 +190,17 @@ export default function OldPinStep({
         return;
       }
       setPin('');
+      if (result.status === 'unreadable') {
+        showUnreadable();
+        return;
+      }
       if (result.status === 'invalid') setWrong(true);
       await refresh();
     } finally {
       checkInFlight.current = false;
       setBusy(false);
     }
-  }, [busy, locked, pin, unlock, onVerified, refresh]);
+  }, [busy, locked, pin, unlock, onVerified, refresh, showUnreadable]);
 
   // One check at a time: shares `checkInFlight` (and `busy`) with the PIN
   // submit. The forgotten link does not wait on it.
@@ -207,8 +219,12 @@ export default function OldPinStep({
         onVerified(result.epoch);
         return;
       }
+      if (result.status === 'unreadable') {
+        showUnreadable();
+        return;
+      }
       // A stale saved PIN counts as a wrong try, so the throttle is re-read
-      // after every outcome, as after a PIN submit.
+      // after every other outcome, as after a PIN submit.
       const line = BIOMETRIC_LINES[result.status];
       if (line) setBiometricLine(line);
       if (BIOMETRIC_HIDE_AFTER.has(result.status)) setBiometricOffered(false);
@@ -219,7 +235,7 @@ export default function OldPinStep({
       checkInFlight.current = false;
       setBusy(false);
     }
-  }, [busy, locked, unlockWithBiometric, onVerified, refresh]);
+  }, [busy, locked, unlockWithBiometric, onVerified, refresh, showUnreadable]);
 
   return (
     <View style={styles.container}>

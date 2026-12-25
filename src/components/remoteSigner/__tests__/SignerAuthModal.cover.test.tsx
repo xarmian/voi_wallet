@@ -54,6 +54,7 @@ jest.mock('@/services/secure', () => ({
     getCredentialSource: jest.fn(async () => 'pin'),
     isBiometricEnabled: jest.fn(async () => false),
     verifyPin: jest.fn(async () => true),
+    checkPin: require('@/__tests__/fixtures/checkPinMock').checkPinMock,
   },
 }));
 jest.mock('@/utils/haptics', () => ({ hapticNotify: jest.fn() }));

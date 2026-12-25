@@ -19,6 +19,7 @@ jest.mock('@/services/secure', () => ({
     PASSPHRASE_MIN_LENGTH: 12,
     getCredentialSource: jest.fn(),
     verifyPin: jest.fn(),
+    checkPin: require('@/__tests__/fixtures/checkPinMock').checkPinMock,
     getPinThrottleState: jest.fn(),
     setupPin: jest.fn(),
     changePin: jest.fn(),
@@ -220,4 +221,15 @@ it('says once that the first PIN is set, and OK works over the lock it causes', 
   } finally {
     resetCoveredAlertsForTests();
   }
+});
+
+it('ignores an unreadable check that finishes after a lock', async () => {
+  const check = Promise.withResolvers<'unreadable'>();
+  jest.spyOn(storage, 'checkPin').mockReturnValueOnce(check.promise);
+  await render(<ChangePinScreen />);
+  await enter(currentPin);
+  await lockAndUnlock();
+  await act(async () => check.resolve('unreadable'));
+  expect(jest.mocked(Alert.alert).mock.calls.length).toBe(0);
+  expectEmptyStep('Enter Current PIN');
 });
