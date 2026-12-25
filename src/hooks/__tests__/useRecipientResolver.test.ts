@@ -296,6 +296,92 @@ it('waits for the friends list as a running lookup, and goes on when it cannot b
   expect(result.current.isResolving).toBe(false);
 });
 
+describe('text that is part of a nickname', () => {
+  const REFUSED = expect.stringMatching(/^Matches one of your nicknames/);
+  const friend = { address: BOB, nickname: 'Alice.voi (work)' };
+
+  beforeEach(() => {
+    mockGetAddress.mockResolvedValue({ name: 'alice.voi', address: ALICE });
+  });
+
+  it('is looked up without an edit once the nickname is gone', async () => {
+    mockFriendsState.friends = [friend];
+    const { result, type, rerender } = await open();
+    await type('alice.voi');
+    await wait(499);
+    expect(result.current.error).toBeNull();
+    await wait(1);
+    expect(result.current).toMatchObject({ error: REFUSED, isSettled: true });
+
+    mockFriendsState.friends = [{ ...friend, nickname: 'Al' }];
+    await rerender({ networkId: VOI });
+    expect(result.current).toMatchObject({ error: null, isSettled: false });
+    await wait(499);
+    expect(mockGetAddress).not.toHaveBeenCalled();
+    await wait(1);
+    expect(result.current).toMatchObject({ address: ALICE, error: null });
+  });
+
+  it('is not sent when the nickname is added before the lookup starts', async () => {
+    const { result, type, rerender } = await open();
+    await type('alice.voi');
+    await wait(300);
+    mockFriendsState.friends = [friend];
+    await rerender({ networkId: VOI });
+    expect(result.current.error).toBeNull();
+    await wait(500);
+    expect(result.current).toMatchObject({ address: '', error: REFUSED });
+    expect(mockGetAddress).not.toHaveBeenCalled();
+    expect(mockSearchNames).not.toHaveBeenCalled();
+  });
+
+  it('is refused when the nickname is added while the lookup runs', async () => {
+    const lookups = heldLookups();
+    const { result, type, rerender } = await open();
+    await type('alice.voi');
+    await wait(500);
+    mockFriendsState.friends = [friend];
+    await rerender({ networkId: VOI });
+    await act(async () =>
+      lookups[0].resolve({ name: 'alice.voi', address: ALICE })
+    );
+    expect(result.current).toMatchObject({ address: '', isSettled: false });
+    await wait(500);
+    expect(result.current).toMatchObject({ address: '', error: REFUSED });
+    expect(lookups).toHaveLength(1);
+  });
+
+  it('keeps an address that was resolved or chosen before the nickname was added', async () => {
+    const { result, type, choose, rerender } = await open();
+    await type('alice.voi');
+    await wait(500);
+    mockFriendsState.friends = [friend];
+    await rerender({ networkId: VOI });
+    await wait(1000);
+    expect(result.current).toMatchObject({ address: ALICE, error: null });
+
+    await choose({ address: BOB, name: 'alice.voi', input: 'alice.voi' });
+    await wait(1000);
+    expect(result.current).toMatchObject({ address: BOB, error: null });
+  });
+});
+
+it.each([
+  ['with a zero-width space', 'ali\u200Bce.voi'],
+  ['with a bidirectional control', 'ali\u202Ece.voi'],
+  ['that is itself an address', BOB],
+])('offers no name %s', async (_kind, name) => {
+  const ordinary = [
+    { name: 'ali-ce_1.voi', address: ALICE },
+    { name: 'sub.alice.algo', address: makeAddress(3) },
+  ];
+  mockSearchNames.mockResolvedValue([{ name, address: ALICE }, ...ordinary]);
+  const { result, type } = await open();
+  await type('ali');
+  await wait(350);
+  expect(result.current.searchResults).toEqual(ordinary);
+});
+
 it('offers up to five safe names, one per address, until one is chosen', async () => {
   const { canonical, alternatives } = addressSpellings();
   const found = [

@@ -19,6 +19,8 @@ interface Answer {
   networkId: NetworkId;
   /** A lookup is running or waits for the friends list. */
   resolving?: boolean;
+  /** Not looked up, because it is part of a nickname; void once it isn't. */
+  refused?: boolean;
   address?: string;
   name?: string;
   error?: string;
@@ -55,7 +57,7 @@ function answerOf(
 }
 
 function isFinal(answer: Answer | undefined): boolean {
-  return !!answer && !answer.resolving;
+  return !!answer && !answer.resolving && !answer.refused;
 }
 
 function usableResults(results: NameSearchResult[]): NameSearchResult[] {
@@ -63,7 +65,12 @@ function usableResults(results: NameSearchResult[]): NameSearchResult[] {
   return results
     .filter(({ name, address }) => {
       const key = canonicalAddress(address) ?? address;
-      if (!safeNetworkName(name) || seen.has(key)) return false;
+      // Without its hidden characters a name could read as someone else's, so
+      // it is left out, not cleaned. A name that is an address would hide the
+      // address it stands for.
+      const isSafe =
+        !!name && safeNetworkName(name) === name && !canonicalAddress(name);
+      if (!isSafe || seen.has(key)) return false;
       seen.add(key);
       return true;
     })
@@ -104,18 +111,26 @@ export function useRecipientResolver(
   const hasNameService = getNameProvider(networkId) !== null;
   const isNickname = hasNameService && matchesNickname(friends, query);
 
-  const needsAnswer = !!query && !typedAddress && !isFinal(answer);
+  const isRefused = isNickname && !!answer?.refused;
+  const needsAnswer =
+    !!query && !typedAddress && !isRefused && !isFinal(answer);
   useEffect(() => {
     if (!needsAnswer) return;
+    let superseded = false;
     const running: Answer = { query, networkId, resolving: true };
     // Replaces only this lookup's own `running` record: after an edit, a
-    // choice or a newer lookup there is none, and the result is dropped.
-    const finish = (result: Pick<Answer, 'address' | 'name' | 'error'>) =>
+    // choice or a newer lookup there is none, and the result is dropped. So is
+    // the result of a lookup whose text has become part of a nickname.
+    const finish = (
+      result: Pick<Answer, 'address' | 'name' | 'error' | 'refused'>
+    ) => {
+      if (superseded) return;
       setField((prev) =>
         prev.answer === running
           ? { ...prev, answer: { query, networkId, ...result } }
           : prev
       );
+    };
     const resolve = async () => {
       setField((prev) =>
         prev.text.trim() !== query || isFinal(answerOf(prev, networkId))
@@ -123,7 +138,7 @@ export function useRecipientResolver(
           : { ...prev, answer: running }
       );
       if (hasNameService && !friendsKnown) return;
-      if (isNickname) return finish({ error: NICKNAME_NOT_LOOKED_UP });
+      if (isNickname) return finish({ refused: true });
       try {
         const resolved = await resolveAddressOrName(query, networkId);
         const isName = hasNameService && isLikelyEnvoiName(query, networkId);
@@ -146,7 +161,10 @@ export function useRecipientResolver(
       }
     };
     const timer = setTimeout(() => void resolve(), RESOLVE_DELAY_MS);
-    return () => clearTimeout(timer);
+    return () => {
+      superseded = true;
+      clearTimeout(timer);
+    };
   }, [needsAnswer, query, networkId, hasNameService, friendsKnown, isNickname]);
 
   const pattern = query.toLowerCase();
@@ -241,7 +259,7 @@ export function useRecipientResolver(
     choose,
     address,
     name,
-    error: answer?.error ?? null,
+    error: isRefused ? NICKNAME_NOT_LOOKED_UP : (answer?.error ?? null),
     isResolving: !!answer?.resolving,
     /** False while the text has neither an address nor an error yet. */
     isSettled: !needsAnswer,

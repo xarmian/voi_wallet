@@ -935,6 +935,75 @@ describe('SendScreen: a new payment request replaces the previous one', () => {
     expect(confirmedRecipients()).toEqual([RECIPIENT_B]);
   });
 
+  describe('while the previous send is validated', () => {
+    /** Presses Send for link A; validation ends when `finish` is called. */
+    const pressSendForA = async (outcome: () => string[]) => {
+      jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+      jest.spyOn(console, 'error').mockImplementation(() => {});
+      mockActiveAccount = { id: 'a1', address: 'ADDR_VOI', type: 'standard' };
+      mockBalances[VOI] = bal(VOI, 5_000_000n, 900_000n);
+      mockAlgodAmounts = { [VOI]: 5_000_000n };
+      mockRouteParams = { recipient: RECIPIENT_A, amount: '100000' };
+      const screen = await render(<SendScreen />);
+      await settle();
+      const validation = makeDeferred<void>();
+      jest
+        .mocked(TransactionService.validateTransaction)
+        .mockImplementationOnce(() => validation.promise.then(outcome));
+      await act(async () => {
+        void fireEvent.press(screen.getByText('Send Transaction'));
+      });
+      expect(screen.getByText('Sending...')).toBeTruthy();
+      return { screen, finish: () => act(async () => validation.resolve()) };
+    };
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it.each<[string, () => string[]]>([
+      ['passes', () => []],
+      ['finds an error', () => ['Insufficient balance']],
+      [
+        'fails',
+        () => {
+          throw new Error('offline');
+        },
+      ],
+    ])(
+      'leaves the form to the new link when that validation %s',
+      async (_result, outcome) => {
+        const { screen, finish } = await pressSendForA(outcome);
+        await deliver(screen, { recipient: RECIPIENT_B, amount: '200000' });
+        await finish();
+        expect(mockNavigate).not.toHaveBeenCalled();
+        expect(Alert.alert).not.toHaveBeenCalled();
+
+        await fireEvent.press(
+          screen.getByRole('button', { name: 'Send Transaction' })
+        );
+        expect(mockNavigate.mock.calls).toEqual([
+          [
+            'TransactionConfirmation',
+            expect.objectContaining({ recipient: RECIPIENT_B, amount: '0.2' }),
+          ],
+        ]);
+      }
+    );
+
+    it('opens no review over the switch prompt of a link for another network', async () => {
+      const { screen, finish } = await pressSendForA(() => []);
+      await deliver(screen, {
+        recipient: RECIPIENT_B,
+        networkId: ALGO,
+        paymentRequest: true,
+      });
+      expect(screen.getByText('Switch')).toBeTruthy();
+      await finish();
+      expect(mockNavigate).not.toHaveBeenCalled();
+    });
+  });
+
   it('re-resolves the recipient when the new link names the same one', async () => {
     mockActiveAccount = { id: 'a1', address: 'ADDR_VOI', type: 'standard' };
     mockBalances[VOI] = bal(VOI, 5_000_000n, 900_000n);
@@ -1750,6 +1819,36 @@ describe('ASA NFT sends', () => {
       expect.objectContaining({ assetId: 2001, estimatedFee: 3000 })
     );
   });
+  it.each([
+    ['passes', []],
+    ['finds an error', ['Recipient must opt-in to receive Ocean.']],
+  ])(
+    'leaves the form to a payment link that arrives before the validation %s',
+    async (_result, errors) => {
+      const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+      const view = await prepare();
+      const validation = makeDeferred<string[]>();
+      jest
+        .mocked(TransactionService.validateTransaction)
+        .mockReturnValueOnce(validation.promise);
+      await act(async () => {
+        void fireEvent.press(view.getByText('Send Transaction'));
+      });
+      mockRouteParams = {
+        networkId: ALGO,
+        recipient: addressSpellings().canonical,
+        amount: '100000',
+        paymentRequest: true,
+      };
+      await view.rerender(<SendScreen />);
+      await act(async () => validation.resolve(errors));
+      expect(mockNavigate).not.toHaveBeenCalled();
+      expect(alert).not.toHaveBeenCalled();
+      expect(
+        view.getByRole('button', { name: 'Send Transaction' })
+      ).toBeEnabled();
+    }
+  );
   it('an ASA NFT fee estimate uses the ASA path', async () => {
     await prepare();
     expect(mockEstimateTransactionCost).toHaveBeenCalledWith(

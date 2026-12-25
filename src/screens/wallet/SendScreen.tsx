@@ -315,8 +315,16 @@ function SendForm() {
     routeParams?.fee,
     routeParams?.isXnote,
   ]);
-  // The request the prefill below last ran for (null before the first run).
+  // The request the prefill below last ran for (null before the first run, and
+  // once the form is gone: a request for another network replaces it with the
+  // switch prompt).
   const prefilledRouteKey = useRef<string | null>(null);
+  useEffect(
+    () => () => {
+      prefilledRouteKey.current = null;
+    },
+    []
+  );
   // Fee estimates are asynchronous: only the most recently started one may
   // write the fee, and a new request discards any still in flight.
   const feeEstimateSeq = useRef(0);
@@ -1138,6 +1146,11 @@ function SendForm() {
       return;
     }
 
+    // A new request can replace the form while this one is awaited below. Its
+    // review, errors and alerts then no longer belong on screen.
+    const pressedRouteKey = prefilledRouteKey.current;
+    const isReplaced = () => prefilledRouteKey.current !== pressedRouteKey;
+
     // Set loading state
     setIsSending(true);
 
@@ -1181,6 +1194,7 @@ function SendForm() {
           activeAccount as unknown as WalletAccount
         );
 
+        if (isReplaced()) return;
         if (validationErrors.length > 0) {
           Alert.alert('Transaction Error', validationErrors.join('\n'));
           return;
@@ -1237,6 +1251,7 @@ function SendForm() {
                 (funds) => funds.assetAmount !== null,
                 () => true
               ));
+          if (isReplaced()) return;
           if (mayBeHeld) {
             Alert.alert(
               'Still loading',
@@ -1292,6 +1307,7 @@ function SendForm() {
         activeAccount as unknown as WalletAccount
       );
 
+      if (isReplaced()) return;
       if (validationErrors.length > 0) {
         Alert.alert('Transaction Error', validationErrors.join('\n'));
         return;
@@ -1316,6 +1332,7 @@ function SendForm() {
       });
     } catch (error) {
       console.error('Error preparing transaction:', redactError(error));
+      if (isReplaced()) return;
       // TASK-41: never surface the raw SDK/algod message here — it produces
       // strings like "TransactionPool.Remember: ... overspend ..." at the most
       // stressful moment in the app.

@@ -1206,6 +1206,36 @@ describe('options from the active account balance', () => {
       );
     });
 
+    it.each([
+      ['held', 100n],
+      ['not held', null],
+    ])(
+      'says nothing when a new request arrived before the node answers "%s"',
+      async (_answer, assetAmount) => {
+        let answer = () => {};
+        mockGetAccountFunds.mockImplementation(
+          () =>
+            new Promise((resolve) => {
+              answer = () =>
+                resolve({ amount: 5_000_000n, minBalance: 0n, assetAmount });
+            })
+        );
+        const screen = await render(<SendScreen />);
+        await settle();
+        await prepareSend(screen);
+        await act(async () => {
+          void mockButtonPress.get('Send Transaction')!();
+        });
+        mockRouteParams = { recipient: PAYEE, amount: '1000000' };
+        await screen.rerender(<SendScreen />);
+        await act(async () => answer());
+        expect(Alert.alert).not.toHaveBeenCalled();
+        expect(
+          screen.getByRole('button', { name: 'Send Transaction' })
+        ).toBeEnabled();
+      }
+    );
+
     it('says so for a request that names no network too', async () => {
       mockRouteParams = { assetId: 7, recipient: PAYEE };
       const screen = await render(<SendScreen />);
