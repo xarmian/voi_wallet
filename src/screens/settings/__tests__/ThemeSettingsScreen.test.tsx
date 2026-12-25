@@ -5,10 +5,10 @@
  */
 
 import React from 'react';
-import { fireEvent, render } from '@testing-library/react-native';
+import { act, fireEvent, render } from '@testing-library/react-native';
 import { TabBarInsets } from '@/components/navigation/TabBarInsets';
 import { tabBarHeight } from '@/components/navigation/tabBarGeometry';
-import { StyleSheet } from 'react-native';
+import { Alert, StyleSheet } from 'react-native';
 import { lightTheme as mockLightTheme, wallpaper } from '@/constants/themes';
 import ThemeSettingsScreen from '../ThemeSettingsScreen';
 
@@ -20,6 +20,8 @@ jest.mock('@react-navigation/native', () => ({
 let mockNft: { imageUrl: string; contractId: number; tokenId: string } | null =
   null;
 const mockSetThemeMode = jest.fn();
+const mockSetNFTThemeEnabled = jest.fn();
+const mockSetNFTBackgroundEnabled = jest.fn();
 let mockWallpaperShown = false;
 jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({
@@ -33,9 +35,9 @@ jest.mock('@/contexts/ThemeContext', () => ({
     setThemeMode: mockSetThemeMode,
     nftThemeData: mockNft,
     nftThemeEnabled: true,
-    setNFTThemeEnabled: jest.fn(),
+    setNFTThemeEnabled: mockSetNFTThemeEnabled,
     nftBackgroundEnabled: mockWallpaperShown,
-    setNFTBackgroundEnabled: jest.fn(),
+    setNFTBackgroundEnabled: mockSetNFTBackgroundEnabled,
   }),
 }));
 jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
@@ -94,6 +96,44 @@ it('applies a base theme live and stays open', async () => {
 
   expect(mockSetThemeMode).toHaveBeenCalledWith('dark');
   expect(mockGoBack).not.toHaveBeenCalled();
+});
+
+describe('a choice that could not be saved', () => {
+  type View = Awaited<ReturnType<typeof render>>;
+  afterEach(() => jest.restoreAllMocks());
+  it.each<[string, jest.Mock, (view: View) => unknown]>([
+    [
+      'the base theme',
+      mockSetThemeMode,
+      (view) => fireEvent.press(view.getByText('Dark')),
+    ],
+    [
+      'the NFT theme switch',
+      mockSetNFTThemeEnabled,
+      (view) => fireEvent(view.getAllByRole('switch')[0], 'valueChange', false),
+    ],
+    [
+      'the background switch',
+      mockSetNFTBackgroundEnabled,
+      (view) => fireEvent(view.getAllByRole('switch')[1], 'valueChange', true),
+    ],
+  ])('%s says so', async (_name, setter, choose) => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    mockNft = {
+      imageUrl: 'https://example.test/art.png',
+      contractId: 12,
+      tokenId: '7',
+    };
+    setter.mockRejectedValueOnce(new Error('disk full'));
+    const view = await render(<ThemeSettingsScreen />);
+    await act(async () => {
+      await choose(view);
+    });
+    expect(alert.mock.calls).toEqual([
+      ['Error', "Couldn't save your theme. Please try again."],
+    ]);
+  });
 });
 
 it('offers the background toggle without palette choices for a saved pick', async () => {

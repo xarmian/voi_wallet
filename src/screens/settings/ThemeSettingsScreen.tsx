@@ -8,7 +8,7 @@ import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
  */
 
 import React, { useMemo } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { Alert, View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { ThemedSwitch } from '@/components/common/ThemedSwitch';
 import Animated from 'react-native-reanimated';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
@@ -114,20 +114,16 @@ export default function ThemeSettingsScreen() {
   const labelStyle = useWallpaperLabelStyle();
   const styles = useMemo(() => createStyles(theme), [theme]);
 
-  const handleNFTToggle = async (enabled: boolean) => {
-    await setNFTThemeEnabled(enabled);
+  const save = async (saving: Promise<void>) => {
+    try {
+      await saving;
+    } catch {
+      Alert.alert('Error', "Couldn't save your theme. Please try again.");
+    }
   };
 
   const handleNFTButtonPress = () => {
     navigation.navigate('NFTThemeSettings');
-  };
-
-  const handleBackgroundToggle = async (value: boolean) => {
-    try {
-      await setNFTBackgroundEnabled(value);
-    } catch (error) {
-      console.error('Failed to toggle background:', error);
-    }
   };
 
   return (
@@ -157,7 +153,7 @@ export default function ThemeSettingsScreen() {
                   themeValue={option.value}
                   label={option.label}
                   isSelected={option.value === themeMode}
-                  onSelect={setThemeMode}
+                  onSelect={(mode) => save(setThemeMode(mode))}
                   theme={theme}
                   styles={styles}
                 />
@@ -197,7 +193,7 @@ export default function ThemeSettingsScreen() {
                 <ThemedSwitch
                   hitSlop={{ top: 7, bottom: 7, left: 4, right: 4 }}
                   value={nftThemeEnabled}
-                  onValueChange={handleNFTToggle}
+                  onValueChange={(on) => save(setNFTThemeEnabled(on))}
                 />
               </View>
 
@@ -245,7 +241,9 @@ export default function ThemeSettingsScreen() {
                         <ThemedSwitch
                           hitSlop={{ top: 7, bottom: 7, left: 4, right: 4 }}
                           value={nftBackgroundEnabled}
-                          onValueChange={handleBackgroundToggle}
+                          onValueChange={(on) =>
+                            save(setNFTBackgroundEnabled(on))
+                          }
                         />
                       </View>
                     </>
