@@ -77,6 +77,7 @@ jest.mock('../restorers', () => ({ performFullRestore: jest.fn() }));
 
 import { BackupService } from '../index';
 import * as collectors from '../collectors';
+import { decryptBackup } from '../encryption';
 import type { FreshAuthCapability } from '@/services/secure/freshAuth';
 
 const testCapability = {
@@ -127,4 +128,29 @@ it('counts only REKEYED records with an included mnemonic for the restore warnin
     testCapability
   );
   expect(result.rekeyedKeyCount).toBe(1);
+});
+
+describe('the friends list', () => {
+  const PASSWORD = 'correct horse battery staple';
+  const contentOf = async (result: { fileContent: string }) =>
+    JSON.parse(await decryptBackup(JSON.parse(result.fileContent), PASSWORD));
+
+  it('that cannot be read is reported, and the rest is still backed up', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    jest
+      .mocked(collectors.collectFriends)
+      .mockRejectedValueOnce(new Error('storage unavailable'));
+    const failed = await BackupService.createBackup(PASSWORD, testCapability);
+    expect(failed.friendsNotSaved).toBe(true);
+    expect(failed.incomplete).toBeUndefined();
+
+    const good = await BackupService.createBackup(PASSWORD, testCapability);
+    expect(good).not.toHaveProperty('friendsNotSaved');
+
+    // The file itself is the same as one of a wallet without friends.
+    const { createdAt: _failedAt, ...failedFile } = await contentOf(failed);
+    const { createdAt: _goodAt, ...goodFile } = await contentOf(good);
+    expect(failedFile).toEqual(goodFile);
+    expect(failedFile.friends).toEqual([]);
+  });
 });

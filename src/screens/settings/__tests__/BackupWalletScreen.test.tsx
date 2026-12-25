@@ -602,6 +602,26 @@ describe('leaving after the backup was made', () => {
     expect(mockGoBack).toHaveBeenCalledTimes(1);
   });
 
+  it('says when the friends list is not in the backup, also in an incomplete one', async () => {
+    const LINE = "Your friends list couldn't be added to this backup.";
+    const without = await openResult('ios', { friendsNotSaved: true });
+    expect(without.getByText(LINE)).toBeTruthy();
+    expect(without.getByText('Backup Created')).toBeTruthy();
+    await without.unmount();
+
+    const incomplete = await openResult('ios', {
+      friendsNotSaved: true,
+      incomplete: {
+        leftOut: [{ address: 'A'.repeat(58), reason: 'key-unreadable' }],
+      },
+    });
+    expect(incomplete.getByText(LINE)).toBeTruthy();
+    await incomplete.unmount();
+
+    const complete = await openResult('ios');
+    expect(complete.queryByText(LINE)).toBeNull();
+  });
+
   it('a share that failed counts as neither shared nor saved', async () => {
     const view = await openResult('ios');
     jest

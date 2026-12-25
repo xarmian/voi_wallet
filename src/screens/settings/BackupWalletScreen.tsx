@@ -37,6 +37,7 @@ import KeysNotInBackupModal, {
 import {
   androidSavedAlertText,
   buildBackupReport,
+  FRIENDS_NOT_SAVED_LINE,
 } from '@/services/backup/backupReport';
 
 /**
@@ -381,6 +382,11 @@ export default function BackupWalletScreen() {
                 {backupSaved
                   ? 'Your backup has been saved. Store it in a safe place.'
                   : 'Your encrypted backup is ready. Save it to your device or share it to cloud storage.'}
+              </Text>
+            )}
+            {backupResult.friendsNotSaved && (
+              <Text style={[styles.friendsNotSaved, { color: colors.error }]}>
+                {FRIENDS_NOT_SAVED_LINE}
               </Text>
             )}
           </GlassCard>
@@ -737,6 +743,12 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.textSecondary,
       textAlign: 'center',
       lineHeight: 20,
+    },
+    friendsNotSaved: {
+      fontSize: 14,
+      textAlign: 'center',
+      lineHeight: 20,
+      marginTop: theme.spacing.sm,
     },
     sectionTitle: {
       fontSize: 16,

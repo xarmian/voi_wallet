@@ -30,6 +30,10 @@ const NO_KEY_ADVICE_ONE =
 /** The same, when the block has several accounts. */
 const NO_KEY_ADVICE_SEVERAL = `If you have the recovery phrase for an account marked "${LEFT_OUT_REASON_TEXT['no-key-on-device']}", you can import it to add the key to this wallet. In your account list, tap Add, then Import Account. Then make a new backup.`;
 
+/** The saved friends list could not be read when the backup was made. */
+export const FRIENDS_NOT_SAVED_LINE =
+  "Your friends list couldn't be added to this backup.";
+
 /** The only way out of the modal. */
 export const ACKNOWLEDGE_BUTTON_TEXT = 'I understand';
 
