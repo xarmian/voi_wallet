@@ -533,6 +533,7 @@ export class NetworkService {
             unresolvedAssets: unresolvedHoldings.length,
             unresolvedHoldings,
           }),
+          ...(mimirAssets.status === 'rejected' && { tokensUnavailable: true }),
           rekeyInfo:
             rekeyInfo.status === 'fulfilled'
               ? rekeyInfo.value
@@ -852,7 +853,8 @@ export class NetworkService {
     // ARC-200 tokens live only in Mimir, so check there first — this is what
     // keeps unmapped ARC-200 assets discoverable (parity with
     // getAccountBalance -> mergeAssetsWithMimirData). getMimirAssets returns []
-    // when Mimir is unavailable on this network, so ASAs still resolve below.
+    // on a network without Mimir, so ASAs still resolve below. A failed read
+    // rejects: "not held" would be a guess.
     const mimirAssets = await this.getMimirAssets(address);
     const arc200Match = mimirAssets.find(
       (m) => m.assetType === 'arc200' && m.contractId === assetId
@@ -966,17 +968,9 @@ export class NetworkService {
   }
 
   private async getMimirAssets(address: string): Promise<MimirAsset[]> {
-    // Return empty array if Mimir is not available on this network
-    if (!this.mimirService) {
-      return [];
-    }
-
-    try {
-      return await this.mimirService.getAllAccountAssets(address);
-    } catch (error) {
-      console.warn('Failed to fetch Mimir assets:', error);
-      return [];
-    }
+    // A failed read rejects; only a network without Mimir has no answer to give.
+    if (!this.mimirService) return [];
+    return this.mimirService.getAllAccountAssets(address);
   }
 
   private async getPricingData(

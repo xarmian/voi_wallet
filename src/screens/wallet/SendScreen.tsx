@@ -95,6 +95,7 @@ import { NoticeSurface } from '@/components/common/NoticeSurface';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import { redactError } from '@/utils/logRedaction';
+import { isAssetListIncomplete } from '@/utils/unresolvedAssets';
 
 interface SendScreenRouteParams {
   assetName?: string;
@@ -749,13 +750,13 @@ function SendForm() {
   const nativeBalanceUnread = nativeBalanceUnknown && !!currentBalanceRecord;
 
   // The balance omits held assets whose details have not loaded, and counts
-  // them. Until it is complete, an asset missing from it may still be held:
+  // them; it is marked when the tokens could not be read. Until it is complete, an asset missing from it may still be held:
   // its decimals and balance are unknown, not zero.
   const assetStillLoading =
     !!effectiveAssetId &&
     !getCurrentAssetOption() &&
     !getCurrentAsset() &&
-    (!storeBalance || !!storeBalance.unresolvedAssets);
+    (!storeBalance || isAssetListIncomplete(storeBalance));
 
   const getAssetBalance = () => {
     // Use selectedAsset if available (for multi-network assets)
@@ -1248,16 +1249,19 @@ function SendForm() {
       }
 
       if (!selectedAsset) {
-        const listIncomplete = !storeBalance || !!storeBalance.unresolvedAssets;
+        const listIncomplete =
+          !storeBalance || isAssetListIncomplete(storeBalance);
         if (effectiveAssetId && listIncomplete) {
           // Load again, so another try can find it. The store runs one load at
           // a time: this one shares a load in progress or follows it.
           void loadAccountBalance(activeAccount.id, true);
           // A list still missing some assets doesn't say which, so ask the node
           // whether this one is held. No answer means it may be. With no list
-          // yet it may be an ARC-200 token too, which the node can't rule out.
+          // yet, or one without its tokens, it may be an ARC-200 token too,
+          // which the node can't rule out.
           const mayBeHeld =
             !storeBalance ||
+            storeBalance.tokensUnavailable ||
             (await NetworkService.getInstance(effectiveNetworkId)
               .getAccountFunds(activeAccount.address, effectiveAssetId)
               .then(
@@ -1266,10 +1270,17 @@ function SendForm() {
               ));
           if (isLeft()) return;
           if (mayBeHeld) {
-            Alert.alert(
-              'Still loading',
-              "Some of this account's assets are still loading. Try again in a moment."
-            );
+            if (storeBalance?.tokensUnavailable) {
+              Alert.alert(
+                "Couldn't load this token",
+                "Some of this account's tokens couldn't be loaded. Try again in a moment."
+              );
+            } else {
+              Alert.alert(
+                'Still loading',
+                "Some of this account's assets are still loading. Try again in a moment."
+              );
+            }
             return;
           }
         }

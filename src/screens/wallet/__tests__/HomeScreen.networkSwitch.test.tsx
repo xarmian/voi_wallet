@@ -818,6 +818,16 @@ describe('assets still loading', () => {
     expect(view.getByTestId(LINE).props.numberOfLines).toBeUndefined();
   });
 
+  it('says so when some tokens could not be loaded', async () => {
+    setBalance({ tokensUnavailable: true });
+    const view = await render(<HomeScreen />);
+    await flush();
+    expect(view.getByText(formatCurrency(2.5))).toBeTruthy();
+    expect(view.getByTestId(LINE)).toHaveTextContent(
+      "Some tokens couldn't be loaded"
+    );
+  });
+
   it('says so when the value is withheld for a missing price', async () => {
     setBalance({ unresolvedAssets: 2, nativePrice: undefined });
     const view = await render(<HomeScreen />);

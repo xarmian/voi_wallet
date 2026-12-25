@@ -557,6 +557,27 @@ describe('kept between launches', () => {
     });
   });
 
+  it('marks a network read without its tokens, and the active balance too', async () => {
+    mockGetAccountBalance[ALGO].mockResolvedValueOnce({
+      ...algoBalance,
+      tokensUnavailable: true,
+    });
+    const read = await renderHook(() => useCrossNetworkTotal('ADDR'));
+    await settle();
+    expect(read.result.current.incomplete).toBe(true);
+    await act(async () => {
+      await refreshCrossNetworkTotal('ADDR');
+    });
+    expect(read.result.current.incomplete).toBeFalsy();
+
+    const balance = { ...algoBalance, tokensUnavailable: true };
+    const active = await renderHook(() =>
+      useCrossNetworkTotal('ADDR', { networkId: ALGO, balance })
+    );
+    await settle();
+    expect(active.result.current.incomplete).toBe(true);
+  });
+
   it('stays pending while Home has no price for the active balance', async () => {
     await lastSession();
     const balance = { ...algoBalance, nativePrice: undefined };

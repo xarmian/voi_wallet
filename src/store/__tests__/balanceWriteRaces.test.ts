@@ -620,6 +620,24 @@ it('saves and loads the holdings whose details are still loading', async () => {
   );
 });
 
+it('keeps the mark of tokens that could not be loaded until a good refresh', async () => {
+  const reload = async () => {
+    await useWalletStore.getState().loadAccountBalance('acc-1', true);
+    await settle();
+    useWalletStore.setState({ accountStates: {} });
+    mockGetCurrentWallet.mockResolvedValueOnce(wallet);
+    await useWalletStore.getState().initialize();
+    return stateOf('acc-1')?.balance;
+  };
+  mockGetAccountBalance.mockResolvedValueOnce({
+    ...balanceOf(1n),
+    tokensUnavailable: true,
+  });
+  expect(await reload()).toMatchObject({ amount: 1n, tokensUnavailable: true });
+  mockGetAccountBalance.mockResolvedValueOnce(balanceOf(2n));
+  expect(await reload()).toEqual(balanceOf(2n));
+});
+
 describe('a balance still loading its assets', () => {
   type Partial = (balance: AccountBalance) => void;
   /** Each fetch stays pending; its partial callback is handed to the test. */

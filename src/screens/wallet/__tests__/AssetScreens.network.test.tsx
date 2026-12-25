@@ -11,6 +11,7 @@ const mockIsSwapAvailable = jest.fn((_networkId: NetworkId) => false);
 let mockSwapEnabled = false;
 const mockNavigate = jest.fn();
 const mockLoad = jest.fn(async () => {});
+const mockLoadAccountBalance = jest.fn(async () => {});
 const mockGetAccountBalance = jest.fn(async () => mockBalance);
 const mockGetAssetTransactionHistory = jest.fn(async () => ({
   transactions: [],
@@ -37,6 +38,7 @@ jest.mock('@/store/walletStore', () => ({
     selector({
       loadAssetTransactions: mockLoad,
       loadMoreAssetTransactions: mockLoad,
+      loadAccountBalance: mockLoadAccountBalance,
     }),
   useAccountState: () => mockState,
   useAccountBalance: () => mockBalanceView,
@@ -266,6 +268,18 @@ describe('the balance lines', () => {
     });
     expect(screen.getAllByText(/—/)).toHaveLength(2);
     expectNoZero(screen);
+  });
+
+  it('a token missing while tokens could not be loaded shows a dash, and its history a retry', async () => {
+    const screen = await show(7, {
+      balance: { ...mockBalance, tokensUnavailable: true },
+    });
+    expect(screen.getAllByText(/—/)).toHaveLength(2);
+    expectNoZero(screen);
+    expect(screen.queryByText('No transactions yet')).toBeNull();
+    expect(screen.getByText("Couldn't load this token.")).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Retry' }));
+    expect(mockLoadAccountBalance).toHaveBeenCalledWith('account', true);
   });
 
   const showHolding = (holding: { amount: bigint; usdValue?: string }) =>

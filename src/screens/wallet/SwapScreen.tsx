@@ -79,7 +79,10 @@ import { registerNavigationCallbacks } from '@/services/navigation/callbackRegis
 import { ErrorStateView } from '@/components/common/ErrorStateView';
 import { redactError } from '@/utils/logRedaction';
 import { showOutcomeToast } from '@/utils/outcomeToast';
-import { unresolvedAssetAmount } from '@/utils/unresolvedAssets';
+import {
+  TOKENS_UNAVAILABLE_TEXT,
+  unresolvedAssetAmount,
+} from '@/utils/unresolvedAssets';
 import {
   FLOW_LAPSE_TITLE,
   FLOW_WITHHELD_BEFORE_SEND_MESSAGE,
@@ -401,16 +404,23 @@ function SwapForm() {
     setInputAmount((prev) => sanitizeAmountInput(text) ?? prev);
   };
 
-  // Held base units of a non-native input token, 0 when not held. The token
-  // brings its own decimals, so one whose details are still loading counts too.
-  const getInputAssetBase = (token: SwapToken): bigint => {
+  // Held base units of a non-native input token: 0 when not held, null when
+  // the balance lacks tokens and this may be one of them. The token brings its
+  // own decimals, so one whose details are still loading counts too.
+  const getInputAssetBase = (token: SwapToken): bigint | null => {
     const asset = accountBalance?.assets?.find(
       (a) => String(a.assetId ?? a.contractId) === String(token.id)
     );
     return asset
       ? BigInt(asset.amount)
-      : (unresolvedAssetAmount(accountBalance, token.id) ?? 0n);
+      : (unresolvedAssetAmount(accountBalance, token.id) ??
+          (accountBalance?.tokensUnavailable ? null : 0n));
   };
+  const inputBalanceUnknown =
+    !!accountBalance &&
+    !!inputToken &&
+    inputToken.id !== NATIVE_TOKEN_ID &&
+    getInputAssetBase(inputToken) === null;
 
   // Spendable base-unit balance of the input token. Native reserves min-balance
   // (grows with opt-ins) + a fee headroom; ASAs have no reserve. Shared by the
@@ -424,11 +434,11 @@ function SwapForm() {
       const spendable = balance - minBalance - feeReserve;
       return spendable > 0n ? spendable : 0n;
     }
-    return getInputAssetBase(inputToken);
+    return getInputAssetBase(inputToken) ?? 0n;
   };
 
   const handleMaxPress = () => {
-    if (!inputToken || !accountBalance) return;
+    if (!inputToken || !accountBalance || inputBalanceUnknown) return;
 
     try {
       // Max = spendable balance (native reserves min-balance + fee headroom).
@@ -701,9 +711,9 @@ function SwapForm() {
         });
       }
 
-      const value =
-        Number(getInputAssetBase(inputToken)) /
-        Math.pow(10, inputToken.decimals);
+      const held = getInputAssetBase(inputToken);
+      if (held === null) return '—';
+      const value = Number(held) / Math.pow(10, inputToken.decimals);
       return value.toLocaleString(undefined, {
         minimumFractionDigits: 0,
         maximumFractionDigits: inputToken.decimals,
@@ -926,6 +936,15 @@ function SwapForm() {
               fallbackMessage="We couldn't load this account's balance."
               style={styles.balanceErrorNotice}
               testID="swap-balance-error"
+            />
+          ) : inputBalanceUnknown ? (
+            <ErrorStateView
+              variant="inline"
+              error={TOKENS_UNAVAILABLE_TEXT}
+              onRetry={retryBalanceLoad}
+              fallbackMessage={TOKENS_UNAVAILABLE_TEXT}
+              style={styles.balanceErrorNotice}
+              testID="swap-token-unavailable"
             />
           ) : null}
 

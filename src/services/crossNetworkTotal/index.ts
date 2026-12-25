@@ -10,6 +10,7 @@ import { registerWipeReset, wipeEpoch, wipedSince } from '@/services/wipe/gate';
 import type { NetworkConfiguration } from '@/types/network';
 import type { AccountBalance } from '@/types/wallet';
 import { fiatValueOfBalance } from '@/utils/fiatValue';
+import { isAssetListIncomplete } from '@/utils/unresolvedAssets';
 import { redactError } from '@/utils/logRedaction';
 import { persistMap } from '@/utils/persistedMap';
 import { withTimeout } from '@/utils/withTimeout';
@@ -206,7 +207,7 @@ export function readTotals(address: string, force = false): Promise<void> {
           keep(
             key,
             fiatValueOfBalance(balance, cfg),
-            !!balance.unresolvedAssets
+            isAssetListIncomplete(balance)
           );
         else cache.set(key, { at: Date.now(), value: null });
         publish();
@@ -241,7 +242,7 @@ export function totalFeedOf(
     address,
     key: keyOf(cfg.id, address),
     value: fiatValueOfBalance(balance, cfg),
-    incomplete: !!balance.unresolvedAssets,
+    incomplete: isAssetListIncomplete(balance),
     partial: !!partial,
     stamp: stampFor(address),
   };

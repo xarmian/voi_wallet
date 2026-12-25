@@ -35,6 +35,7 @@ let mockBalance: {
   assets: { assetId: number; amount: bigint }[];
   unresolvedAssets?: number;
   unresolvedHoldings?: { assetId: number; amount: bigint }[];
+  tokensUnavailable?: boolean;
 } | null = null;
 let mockBalanceError: string | null = null;
 
@@ -160,7 +161,10 @@ jest.mock('@/components/common/GlassButton', () => ({
   ),
 }));
 jest.mock('@/components/common/ErrorStateView', () => ({
-  ErrorStateView: () => null,
+  ErrorStateView: ({ testID }: { testID?: string }) => {
+    const { View } = require('react-native');
+    return <View testID={testID} />;
+  },
 }));
 
 const VOI = 'voi-mainnet';
@@ -376,6 +380,36 @@ it.each([
     await view.unmount();
   }
 );
+
+it('does not claim a zero for an input token that could not be loaded', async () => {
+  mockBalance = { amount: 0n, assets: [], tokensUnavailable: true };
+  const view = await render(<SwapScreen />);
+  await act(async () => {});
+  expect(view.getByText(/^Bal: /)).toHaveTextContent('Bal: —');
+  expect(view.getByTestId('swap-token-unavailable')).toBeTruthy();
+  const input = view.getByPlaceholderText('0.0');
+  await fireEvent.changeText(input, '1');
+  await act(async () => {
+    jest.advanceTimersByTime(400);
+  });
+  await fireEvent.press(view.getByText('MAX'));
+  expect(input).toHaveDisplayValue('1');
+  expect(view.getByText('Review Swap')).toBeDisabled();
+  await view.unmount();
+});
+
+it('shows the balance of a loaded token while others could not be loaded', async () => {
+  mockBalance = {
+    amount: 0n,
+    assets: [{ assetId: 5, amount: 2_000_000n }],
+    tokensUnavailable: true,
+  };
+  const view = await render(<SwapScreen />);
+  await act(async () => {});
+  expect(view.getByText(/^Bal: /)).toHaveTextContent('Bal: 2');
+  expect(view.queryByTestId('swap-token-unavailable')).toBeNull();
+  await view.unmount();
+});
 
 it('shows the pay and receive amounts with their labels on the two quote cards', async () => {
   const view = await render(<SwapScreen />);

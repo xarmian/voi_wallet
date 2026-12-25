@@ -51,7 +51,10 @@ import { getUserFacingMessage } from '@/utils/errorMapping';
 import { redactError } from '@/utils/logRedaction';
 import { fiatValueOfAsset } from '@/utils/fiatValue';
 import { formatCurrency } from '@/utils/formatting';
-import { unresolvedAssetAmount } from '@/utils/unresolvedAssets';
+import {
+  TOKENS_UNAVAILABLE_TEXT,
+  unresolvedAssetAmount,
+} from '@/utils/unresolvedAssets';
 
 interface TokenSelectorProps {
   visible: boolean;
@@ -752,6 +755,17 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
                     />
                   )}
                 </StatusRegion>
+                {/* Only the store's balance can lack ARC-200 tokens. */}
+                {!shownFailure && accountBalance?.tokensUnavailable && (
+                  <ErrorStateView
+                    variant="inline"
+                    error={TOKENS_UNAVAILABLE_TEXT}
+                    fallbackMessage={TOKENS_UNAVAILABLE_TEXT}
+                    onRetry={() => void loadAccountBalance(accountId, true)}
+                    style={styles.tokensNotice}
+                    testID="token-selector-tokens-unavailable"
+                  />
+                )}
                 {shownFailure ? null : !tokens ? (
                   <View style={styles.loadingContainer}>
                     <ActivityIndicator
@@ -858,6 +872,7 @@ const createStyles = (theme: Theme) =>
       backgroundColor: theme.colors.surfaceAlt,
       borderRadius: theme.borderRadius.pill,
     },
+    tokensNotice: { marginBottom: theme.spacing.md },
     searchContainer: {
       flexDirection: 'row',
       alignItems: 'center',

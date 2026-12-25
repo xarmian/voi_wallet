@@ -1147,7 +1147,11 @@ export class TransactionService {
               a.assetType === 'arc200' && a.contractId === params.contractId
           );
           if (!arc200Asset) {
-            errors.push('ARC-200 token not found in account');
+            errors.push(
+              accountBalance.tokensUnavailable
+                ? "Couldn't check your balance of this token. Try again."
+                : 'ARC-200 token not found in account'
+            );
           } else if (compareBigInt(arc200Asset.amount, params.amount) < 0) {
             errors.push('Insufficient ARC-200 token balance');
           }

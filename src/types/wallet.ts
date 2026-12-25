@@ -389,6 +389,11 @@ export interface AccountBalance {
    * Balances saved by earlier versions have only the count.
    */
   unresolvedHoldings?: { assetId: number; amount: number | bigint }[];
+  /**
+   * The token service could not be read, so ARC-200 tokens the account may hold
+   * are missing from `assets`. Set only when true.
+   */
+  tokensUnavailable?: boolean;
   rekeyInfo?: {
     isRekeyed: boolean;
     authAddress?: string;

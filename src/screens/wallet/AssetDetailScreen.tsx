@@ -39,6 +39,10 @@ import {
 } from '@/store/walletStore';
 import { formatNativeBalance, formatAssetBalance } from '@/utils/bigint';
 import { fiatValueOfAsset, fiatValueOfNative } from '@/utils/fiatValue';
+import {
+  isAssetListIncomplete,
+  TOKENS_UNAVAILABLE_TEXT,
+} from '@/utils/unresolvedAssets';
 import { formatCurrency } from '@/utils/formatting';
 import {
   toErrorAlert,
@@ -148,6 +152,9 @@ function AssetDetailContent() {
   );
   const loadMoreAssetTransactions = useWalletStore(
     (state) => state.loadMoreAssetTransactions
+  );
+  const loadAccountBalance = useWalletStore(
+    (state) => state.loadAccountBalance
   );
   const accountBalance = useAccountBalance(accountId);
   const accountState = useAccountState(accountId);
@@ -374,10 +381,14 @@ function AssetDetailContent() {
     );
   };
 
-  // The asset may be one of those still loading: its amount is then unknown,
-  // not 0.
+  // The asset may be one of those that are not loaded: its amount is then
+  // unknown, not 0.
   const mayBeUnresolved =
-    assetId !== 0 && !!effectiveBalance?.unresolvedAssets && !getAsset();
+    assetId !== 0 && isAssetListIncomplete(effectiveBalance) && !getAsset();
+  // Without its row the token's kind is unknown, so an empty history says
+  // nothing about it.
+  const tokenUnavailable =
+    mayBeUnresolved && !!effectiveBalance?.tokensUnavailable;
 
   // Drawn only with a loaded balance, like the USD values below.
   const getAssetBalance = (loaded: AccountBalance) => {
@@ -993,6 +1004,18 @@ function AssetDetailContent() {
       );
     }
 
+    if (tokenUnavailable && !isLoadingTransactions) {
+      return (
+        <ErrorStateView
+          error={TOKENS_UNAVAILABLE_TEXT}
+          fallbackMessage="Couldn't load this token."
+          onRetry={() => void loadAccountBalance(accountId, true)}
+          style={styles.emptyTransactions}
+          testID="asset-token-unavailable"
+        />
+      );
+    }
+
     if (isLoadingTransactions) {
       return (
         <ListFooterSpinner
@@ -1012,7 +1035,10 @@ function AssetDetailContent() {
     );
   }, [
     transactionsError,
+    tokenUnavailable,
     isLoadingTransactions,
+    loadAccountBalance,
+    accountId,
     loadTransactions,
     styles.emptyTransactions,
   ]);

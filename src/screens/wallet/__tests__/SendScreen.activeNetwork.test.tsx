@@ -1335,6 +1335,34 @@ describe('options from the active account balance', () => {
     });
   });
 
+  it('does not say that a token is not held when tokens could not be loaded', async () => {
+    mockStoreBalance = {
+      ...storeBalance([holding(5)]),
+      tokensUnavailable: true,
+    };
+    mockRouteParams = { assetId: 7, networkId: VOI, recipient: PAYEE };
+    // The node knows no ARC-200 token, so its answer settles nothing.
+    mockGetAccountFunds.mockResolvedValue({
+      amount: 5_000_000n,
+      minBalance: 0n,
+      assetAmount: null,
+    });
+    const screen = await render(<SendScreen />);
+    await settle();
+    await prepareSend(screen);
+    expect(screen.queryByText('Amount exceeds your balance')).toBeNull();
+    mockLoadAccountBalance.mockClear();
+    await pressSend();
+    expect(jest.mocked(Alert.alert).mock.calls).toEqual([
+      [
+        "Couldn't load this token",
+        "Some of this account's tokens couldn't be loaded. Try again in a moment.",
+      ],
+    ]);
+    expect(mockLoadAccountBalance.mock.calls).toEqual([['a1', true]]);
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
   it('estimates the fee when a refresh adds the asset to a cached list', async () => {
     mockStoreBalance = storeBalance([holding(5)]);
     mockRouteParams = { assetId: 7, networkId: VOI, recipient: PAYEE };
