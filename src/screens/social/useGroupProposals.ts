@@ -8,6 +8,7 @@ import { messagingNetworkId } from '@/services/messaging/messagingNetwork';
 import { readAuthAddress } from '@/services/messaging/chatKeyRecords';
 import { blockTime } from '@/services/messaging/groups/blockTime';
 import { onGroupSessionCleared } from '@/services/messaging/groups/session';
+import { GroupMemberError } from '@/services/messaging/groups/create';
 import { checkSend } from '@/services/messaging/groups/sendReads';
 import { proposalBytes } from '@/services/messaging/groups/groupKeys';
 import {
@@ -298,6 +299,8 @@ export function errorDetails(error: unknown): string {
 }
 
 function paymentErrorMessage(error: unknown) {
+  if (error instanceof GroupMemberError && error.reason === 'failed')
+    return 'Check your connection and try again.';
   const message = errorMessage(error);
   if (/locked|session unavailable/i.test(message))
     return 'Your wallet is locked. Unlock it and try again.';

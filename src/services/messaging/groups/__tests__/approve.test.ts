@@ -389,9 +389,12 @@ describe.each(['propose', 'approve'] as const)('%s a change', (action) => {
     'added chat key',
     'updated signer',
     'updated chat key',
+    'unreadable added member',
+    'unreadable updated member',
     'valid',
   ])('checks the %s before signing', async (field) => {
-    const next = field.startsWith('updated') ? rotated : bigger;
+    const unreadable = field.startsWith('unreadable');
+    const next = field.includes('updated') ? rotated : bigger;
     const target = next.members.at(-1)!;
     const read = jest.spyOn(records, 'readChatKeyState').mockResolvedValue({
       kind: 'current',
@@ -401,6 +404,7 @@ describe.each(['propose', 'approve'] as const)('%s a change', (action) => {
         ? ring.current.publicKey
         : target.chatKey,
     });
+    if (unreadable) read.mockRejectedValue(new Error('timed out'));
     const tx = changeTx(next);
     if (action === 'approve') rows.push(row(proposal(next), 2));
     sign.mockResolvedValue(signatures([tx], b));
@@ -431,8 +435,14 @@ describe.each(['propose', 'approve'] as const)('%s a change', (action) => {
       expect(sign).toHaveBeenCalledTimes(1);
       expect(post.mock.calls[0][2].type).toBe(action === 'approve' ? 7 : 10);
     } else {
-      await expect(job).rejects.toThrow(/key changed/);
+      await expect(job).rejects.toMatchObject({
+        account: target.account,
+        ...(unreadable
+          ? { reason: 'failed' }
+          : { message: expect.stringMatching(/key changed/) }),
+      });
       expect(sign).not.toHaveBeenCalled();
+      expect(post).not.toHaveBeenCalled();
     }
     expect(read).toHaveBeenCalledWith(target.account, { fresh: true });
   });
