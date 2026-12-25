@@ -2,6 +2,7 @@
 // LICENSE.pera.txt at the repo root), used as Pera's API terms require.
 import React from 'react';
 import {
+  Alert,
   Linking,
   Pressable,
   StyleSheet,
@@ -32,7 +33,11 @@ export function PeraAttribution({
         <Pressable
           accessibilityRole="link"
           hitSlop={8}
-          onPress={() => Linking.openURL(explorerUrl).catch(() => {})}
+          onPress={() =>
+            Linking.openURL(explorerUrl).catch(() =>
+              Alert.alert('Error', 'Unable to open explorer link.')
+            )
+          }
         >
           <Text style={styles.link}>View on Pera Explorer</Text>
         </Pressable>

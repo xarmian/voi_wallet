@@ -9,6 +9,7 @@ import {
   TextInput,
   TouchableOpacity,
   RefreshControl,
+  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@/components/common/Ionicons';
@@ -26,6 +27,7 @@ import FriendListItem from '@/components/social/FriendListItem';
 import type { FriendsStackParamList } from '@/navigation/AppNavigator';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { GlassSurface } from '@/components/common/GlassSurface';
+import { ErrorStateView } from '@/components/common/ErrorStateView';
 import { ListEmptyState } from '@/components/common/ListEmptyState';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -50,6 +52,11 @@ export default function FriendsScreen() {
   const initialize = useFriendsStore((s) => s.initialize);
   const isInitialized = useFriendsStore((s) => s.isInitialized);
   const isLoading = useFriendsStore((s) => s.isLoading);
+  const loadError = useFriendsStore((s) =>
+    s.isInitialized ? null : s.lastError
+  );
+  const isListDamaged = useFriendsStore((s) => s.isListDamaged);
+  const startNewList = useFriendsStore((s) => s.startNewList);
   const searchFriends = useFriendsStore((s) => s.searchFriends);
   const refreshAllProfiles = useFriendsStore((s) => s.refreshAllProfiles);
   // Initialize on mount
@@ -108,9 +115,59 @@ export default function FriendsScreen() {
     navigation.navigate('MyProfile');
   }, [navigation]);
 
+  const handleStartNewList = useCallback(() => {
+    Alert.alert(
+      'Start a new list?',
+      "Your saved friends can't be read and will be removed from this phone.",
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Start New List',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await startNewList();
+            } catch {
+              Alert.alert(
+                'Error',
+                "Couldn't start a new list. Please try again."
+              );
+            }
+          },
+        },
+      ]
+    );
+  }, [startNewList]);
+
   // Render empty state
   const renderEmptyState = useCallback(() => {
-    if (isLoading) {
+    if (loadError) {
+      return (
+        <View style={styles.loadError}>
+          <ErrorStateView
+            error={loadError}
+            fallbackMessage={
+              isListDamaged
+                ? "Your saved friends can't be read."
+                : "Couldn't load your friends."
+            }
+            onRetry={initialize}
+            testID="friends-error"
+          />
+          {isListDamaged && (
+            <GlassButton
+              variant="secondary"
+              size="md"
+              label="Start New List"
+              onPress={handleStartNewList}
+            />
+          )}
+        </View>
+      );
+    }
+
+    // Nothing is known about the list until it is loaded.
+    if (isLoading || !isInitialized) {
       return null;
     }
 
@@ -144,10 +201,16 @@ export default function FriendsScreen() {
       />
     );
   }, [
+    loadError,
+    isListDamaged,
+    initialize,
+    handleStartNewList,
     isLoading,
+    isInitialized,
     service,
     searchQuery,
     styles.emptyState,
+    styles.loadError,
     handleAddFriend,
     theme.spacing.lg,
   ]);
@@ -387,6 +450,7 @@ const createStyles = (theme: Theme) =>
       paddingVertical: 4,
       paddingHorizontal: 10,
     },
+    loadError: { gap: theme.spacing.md },
     emptyState: {
       justifyContent: 'center',
       alignItems: 'center',

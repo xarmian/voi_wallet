@@ -1,6 +1,6 @@
 import { useContentWidth } from '@/hooks/useContentWidth';
 import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import Animated from 'react-native-reanimated';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import { NFTBackground } from '@/components/common/NFTBackground';
@@ -24,6 +24,7 @@ import { useCurrentNetwork } from '@/store/networkStore';
 import { NFTService } from '@/services/nft';
 import { NFTToken, ARC72Collection } from '@/types/nft';
 import { ListFooterSpinner } from '@/components/common/ListFooterSpinner';
+import { ErrorStateView } from '@/components/common/ErrorStateView';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import { useTheme } from '@/contexts/ThemeContext';
 import { safeDappText } from '@/utils/dappText';
@@ -45,6 +46,8 @@ export default function CollectionDetailScreen() {
   // Ignore responses for an account or network that is no longer active.
   const loadKey = `${currentNetwork}:${activeAccount?.address ?? ''}`;
   const loadKeyRef = useRef(loadKey);
+  // Counts loads and refreshes; only the newest one's answers count.
+  const loadRun = useRef(0);
   const { theme, setNFTTheme } = useTheme();
   const { scrollY, onScroll } = useHeaderFrost();
 
@@ -53,6 +56,9 @@ export default function CollectionDetailScreen() {
   const [allTokens, setAllTokens] = useState<NFTToken[]>([]);
   const [myTokens, setMyTokens] = useState<NFTToken[]>([]);
   const [ownershipMap, setOwnershipMap] = useState<Set<string>>(new Set());
+  // Why the newest load of each list failed, until one succeeds.
+  const [myError, setMyError] = useState<unknown>(null);
+  const [allError, setAllError] = useState<unknown>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -67,13 +73,29 @@ export default function CollectionDetailScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- loadInitialData also tracks the page cursor, which must not reset pagination.
   }, [loadKey]);
 
+  const isNewestRun = (run: number) =>
+    loadKeyRef.current === loadKey && loadRun.current === run;
+
   const loadInitialData = async () => {
     setIsLoading(true);
-    await Promise.all([loadUserNFTs(), loadCollectionTokens(true)]);
-    if (loadKeyRef.current === loadKey) setIsLoading(false);
+    setMyTokens([]);
+    setOwnershipMap(new Set());
+    setMyError(null);
+    setAllTokens([]);
+    setAllError(null);
+    setNextToken(undefined);
+    setHasMore(false);
+    await loadLists();
   };
 
-  const loadUserNFTs = useCallback(async () => {
+  /** Loads both lists; what is shown stays until its own load succeeds. */
+  const loadLists = async () => {
+    const run = ++loadRun.current;
+    await Promise.all([loadUserNFTs(run), loadCollectionTokens(true)]);
+    if (isNewestRun(run)) setIsLoading(false);
+  };
+
+  const loadUserNFTs = async (run: number) => {
     if (!activeAccount) {
       setMyTokens([]);
       setOwnershipMap(new Set());
@@ -85,75 +107,71 @@ export default function CollectionDetailScreen() {
         activeAccount.address,
         currentNetwork
       );
-      if (loadKeyRef.current !== loadKey) return;
+      if (!isNewestRun(run)) return;
       // Filter to only NFTs from this collection
       const collectionNFTs = response.tokens.filter(
         (token) => token.contractId === collection.contractId
       );
       setMyTokens(collectionNFTs);
+      setMyError(null);
 
       // Create ownership map for all user's NFTs
       const ownership = NFTService.createOwnershipMap(response.tokens);
       setOwnershipMap(ownership);
     } catch (error) {
-      if (loadKeyRef.current !== loadKey) return;
-      setMyTokens([]);
-      setOwnershipMap(new Set());
+      if (!isNewestRun(run)) return;
       console.error('Failed to load user NFTs:', error);
+      setMyError(error);
     }
-  }, [activeAccount, collection.contractId, currentNetwork, loadKey]);
+  };
 
-  const loadCollectionTokens = useCallback(
-    async (reset = false) => {
-      try {
-        if (reset) {
-          setNextToken(undefined);
-          setHasMore(false);
-          setAllTokens([]);
-        } else {
-          setLoadingMore(true);
+  const loadCollectionTokens = async (reset = false) => {
+    const run = loadRun.current;
+    setLoadingMore(!reset);
+    try {
+      const response = await NFTService.fetchTokensByCollection(
+        currentNetwork,
+        collection.contractId,
+        {
+          limit: 50,
+          nextToken: reset ? undefined : nextToken,
         }
+      );
+      if (!isNewestRun(run)) return;
 
-        const response = await NFTService.fetchTokensByCollection(
-          currentNetwork,
-          collection.contractId,
-          {
-            limit: 50,
-            nextToken: reset ? undefined : nextToken,
-          }
-        );
-        if (loadKeyRef.current !== loadKey) return;
+      if (reset) {
+        setAllTokens(response.tokens);
+        setAllError(null);
+      } else {
+        setAllTokens((prev) => [...prev, ...response.tokens]);
+      }
 
-        if (reset) {
-          setAllTokens(response.tokens);
-        } else {
-          setAllTokens((prev) => [...prev, ...response.tokens]);
-        }
-
-        setNextToken(response.nextToken);
-        setHasMore(!!response.nextToken);
-      } catch (error) {
-        if (loadKeyRef.current !== loadKey) return;
-        console.error('Failed to load collection tokens:', error);
+      setNextToken(response.nextToken);
+      setHasMore(!!response.nextToken);
+    } catch (error) {
+      if (!isNewestRun(run)) return;
+      console.error('Failed to load collection tokens:', error);
+      if (reset) {
+        setAllError(error);
+      } else {
         Alert.alert(
           'Error',
           'Failed to load collection tokens. Please try again.'
         );
-      } finally {
-        if (loadKeyRef.current === loadKey) setLoadingMore(false);
       }
-    },
-    [collection.contractId, nextToken, currentNetwork, loadKey]
-  );
+    } finally {
+      if (isNewestRun(run)) setLoadingMore(false);
+    }
+  };
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await loadInitialData();
+    await loadLists();
     setRefreshing(false);
   };
 
   const handleLoadMore = () => {
-    if (!loadingMore && hasMore && activeTab === 'all-nfts') {
+    if (!loadingMore && !refreshing && hasMore && activeTab === 'all-nfts') {
       loadCollectionTokens(false);
     }
   };
@@ -205,6 +223,9 @@ export default function CollectionDetailScreen() {
   };
 
   const displayTokens = activeTab === 'my-nfts' ? myTokens : allTokens;
+  const loadError = activeTab === 'my-nfts' ? myError : allError;
+  // How many are owned isn't known until they have loaded.
+  const showOwnedCount = !isLoading && !(myError && myTokens.length === 0);
 
   const renderTabs = () => (
     <GlassSurface level={2} style={styles.tabContainer}>
@@ -227,7 +248,7 @@ export default function CollectionDetailScreen() {
             ],
           ]}
         >
-          My NFTs ({myTokens.length})
+          {showOwnedCount ? `My NFTs (${myTokens.length})` : 'My NFTs'}
         </Text>
       </TouchableOpacity>
       <TouchableOpacity
@@ -358,7 +379,22 @@ export default function CollectionDetailScreen() {
     );
   };
 
+  const renderLoadError = () => (
+    <ErrorStateView
+      error={loadError}
+      fallbackMessage={
+        activeTab === 'my-nfts'
+          ? "Couldn't load your NFTs."
+          : "Couldn't load this collection's NFTs."
+      }
+      onRetry={onRefresh}
+      variant={displayTokens.length > 0 ? 'inline' : 'block'}
+      testID="collection-error"
+    />
+  );
+
   const renderEmptyState = () => {
+    if (loadError) return renderLoadError();
     const isMyNFTs = activeTab === 'my-nfts';
     return (
       <GlassSurface level={2} noBlur style={styles.emptyContainer}>
@@ -430,6 +466,11 @@ export default function CollectionDetailScreen() {
             onScroll={onScroll}
             scrollEventThrottle={16}
             data={displayTokens}
+            ListHeaderComponent={
+              loadError && displayTokens.length > 0 ? (
+                <View style={styles.loadError}>{renderLoadError()}</View>
+              ) : undefined
+            }
             renderItem={renderNFTItem}
             keyExtractor={(item) => `${item.contractId}-${item.tokenId}`}
             numColumns={2}
@@ -481,6 +522,7 @@ const styles = StyleSheet.create({
   activeTabText: {
     fontWeight: '600',
   },
+  loadError: { marginBottom: 16 },
   listContainer: {
     flexGrow: 1,
     padding: 20,

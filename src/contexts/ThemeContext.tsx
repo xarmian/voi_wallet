@@ -32,7 +32,9 @@ import {
 interface ThemeContextType {
   theme: Theme;
   themeMode: ThemeMode;
-  setThemeMode: (mode: ThemeMode) => void;
+  // The setters reject when the choice can't be saved, except for
+  // setNFTOverlayIntensity: a slider calls that one at every step.
+  setThemeMode: (mode: ThemeMode) => Promise<void>;
   isDark: boolean;
   nftThemeData: NFTThemeData | null;
   nftThemeEnabled: boolean;
@@ -87,6 +89,7 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({ children }) => {
       setThemeModeState(mode);
     } catch (error) {
       console.error('Failed to save theme mode:', error);
+      throw error;
     }
   };
 
@@ -96,6 +99,7 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({ children }) => {
       setNftThemeEnabledState(enabled);
     } catch (error) {
       console.error('Failed to save NFT theme enabled state:', error);
+      throw error;
     }
   };
 
@@ -105,6 +109,7 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({ children }) => {
       setNftBackgroundEnabledState(enabled);
     } catch (error) {
       console.error('Failed to save background image enabled state:', error);
+      throw error;
     }
   };
 
@@ -246,7 +251,7 @@ export const useTheme = (): ThemeContextType => {
     return {
       theme: lightTheme,
       themeMode: 'light',
-      setThemeMode: () => {},
+      setThemeMode: async () => {},
       isDark: false,
       nftThemeData: null,
       nftThemeEnabled: false,

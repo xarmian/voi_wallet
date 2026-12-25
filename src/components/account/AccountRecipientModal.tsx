@@ -17,6 +17,7 @@ import {
   TextInput,
   ListRenderItem,
 } from 'react-native';
+import { ErrorStateView } from '@/components/common/ErrorStateView';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { Image } from 'expo-image';
 import { Ionicons } from '@/components/common/Ionicons';
@@ -112,6 +113,10 @@ export default function AccountRecipientModal({
   const friends = useSortedFriends(networkId);
   const friendsInitialized = useFriendsStore((state) => state.isInitialized);
   const initializeFriends = useFriendsStore((state) => state.initialize);
+  const friendsLoadError = useFriendsStore((state) =>
+    state.isInitialized ? null : state.lastError
+  );
+  const isFriendsListDamaged = useFriendsStore((state) => state.isListDamaged);
   const insets = useSafeAreaInsets();
   const { lg: spacingLg, xs: spacingXs } = useThemeSpacing();
   const enlarged = useEnlargedText();
@@ -574,30 +579,43 @@ export default function AccountRecipientModal({
           </View>
         }
         ListEmptyComponent={
-          <GlassSurface level={2} style={styles.emptyState}>
-            <Ionicons
-              name={activeTab.icon}
-              size={48}
-              color={themeColors.textMuted}
-              style={styles.emptyIcon}
+          activeTab.id === 'friends' && friendsLoadError ? (
+            <ErrorStateView
+              error={friendsLoadError}
+              fallbackMessage={
+                isFriendsListDamaged
+                  ? "Your saved friends can't be read."
+                  : "Couldn't load your friends."
+              }
+              onRetry={initializeFriends}
+              style={styles.loadError}
             />
-            <Text style={styles.emptyTitle}>
-              {loadingGroups
-                ? 'Loading groups…'
-                : hasSearch
-                  ? `No ${activeTab.id} found`
-                  : activeTab.emptyTitle}
-            </Text>
-            {!loadingGroups && (
-              <Text style={styles.emptyMessage}>
-                {hasSearch
-                  ? 'Try adjusting your search query.'
-                  : activeTab.id === 'friends'
-                    ? addFriendHint(nameServiceOf(networkId))
-                    : activeTab.emptyMessage}
+          ) : (
+            <GlassSurface level={2} style={styles.emptyState}>
+              <Ionicons
+                name={activeTab.icon}
+                size={48}
+                color={themeColors.textMuted}
+                style={styles.emptyIcon}
+              />
+              <Text style={styles.emptyTitle}>
+                {loadingGroups
+                  ? 'Loading groups…'
+                  : hasSearch
+                    ? `No ${activeTab.id} found`
+                    : activeTab.emptyTitle}
               </Text>
-            )}
-          </GlassSurface>
+              {!loadingGroups && (
+                <Text style={styles.emptyMessage}>
+                  {hasSearch
+                    ? 'Try adjusting your search query.'
+                    : activeTab.id === 'friends'
+                      ? addFriendHint(nameServiceOf(networkId))
+                      : activeTab.emptyMessage}
+                </Text>
+              )}
+            </GlassSurface>
+          )
         }
         stickyHeaderIndices={[0]}
         style={styles.list}
@@ -712,6 +730,7 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.textSecondary,
       fontFamily: 'monospace',
     },
+    loadError: { margin: theme.spacing.md },
     emptyState: {
       margin: theme.spacing.md,
       borderRadius: theme.borderRadius.xl,

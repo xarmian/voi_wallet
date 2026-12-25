@@ -275,9 +275,12 @@ async function ensureFriendsLoaded(epoch: number): Promise<boolean> {
   const state = useFriendsStore.getState();
   if (!state.isInitialized) await state.initialize();
   if (wipedSince(epoch)) return false;
-  if (!useFriendsStore.getState().isInitialized) {
+  const { isInitialized, isListDamaged } = useFriendsStore.getState();
+  if (!isInitialized) {
     throw new FriendStorageError(
-      "Your friends list couldn't be read, so nothing was changed. Try again."
+      isListDamaged
+        ? "Your saved friends can't be read, so nothing was changed. You can start a new list on the Friends screen."
+        : "Your friends list couldn't be read, so nothing was changed. Try again."
     );
   }
   return true;
@@ -287,11 +290,22 @@ interface FriendsState {
   // State
   friends: Friend[];
   isLoading: boolean;
+  /**
+   * Why the last load, add or edit failed. While not `isInitialized` it is
+   * always the load's, and it stays until a load succeeds.
+   */
   lastError: string | null;
   isInitialized: boolean;
+  /**
+   * The saved list was read but is damaged, so loading it again can't help.
+   * Nothing is changed until the person starts a new list.
+   */
+  isListDamaged: boolean;
 
   // Actions
   initialize: () => Promise<void>;
+  /** Replaces a damaged saved list with an empty one. */
+  startNewList: () => Promise<void>;
   addFriend: (name: string, networkId: NetworkId) => Promise<Friend>;
   getFriendByName: (name: string, networkId: NetworkId) => Friend | null;
   addFriendByAddress: (
@@ -368,6 +382,7 @@ export const useFriendsStore = create<FriendsState>()(
     isLoading: false,
     lastError: null,
     isInitialized: false,
+    isListDamaged: false,
 
     // Initialize store from AsyncStorage
     initialize: async () => {
@@ -376,8 +391,9 @@ export const useFriendsStore = create<FriendsState>()(
       }
 
       const epoch = wipeEpoch();
+      const wasInitialized = get().isInitialized;
       const load = async () => {
-        set({ isLoading: true, lastError: null });
+        set({ isLoading: true });
 
         let friendsJson: string | null;
         try {
@@ -389,27 +405,39 @@ export const useFriendsStore = create<FriendsState>()(
           set(
             wipedSince(epoch)
               ? { isLoading: false }
-              : { lastError: 'Failed to load friends', isLoading: false }
+              : {
+                  lastError: 'Failed to load friends',
+                  isLoading: false,
+                  isListDamaged: false,
+                }
           );
           return;
         }
-        // Started before or during a wipe: install nothing it read.
-        if (wipedSince(epoch)) {
+        // Started before or during a wipe, or before the list was replaced by
+        // a new one: install nothing it read.
+        if (wipedSince(epoch) || (!wasInitialized && get().isInitialized)) {
           set({ isLoading: false });
           return;
         }
 
         try {
-          const rows: unknown[] = friendsJson ? JSON.parse(friendsJson) : [];
-          const friends = rows.flatMap(fromStored);
-          set({ friends, isInitialized: true, isLoading: false });
+          const rows: unknown = friendsJson ? JSON.parse(friendsJson) : [];
+          if (!Array.isArray(rows)) throw new Error('Not a list');
+          set({
+            friends: rows.flatMap(fromStored),
+            isInitialized: true,
+            isLoading: false,
+            isListDamaged: false,
+            lastError: null,
+          });
         } catch {
-          // No later read can repair invalid JSON, so this counts as loaded.
+          // Not initialized: a change saves the whole list, which would
+          // replace whatever can still be recovered from this one.
           console.error('Failed to initialize friends store');
           set({
             lastError: 'Failed to load friends',
             isLoading: false,
-            isInitialized: true,
+            isListDamaged: !get().isInitialized,
           });
         }
       };
@@ -422,6 +450,21 @@ export const useFriendsStore = create<FriendsState>()(
         // A wipe dropped this load: a newer one may be shared by now.
         if (friendsInitialization === thisLoad) friendsInitialization = null;
       }
+    },
+
+    startNewList: async () => {
+      const epoch = wipeEpoch();
+      // Read it again: a restore may have replaced it since.
+      await get().initialize();
+      if (wipedSince(epoch) || get().isInitialized) return;
+      if (!get().isListDamaged) {
+        throw new FriendStorageError("Your friends list couldn't be read.");
+      }
+      const saved = await changeFriends(epoch, (friends) =>
+        get().isInitialized ? friends : []
+      );
+      if (!saved || wipedSince(epoch)) return;
+      set({ isInitialized: true, isListDamaged: false, lastError: null });
     },
 
     addFriend: async (name, networkId) => {
@@ -782,6 +825,7 @@ registerWipeReset('friends', () => {
     isLoading: false,
     lastError: null,
     isInitialized: false,
+    isListDamaged: false,
   });
 });
 

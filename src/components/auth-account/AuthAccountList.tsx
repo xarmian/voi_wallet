@@ -21,6 +21,7 @@ interface AuthAccountListProps {
   onToggleSelect: (account: NetworkAuthAccount) => void;
   onPreviewAccount?: (account: NetworkAuthAccount) => void;
   isLoading?: boolean;
+  emptyTitle?: string;
   emptyMessage?: string;
 }
 
@@ -30,6 +31,7 @@ const AuthAccountList: React.FC<AuthAccountListProps> = ({
   onToggleSelect,
   onPreviewAccount,
   isLoading = false,
+  emptyTitle = 'No Rekeyed Accounts Found',
   emptyMessage = 'No auth accounts found for the selected Ledger accounts.',
 }) => {
   const styles = useThemedStyles(createStyles);
@@ -56,7 +58,7 @@ const AuthAccountList: React.FC<AuthAccountListProps> = ({
           color={colors.textMuted}
           style={styles.emptyIcon}
         />
-        <Text style={styles.emptyTitle}>No Rekeyed Accounts Found</Text>
+        <Text style={styles.emptyTitle}>{emptyTitle}</Text>
         <Text style={styles.emptyDescription}>{emptyMessage}</Text>
       </GlassSurface>
     );

@@ -1,7 +1,7 @@
 /**
- * Rekey discovery's strict mode: an indexer failure is reported in `errors`
- * instead of reading as "no accounts". Existing callers (no `strict`) keep
- * the old behaviour, where a failure is logged and swallowed.
+ * Rekey discovery reports an indexer failure in `errors` instead of reading it
+ * as "no accounts". Strict drops the partial result of a failed search; without
+ * it, what the network did return is kept next to the error.
  */
 const mockFetch = jest.fn();
 jest.mock('@/utils/fetchBuffered', () => ({
@@ -54,11 +54,57 @@ const request = (strict?: boolean) => ({
 });
 
 describe('discoverAuthAccounts', () => {
-  it('without strict, an indexer failure is swallowed (unchanged)', async () => {
+  it('without strict, an indexer failure is reported for each network', async () => {
     mockFetch.mockResolvedValue(failing);
     const result = await service.discoverAuthAccounts(request());
     expect(result.authAccounts).toEqual([]);
-    expect(result.errors).toBeUndefined();
+    expect(result.errors).toEqual(
+      [NetworkId.VOI_MAINNET, NetworkId.ALGORAND_MAINNET].map((networkId) => ({
+        networkId,
+        ledgerAddress: AUTH,
+        error: 'Network service temporarily unavailable. Please try again.',
+        code: 'NETWORK_SEARCH_FAILED',
+      }))
+    );
+  });
+
+  it('without strict, a failed next page keeps the accounts of the first', async () => {
+    mockFetch.mockImplementation(async (url: string) => {
+      if (url.includes('next=')) throw new Error('offline');
+      if (url.includes('4160.nodely')) return ok([]);
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          accounts: [{ address: REKEYED, amount: 1 }],
+          'next-token': 'page2',
+        }),
+      };
+    });
+    const result = await service.discoverAuthAccounts(request());
+    expect(result.authAccounts.map((a) => a.address)).toEqual([REKEYED]);
+    expect(result.errors).toEqual([
+      {
+        networkId: NetworkId.VOI_MAINNET,
+        ledgerAddress: AUTH,
+        error: 'offline',
+        code: 'NETWORK_SEARCH_FAILED',
+      },
+    ]);
+  });
+
+  it('without strict, only the Ledger address whose search failed is reported', async () => {
+    const other = algosdk.generateAccount().addr.toString();
+    mockFetch.mockImplementation(async (url: string) =>
+      url.includes(other) && !url.includes('4160.nodely') ? failing : ok([])
+    );
+    const result = await service.discoverAuthAccounts({
+      ...request(),
+      ledgerAddresses: [AUTH, other],
+    });
+    expect(result.errors?.map((e) => [e.networkId, e.ledgerAddress])).toEqual([
+      [NetworkId.VOI_MAINNET, other],
+    ]);
   });
 
   it('with strict, an indexer failure is reported for that network', async () => {

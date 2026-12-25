@@ -34,6 +34,8 @@ import {
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RouteProp } from '@react-navigation/native';
 import { GlassSurface } from '@/components/common/GlassSurface';
+import { GlassButton } from '@/components/common/GlassButton';
+import { ListEmptyState } from '@/components/common/ListEmptyState';
 import AccountAvatar from '@/components/account/AccountAvatar';
 import { EncryptedMessages } from '@/components/social/EncryptedMessages';
 
@@ -183,6 +185,13 @@ function Chat() {
 
   // Messages sorted newest first for inverted FlatList
   const messages = thread?.messages.slice().reverse() || [];
+  const hasNoMessages = messages.length === 0;
+  const loadFailed = useMessagesStore(
+    (s) =>
+      hasNoMessages &&
+      s.failedLoads[`${activeAccount?.address}:${friendAddress}`] !== undefined
+  );
+  const isRetrying = useMessagesStore((s) => loadFailed && s.isLoading);
 
   // Load the messages, what a message costs, and whether both chat keys allow
   // one. None of these waits for another. Runs on focus and from Retry; each
@@ -491,7 +500,7 @@ function Chat() {
           inverted
           contentContainerStyle={[
             styles.messagesContent,
-            messages.length === 0 && styles.emptyListContent,
+            hasNoMessages && styles.emptyListContent,
           ]}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
@@ -505,19 +514,39 @@ function Chat() {
             </>
           }
           ListEmptyComponent={
-            <View style={styles.emptyState}>
-              <View style={styles.emptyStateInner}>
-                <Ionicons
-                  name="chatbubble-ellipses-outline"
-                  size={48}
-                  color={theme.colors.textMuted}
+            loadFailed ? (
+              <View style={styles.emptyState}>
+                <ListEmptyState
+                  icon="cloud-offline-outline"
+                  title="Couldn't load messages"
+                  subtitle="Check your connection and try again."
+                  action={
+                    <GlassButton
+                      variant="primary"
+                      size="md"
+                      label="Retry"
+                      loading={isRetrying}
+                      onPress={startRun}
+                      style={{ marginTop: theme.spacing.lg }}
+                    />
+                  }
                 />
-                <Text style={styles.emptyTitle}>No messages yet</Text>
-                <MemberText style={styles.emptyText}>
-                  Start the conversation with {displayName}
-                </MemberText>
               </View>
-            </View>
+            ) : (
+              <View style={styles.emptyState}>
+                <View style={styles.emptyStateInner}>
+                  <Ionicons
+                    name="chatbubble-ellipses-outline"
+                    size={48}
+                    color={theme.colors.textMuted}
+                  />
+                  <Text style={styles.emptyTitle}>No messages yet</Text>
+                  <MemberText style={styles.emptyText}>
+                    Start the conversation with {displayName}
+                  </MemberText>
+                </View>
+              </View>
+            )
           }
         />
 

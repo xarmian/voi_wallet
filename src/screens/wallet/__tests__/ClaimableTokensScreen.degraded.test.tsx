@@ -85,6 +85,7 @@ jest.mock('@/store/claimableStore', () => ({
     mockHasPartialFailure && !!address && mockItemsAccountAddress === address,
   useShowHiddenApprovals: () => mockHiddenApprovals.size > 0,
   useClaimableLoading: () => mockLoading,
+  useClaimableError: () => null,
 }));
 
 jest.mock('@/store/walletStore', () => ({

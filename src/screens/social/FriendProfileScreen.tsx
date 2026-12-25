@@ -41,6 +41,9 @@ import { Theme } from '@/constants/themes';
 import EnvoiProfileCard from '@/components/envoi/EnvoiProfileCard';
 import { friendOnNetwork } from '@/utils/friendOnNetwork';
 import { useFriendsStore } from '@/store/friendsStore';
+import { FriendNotFoundError } from '@/types/social';
+import { wipeEpoch, wipedSince } from '@/services/wipe/gate';
+import { showOutcomeToast } from '@/utils/outcomeToast';
 import type { FriendsStackParamList } from '@/navigation/AppNavigator';
 import { useCurrentNetworkConfig } from '@/store/networkStore';
 import type { EnvoiNameInfo } from '@/services/envoi/types';
@@ -61,6 +64,20 @@ export type FriendProfileRouteProp = RouteProp<
   FriendsStackParamList,
   'FriendProfile'
 >;
+
+/**
+ * Says that text typed before leaving the screen couldn't be saved. A friend
+ * who was removed, or everything on this phone, took the text along.
+ */
+function tellNotSaved(error: unknown, epoch: number, text1: string) {
+  if (error instanceof FriendNotFoundError || wipedSince(epoch)) return;
+  showOutcomeToast({
+    type: 'error',
+    text1,
+    visibilityTime: 4500,
+    position: 'top',
+  });
+}
 
 export default function FriendProfileScreen() {
   const tabBar = useTabBarLayout();
@@ -145,11 +162,13 @@ export default function FriendProfileScreen() {
   }, [friend, notesDraft]);
 
   useEffect(() => {
+    const epoch = wipeEpoch();
     return () => {
       const { friendId, notes, draft } = notesRef.current;
       if (friendId && draft !== notes) {
         updateFriendNotes(friendId, draft).catch((error) => {
           console.error('Failed to save notes on unmount:', error);
+          tellNotSaved(error, epoch, "Couldn't save your notes");
         });
       }
     };
@@ -163,6 +182,7 @@ export default function FriendProfileScreen() {
     nicknameRef.current = { draft: nicknameDraft, saved: friend?.nickname };
   }, [nicknameDraft, friend?.nickname]);
   useEffect(() => {
+    const epoch = wipeEpoch();
     return () => {
       const { draft, saved } = nicknameRef.current;
       if (draft === undefined) return;
@@ -173,8 +193,9 @@ export default function FriendProfileScreen() {
         return;
       }
       if (value !== saved) {
-        setFriendNickname(friendId, value).catch(() => {
+        setFriendNickname(friendId, value).catch((error) => {
           console.error('Failed to save nickname on unmount');
+          tellNotSaved(error, epoch, "Couldn't save the nickname");
         });
       }
     };

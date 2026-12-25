@@ -92,6 +92,7 @@ export default function NFTDetailScreen() {
       });
     } catch (error) {
       console.error('Failed to share NFT:', error);
+      Alert.alert('Error', 'Failed to share NFT');
     }
   };
 

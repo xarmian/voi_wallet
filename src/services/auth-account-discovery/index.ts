@@ -55,6 +55,18 @@ export class AuthAccountDiscoveryService {
 
     const authAccounts: NetworkAuthAccount[] = [];
     const errors: AuthAccountDiscoveryError[] = [];
+    const recordFailure = (
+      networkId: NetworkId,
+      ledgerAddress: string,
+      error: unknown
+    ) => {
+      errors.push({
+        networkId,
+        ledgerAddress,
+        error: error instanceof Error ? error.message : 'Unknown error',
+        code: 'NETWORK_SEARCH_FAILED',
+      });
+    };
 
     // Search each network in parallel
     const networkPromises = networks.map(async (networkId) => {
@@ -63,22 +75,15 @@ export class AuthAccountDiscoveryService {
           networkId,
           ledgerAddresses,
           includeExisting,
-          strict
+          strict,
+          (address, error) => recordFailure(networkId, address, error)
         );
         return networkAccounts;
       } catch (error) {
-        const errorMessage =
-          error instanceof Error ? error.message : 'Unknown error';
-
         // Log error for each Ledger address on this network
-        ledgerAddresses.forEach((address) => {
-          errors.push({
-            networkId,
-            ledgerAddress: address,
-            error: errorMessage,
-            code: 'NETWORK_SEARCH_FAILED',
-          });
-        });
+        ledgerAddresses.forEach((address) =>
+          recordFailure(networkId, address, error)
+        );
 
         return [];
       }
@@ -111,13 +116,16 @@ export class AuthAccountDiscoveryService {
   /**
    * Search a specific network for accounts where the given Ledger addresses
    * are used as auth accounts. With `strict`, a failed search throws (the
-   * caller records it in `errors`) instead of reading as no accounts.
+   * caller records it in `errors`) and nothing found is returned. Without it,
+   * what was found is returned and `onFailure` gets each address whose search
+   * failed, once.
    */
   private async searchNetworkForAuthAccounts(
     networkId: NetworkId,
     ledgerAddresses: string[],
     includeExisting: boolean,
-    strict = false
+    strict: boolean,
+    onFailure: (ledgerAddress: string, error: unknown) => void
   ): Promise<NetworkAuthAccount[]> {
     const networkService = NetworkService.getInstance(networkId);
     const indexerClient = networkService.getIndexerClient();
@@ -127,13 +135,20 @@ export class AuthAccountDiscoveryService {
 
     // Search for each Ledger address in parallel
     const searchPromises = ledgerAddresses.map(async (authAddress) => {
+      let failed = false;
+      const reportFailure = (error: unknown) => {
+        if (failed) return;
+        failed = true;
+        onFailure(authAddress, error);
+      };
       try {
         const accounts = await this.searchIndexerForAuthAccounts(
           indexerClient,
           authAddress,
           networkId,
           networkName,
-          strict
+          strict,
+          reportFailure
         );
 
         // Filter existing accounts if needed
@@ -170,6 +185,7 @@ export class AuthAccountDiscoveryService {
           redactError(error)
         );
         if (strict) throw error;
+        reportFailure(error);
         return [];
       }
     });
@@ -192,7 +208,8 @@ export class AuthAccountDiscoveryService {
     authAddress: string,
     networkId: NetworkId,
     networkName: string,
-    strict = false
+    strict: boolean,
+    onFailure: (error: unknown) => void
   ): Promise<NetworkAuthAccount[]> {
     const authAccounts: NetworkAuthAccount[] = [];
     let nextToken: string | undefined;
@@ -277,6 +294,7 @@ export class AuthAccountDiscoveryService {
         );
         // Strict: a partial result must not read as the whole answer.
         if (strict) throw error;
+        onFailure(error);
         break; // Stop pagination on error
       }
     } while (nextToken);

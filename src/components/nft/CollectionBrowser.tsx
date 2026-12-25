@@ -16,8 +16,12 @@ import { NFTService } from '@/services/nft';
 import { useCurrentNetwork } from '@/store/networkStore';
 import type { NetworkId } from '@/types/network';
 import { Theme } from '@/constants/themes';
+import { ErrorStateView } from '@/components/common/ErrorStateView';
 import CollectionListItem from '@/components/common/CollectionListItem';
 import { ListFooterSpinner } from '@/components/common/ListFooterSpinner';
+
+/** `open` starts from nothing; `refresh` keeps what is shown until it succeeds. */
+type Load = 'open' | 'refresh' | 'more';
 
 interface CollectionBrowserProps {
   theme: Theme;
@@ -37,13 +41,17 @@ export default function CollectionBrowser({
   const tabBar = useTabBarLayout();
   const currentNetwork = useCurrentNetwork();
   const networkId = networkOverride ?? currentNetwork;
-  const networkRef = useRef(networkId);
+  // Counts searches and refreshes; only the newest one's answers count.
+  const loadRun = useRef(0);
   const [collections, setCollections] = useState<ARC72Collection[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [nextToken, setNextToken] = useState<string | undefined>();
   const [hasMore, setHasMore] = useState(false);
+  // Why the first page, or the page after those shown, couldn't be loaded.
+  const [loadError, setLoadError] = useState<unknown>(null);
+  const [moreError, setMoreError] = useState<unknown>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
 
@@ -56,30 +64,32 @@ export default function CollectionBrowser({
   }, [searchQuery]);
 
   useEffect(() => {
-    networkRef.current = networkId;
-    loadCollections(true);
+    loadCollections('open');
     // eslint-disable-next-line react-hooks/exhaustive-deps -- loadCollections also tracks the page cursor, which must not reset pagination.
   }, [debouncedSearchQuery, networkId]);
 
   const loadCollections = useCallback(
-    async (reset = false) => {
-      try {
-        if (reset) {
-          setIsLoading(true);
-          setCollections([]);
-          setNextToken(undefined);
-          setHasMore(false);
-        } else {
-          setLoadingMore(true);
-        }
+    async (load: Load) => {
+      const reset = load !== 'more';
+      const run = reset ? ++loadRun.current : loadRun.current;
+      setLoadingMore(!reset);
+      if (load === 'open') {
+        setIsLoading(true);
+        setCollections([]);
+        setNextToken(undefined);
+        setHasMore(false);
+        setLoadError(null);
+        setMoreError(null);
+      }
 
+      try {
         const response = await NFTService.fetchCollections(networkId, {
           name: debouncedSearchQuery || undefined,
           blacklisted: false,
           limit: 20,
           nextToken: reset ? undefined : nextToken,
         });
-        if (networkRef.current !== networkId) return;
+        if (loadRun.current !== run) return;
 
         // Filter out collections with zero items or no name
         const nonEmptyCollections = response.collections.filter(
@@ -88,6 +98,7 @@ export default function CollectionBrowser({
 
         if (reset) {
           setCollections(nonEmptyCollections);
+          setLoadError(null);
         } else {
           // Use a Set to prevent duplicates when paginating
           setCollections((prev) => {
@@ -101,10 +112,14 @@ export default function CollectionBrowser({
 
         setNextToken(response.nextToken);
         setHasMore(!!response.nextToken);
+        setMoreError(null);
       } catch (error) {
+        if (loadRun.current !== run) return;
         console.error('Failed to load collections:', error);
+        if (reset) setLoadError(error);
+        else setMoreError(error);
       } finally {
-        if (networkRef.current === networkId) {
+        if (loadRun.current === run) {
           setIsLoading(false);
           setLoadingMore(false);
         }
@@ -115,14 +130,19 @@ export default function CollectionBrowser({
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await loadCollections(true);
+    await loadCollections('refresh');
     setRefreshing(false);
   };
 
   const handleLoadMore = () => {
-    if (!loadingMore && hasMore) {
-      loadCollections(false);
+    if (!loadingMore && !refreshing && hasMore) {
+      loadCollections('more');
     }
+  };
+
+  // After a failure the next page waits for Retry instead of the scroll.
+  const handleEndReached = () => {
+    if (!moreError) handleLoadMore();
   };
 
   const renderSearchBar = () => {
@@ -178,6 +198,33 @@ export default function CollectionBrowser({
     </GlassSurface>
   );
 
+  const renderLoadError = () => (
+    <ErrorStateView
+      error={loadError}
+      fallbackMessage="Couldn't load collections."
+      onRetry={onRefresh}
+      variant={collections.length > 0 ? 'inline' : 'block'}
+      style={styles.loadError}
+      testID="collections-error"
+    />
+  );
+
+  const renderMoreError = () => (
+    <ErrorStateView
+      error={moreError}
+      fallbackMessage="Couldn't load more collections."
+      onRetry={handleLoadMore}
+      variant="inline"
+      style={styles.loadError}
+      testID="collections-more-error"
+    />
+  );
+
+  let emptyState: React.ReactElement;
+  if (loadError) emptyState = renderLoadError();
+  else if (moreError) emptyState = renderMoreError();
+  else emptyState = renderEmptyState();
+
   if (isLoading) {
     return (
       <>
@@ -201,6 +248,7 @@ export default function CollectionBrowser({
   return (
     <>
       {renderSearchBar()}
+      {!!loadError && collections.length > 0 && renderLoadError()}
       <FlatList
         key="collections-browser"
         data={collections}
@@ -221,10 +269,15 @@ export default function CollectionBrowser({
             colors={[theme.colors.primary]}
           />
         }
-        onEndReached={handleLoadMore}
+        onEndReached={handleEndReached}
         onEndReachedThreshold={0.5}
-        ListEmptyComponent={renderEmptyState}
-        ListFooterComponent={<ListFooterSpinner visible={loadingMore} />}
+        ListEmptyComponent={emptyState}
+        ListFooterComponent={
+          <>
+            {!!moreError && collections.length > 0 && renderMoreError()}
+            <ListFooterSpinner visible={loadingMore} />
+          </>
+        }
         showsVerticalScrollIndicator={false}
       />
     </>
@@ -258,6 +311,7 @@ const styles = StyleSheet.create({
     margin: 16,
     borderRadius: 24,
   },
+  loadError: { margin: 16 },
   emptyTitle: {
     fontSize: 18,
     fontWeight: '600',

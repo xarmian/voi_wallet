@@ -939,6 +939,65 @@ describe('Ledger onboarding completion decision', () => {
     }
   );
 
+  it.each<
+    [
+      string,
+      (screen: Awaited<ReturnType<typeof renderLedger>>) => Promise<void>,
+    ]
+  >([
+    [
+      'Continue after the import',
+      () => pressAlert('Ledger Import Complete', 'Continue'),
+    ],
+    [
+      'Continue after the search',
+      async (screen) => {
+        await pressAlert(
+          'Ledger Import Complete',
+          'Search for Rekeyed Accounts'
+        );
+        await fireEvent.press(screen.getByText('Complete discovery'));
+        await pressAlert('All Done!', 'Continue');
+      },
+    ],
+    [
+      'Skip and Continue',
+      async (screen) => {
+        await pressAlert(
+          'Ledger Import Complete',
+          'Search for Rekeyed Accounts'
+        );
+        await fireEvent.press(screen.getByText('Skip discovery'));
+        await pressAlert('Skip Auth Discovery', 'Skip and Continue');
+      },
+    ],
+  ])(
+    '%s says when the next step cannot be opened, and Try Again opens it',
+    async (_name, proceed) => {
+      jest.spyOn(console, 'error').mockImplementation(() => {});
+      const screen = await renderLedger(true);
+      jest
+        .mocked(onboardingNeedsSecuritySetup)
+        .mockRejectedValueOnce(new Error('strict read failed'));
+      await proceed(screen);
+      expect(mockNavigation.replace).not.toHaveBeenCalled();
+      const [title, message, buttons] = jest
+        .mocked(Alert.alert)
+        .mock.calls.at(-1)!;
+      expect([title, message]).toEqual([
+        "Couldn't Continue",
+        "The next step couldn't be opened. Accounts you imported are saved. Try again.",
+      ]);
+      expect(buttons?.map(({ text }) => text)).toEqual(['Cancel', 'Try Again']);
+
+      await pressAlert("Couldn't Continue", 'Try Again');
+      expect(mockNavigation.replace).toHaveBeenCalledWith('SecuritySetup', {
+        source: 'ledger',
+      });
+      expectOnlyLedgerImport();
+    }
+  );
+
   it('healer rejection imports nothing and shows the unverifiable message', async () => {
     jest
       .mocked(clearOrphanPin)

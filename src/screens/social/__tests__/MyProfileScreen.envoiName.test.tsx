@@ -1,4 +1,5 @@
 import React from 'react';
+import { Alert, Linking, Share } from 'react-native';
 import { fireEvent, render } from '@testing-library/react-native';
 import MyProfileScreen from '../MyProfileScreen';
 
@@ -13,7 +14,9 @@ jest.mock('@/store/walletStore', () => ({
   useActiveAccount: () => ({ id: 'a', address: 'ADDR', type: 'standard' }),
   useAccountEnvoiName: () => ({ ...mockName, reload: mockReload }),
 }));
-jest.mock('@/services/wallet/falconAddressCopy', () => ({}));
+jest.mock('@/services/wallet/falconAddressCopy', () => ({
+  falconAddressCopyRefusal: async () => null,
+}));
 jest.mock('expo-clipboard', () => ({}));
 jest.mock('@/store/networkStore', () => ({
   useCurrentNetworkConfig: () =>
@@ -98,4 +101,43 @@ it('shows a known name', async () => {
   expect(view.getByText('alice.voi')).toBeTruthy();
   for (const text of [FAILED, NONE, REGISTER])
     expect(view.queryByText(text)).toBeNull();
+});
+
+describe('a tap that could not be carried out', () => {
+  let alert: jest.SpyInstance;
+  beforeEach(() => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    mockName = {
+      nameInfo: null,
+      isLoading: false,
+      failed: false,
+      checked: true,
+    };
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  it('says when the Envoi website could not be opened', async () => {
+    jest.spyOn(Linking, 'openURL').mockRejectedValue(new Error('no browser'));
+    const view = await render(<MyProfileScreen />);
+    await fireEvent.press(view.getByText(REGISTER));
+    expect(alert.mock.calls).toEqual([
+      ['Error', 'Unable to open the Envoi website.'],
+    ]);
+  });
+
+  it('says when sharing failed, but not when the sheet was closed', async () => {
+    const share = jest.spyOn(Share, 'share').mockResolvedValueOnce({
+      action: Share.dismissedAction,
+      activityType: undefined,
+    });
+    const view = await render(<MyProfileScreen />);
+    await fireEvent.press(view.getByText('Share'));
+    expect(share).toHaveBeenCalledTimes(1);
+    expect(alert).not.toHaveBeenCalled();
+
+    share.mockRejectedValueOnce(new Error('no sheet'));
+    await fireEvent.press(view.getByText('Share'));
+    expect(alert.mock.calls).toEqual([['Error', 'Failed to share profile']]);
+  });
 });

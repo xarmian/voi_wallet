@@ -168,6 +168,21 @@ it('shows the device-settings notice when denied and the app cannot ask again; O
   expect(Linking.openSettings).toHaveBeenCalledTimes(1);
 });
 
+it('says when the device settings could not be opened', async () => {
+  mockGetPermissionState.mockResolvedValue({
+    status: 'denied',
+    canAskAgain: false,
+  });
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  jest.mocked(Linking.openSettings).mockRejectedValue(new Error('no'));
+  const view = await mount();
+  await fireEvent.press(view.getByRole('button', { name: 'Open Settings' }));
+  expect(alert.mock.calls).toEqual([
+    ['Error', 'Unable to open your device settings.'],
+  ]);
+});
+
 it.each([
   ['granted', true],
   ['undetermined', true],
@@ -515,6 +530,27 @@ it('keeps the switch off and shows an error when the Enable write fails', async 
   expect(masterSwitch(view)).not.toBeChecked();
 });
 
+it.each([
+  ['granted', 'Error', 'Failed to enable notifications. Please try again.'],
+  [
+    'denied',
+    'Permission Required',
+    'Please enable notifications in your device settings to receive push notifications.',
+  ],
+] as const)(
+  'an Enable that gets no push token with permission %s says %s',
+  async (status, ...expected) => {
+    mockGetPermissionState.mockResolvedValue({ status, canAskAgain: true });
+    mockRegisterPushToken.mockResolvedValue(null);
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    const view = await mount();
+    await fireEvent(masterSwitch(view), 'valueChange', true);
+    await act(async () => {});
+    expect(alert.mock.calls).toEqual([[...expected]]);
+    expect(mockSubscribeAccount).not.toHaveBeenCalled();
+  }
+);
+
 it('ignores an older load that resolves after a newer one', async () => {
   mockGetPermissionState.mockResolvedValue(GRANTED);
   mockGetSubscription.mockResolvedValue({
@@ -577,6 +613,26 @@ it('disables the switch when the subscription read fails', async () => {
   // The iOS host switch carries `disabled` as a plain prop, which
   // toBeDisabled (accessibility state only) does not read.
   expect(masterSwitch(view).props.disabled).toBe(true);
+});
+
+it('says that the account could not be checked, and Retry checks it again', async () => {
+  const UNCHECKED =
+    "Couldn't check whether notifications are on for this account.";
+  mockGetPermissionState.mockResolvedValue(GRANTED);
+  mockGetSubscription.mockResolvedValueOnce({ state: 'error' });
+  const view = await mount();
+  expect(view.getByText(UNCHECKED)).toBeTruthy();
+  expect(masterSwitch(view).props.disabled).toBe(true);
+
+  mockGetSubscription.mockResolvedValue({
+    state: 'present',
+    preferences: ON_PREFS,
+  });
+  await fireEvent.press(view.getByRole('button', { name: 'Retry' }));
+  await act(async () => {});
+  expect(view.queryByText(UNCHECKED)).toBeNull();
+  expect(masterSwitch(view)).toBeChecked();
+  expect(masterSwitch(view).props.disabled).toBe(false);
 });
 
 it('disables the switch, not the previous account state, when a later load throws', async () => {

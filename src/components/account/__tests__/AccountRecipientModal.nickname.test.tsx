@@ -156,3 +156,28 @@ it('explains how to add NFD friends when the address book is empty', async () =>
   await fireEvent.press(view.getByText('Friends'));
   expect(view.getByText('Add friends by NFD name or address.')).toBeTruthy();
 });
+
+it('says that the friends could not be loaded, not that there are none', async () => {
+  const initialize = jest.fn(async () => {});
+  useFriendsStore.setState({
+    friends: [],
+    isInitialized: false,
+    lastError: 'Failed to load friends',
+    initialize,
+  });
+  const view = await render(
+    <AccountRecipientModal
+      isVisible
+      onClose={jest.fn()}
+      onAccountSelect={jest.fn()}
+    />
+  );
+  await fireEvent.press(view.getByText('Friends'));
+  expect(view.getByText("Couldn't load your friends.")).toBeTruthy();
+  expect(view.queryByText('No friends yet')).toBeNull();
+  await fireEvent.changeText(view.getByPlaceholderText('Search...'), 'mom');
+  expect(view.queryByText('No friends found')).toBeNull();
+  initialize.mockClear();
+  await fireEvent.press(view.getByRole('button', { name: 'Retry' }));
+  expect(initialize).toHaveBeenCalledTimes(1);
+});

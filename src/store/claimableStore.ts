@@ -112,6 +112,7 @@ interface ClaimableState {
    */
   hasPartialFailure: boolean;
   currentAccountAddress: string | null;
+  /** Why the last load for `currentAccountAddress` failed. */
   lastError: string | null;
 
   // Computed getters
@@ -392,7 +393,8 @@ async function runFetchApprovals(
   }
 
   if (!isLatest()) return;
-  set({ isLoading: true, lastError: null });
+  // An earlier failure stays until a load succeeds: it is still true now.
+  set({ isLoading: true });
 
   try {
     // Fetch approvals where user is the spender
@@ -561,6 +563,7 @@ async function runFetchApprovals(
       claimableItems,
       itemsAccountAddress: accountAddress,
       hasPartialFailure,
+      lastError: null,
       isLoading: false,
       isValidating: false,
       // Only a fully successful fetch earns the long TTL. A partial one is
@@ -802,10 +805,18 @@ export function useClaimableValidating(): boolean {
 }
 
 /**
- * Hook to get last error (reactive)
+ * Hook to get why the last load for `accountAddress` failed (reactive). Null
+ * while the store belongs to another account, whose failure it still holds
+ * until the switch commits.
  */
-export function useClaimableError(): string | null {
-  return useClaimableStore((state) => state.lastError);
+export function useClaimableError(
+  accountAddress: string | null | undefined
+): string | null {
+  return useClaimableStore((state) =>
+    accountAddress && state.currentAccountAddress === accountAddress
+      ? state.lastError
+      : null
+  );
 }
 
 /**

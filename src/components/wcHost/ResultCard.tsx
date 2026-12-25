@@ -2,6 +2,7 @@ import { NFTBackground } from '@/components/common/NFTBackground';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Alert,
   Linking,
   ScrollView,
   StyleSheet,
@@ -149,7 +150,12 @@ export default function ResultCard({
                         style={styles.target}
                         accessibilityRole="link"
                         onPress={() => {
-                          Linking.openURL(row.explorerUrl!).catch(() => {});
+                          Linking.openURL(row.explorerUrl!).catch(() =>
+                            Alert.alert(
+                              'Error',
+                              'Unable to open explorer link.'
+                            )
+                          );
                         }}
                       >
                         <Text style={styles.link}>View in explorer</Text>

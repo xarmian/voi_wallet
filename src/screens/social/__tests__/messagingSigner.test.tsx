@@ -54,6 +54,7 @@ const mockNavigation = {
 };
 const mockMessages = {
   isInitialized: true,
+  failedLoads: {},
   isKeyRegistered: true,
   hiddenThreads: new Set(),
   checkKeyRegistration: jest.fn(async () => true),

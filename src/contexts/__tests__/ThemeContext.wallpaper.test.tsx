@@ -135,3 +135,55 @@ it('rejects an empty image URL without saving', async () => {
   ).rejects.toThrow('image URL');
   expect(await AsyncStorage.getAllKeys()).toEqual([]);
 });
+
+describe('a choice that cannot be saved', () => {
+  const failWritesTo = (failing: (written: string) => boolean) => {
+    const setItem = jest.mocked(AsyncStorage.setItem);
+    const write = setItem.getMockImplementation()!;
+    setItem.mockImplementation(async (written, value) => {
+      if (failing(written)) throw new Error('disk full');
+      return write(written, value);
+    });
+    return () => setItem.mockImplementation(write);
+  };
+
+  it('is rejected and not applied', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    await seed();
+    const { result } = await mount();
+    const before = { ...result.current };
+    const restore = failWritesTo(() => true);
+    try {
+      for (const choose of [
+        () => result.current.setThemeMode('dark'),
+        () => result.current.setNFTThemeEnabled(false),
+        () => result.current.setNFTBackgroundEnabled(false),
+      ])
+        await act(() => expect(choose()).rejects.toThrow('disk full'));
+      // The slider writes at every step, so it only logs.
+      await act(() => result.current.setNFTOverlayIntensity(0.2));
+    } finally {
+      restore();
+    }
+    expect(result.current).toMatchObject({
+      themeMode: before.themeMode,
+      nftThemeEnabled: true,
+      nftBackgroundEnabled: true,
+      nftOverlayIntensity: before.nftOverlayIntensity,
+    });
+  });
+
+  it('is rejected when a pick is saved but could not be turned on', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    const { result } = await mount();
+    const restore = failWritesTo((written) => written === key + '_enabled');
+    try {
+      await act(() =>
+        expect(result.current.setNFTTheme(nftData)).rejects.toThrow('disk full')
+      );
+    } finally {
+      restore();
+    }
+    expect(result.current.nftThemeEnabled).toBe(false);
+  });
+});

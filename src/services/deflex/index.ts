@@ -277,9 +277,9 @@ export class DeflexSwapService implements SwapProvider {
 
       // Calculate rate (output per input)
       const inputDecimals =
-        (await this.getTokenById(request.inputTokenId))?.decimals || 6;
+        (await this.getTokenById(request.inputTokenId))?.decimals ?? 6;
       const outputDecimals =
-        (await this.getTokenById(request.outputTokenId))?.decimals || 6;
+        (await this.getTokenById(request.outputTokenId))?.decimals ?? 6;
       const inputValue = Number(inputAmount) / Math.pow(10, inputDecimals);
       const outputValue = Number(outputAmount) / Math.pow(10, outputDecimals);
       const rate = inputValue > 0 ? outputValue / inputValue : 0;

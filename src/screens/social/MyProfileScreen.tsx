@@ -147,12 +147,14 @@ export default function MyProfileScreen() {
       });
     } catch (error) {
       console.error('Failed to share profile:', error);
+      Alert.alert('Error', 'Failed to share profile');
     }
   }, [activeAccount, nameInfo?.name]);
 
   const handleOpenEnvoi = useCallback(() => {
     Linking.openURL(ENVOI_WEBSITE).catch((error) => {
       console.error('Failed to open envoi website:', error);
+      Alert.alert('Error', 'Unable to open the Envoi website.');
     });
   }, []);
 

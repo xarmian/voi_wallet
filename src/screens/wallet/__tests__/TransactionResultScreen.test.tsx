@@ -1,5 +1,5 @@
 import React from 'react';
-import { Linking, StyleSheet } from 'react-native';
+import { Alert, Linking, StyleSheet } from 'react-native';
 import { render, fireEvent, waitFor } from '@testing-library/react-native';
 import { copyToClipboard } from '@/utils/clipboard';
 import { getTransactionUrl } from '@/utils/blockExplorer';
@@ -117,4 +117,19 @@ it('keeps the sail scene decorative and preserves copy, explorer and home action
     index: 0,
     routes: [{ name: 'HomeMain' }],
   });
+});
+
+it('says when the explorer could not be opened', async () => {
+  mockParams = sent;
+  jest.spyOn(console, 'error').mockImplementation(() => {});
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  jest.spyOn(Linking, 'canOpenURL').mockResolvedValue(false);
+  jest.spyOn(Linking, 'openURL').mockRejectedValue(new Error('no browser'));
+  const view = await render(<TransactionResultScreen />);
+  await fireEvent.press(view.getByText('View in Block Explorer'));
+  await waitFor(() =>
+    expect(alert.mock.calls).toEqual([
+      ['Error', 'Unable to open explorer link.'],
+    ])
+  );
 });

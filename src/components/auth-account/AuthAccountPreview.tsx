@@ -7,9 +7,9 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import * as Clipboard from 'expo-clipboard';
 import { Ionicons } from '@/components/common/Ionicons';
 
+import { copyToClipboard } from '@/utils/clipboard';
 import { NetworkAuthAccount } from '@/types/wallet';
 import { Theme } from '@/constants/themes';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
@@ -34,7 +34,7 @@ const AuthAccountPreview: React.FC<AuthAccountPreviewProps> = ({
   const colors = useThemeColors();
 
   const handleCopyAddress = (address: string) => {
-    Clipboard.setStringAsync(address).catch(() => undefined);
+    void copyToClipboard(address, 'Address copied to clipboard');
   };
 
   const formatBalance = (balance?: number | bigint) => {

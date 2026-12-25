@@ -31,11 +31,14 @@ interface AuthAccountDiscoveryProps {
   isVisible?: boolean;
 }
 
-/** "A", "A or B", "A, B or C": the searched networks' names. */
-function joinNetworkNames(networks: NetworkId[]): string {
+/** "A", "A or B", "A, B or C": the networks' names. */
+function joinNetworkNames(
+  networks: NetworkId[],
+  conjunction: 'and' | 'or'
+): string {
   const names = networks.map((id) => getNetworkConfig(id).name);
   return names.length > 1
-    ? `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`
+    ? `${names.slice(0, -1).join(', ')} ${conjunction} ${names[names.length - 1]}`
     : (names[0] ?? '');
 }
 
@@ -112,10 +115,22 @@ const AuthAccountDiscovery: React.FC<AuthAccountDiscoveryProps> = ({
 
       // Show summary alert
       const { totalFound, byNetwork, errors } = result;
-      if (totalFound === 0) {
+      const failedNetworks = networks.filter((id) =>
+        errors?.some((failure) => failure.networkId === id)
+      );
+      if (totalFound === 0 && failedNetworks.length > 0) {
+        Alert.alert(
+          "Couldn't Search Every Network",
+          `${joinNetworkNames(failedNetworks, 'and')} couldn't be searched, so accounts may be missing. Check your connection and try again.`,
+          [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Try Again', onPress: handleDiscoverAuthAccounts },
+          ]
+        );
+      } else if (totalFound === 0) {
         Alert.alert(
           'No Rekeyed Accounts Found',
-          `No accounts were found that are rekeyed to your Ledger accounts on ${joinNetworkNames(networks)}.`
+          `No accounts were found that are rekeyed to your Ledger accounts on ${joinNetworkNames(networks, 'or')}.`
         );
       } else {
         const counts = networks
@@ -327,6 +342,8 @@ const AuthAccountDiscovery: React.FC<AuthAccountDiscoveryProps> = ({
 
   const selectedCount = selectedAddresses.size;
   const authAccounts = discoveryResult?.authAccounts || [];
+  // Nothing found, but a failed search can't say that there is nothing.
+  const isInconclusive = authAccounts.length === 0 && !!discoveryResult?.errors;
 
   return (
     <KeyboardAwareScrollView
@@ -346,7 +363,7 @@ const AuthAccountDiscovery: React.FC<AuthAccountDiscoveryProps> = ({
             <Text style={styles.headerSubtitle}>
               {isDiscovering
                 ? 'Searching for accounts rekeyed to your Ledger...'
-                : hasSearched
+                : hasSearched && !isInconclusive
                   ? `Found ${authAccounts.length} rekeyed account${authAccounts.length === 1 ? '' : 's'}`
                   : 'Search for accounts that use your Ledger for signing'}
             </Text>
@@ -387,7 +404,12 @@ const AuthAccountDiscovery: React.FC<AuthAccountDiscoveryProps> = ({
         onToggleSelect={handleToggleAccount}
         onPreviewAccount={handlePreviewAccount}
         isLoading={isDiscovering}
-        emptyMessage="No accounts found that are rekeyed to your Ledger accounts on Voi or Algorand networks."
+        emptyTitle={isInconclusive ? 'Search Incomplete' : undefined}
+        emptyMessage={
+          isInconclusive
+            ? "Couldn't search every network."
+            : 'No accounts found that are rekeyed to your Ledger accounts on Voi or Algorand networks.'
+        }
       />
 
       <AuthAccountPreview
@@ -402,7 +424,9 @@ const AuthAccountDiscovery: React.FC<AuthAccountDiscoveryProps> = ({
         <View style={styles.skipContainer}>
           <TouchableOpacity style={styles.skipButton} onPress={onSkip}>
             <Text style={styles.skipButtonText}>
-              Continue - No Rekeyed Accounts Found
+              {isInconclusive
+                ? 'Continue Anyway'
+                : 'Continue - No Rekeyed Accounts Found'}
             </Text>
           </TouchableOpacity>
         </View>
