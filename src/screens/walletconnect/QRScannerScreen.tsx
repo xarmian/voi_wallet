@@ -6,7 +6,10 @@ import { canonicalAddress } from '@/utils/canonicalAddress';
 
 import { RootStackParamList } from '@/navigation/AppNavigator';
 import QRScanner from '@/components/walletconnect/QRScanner';
-import { isWalletConnectUri } from '@/services/walletconnect/utils';
+import {
+  isWalletConnectUri,
+  isWalletConnectV1Uri,
+} from '@/services/walletconnect/utils';
 
 type QRScannerScreenNavigationProp = NativeStackNavigationProp<
   RootStackParamList,
@@ -92,7 +95,14 @@ export default function QRScannerScreen({ navigation, route }: Props) {
       return;
     }
 
-    // For WalletConnect URIs, don't auto-close - let the WalletConnect flow handle navigation
+    // A v1 link that was taken: the review host shows how the connection is
+    // coming along, over the screen the person came from.
+    if (isWalletConnectV1Uri(sanitized)) {
+      handleClose();
+      return;
+    }
+
+    // For other WalletConnect URIs, don't auto-close - let the WalletConnect flow handle navigation
     // For other URIs, let the deep link service handle them and close the scanner after a delay
     if (isWalletConnectUri(sanitized)) {
       // Don't auto-close for WalletConnect URIs - the session proposal or error screen will handle navigation

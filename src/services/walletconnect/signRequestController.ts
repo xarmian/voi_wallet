@@ -377,7 +377,13 @@ export class SignRequestController {
         const callbackId = registerNavigationCallbacks({
           onSuccess: async (result, nav) => {
             surface.adoptNavigation(nav);
-            await this.handleWalletConnectSuccess(result);
+            // Leaving the app no longer ends the request: its answer goes out.
+            const release = coordinator.holdConnection(ref);
+            try {
+              await this.handleWalletConnectSuccess(result);
+            } finally {
+              release();
+            }
           },
           onReject: async (nav) => {
             surface.adoptNavigation(nav);

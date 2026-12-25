@@ -109,11 +109,6 @@ export const V1_BUSY_TOAST = {
   text2: 'Finish or cancel the open connection, then try again.',
 };
 
-export const V1_UNANSWERED_TOAST = {
-  text1: 'No answer from the website',
-  text2: 'Open the link again if you still want to connect.',
-};
-
 export const V1_FULL_ALERT = {
   title: 'Too Many Connections',
   message: `You can stay connected to ${V1_MAX_CONNECTIONS} sites this way. Disconnect one in Settings, under Connected dApps, then open the link again.`,
@@ -350,17 +345,15 @@ export class DeepLinkService {
   }
 
   /**
-   * Make this service the ONE owner of the v1 connections' request and pairing
-   * events. Each listener is removed before it is added, so calling
-   * this again never stacks a second one and each request is delivered once.
+   * Make this service the ONE owner of the v1 connections' request events. Each
+   * listener is removed before it is added, so calling this again never stacks
+   * a second one and each request is delivered once.
    */
   listenToV1(): void {
     const connections = WalletConnectV1Connections.getInstance();
     const handlers: [WalletConnectV1Event, (event: any) => void][] = [
       [WalletConnectV1Event.SESSION_REQUEST, this.onV1SessionRequest],
       [WalletConnectV1Event.CALL_REQUEST, this.onV1CallRequest],
-      [WalletConnectV1Event.PAIRING_FAILED, this.onV1PairingFailed],
-      [WalletConnectV1Event.PAIRING_UNANSWERED, this.onV1PairingUnanswered],
     ];
     for (const [event, handler] of handlers) {
       connections.off(event, handler);
@@ -401,19 +394,6 @@ export class DeepLinkService {
         );
       }
     })();
-  };
-
-  private onV1PairingFailed = ({ error }: { error: unknown }): void => {
-    console.error('DeepLinkService: v1 pairing failed');
-    // See showPairingError: the v1 pairing URI carries `key=<hex>`, the
-    // symmetric session key, and must not reach navigation state.
-    void this.showPairingError(
-      error instanceof Error ? error.message : 'Connection failed'
-    );
-  };
-
-  private onV1PairingUnanswered = (): void => {
-    Toast.show({ type: 'info', ...V1_UNANSWERED_TOAST });
   };
 
   private onV1CallRequest = (callRequest: {
@@ -853,6 +833,10 @@ export class DeepLinkService {
       if (version === 1) {
         return await this.handleWalletConnectV1Uri(url);
       } else if (version === 2) {
+        // What the person asked for last wins. A link that names a request
+        // only wakes the wallet, and one that can't pair asks for nothing.
+        if (isWalletConnectPairingUri(url))
+          WalletConnectV1Connections.getInstance().cancelPairing();
         return await this.handleWalletConnectV2Uri(url);
       } else {
         throw new Error('Unable to detect WalletConnect version from URI');
@@ -951,14 +935,17 @@ export class DeepLinkService {
   }
 
   /**
-   * Tell the person a pairing link failed. While the review host is showing a
-   * request, proposal or result it covers the navigator, so a pushed error screen would
-   * sit unseen underneath and surface only once the queue empties, as an error
-   * about an earlier link. A toast shows over the host instead, as the v1 busy
-   * path does.
+   * Tell the person a pairing link can't be used. While the review host is
+   * showing a request, proposal, result or the state of a v1 pairing it covers
+   * the navigator, so a pushed error screen would sit unseen underneath and
+   * surface only once the host is empty, as an error about an earlier link. A
+   * toast shows over the host instead, as the v1 busy path does.
    */
   private async showPairingError(message: string): Promise<void> {
-    if (this.isReviewHostShowing()) {
+    if (
+      this.isReviewHostShowing() ||
+      WalletConnectV1Connections.getInstance().getPairing()
+    ) {
       Toast.show({
         type: 'error',
         text1: 'Connection failed',
@@ -989,7 +976,7 @@ export class DeepLinkService {
         throw new Error('Invalid WalletConnect v1 URI format');
       }
 
-      // Connect to bridge
+      // The review host shows how the connection is coming along.
       const result = await connections.pair({
         topic: parsed.topic,
         version: parsed.version,
@@ -1678,6 +1665,10 @@ export class DeepLinkService {
         return false;
       }
     }
+
+    // What the person asked for last wins: the card of a v1 pairing would cover
+    // the screen that opens now.
+    WalletConnectV1Connections.getInstance().cancelPairing();
 
     try {
       const rootState = this.navigationRef.getRootState();

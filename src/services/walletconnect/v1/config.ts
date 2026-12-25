@@ -171,8 +171,9 @@ export const V1_MAX_CONNECTIONS = 10;
 export const V1_PAIRING_WAIT_MS = 60_000;
 
 /**
- * A socket that reads as open after this long in the background may be dead
- * (ms): it is replaced when the app is back in front.
+ * A socket may stay open in the background: on the web, and while it is held for
+ * an answer. One that reads as open after this long there may be dead (ms): it
+ * is replaced when the app is back in front.
  */
 export const V1_REPLACE_AFTER_BACKGROUND_MS = 30_000;
 
@@ -196,6 +197,7 @@ export const WS_RECONNECT_DELAY = 1000;
 export const WS_MAX_RECONNECT_ATTEMPTS = 5;
 
 /**
- * How long a subscribe is given to reach the bridge (ms)
+ * How long the subscribes of a socket that takes over are given to reach the
+ * bridge before the old one is closed (ms)
  */
 export const WS_SUBSCRIBE_WAIT = 100;

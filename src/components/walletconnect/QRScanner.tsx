@@ -16,7 +16,10 @@ import {
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@/components/common/Ionicons';
 import { DeepLinkService } from '@/services/deeplink';
-import { isWalletConnectUri } from '@/services/walletconnect/utils';
+import {
+  isWalletConnectUri,
+  wrappedWalletConnectUri,
+} from '@/services/walletconnect/utils';
 import { isArc0090Uri } from '@/utils/arc0090Uri';
 import { parseArc0300AccountImportUri } from '@/utils/arc0300';
 import { canonicalAddress } from '@/utils/canonicalAddress';
@@ -407,8 +410,8 @@ export default function QRScanner({
       const handled = await deepLinkService.testDeepLink(uri);
 
       if (handled) {
-        // For WalletConnect, we'll call onSuccess but the QRScannerScreen
-        // won't auto-close, so errors can still be shown
+        // The QRScannerScreen closes itself for a v1 link only: for a v2 one it
+        // stays, so errors can still be shown
         onSuccess?.(uri);
       } else {
         // If handled is false, it means an error screen was already shown
@@ -437,6 +440,10 @@ export default function QRScanner({
         // The deep link service already opened the target: payment and asset
         // links pop back to Main, closing the scanner; app queries replace it.
         // Calling onSuccess would navigate a second time; no onClose is needed.
+        // A link that carries a WalletConnect URI opened no screen: it goes on
+        // as that URI does.
+        const wrapped = wrappedWalletConnectUri(uri);
+        if (wrapped) onSuccess?.(wrapped);
       } else {
         // The service did not act on this link (it usually says why in an
         // alert or prompt). Ignore this same code until the camera reads a

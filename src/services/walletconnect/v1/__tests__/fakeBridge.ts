@@ -5,8 +5,13 @@
 import { decryptMessage, encryptMessage } from '../crypto';
 import { WalletConnectV1Request, WalletConnectV1Response } from '../types';
 
-/** Relays a publish only to the sockets subscribed to its topic. */
+/**
+ * Relays a publish to the open sockets subscribed to its topic, once. As the
+ * real bridge, it keeps a publish only when there is none, and then gives it to
+ * every socket that subscribes later.
+ */
 export class FakeBridge {
+  private readonly kept = new Map<string, string[]>();
   readonly sockets: FakeWebSocket[] = [];
   readonly log: { from: FakeWebSocket; entry: string }[] = [];
   /** While set, a new socket fails to open. */
@@ -18,13 +23,22 @@ export class FakeBridge {
     const { topic, type } = JSON.parse(data) as { topic: string; type: string };
     if (type === 'sub') {
       from.topics.add(topic);
+      const kept = [...(this.kept.get(topic) ?? [])];
+      queueMicrotask(() => {
+        for (const message of kept) {
+          if (from.readyState === FakeWebSocket.OPEN)
+            from.onmessage?.({ data: message });
+        }
+      });
       return;
     }
     this.log.push({ from, entry: `pub ${topic}` });
-    this.sockets
+    const subscribers = this.sockets
       .filter((socket) => socket.readyState === FakeWebSocket.OPEN)
-      .filter((socket) => socket.topics.has(topic))
-      .forEach((socket) => socket.onmessage?.({ data }));
+      .filter((socket) => socket.topics.has(topic));
+    if (subscribers.length === 0)
+      this.kept.set(topic, [...(this.kept.get(topic) ?? []), data]);
+    subscribers.forEach((socket) => socket.onmessage?.({ data }));
   }
 }
 

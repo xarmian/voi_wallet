@@ -663,6 +663,14 @@ export function TransactionReview({
     );
   }, [walletConnect?.ref, endRequest]);
 
+  // From the approval until the answer is out, or the review goes on: leaving
+  // the app closes the connection the answer goes out on otherwise.
+  const answering = currentRequest !== null;
+  useEffect(() => {
+    if (!walletConnect?.ref || !answering) return;
+    return RequestCoordinator.getInstance().holdConnection(walletConnect.ref);
+  }, [walletConnect?.ref, answering]);
+
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state) => {
       setForeground(state === 'active');

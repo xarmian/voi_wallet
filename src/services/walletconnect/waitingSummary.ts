@@ -2,6 +2,7 @@ import { networkByChainId } from '@/services/network/config';
 import { safeDappText } from '@/utils/signingSummary';
 import type { QueueDapp, QueueSnapshot } from './requestQueue';
 import { describeAge } from './requestTiming';
+import type { V1PairingState } from './v1/types';
 
 export function dappHost(dapp?: QueueDapp): string {
   try {
@@ -50,4 +51,13 @@ export function buildWaitingSummary(
     }),
     moreLine: count === 1 ? null : `${count - 1} more`,
   };
+}
+
+/** What the lock screen says of a followed link that has no request yet. */
+export function pairingLine(state: V1PairingState): string | null {
+  if (!state) return null;
+  if (state.phase === 'connecting') return 'Connecting to the website...';
+  return state.reason === 'unreachable'
+    ? "Couldn't connect to the website. Unlock to try again."
+    : 'No answer from the website. Unlock to try again.';
 }

@@ -229,7 +229,7 @@ export function isRestorableV1Session(
 
 /**
  * Events of a v1 connection. Each payload names the topic of its connection.
- * `WalletConnectV1Connections` forwards them, except CLOSED.
+ * `WalletConnectV1Connections` forwards them, except the last two.
  */
 export enum WalletConnectV1Event {
   /** {topic, id, peerMeta, chainId}: a dApp asks to connect. */
@@ -238,12 +238,28 @@ export enum WalletConnectV1Event {
   CALL_REQUEST = 'call_request',
   /** {topic}: the dApp ended the session. */
   SESSION_ENDED = 'session_ended',
-  /** {topic, error}: a pairing failed before the dApp asked to connect. */
-  PAIRING_FAILED = 'pairing_failed',
-  /** {topic}: a pairing ended because the dApp never asked to connect. */
-  PAIRING_UNANSWERED = 'pairing_unanswered',
   /** The list of approved connections changed. */
   CHANGED = 'changed',
+  /**
+   * {reason}, from one connection to its owner: a pairing failed before the
+   * dApp asked to connect.
+   */
+  PAIRING_FAILED = 'pairing_failed',
   /** {wasApproved}, from one connection to its owner: it has ended. */
   CLOSED = 'closed',
 }
+
+/**
+ * The pairing link being followed, for the screens to show: null when there is
+ * none. It never says which link it is.
+ */
+export type V1PairingState =
+  | null
+  | { readonly phase: 'connecting' }
+  | { readonly phase: 'failed'; readonly reason: V1PairingFailure };
+
+/**
+ * `unreachable`: the bridge could not be reached. `unanswered`: it was, and no
+ * usable request to connect came.
+ */
+export type V1PairingFailure = 'unreachable' | 'unanswered';

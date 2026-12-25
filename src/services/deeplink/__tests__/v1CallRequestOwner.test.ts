@@ -65,12 +65,15 @@ jest.mock('@/services/wallet', () => ({
 }));
 
 import { DeepLinkService, V1_BUSY_TOAST } from '../index';
+import type { V1PairingState } from '@/services/walletconnect/v1/types';
 import Toast from 'react-native-toast-message';
 
 /** The v1 connections as this service sees them; `pair` is set per test. */
 class FakeV1Connections extends EventEmitter {
   load = jest.fn(async () => {});
   wake = jest.fn((_topic: string) => false);
+  getPairing = jest.fn((): V1PairingState => null);
+  cancelPairing = jest.fn();
   pair = jest.fn(async (_config: unknown) => 'connecting');
   rejectSession = jest.fn(
     async (_topic: string, _id: unknown, _message?: string) => {}
@@ -182,40 +185,26 @@ describe('DeepLinkService v1 call_request owner (TASK-257)', () => {
     expect(nav.navigate).not.toHaveBeenCalled();
   });
 
-  it.each(['pairing_failed event', 'pair rejection'] as const)(
-    'shows a pairing %s once on the error screen, and permits a retry',
-    async (failure) => {
-      jest.spyOn(console, 'error').mockImplementation(() => {});
-      const client = installClient();
-      const error = new Error('connection failed');
-      if (failure === 'pair rejection')
-        client.pair.mockRejectedValueOnce(error);
-      await service.testDeepLink(link('A'));
-      if (failure === 'pairing_failed event')
-        client.emit('pairing_failed', { topic: 'A', error });
-      await flush();
-      expect(nav.navigate.mock.calls).toEqual([
-        ['WalletConnectError', { error: 'connection failed' }],
-      ]);
-      expect(await service.testDeepLink(link('C'))).toBe(true);
-      expect(client.pair).toHaveBeenCalledTimes(2);
-      expect(Toast.show).not.toHaveBeenCalled();
-    }
-  );
+  it('shows a link that is refused once on the error screen, and permits a retry', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    const client = installClient();
+    client.pair.mockRejectedValueOnce(new Error('connection failed'));
+    await service.testDeepLink(link('A'));
+    await flush();
+    expect(nav.navigate.mock.calls).toEqual([
+      ['WalletConnectError', { error: 'connection failed' }],
+    ]);
+    expect(await service.testDeepLink(link('C'))).toBe(true);
+    expect(client.pair).toHaveBeenCalledTimes(2);
+    expect(Toast.show).not.toHaveBeenCalled();
+  });
 
-  it('a pairing that never produces a proposal is reported by a toast, not the error screen', async () => {
+  it('leaves a pairing that failed to the card of the host', async () => {
     const client = listen();
+    client.emit('pairing_failed', { topic: 'A', reason: 'unreachable' });
     client.emit('pairing_unanswered', { topic: 'A' });
     await flush();
-    expect(jest.mocked(Toast.show).mock.calls).toEqual([
-      [
-        {
-          type: 'info',
-          text1: 'No answer from the website',
-          text2: 'Open the link again if you still want to connect.',
-        },
-      ],
-    ]);
+    expect(Toast.show).not.toHaveBeenCalled();
     expect(nav.dispatch).not.toHaveBeenCalled();
     expect(nav.navigate).not.toHaveBeenCalled();
   });

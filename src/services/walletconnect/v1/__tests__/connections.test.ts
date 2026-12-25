@@ -36,6 +36,7 @@ import { FakeWebSocket, installFakeBridge } from './fakeBridge';
 import { resetStorage, rows, secure } from './fakeStorage';
 import {
   APPROVAL,
+  CONNECTING,
   controlAppState,
   ENDED_UPDATE,
   keyOf,
@@ -45,6 +46,8 @@ import {
   store,
   storedKeys,
   storedTopics,
+  UNANSWERED,
+  UNREACHABLE,
   Wallet,
 } from './harness';
 
@@ -247,7 +250,7 @@ describe('v1 connections', () => {
       expect(wallet.topics()).not.toContain('topic-3');
     });
 
-    it('pairs one of two links followed at once when one place is left', async () => {
+    it('pairs the last of two links followed at once when one place is left', async () => {
       await settle();
       await wallet.connections.disconnect('topic-3');
       const sockets = wallet.sockets().length;
@@ -256,8 +259,10 @@ describe('v1 connections', () => {
           wallet.connections.pair(linkTo('topic-x', keyOf(21))),
           wallet.connections.pair(linkTo('topic-y', keyOf(22))),
         ])
-      ).toEqual(['connecting', 'busy']);
+      ).toEqual(['connecting', 'connecting']);
+      await settle();
       expect(wallet.sockets()).toHaveLength(sockets + 1);
+      expect([...wallet.sockets().slice(-1)[0].topics]).toEqual(['topic-y']);
     });
   });
 
@@ -294,13 +299,10 @@ describe('v1 connections', () => {
     await wallet.connections.pair(linkTo('topic-a', keyOf(1)));
     await jest.advanceTimersByTimeAsync(59_999);
     expect(wallet.openSockets()).toHaveLength(1);
-    expect(await wallet.connections.pair(linkTo('topic-b', keyOf(2)))).toBe(
-      'busy'
-    );
+    expect(wallet.pairings).toEqual([CONNECTING]);
     await jest.advanceTimersByTimeAsync(1);
 
-    expect(wallet.unanswered).toEqual([{ topic: 'topic-a' }]);
-    expect(wallet.failed).toEqual([]);
+    expect(wallet.pairings).toEqual([CONNECTING, UNANSWERED]);
     expect(wallet.openSockets()).toEqual([]);
     expect(secure.size).toBe(0);
     expect(jest.getTimerCount()).toBe(0);
@@ -313,17 +315,18 @@ describe('v1 connections', () => {
     jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask'] });
     await wallet.pair('topic-a', keyOf(1), 1);
     await jest.advanceTimersByTimeAsync(61_000);
-    expect(wallet.unanswered).toEqual([]);
+    expect(wallet.pairings).toEqual([CONNECTING, null]);
     expect(wallet.openSockets()).toHaveLength(1);
   });
 
-  it('forgets a pairing whose bridge can not be reached, and takes the next link', async () => {
+  it('takes the next link while the bridge of a pairing can not be reached', async () => {
     wallet.bridge.unreachable = true;
-    await expect(
-      wallet.connections.pair(linkTo('topic-a', keyOf(1)))
-    ).rejects.toThrow('WebSocket error');
+    expect(await wallet.connections.pair(linkTo('topic-a', keyOf(1)))).toBe(
+      'connecting'
+    );
+    await settle();
     wallet.bridge.unreachable = false;
-    expect(wallet.failed).toEqual([]);
+    expect(wallet.pairings).toEqual([CONNECTING]);
     expect(wallet.openSockets()).toEqual([]);
     await wallet.connect('topic-b', keyOf(2));
     expect(wallet.topics()).toEqual(['topic-b']);
@@ -332,15 +335,14 @@ describe('v1 connections', () => {
   it('reports a pairing whose bridge is lost for good, once', async () => {
     jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask'] });
     await wallet.connections.pair(linkTo('topic-a', keyOf(1)));
+    await jest.advanceTimersByTimeAsync(0);
     wallet.bridge.unreachable = true;
     wallet.openSockets()[0].close(1006);
     await jest.advanceTimersByTimeAsync(20_000);
-    expect(wallet.failed).toEqual([
-      { topic: 'topic-a', error: expect.any(Error) },
-    ]);
+    expect(wallet.pairings).toEqual([CONNECTING, UNREACHABLE]);
     expect(jest.getTimerCount()).toBe(0);
     await jest.advanceTimersByTimeAsync(60_000);
-    expect(wallet.unanswered).toEqual([]);
+    expect(wallet.pairings).toEqual([CONNECTING, UNREACHABLE]);
     wallet.bridge.unreachable = false;
     expect(await wallet.connections.pair(linkTo('topic-b', keyOf(2)))).toBe(
       'connecting'

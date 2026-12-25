@@ -39,7 +39,11 @@ const installSession = (
     bridge: 'https://bridge',
     key: KEY,
   };
-  internals.socket = { publishToTopic, destroy: jest.fn() };
+  internals.socket = {
+    publishToTopic,
+    ready: async () => {},
+    destroy: jest.fn(),
+  };
   internals.sessionData = {
     handshakeTopic: topic,
     peerId,

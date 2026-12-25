@@ -4,7 +4,7 @@
 import { AppState, type AppStateStatus } from 'react-native';
 import { WC_V1_SESSION_KEY_SLOT, WC_V1_SESSION_STORAGE_KEY } from '../config';
 import { WalletConnectV1Connections } from '../connections';
-import { WalletConnectV1Event } from '../types';
+import { WalletConnectV1Event, type V1PairingState } from '../types';
 import { FakeBridge, FakeDapp, FakeWebSocket } from './fakeBridge';
 import { rows, secure } from './fakeStorage';
 
@@ -79,13 +79,23 @@ export const APPROVAL = expect.objectContaining({
   result: expect.objectContaining({ approved: true }),
 });
 
+export const CONNECTING: V1PairingState = { phase: 'connecting' };
+export const UNREACHABLE: V1PairingState = {
+  phase: 'failed',
+  reason: 'unreachable',
+};
+export const UNANSWERED: V1PairingState = {
+  phase: 'failed',
+  reason: 'unanswered',
+};
+
 export class Wallet {
   readonly dappSockets: FakeWebSocket[] = [];
   readonly proposals: { topic: string; id: number }[] = [];
   readonly requests: { topic: string; id: number }[] = [];
   readonly ended: unknown[] = [];
-  readonly failed: unknown[] = [];
-  readonly unanswered: unknown[] = [];
+  /** Every state of the followed link that was published, in order. */
+  readonly pairings: V1PairingState[] = [];
   changes = 0;
 
   constructor(
@@ -101,11 +111,8 @@ export class Wallet {
     connections.on(WalletConnectV1Event.SESSION_ENDED, (e) =>
       this.ended.push(e)
     );
-    connections.on(WalletConnectV1Event.PAIRING_FAILED, (e) =>
-      this.failed.push(e)
-    );
-    connections.on(WalletConnectV1Event.PAIRING_UNANSWERED, (e) =>
-      this.unanswered.push(e)
+    connections.subscribePairing(() =>
+      this.pairings.push(connections.getPairing())
     );
     connections.on(WalletConnectV1Event.CHANGED, () => {
       this.changes += 1;
@@ -168,15 +175,32 @@ export class Wallet {
     return { dapp, socket, walletId };
   }
 
+  /**
+   * The process ends and a new one begins, over the same stores: the sockets
+   * close without a word, and nothing of the old one acts any more.
+   */
+  async restart(): Promise<Wallet> {
+    this.sockets().forEach((socket) => {
+      socket.onopen = socket.onmessage = socket.onerror = socket.onclose = null;
+      socket.close(1006);
+    });
+    await this.connections.resetForWipe();
+    appListeners.clear();
+    const next = new Wallet(this.bridge);
+    next.dappSockets.push(...this.dappSockets);
+    return next;
+  }
+
   async close(): Promise<void> {
     await this.connections.resetForWipe();
     this.bridge.sockets.forEach((socket) => socket.close());
   }
 }
 
-let onAppState: (next: AppStateStatus) => void = () => {};
+const appListeners = new Set<(next: AppStateStatus) => void>();
 /** Puts AppState under the test's control, as `initial`. */
 export const controlAppState = (initial: AppStateStatus): void => {
+  appListeners.clear();
   Object.defineProperty(AppState, 'currentState', {
     configurable: true,
     writable: true,
@@ -186,11 +210,11 @@ export const controlAppState = (initial: AppStateStatus): void => {
     _event: string,
     listener: (next: AppStateStatus) => void
   ) => {
-    onAppState = listener;
-    return { remove: () => {} };
+    appListeners.add(listener);
+    return { remove: () => appListeners.delete(listener) };
   }) as unknown as typeof AppState.addEventListener);
 };
 export const appState = (next: AppStateStatus): void => {
   (AppState as { currentState: AppStateStatus }).currentState = next;
-  onAppState(next);
+  [...appListeners].forEach((listener) => listener(next));
 };

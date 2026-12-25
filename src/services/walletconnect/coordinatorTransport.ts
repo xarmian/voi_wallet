@@ -27,5 +27,7 @@ export function createCoordinatorTransport(): CoordinatorTransport {
         id,
         error.code === EXIT_ANSWERS.declined.code ? undefined : error.message
       ),
+    holdV1: (topic) =>
+      WalletConnectV1Connections.getInstance().holdSocket(topic),
   };
 }

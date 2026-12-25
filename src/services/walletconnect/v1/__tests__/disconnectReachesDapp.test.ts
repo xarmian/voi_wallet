@@ -294,9 +294,8 @@ describe('a v1 Disconnect', () => {
 
     it('is used by one connection: a client that failed to connect connects no more', async () => {
       bridge.unreachable = true;
-      await expect(newClient().connect(linkTo('topic-a', KEY))).rejects.toThrow(
-        'WebSocket error'
-      );
+      await newClient().connect(linkTo('topic-a', KEY));
+      client.destroy();
       bridge.unreachable = false;
       await expect(client.connect(linkTo('topic-a', KEY))).rejects.toThrow(
         'Connection was already used'
