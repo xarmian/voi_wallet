@@ -196,21 +196,74 @@ const doneLoading = (loading: number): Partial<MessagesState> =>
 
 /**
  * A failed action's completion (TASK-460): nothing once a newer action owns
- * the flag, and no lastError onto another account's state.
+ * the flag, and no lastError onto another account's state. A load that failed
+ * while the app is locked was cut short by the lock: that is no failure.
  */
 function failedLoading(
   loading: number,
   userAddress: string,
+  friendAddress: string | null,
   error: unknown,
-  current: string | null
+  { currentUserAddress: current, failedLoads }: MessagesState
 ): Partial<MessagesState> {
   if (loading !== loadingOwner) return {};
-  if (current !== null && current !== userAddress) return { isLoading: false };
-  return {
-    lastError: error instanceof Error ? error.message : 'Unknown error',
+  if (!AppLockSignal.isUnlocked() || activeWalletAddress() !== userAddress)
+    return { isLoading: false };
+  const failed = {
+    failedLoads: {
+      ...failedLoads,
+      [loadKey(userAddress, friendAddress)]: loading,
+    },
     isLoading: false,
   };
+  if (current !== null && current !== userAddress) return failed;
+  return {
+    ...failed,
+    lastError: error instanceof Error ? error.message : 'Unknown error',
+  };
 }
+
+const loadKey = (userAddress: string, friendAddress: string | null) =>
+  friendAddress === null ? userAddress : `${userAddress}:${friendAddress}`;
+
+/** After a load that succeeded. One of all chats covers each of them. */
+function loadSucceeded(
+  userAddress: string,
+  friendAddress: string | null,
+  { failedLoads }: MessagesState
+): Partial<MessagesState> {
+  const key = loadKey(userAddress, friendAddress);
+  return {
+    lastError: null,
+    failedLoads: Object.fromEntries(
+      Object.entries(failedLoads).filter(
+        ([failed]) =>
+          failed !== key &&
+          (friendAddress !== null || !failed.startsWith(`${key}:`))
+      )
+    ),
+  };
+}
+
+/**
+ * The completion of a load whose account was not adopted. It failed when the
+ * saved chats can't be opened, and was replaced otherwise.
+ */
+const notAdopted = (
+  loading: number,
+  userAddress: string,
+  friendAddress: string | null,
+  state: MessagesState
+): Partial<MessagesState> =>
+  cacheUnavailable && state.currentUserAddress === userAddress
+    ? failedLoading(
+        loading,
+        userAddress,
+        friendAddress,
+        new Error("The saved chats couldn't be opened"),
+        state
+      )
+    : doneLoading(loading);
 
 /**
  * Persist only for the account the store holds (TASK-492). A wipe or a
@@ -244,7 +297,13 @@ interface MessagesState {
   isInitialized: boolean;
   isKeyRegistered: boolean | null; // Whether keyCheckedAddress has registered its messaging key; null: not known
   keyCheckedAddress: string | null; // The account isKeyRegistered is for, which may not be currentUserAddress
-  lastError: string | null;
+  lastError: string | null; // Why the last load failed, until one succeeds
+  /**
+   * The loads that failed and have not succeeded since: `address` for all of an
+   * account's chats, `address:friendAddress` for one of them. Each has a number
+   * that no other failure has.
+   */
+  failedLoads: Readonly<Record<string, number>>;
   pollingInterval: NodeJS.Timeout | null;
   // How far the account is synced. Its cursor moves only once the rows up to it
   // are saved, and is the incremental `afterId` (query `id > cursor`). A new
@@ -318,6 +377,7 @@ export const useMessagesStore = create<MessagesState>()(
     isKeyRegistered: null,
     keyCheckedAddress: null,
     lastError: null,
+    failedLoads: {},
     pollingInterval: null,
     syncState: { cursor: null },
     catchingUpAddress: null,
@@ -607,11 +667,13 @@ export const useMessagesStore = create<MessagesState>()(
       const loading = ++loadingOwner;
       const abandon = () => set(doneLoading(loading));
       try {
-        set({ isLoading: true, lastError: null });
+        // An earlier failure is true until a load succeeds.
+        set({ isLoading: true });
 
         // Merge only into this account's own threads, never into whichever
         // account the store last held (TASK-460).
-        if (!(await adoptAccount(userAddress, set, get))) return abandon();
+        if (!(await adoptAccount(userAddress, set, get)))
+          return set(notAdopted(loading, userAddress, friendAddress, get()));
 
         const ring = await MessagingService.getKeyRing(userAddress, { pin });
         const heldIds = () => confirmedIdsOf([get().threads[friendAddress]]);
@@ -668,18 +730,20 @@ export const useMessagesStore = create<MessagesState>()(
                 unreadCount: 0, // Reset when explicitly fetching
               },
             },
+            ...loadSucceeded(userAddress, friendAddress, get()),
             ...doneLoading(loading),
           });
 
           await persistThreads(userAddress, get().threads);
           await settleSends(userAddress, friendAddress);
         } else {
-          set(doneLoading(loading));
+          set({
+            ...loadSucceeded(userAddress, friendAddress, get()),
+            ...doneLoading(loading),
+          });
         }
       } catch (error) {
-        set(
-          failedLoading(loading, userAddress, error, get().currentUserAddress)
-        );
+        set(failedLoading(loading, userAddress, friendAddress, error, get()));
       }
     },
 
@@ -829,9 +893,11 @@ export const useMessagesStore = create<MessagesState>()(
       const loading = ++loadingOwner;
       const abandon = () => set(doneLoading(loading));
       try {
-        set({ isLoading: true, lastError: null });
+        // As in fetchThreadMessages, an earlier failure stays for now.
+        set({ isLoading: true });
 
-        if (!(await adoptAccount(userAddress, set, get))) return abandon();
+        if (!(await adoptAccount(userAddress, set, get)))
+          return set(notAdopted(loading, userAddress, null, get()));
 
         // Check key registration status
         const check = startKeyCheck(userAddress);
@@ -1021,11 +1087,14 @@ export const useMessagesStore = create<MessagesState>()(
           if (fetched.stop !== 'page-cap' && fetched.stop !== 'newest-window')
             break;
         }
-        set(doneLoading(loading));
+        set({
+          ...(get().currentUserAddress === userAddress &&
+            get().syncState === state &&
+            loadSucceeded(userAddress, null, get())),
+          ...doneLoading(loading),
+        });
       } catch (error) {
-        set(
-          failedLoading(loading, userAddress, error, get().currentUserAddress)
-        );
+        set(failedLoading(loading, userAddress, null, error, get()));
       } finally {
         if (get().catchingUpAddress === userAddress)
           set({ catchingUpAddress: null });
@@ -1099,6 +1168,8 @@ export const useMessagesStore = create<MessagesState>()(
         isInitialized: false,
         isKeyRegistered: null,
         keyCheckedAddress: null,
+        lastError: null,
+        failedLoads: {},
         syncState: { cursor: null },
         hiddenThreads: new Set<string>(),
         showHiddenThreads: false,
@@ -1131,6 +1202,7 @@ function resetMessages() {
     isKeyRegistered: null,
     keyCheckedAddress: null,
     lastError: null,
+    failedLoads: {},
     pollingInterval: null,
     syncState: { cursor: null },
     catchingUpAddress: null,
@@ -1461,6 +1533,18 @@ async function adoptAccount(
     ...(get().keyCheckedAddress === userAddress
       ? {}
       : { isKeyRegistered: null, keyCheckedAddress: null }),
+    // An earlier failure of this same account stays until a load succeeds.
+    ...(sameAccount
+      ? {}
+      : {
+          lastError: null,
+          failedLoads: Object.fromEntries(
+            Object.entries(get().failedLoads).filter(
+              ([key]) =>
+                key === userAddress || key.startsWith(`${userAddress}:`)
+            )
+          ),
+        }),
     hiddenThreads: storedHidden,
     showHiddenThreads: false, // Reset to default when switching accounts
   });

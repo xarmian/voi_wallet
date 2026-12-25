@@ -23,6 +23,7 @@ let mockMe = 'ME';
 const mockMessages: Message[] = [];
 const mockStore = {
   isInitialized: true,
+  failedLoads: {},
   get currentUserAddress() {
     return mockMe;
   },

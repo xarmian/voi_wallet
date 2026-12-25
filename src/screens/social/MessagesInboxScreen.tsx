@@ -146,6 +146,12 @@ function MessagesInbox() {
     (s) => s.toggleShowHiddenThreads
   );
   const hiddenThreads = useMessagesStore((s) => s.hiddenThreads);
+  // Only shown in place of the chats, so with chats it renders nothing again.
+  const hasNoThreads = sortedThreads.length === 0;
+  const loadFailed = useMessagesStore(
+    (s) => hasNoThreads && !!address && s.failedLoads[address] !== undefined
+  );
+  const isRetrying = useMessagesStore((s) => loadFailed && s.isLoading);
   const friends = useNetworkFriends(messagingNetworkId());
   const friendsInitialize = useFriendsStore((state) => state.initialize);
   const friendsIsInitialized = useFriendsStore((state) => state.isInitialized);
@@ -294,17 +300,21 @@ function MessagesInbox() {
     navigation.navigate('NewMessage');
   }, [navigation, canUseMessaging]);
 
-  // Handle refresh
-  const handleRefresh = async (groups?: InboxData) => {
-    if (!activeAccount?.address) return;
+  // Handle refresh. The store records a failed load instead of rejecting.
+  const handleRefresh = async (isListEmpty: boolean, groups?: InboxData) => {
+    if (!address) return;
+    const failure = () => useMessagesStore.getState().failedLoads[address];
+    const earlier = failure();
     setIsRefreshing(true);
     try {
-      await Promise.all([
-        fetchAllThreads(activeAccount.address, undefined, { recheck: true }),
+      const [, isTold] = await Promise.all([
+        fetchAllThreads(address, undefined, { recheck: true }),
         groups?.refresh(),
       ]);
-    } catch {
-      Alert.alert('Messages', 'Check your connection and try again.');
+      const hasFailed = failure() !== undefined && failure() !== earlier;
+      // Without any chats, the empty list says it.
+      if (hasFailed && !isTold && !(isListEmpty && hasNoThreads))
+        Alert.alert('Messages', 'Check your connection and try again.');
     } finally {
       setIsRefreshing(false);
     }
@@ -698,6 +708,29 @@ function MessagesInbox() {
       );
     }
 
+    if (loadFailed) {
+      return (
+        <GlassSurface level={2} style={styles.emptyCard}>
+          <ListEmptyState
+            icon="cloud-offline-outline"
+            title="Couldn't load messages"
+            subtitle="Check your connection and try again."
+            style={styles.emptyState}
+            action={
+              <GlassButton
+                variant="primary"
+                size="md"
+                label="Retry"
+                loading={isRetrying}
+                onPress={() => address && void fetchAllThreads(address)}
+                style={{ marginTop: theme.spacing.lg }}
+              />
+            }
+          />
+        </GlassSurface>
+      );
+    }
+
     if (searchQuery.trim()) {
       return (
         <GlassSurface level={2} style={styles.emptyCard}>
@@ -740,6 +773,10 @@ function MessagesInbox() {
     signerReady,
     isCheckingRegistration,
     isKeyRegistered,
+    loadFailed,
+    isRetrying,
+    address,
+    fetchAllThreads,
     isCatchingUp,
     searchQuery,
     styles,
@@ -914,7 +951,12 @@ function MessagesInbox() {
               canShowThreads ? (
                 <RefreshControl
                   refreshing={isRefreshing}
-                  onRefresh={() => void handleRefresh(groups)}
+                  onRefresh={() =>
+                    void handleRefresh(
+                      threadListData.length === 0 && !groups?.footer,
+                      groups
+                    )
+                  }
                   tintColor={theme.colors.primary}
                 />
               ) : undefined

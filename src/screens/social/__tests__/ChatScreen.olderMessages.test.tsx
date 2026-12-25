@@ -15,6 +15,7 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 const mockFetchOlder = jest.fn();
 const mockStore = {
   isInitialized: true,
+  failedLoads: {},
   syncState: { cursor: 9, floor: 0 },
   fetchThreadMessages: jest.fn(),
   fetchOlderMessages: (...args: unknown[]) => mockFetchOlder(...args),

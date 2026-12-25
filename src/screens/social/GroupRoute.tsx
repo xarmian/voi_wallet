@@ -186,14 +186,17 @@ export function useGroupAction(address: string) {
       useGroupsStore.getState().account === address,
     [address]
   );
+  /** Resolves true when the action failed and an alert said so. */
   return async (action: () => Promise<void>, after?: () => void) => {
-    if (!current()) return;
+    if (!current()) return false;
     try {
       await action();
       if (current()) after?.();
+      return false;
     } catch {
-      if (current())
-        Alert.alert('Messages', 'Check your connection and try again.');
+      if (!current()) return false;
+      Alert.alert('Messages', 'Check your connection and try again.');
+      return true;
     }
   };
 }

@@ -24,6 +24,7 @@ let mockHeldAccount: string | undefined;
 let mockFocused = true;
 const mockMessages: Message[] = [];
 const mockStore = {
+  failedLoads: {},
   isInitialized: true,
   get currentUserAddress() {
     return mockHeldAccount ?? mockMe;
