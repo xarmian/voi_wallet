@@ -33,15 +33,25 @@ import {
   AnimatedQRDecodeState,
 } from '@/services/remoteSigner/animatedQR';
 
+/** What onScan and onError say about a code: `false` refuses it. */
+export type ScanAnswer = void | false | Promise<void | false>;
+
 interface AnimatedQRScannerProps {
   /**
    * Called when a complete payload is decoded (static or animated). The scanner
-   * then stops, unless this returns `false`: it keeps reading, and ignores the
+   * then stops, unless this answers `false`: it keeps reading, and ignores the
    * refused code while that stays in front of the camera.
+   *
+   * The answer may be a promise. The scanner reads nothing until it resolves,
+   * and drops the answer if the scanner was reset or unmounted meanwhile.
    */
-  onScan: (data: string) => void | false | Promise<void>;
-  /** Called when scanning fails. `false` keeps the scanner reading, as above. */
-  onError?: (error: string) => void | false;
+  onScan: (data: string) => ScanAnswer;
+  /**
+   * Called when scanning fails, with the same answers as onScan. Without an
+   * answer, a single-frame code that can't be decoded doesn't stop the scanner:
+   * a promise only makes it wait.
+   */
+  onError?: (error: string) => ScanAnswer;
   /** Called when a frame is received (for progress updates) */
   onProgress?: (state: AnimatedQRDecodeState) => void;
   /** Custom overlay content */
@@ -111,6 +121,8 @@ export function AnimatedQRScanner({
   const hasCompletedRef = useRef<boolean>(false);
   // A frame of the last animated code that was refused.
   const refusedFrameRef = useRef<string | null>(null);
+  // Changes with every reset, so that a late answer can tell it is out of date.
+  const resetCountRef = useRef(0);
 
   // Reset decoder
   const resetDecoder = useCallback(() => {
@@ -120,6 +132,7 @@ export function AnimatedQRScanner({
     lastFrameRef.current = '';
     hasCompletedRef.current = false;
     refusedFrameRef.current = null;
+    resetCountRef.current += 1;
   }, []);
 
   const covered = useCoverPaused();
@@ -134,6 +147,9 @@ export function AnimatedQRScanner({
   // Initialize decoder on mount
   useEffect(() => {
     decoderRef.current = AnimatedQRService.createDecoder();
+    return () => {
+      resetCountRef.current += 1;
+    };
   }, []);
 
   // Auto-reset decoder when screen gains focus (handles back navigation after successful scan)
@@ -143,6 +159,34 @@ export function AnimatedQRScanner({
         resetDecoder();
       }
     }, [autoResetOnFocus, resetDecoder])
+  );
+
+  /** Applies what onScan or onError answered about the code of `frame`. */
+  const takeAnswer = useCallback(
+    (frame: string, answer: ScanAnswer) => {
+      const stopped = hasCompletedRef.current;
+      const resetCount = resetCountRef.current;
+      const apply = (result: void | false) => {
+        if (resetCountRef.current !== resetCount) return;
+        hasCompletedRef.current = stopped && result !== false;
+        if (result === false && AnimatedQRService.isMultipartURFrame(frame)) {
+          resetDecoder();
+          lastFrameRef.current = frame;
+          refusedFrameRef.current = frame;
+        }
+      };
+
+      if (typeof answer !== 'object') {
+        apply(answer);
+        return;
+      }
+      hasCompletedRef.current = true;
+      void answer.then(apply, (error) => {
+        apply();
+        throw error;
+      });
+    },
+    [resetDecoder]
   );
 
   // Handle barcode scan
@@ -199,17 +243,11 @@ export function AnimatedQRScanner({
 
           if (state.isComplete) {
             hasCompletedRef.current = true;
-            let outcome: ReturnType<typeof onScan> = undefined;
             // A code that holds no text is '': onScan refuses it.
             if (state.isSuccess && state.data !== undefined) {
-              outcome = onScan(state.data);
+              takeAnswer(data, onScan(state.data));
             } else if (state.error) {
-              outcome = onError?.(state.error);
-            }
-            if (outcome === false) {
-              resetDecoder();
-              lastFrameRef.current = data;
-              refusedFrameRef.current = data;
+              takeAnswer(data, onError?.(state.error));
             }
           }
         } else {
@@ -217,14 +255,17 @@ export function AnimatedQRScanner({
           try {
             const decoded = AnimatedQRService.decodeSinglePartUR(data);
             hasCompletedRef.current = true;
-            if (onScan(decoded) === false) hasCompletedRef.current = false;
+            takeAnswer(data, onScan(decoded));
           } catch (error) {
             console.error(
               '[AnimatedQRScanner] Single-part UR decode error:',
               redactError(error)
             );
-            onError?.(
-              error instanceof Error ? error.message : 'Failed to decode QR'
+            takeAnswer(
+              data,
+              onError?.(
+                error instanceof Error ? error.message : 'Failed to decode QR'
+              )
             );
           }
         }
@@ -232,10 +273,10 @@ export function AnimatedQRScanner({
         // Regular QR code (not UR-encoded)
         // Pass through directly
         hasCompletedRef.current = true;
-        if (onScan(data) === false) hasCompletedRef.current = false;
+        takeAnswer(data, onScan(data));
       }
     },
-    [onScan, onError, onProgress, resetDecoder]
+    [onScan, onError, onProgress, takeAnswer]
   );
 
   // Handle permission

@@ -18,6 +18,7 @@ import {
   TouchableOpacity,
   Platform,
   ActivityIndicator,
+  type AlertOptions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
@@ -31,9 +32,14 @@ import { useRemoteSignerStore } from '@/store/remoteSignerStore';
 import { useWalletStore } from '@/store/walletStore';
 import { RemoteSignerService } from '@/services/remoteSigner';
 import { isRemoteSignerRequest } from '@/types/remoteSigner';
+import type { AccountMetadata } from '@/types/wallet';
 import { getFromClipboard } from '@/utils/clipboard';
-import { filterOwnKeyAccounts } from '@/services/wallet/ownKeyCustody';
+import {
+  filterOwnKeyAccounts,
+  probeOwnKey,
+} from '@/services/wallet/ownKeyCustody';
 import { AnimatedQRScanner } from '@/components/remoteSigner';
+import { alertUntilClosed, useOneCodeAtATime } from './scanAnswers';
 
 // Cross-platform alert helper
 const showAlert = (
@@ -43,7 +49,8 @@ const showAlert = (
     text: string;
     onPress?: () => void;
     style?: 'default' | 'cancel' | 'destructive';
-  }[]
+  }[],
+  options?: AlertOptions
 ) => {
   if (Platform.OS === 'web') {
     if (buttons && buttons.length > 1) {
@@ -61,9 +68,46 @@ const showAlert = (
       buttons?.[0]?.onPress?.();
     }
   } else {
-    Alert.alert(title, message, buttons);
+    Alert.alert(title, message, buttons, options);
   }
 };
+
+/** Why a code was refused, as the alert says it. */
+interface Refusal {
+  title: string;
+  message: string;
+  canRetry?: boolean;
+}
+
+type KeyState = Awaited<ReturnType<typeof probeOwnKey>>;
+
+/**
+ * Whether this device can sign as each address: its accounts are probed now, so
+ * a rekeyed account that kept its own key counts. A key whose check failed is
+ * 'unresolved': it is not known to be missing.
+ */
+async function checkSignerKeys(
+  signers: ReadonlySet<string>,
+  accounts: readonly AccountMetadata[]
+): Promise<Map<string, KeyState>> {
+  const held = new Set(
+    (await filterOwnKeyAccounts(accounts)).map(({ address }) => address)
+  );
+  const keys = new Map<string, KeyState>();
+  for (const signer of signers) {
+    if (held.has(signer)) {
+      keys.set(signer, 'present');
+      continue;
+    }
+    // filterOwnKeyAccounts does not say why an account is left out.
+    const probes = await Promise.all(
+      accounts.filter(({ address }) => address === signer).map(probeOwnKey)
+    );
+    const states: KeyState[] = ['present', 'unresolved', 'absent'];
+    keys.set(signer, states.find((k) => probes.includes(k)) ?? 'absent');
+  }
+  return keys;
+}
 
 export default function SignRequestScannerScreen() {
   const tabBar = useTabBarLayout();
@@ -98,63 +142,52 @@ export default function SignRequestScannerScreen() {
     }
   };
 
-  const processQRData = useCallback(
-    async (data: string) => {
-      // This screen stays mounted under the ones it opens; a scan counts only
-      // while it is the focused screen.
-      if (!navigation.isFocused()) return;
-      if (isProcessing) return;
-      setIsProcessing(true);
-
+  /** Opens the review of the request in `data`, or says why it is refused. */
+  const openRequest = useCallback(
+    async (data: string): Promise<Refusal | undefined> => {
       try {
         // Decode the payload
         const payload = RemoteSignerService.decodePayload(data);
 
         // Verify it's a signing request
         if (!isRemoteSignerRequest(payload)) {
-          showAlert(
-            'Invalid QR Code',
-            'This QR code is not a transaction signing request.'
-          );
-          setIsProcessing(false);
-          return;
+          return {
+            title: 'Invalid QR Code',
+            message: 'This QR code is not a transaction signing request.',
+          };
         }
 
         // Validate the request (timestamp, duplicate check, etc.)
         const validation = validateRequest(payload);
         if (!validation.valid) {
-          showAlert(
-            'Invalid Request',
-            validation.error || 'Request validation failed'
-          );
-          setIsProcessing(false);
-          return;
+          return {
+            title: 'Invalid Request',
+            message: validation.error || 'Request validation failed',
+          };
         }
 
-        // Check if we have the keys for all signers. TASK-425 U2: probed now,
-        // so a REKEYED account that kept its own key counts.
-        const signableAddresses = new Set(
-          (await filterOwnKeyAccounts(accounts)).map((acc) => acc.address)
-        );
-        const missingSigners: string[] = [];
-        for (const txn of payload.txns) {
-          const signerAddr = txn.a || txn.s; // Use auth address if provided
-          if (!signableAddresses.has(signerAddr)) {
-            missingSigners.push(signerAddr);
-          }
-        }
-
-        if (missingSigners.length > 0) {
-          showAlert(
-            'Missing Keys',
-            `This device does not have the signing keys for:\n${missingSigners.slice(0, 3).join('\n')}${missingSigners.length > 3 ? `\n...and ${missingSigners.length - 3} more` : ''}`
-          );
-          setIsProcessing(false);
-          return;
-        }
+        // Check if we have the keys for all signers
+        const signers = payload.txns.map((txn) => txn.a || txn.s); // Use auth address if provided
+        const keys = await checkSignerKeys(new Set(signers), accounts);
 
         // Focus may have moved during the key lookup
         if (!navigation.isFocused()) return;
+
+        const missingSigners = signers.filter((s) => keys.get(s) === 'absent');
+        if (missingSigners.length > 0) {
+          return {
+            title: 'Missing Keys',
+            message: `This device does not have the signing keys for:\n${missingSigners.slice(0, 3).join('\n')}${missingSigners.length > 3 ? `\n...and ${missingSigners.length - 3} more` : ''}`,
+          };
+        }
+        if (signers.some((s) => keys.get(s) !== 'present')) {
+          return {
+            title: "Couldn't Check Keys",
+            message:
+              "This device couldn't check whether it has the signing keys. Try again.",
+            canRetry: true,
+          };
+        }
 
         // All validations passed - set as pending and navigate to review
         setPendingRequest(payload);
@@ -163,21 +196,40 @@ export default function SignRequestScannerScreen() {
         });
       } catch (error) {
         console.error('Failed to process QR data:', error);
-        showAlert(
-          'Invalid QR Code',
-          'Could not read the QR code. Make sure you are scanning a transaction signing request.'
-        );
-      } finally {
-        setIsProcessing(false);
+        return {
+          title: 'Invalid QR Code',
+          message:
+            'Could not read the QR code. Make sure you are scanning a transaction signing request.',
+        };
       }
     },
-    [isProcessing, validateRequest, accounts, setPendingRequest, navigation]
+    [validateRequest, accounts, setPendingRequest, navigation]
+  );
+
+  /** Answers `false` for a refused code, once its alert is closed. */
+  const processQRData = useCallback(
+    async (data: string): Promise<void | false> => {
+      let retry: boolean;
+      do {
+        // This screen stays mounted under the ones it opens; a scan counts only
+        // while it is the focused screen.
+        if (!navigation.isFocused()) return;
+        setIsProcessing(true);
+        const refusal = await openRequest(data);
+        setIsProcessing(false);
+        if (!refusal) return;
+        const { title, message, canRetry } = refusal;
+        retry = await alertUntilClosed(showAlert, title, message, canRetry);
+      } while (retry);
+      return false;
+    },
+    [navigation, openRequest]
   );
 
   const handlePasteFromClipboard = async () => {
     try {
       const text = await getFromClipboard();
-      if (text) {
+      if (text && !isProcessing) {
         processQRData(text.trim());
       }
     } catch {
@@ -221,7 +273,7 @@ export default function SignRequestScannerScreen() {
             imageData.height
           );
           if (code?.data) {
-            processQRData(code.data);
+            if (!isProcessing) processQRData(code.data);
           } else {
             showAlert(
               'No QR Code Found',
@@ -286,18 +338,22 @@ export default function SignRequestScannerScreen() {
     </View>
   );
 
+  const oneAtATime = useOneCodeAtATime();
+
   // Handle scan from AnimatedQRScanner (supports both static and animated QR)
   const handleAnimatedScan = useCallback(
-    (data: string) => {
-      if (isProcessing) return;
-      processQRData(data);
-    },
-    [isProcessing, processQRData]
+    (data: string) => oneAtATime(data, () => processQRData(data)),
+    [oneAtATime, processQRData]
   );
 
-  const handleScanError = useCallback((error: string) => {
-    showAlert('Scan Error', error);
-  }, []);
+  const handleScanError = useCallback(
+    (error: string) =>
+      oneAtATime(error, async () => {
+        await alertUntilClosed(showAlert, 'Scan Error', error);
+        return false as const;
+      }),
+    [oneAtATime]
+  );
 
   // Render camera UI using AnimatedQRScanner
   const renderCameraUI = () => {
