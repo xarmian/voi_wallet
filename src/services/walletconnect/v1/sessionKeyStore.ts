@@ -102,9 +102,13 @@ function parseKeys(raw: string): V1SessionKey[] {
  * here only. On iOS the read throws: the phone may be locked, and the keys are
  * readable again later. Elsewhere the item is lost (the Android adapter throws
  * when an item it recorded no longer decrypts), so the slot is deleted and
- * reads as empty.
+ * reads as empty, and `lost` says that it held something.
  */
-async function readSlot(): Promise<{ keys: V1SessionKey[]; stored: boolean }> {
+async function readSlot(): Promise<{
+  keys: V1SessionKey[];
+  stored: boolean;
+  lost?: boolean;
+}> {
   let raw: string | null;
   try {
     raw = await secureStorage.getItem(WC_V1_SESSION_KEY_SLOT);
@@ -112,7 +116,7 @@ async function readSlot(): Promise<{ keys: V1SessionKey[]; stored: boolean }> {
     if (Platform.OS === 'ios') throw error;
     console.warn('WC v1 SessionKeyStore: deleting an unreadable slot');
     await secureStorage.deleteItem(WC_V1_SESSION_KEY_SLOT).catch(() => {});
-    return { keys: [], stored: false };
+    return { keys: [], stored: false, lost: true };
   }
   return raw
     ? { keys: parseKeys(raw), stored: true }
@@ -156,10 +160,15 @@ export function putSessionKey(
     }
     if (wipedSince(epoch)) return false;
     let keys: V1SessionKey[];
+    let lost: boolean | undefined;
     try {
-      ({ keys } = await readSlot());
+      ({ keys, lost } = await readSlot());
     } catch (error) {
       if (!openKeys) throw error;
+      keys = [];
+      lost = true;
+    }
+    if (lost && openKeys) {
       console.warn('WC v1 SessionKeyStore: replacing an unreadable slot');
       keys = openKeys().filter((entry) => entry.topic !== topic);
     }

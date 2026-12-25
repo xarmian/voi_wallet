@@ -62,7 +62,6 @@ export class WalletConnectV1Client extends EventEmitter {
   private sessionData: WalletConnectV1SessionData | null = null;
   private clientId: string | null = null;
   private handshakeId: number = 0;
-  private handshakeTopic: string | null = null;
   private ended = false;
   // A client made before or during a wipe never stores anything after it.
   private readonly epoch = wipeEpoch();
@@ -99,7 +98,6 @@ export class WalletConnectV1Client extends EventEmitter {
         this.sessionData = restored;
         this.clientId = restored.clientId;
         this.handshakeId = restored.handshakeId;
-        this.handshakeTopic = restored.handshakeTopic;
       } else {
         // Every connection has its own client id: the same one again would let
         // two dApps see that they talk to the same wallet.
@@ -141,8 +139,8 @@ export class WalletConnectV1Client extends EventEmitter {
   }
 
   private listen(socket: WalletConnectV1WebSocket, topic: string): void {
-    socket.onTopicMessageWithMeta(topic, (payload, receivedOn) => {
-      void this.handleMessage(payload, receivedOn);
+    socket.onTopicMessage(topic, (payload) => {
+      void this.handleMessage(payload);
     });
   }
 
@@ -499,10 +497,7 @@ export class WalletConnectV1Client extends EventEmitter {
   /**
    * Handle incoming message
    */
-  private async handleMessage(
-    payloadString: string,
-    receivedOnTopic?: string
-  ): Promise<void> {
+  private async handleMessage(payloadString: string): Promise<void> {
     try {
       if (!this.config) {
         console.error('WC v1 Client: No config available');
@@ -530,10 +525,6 @@ export class WalletConnectV1Client extends EventEmitter {
         // A connection serves its first session request only. Another network
         // or dApp needs a new link.
         if (this.sessionData) return;
-        // Store the topic we received this on - we'll respond on the same topic
-        if (receivedOnTopic) {
-          this.handshakeTopic = receivedOnTopic;
-        }
         this.handleSessionRequest(request);
       } else if (isAlgoSignTxnRequest(request)) {
         await this.handleSignTxnRequest(request);

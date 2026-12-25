@@ -36,7 +36,7 @@ const makeTransport = (): jest.Mocked<CoordinatorTransport> => ({
     async (_id: number | string, _topic: string, _error: AnswerError) => {}
   ),
   rejectProposalV1: jest.fn(
-    async (_id: number | string, _error: AnswerError) => {}
+    async (_id: number | string, _topic: string, _error: AnswerError) => {}
   ),
 });
 const calls = () =>
@@ -226,10 +226,11 @@ it.each(exits)(
             { code, message }
           );
         else
-          expect(transport.rejectProposalV1).toHaveBeenLastCalledWith(ref.id, {
-            code,
-            message,
-          });
+          expect(transport.rejectProposalV1).toHaveBeenLastCalledWith(
+            ref.id,
+            ref.topic,
+            { code, message }
+          );
       }
     }
     expect(calls()).toBe(4);

@@ -1040,9 +1040,9 @@ export class WalletConnectService extends EventEmitter {
 
     try {
       // v1 first: a v1 session keeps the accounts retained at approval time,
-      // and its topic is never a v2 topic. Its numeric chain id must resolve to the SAME CAIP-2
-      // chain the caller is asking about (DR-11), otherwise it authorizes
-      // nothing here.
+      // and its topic is never a v2 topic. Its numeric chain id must resolve
+      // to the SAME CAIP-2 chain the caller is asking about (DR-11), otherwise
+      // it authorizes nothing here.
       const v1SessionData =
         WalletConnectV1Connections.getInstance().session(topic);
       if (v1SessionData) {

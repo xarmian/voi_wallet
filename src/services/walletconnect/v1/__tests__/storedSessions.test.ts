@@ -286,19 +286,22 @@ describe('stored v1 connections', () => {
       expect(storedKeys()).toHaveLength(2);
     });
 
-    it('on iOS an approval writes a new list with the keys of the open connections', async () => {
-      Platform.OS = 'ios';
-      state.slotUnreadable = false;
-      await start();
-      state.slotUnreadable = true;
-      await wallet.connect('topic-c', keyOf(3));
-      expect(storedKeys()).toEqual([
-        { topic: 'topic-a', key: keyOf(1) },
-        { topic: 'topic-b', key: keyOf(2) },
-        { topic: 'topic-c', key: keyOf(3) },
-      ]);
-      expect(storedTopics()).toEqual(['topic-a', 'topic-b', 'topic-c']);
-    });
+    it.each(['ios', 'android'] as const)(
+      'on %s an approval writes a new list with the keys of the open connections',
+      async (os) => {
+        Platform.OS = os;
+        state.slotUnreadable = false;
+        await start();
+        state.slotUnreadable = true;
+        await wallet.connect('topic-c', keyOf(3));
+        expect(storedKeys()).toEqual([
+          { topic: 'topic-a', key: keyOf(1) },
+          { topic: 'topic-b', key: keyOf(2) },
+          { topic: 'topic-c', key: keyOf(3) },
+        ]);
+        expect(storedTopics()).toEqual(['topic-a', 'topic-b', 'topic-c']);
+      }
+    );
 
     it('on iOS a removal writes nothing, and the next start cleans up', async () => {
       Platform.OS = 'ios';

@@ -306,13 +306,10 @@ export class WalletConnectV1WebSocket {
   }
 
   /**
-   * Register a message handler with topic info
+   * Register the message handler of a topic
    */
-  onTopicMessageWithMeta(
-    topic: string,
-    handler: (payload: string, topic: string) => void
-  ): void {
-    this.messageHandlers.set(topic, (payload) => handler(payload, topic));
+  onTopicMessage(topic: string, handler: WebSocketMessageHandler): void {
+    this.messageHandlers.set(topic, handler);
   }
 
   /**

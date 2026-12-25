@@ -56,7 +56,7 @@ const installSession = (
   internals.socket = {
     publishToTopic,
     destroy,
-    onTopicMessageWithMeta: jest.fn(),
+    onTopicMessage: jest.fn(),
     subscribeToTopic: jest.fn(async () => {}),
   };
   internals.clientId = `client-${peerId}`;
