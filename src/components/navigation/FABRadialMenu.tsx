@@ -347,6 +347,13 @@ export const FABRadialMenu: React.FC = () => {
     [navigation, activeAccount, closeMenu]
   );
 
+  // The backdrop is still there while the menu closes, and the second tap of a
+  // double tap on a card lands on it. Closing again would cancel the animation
+  // that opens the card's screen when it ends.
+  const handleBackdropPress = useCallback(() => {
+    if (isOpen.value) closeMenu();
+  }, [isOpen, closeMenu]);
+
   // Backdrop animated style
   const backdropAnimatedStyle = useAnimatedStyle(() => ({
     opacity: interpolate(menuProgress.value, [0, 1], [0, 0.65]),
@@ -389,7 +396,7 @@ export const FABRadialMenu: React.FC = () => {
         importantForAccessibility="no-hide-descendants"
         testID="fab-backdrop"
       >
-        <TouchableWithoutFeedback onPress={() => closeMenu()}>
+        <TouchableWithoutFeedback onPress={handleBackdropPress}>
           <View style={StyleSheet.absoluteFill} />
         </TouchableWithoutFeedback>
       </Animated.View>
