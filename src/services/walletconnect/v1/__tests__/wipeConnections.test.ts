@@ -75,8 +75,11 @@ describe('v1 connections and a wipe', () => {
     for (let i = 0; i < 5; i++) await pass();
   };
 
-  /** The wipe up to its storage sweep; `release` lets a held step go on. */
-  const wipe = async (release: () => void = () => {}) => {
+  /**
+   * The wipe with its storage sweep. `release` lets a held step go on: until
+   * then the reset must not settle. Returns the rows the sweep found.
+   */
+  const wipe = async (release?: () => void) => {
     openWipeWindow();
     runWipeResets();
     const reset = wallet.connections.resetForWipe();
@@ -85,12 +88,14 @@ describe('v1 connections and a wipe', () => {
     let settled = false;
     void reset.then(() => (settled = true));
     await flush();
-    release();
+    expect(settled).toBe(release === undefined);
+    release?.();
     await reset;
-    expect(settled).toBe(true);
+    const found = [...rows.values()];
     await platform.secureStorage.deleteItem(WC_V1_SESSION_KEY_SLOT);
     rows.clear();
     closeWipeWindow();
+    return found;
   };
 
   /** Also after every signal that could bring a connection back. */
@@ -127,7 +132,8 @@ describe('v1 connections and a wipe', () => {
     const slot = hold('slotWrite');
     wallet.connections.start();
     await slot.reached;
-    await wipe(slot.release);
+    // The load stops: it does not go on to write the row.
+    expect(JSON.parse((await wipe(slot.release))[0]).key).toBe(keyOf(1));
     expect(wallet.sockets()).toEqual([]);
     await expectNothingLeft();
   });

@@ -271,6 +271,21 @@ describe('stored v1 connections', () => {
       ]);
     });
 
+    it('on iOS leaves a pairing on the topic of a stored row alone when it loads later', async () => {
+      Platform.OS = 'ios';
+      await start();
+      const dapp = await wallet.pair('topic-a', keyOf(3), 3);
+      state.slotUnreadable = false;
+      appState('active');
+      await settle();
+      expect(wallet.topics()).toEqual(['topic-b']);
+      expect(wallet.openSockets()).toHaveLength(2);
+      await wallet.connections.rejectSession('topic-a', 3);
+      expect(await dapp.received()).toHaveLength(1);
+      expect(storedTopics()).toEqual(['topic-a', 'topic-b']);
+      expect(storedKeys()).toHaveLength(2);
+    });
+
     it('on iOS an approval writes a new list with the keys of the open connections', async () => {
       Platform.OS = 'ios';
       state.slotUnreadable = false;
@@ -327,11 +342,17 @@ describe('stored v1 connections', () => {
     store({ 'topic-a': keyOf(1), 'topic-b': keyOf(2) });
     const { loadStoredSessions } = require('../storedSessions');
     const { deleteV1Session } = require('../sessionCleanup');
+    const first = hold('keyList');
     const loading = loadStoredSessions(() => []);
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
-    await deleteV1Session('topic-a');
+    await first.reached;
+    // The rows are listed a second time once the sessions are read.
+    const second = hold('keyList');
+    first.release();
+    await second.reached;
+    const deleting = deleteV1Session('topic-a');
+    await settle();
+    second.release();
+    await deleting;
     expect(
       (await loading).map(
         ({ handshakeTopic }: { handshakeTopic: string }) => handshakeTopic

@@ -343,8 +343,11 @@ describe('a v1 connection that is reopened', () => {
   });
 
   it('replaces its socket when the network returns or changes, not on the first report', async () => {
-    await start();
+    store({ [A]: keyOf(1) });
+    wallet.connections.start();
+    await flush();
     expect(wallet.sockets()).toHaveLength(1);
+    report('wifi');
     report('wifi');
     expect(wallet.sockets()).toHaveLength(1);
     report('none', false);
