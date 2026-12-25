@@ -1,6 +1,6 @@
 import React from 'react';
 import { StyleSheet } from 'react-native';
-import { fireEvent, render } from '@testing-library/react-native';
+import { fireEvent, render, waitFor } from '@testing-library/react-native';
 
 import { FABRadialMenu } from '../FABRadialMenu';
 
@@ -11,8 +11,9 @@ jest.mock('@/store/groupsStore', () => ({
   useGroupUnreadCount: () => mockGroups,
 }));
 
+const mockNavigate = jest.fn();
 jest.mock('@react-navigation/native', () => ({
-  useNavigation: () => ({ navigate: jest.fn() }),
+  useNavigation: () => ({ navigate: mockNavigate }),
 }));
 
 jest.mock('react-native-safe-area-context', () => ({
@@ -33,7 +34,7 @@ jest.mock('@/store/walletStore', () => ({
   useActiveAccount: () => null,
 }));
 
-// The FAB's items follow the active network: Voi, which has them all.
+// The FAB's items follow the active network: Voi, which has all but Staking.
 jest.mock('@/store/networkStore', () => ({
   useCurrentNetworkConfig: () =>
     require('@/services/network/config').getNetworkConfig('voi-mainnet'),
@@ -174,8 +175,56 @@ describe('FABRadialMenu accessibility', () => {
 });
 
 describe('FABRadialMenu items', () => {
+  const LABELS = [
+    'Discover',
+    'Swap Tokens',
+    'Send Tokens',
+    'Receive Tokens',
+    'Claim Tokens',
+    'Messages',
+  ];
+
+  beforeEach(() => {
+    mockNavigate.mockClear();
+  });
+
   afterEach(() => {
     mockFontScale = 1;
+  });
+
+  // The closed menu's cards lie invisible behind the button. At a large text
+  // size they are wide enough to reach the tabs on either side of it.
+  it.each(LABELS)(
+    'leaves taps to the tab bar while closed: %s',
+    async (label) => {
+      mockFontScale = 2;
+      const { getByLabelText } = await render(<FABRadialMenu />);
+
+      await fireEvent.press(getByLabelText(label));
+
+      expect(mockNavigate).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(LABELS)('takes one tap while open: %s', async (label) => {
+    const { getByTestId, getByLabelText } = await render(<FABRadialMenu />);
+
+    await fireEvent.press(getByTestId('fab-button'));
+    await fireEvent.press(getByLabelText(label));
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
+
+    await fireEvent.press(getByLabelText(label));
+    expect(mockNavigate).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves taps to the tab bar again after the button closes it', async () => {
+    const { getByTestId, getByLabelText } = await render(<FABRadialMenu />);
+
+    await fireEvent.press(getByTestId('fab-button'));
+    await fireEvent.press(getByTestId('fab-button'));
+    await fireEvent.press(getByLabelText('Receive Tokens'));
+
+    expect(mockNavigate).not.toHaveBeenCalled();
   });
 
   it.each([

@@ -123,6 +123,8 @@ interface FABMenuItemProps {
   menuProgress: SharedValue<number>;
   layout: FabMenuLayout;
   reduced: boolean;
+  /** Takes taps only while the menu is open. */
+  open: boolean;
   onPress: () => void;
 }
 
@@ -133,6 +135,7 @@ const FABMenuItem: React.FC<FABMenuItemProps> = ({
   menuProgress,
   layout,
   reduced,
+  open,
   onPress,
 }) => {
   const { theme } = useTheme();
@@ -161,7 +164,12 @@ const FABMenuItem: React.FC<FABMenuItemProps> = ({
   });
 
   return (
-    <Animated.View style={[styles.menuItemWrapper, animatedStyle]}>
+    // While the menu is closed the card lies invisible behind the button, and at
+    // a large text size it reaches the tabs on either side.
+    <Animated.View
+      style={[styles.menuItemWrapper, animatedStyle]}
+      pointerEvents={open ? 'auto' : 'none'}
+    >
       <GlassCard
         variant="medium"
         padding="sm"
@@ -405,6 +413,7 @@ export const FABRadialMenu: React.FC = () => {
             menuProgress={menuProgress}
             layout={layout}
             reduced={reduced}
+            open={menuOpen}
             onPress={() => handleItemPress(item)}
           />
         ))}
