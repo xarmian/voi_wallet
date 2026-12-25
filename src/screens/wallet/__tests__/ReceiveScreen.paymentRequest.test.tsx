@@ -137,8 +137,19 @@ it('defaults to a held ASA and uses its decimals even at a zero balance', async 
   );
 });
 
-it('defaults to native for an unknown ID and offers only native and held ASAs', async () => {
+it('never requests the native token in place of one the account does not hold', async () => {
   mockAssetId = 77;
+  const view = await render(<ReceiveScreen />);
+  expect(view.queryByText('Request an amount')).toBeNull();
+  expect(
+    view.getByText(
+      "This account doesn't hold this token, so you can't request an amount of it."
+    )
+  ).toBeTruthy();
+  expect(view.getByTestId('qr')).toHaveTextContent(/^ADDR$/);
+});
+
+it('defaults to native without a requested asset and offers only native and held ASAs', async () => {
   const view = await openRequest('1');
   expect(view.getByText('Requesting 1 VOI')).toBeTruthy();
   await fireEvent.press(view.getByLabelText(/VOI.*change token/i));
