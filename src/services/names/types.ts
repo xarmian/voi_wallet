@@ -20,6 +20,6 @@ export interface NameProvider {
   searchNames(pattern: string): Promise<NameSearchResult[]>;
   getAvatarUrl(address: string, fullSize?: boolean): Promise<string | null>;
   isValidNameFormat(input: string): boolean;
-  /** Shown on Send when a name-shaped input resolves to nothing. */
+  /** Shown when a name typed as the recipient resolves to nothing. */
   readonly unresolvedMessage: string;
 }

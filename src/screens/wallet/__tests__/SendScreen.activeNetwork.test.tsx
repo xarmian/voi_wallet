@@ -950,6 +950,43 @@ describe('options from the active account balance', () => {
     expect(mockLoadAccountBalance).toHaveBeenCalledTimes(1);
   });
 
+  it('drops the resolved recipient as soon as the text changes', async () => {
+    mockCurrentNetwork = ALGO;
+    mockResolveAddressOrName.mockResolvedValue(PAYEE);
+    const screen = await render(<SendScreen />);
+    const input = screen.getByPlaceholderText('Enter address');
+    await fireEvent.changeText(input, 'alice.algo');
+    expect(await screen.findByText(/^Resolved: alice\.algo/)).toBeTruthy();
+    await fireEvent.changeText(screen.getByPlaceholderText(/^0\./), '1');
+    await settle();
+    const send = screen.getByRole('button', { name: 'Send Transaction' });
+    expect(send).toBeEnabled();
+
+    await fireEvent.changeText(input, 'bob.algo');
+    expect(send).toBeDisabled();
+    expect(screen.queryByText(/^Resolved/)).toBeNull();
+    await pressSend();
+    expect(Alert.alert).toHaveBeenCalledWith(
+      'Please wait',
+      'Resolving recipient name...'
+    );
+    expect(mockNavigate).not.toHaveBeenCalled();
+    await screen.unmount();
+  });
+
+  it('keeps showing the label of a scanned payment code as the name', async () => {
+    mockRouteParams = { qrResult: `voi://${PAYEE}?label=Shop` };
+    const screen = await render(<SendScreen />);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+    });
+    expect(screen.getByPlaceholderText('Enter address').props.value).toBe(
+      PAYEE
+    );
+    expect(screen.getByText('Resolved: Shop → AAAAAA...HFKQ')).toBeTruthy();
+    await screen.unmount();
+  });
+
   it('refuses Send when the asset is not held on the active network', async () => {
     mockRouteParams = { asset: '302190', networkId: VOI, recipient: PAYEE };
     const screen = await render(<SendScreen />);

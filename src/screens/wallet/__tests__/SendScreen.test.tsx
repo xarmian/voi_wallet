@@ -868,11 +868,6 @@ describe('SendScreen: a new payment request replaces the previous one', () => {
     mockRouteParams = { recipient: RECIPIENT_A, amount: '100000' };
     const screen = await render(<SendScreen />);
     await settle();
-    // Let the debounced recipient resolver settle on link 1's address.
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 600));
-    });
-    await settle();
 
     const pressSend = async () => {
       const send = mockButtonPress.get('Send Transaction');
@@ -886,43 +881,39 @@ describe('SendScreen: a new payment request replaces the previous one', () => {
         .filter((c) => c[0] === 'TransactionConfirmation')
         .map((c) => (c[1] as { recipient: string }).recipient);
 
-    // Link 2 arrives; Send is pressed before the resolver's debounce runs.
+    await pressSend();
+    expect(confirmedRecipients()).toEqual([RECIPIENT_A]);
+
+    // Link 2 arrives: Send goes to its recipient at once.
     await deliver(screen, { recipient: RECIPIENT_B, amount: '100000' });
     await pressSend();
-    expect(confirmedRecipients()).not.toContain(RECIPIENT_A);
-
-    // Once the resolver has run, Send goes to link 2's recipient.
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 600));
-    });
-    await settle();
-    await pressSend();
-    expect(confirmedRecipients()).toEqual([RECIPIENT_B]);
+    expect(confirmedRecipients()).toEqual([RECIPIENT_A, RECIPIENT_B]);
   });
 
-  it("never sends to the previous link's recipient when its resolution finishes late", async () => {
+  it("sends to the new link's recipient when the lookup of a typed name finishes late", async () => {
     mockActiveAccount = { id: 'a1', address: 'ADDR_VOI', type: 'standard' };
     mockBalances[VOI] = bal(VOI, 5_000_000n, 900_000n);
     mockAlgodAmounts = { [VOI]: 5_000_000n, [ALGO]: 3_000_000n };
-    // Link 1's recipient resolves only when the test says so.
+    // The typed name resolves only when the test says so.
     const lateA = makeDeferred<string>();
     jest
       .mocked(require('@/utils/address').resolveAddressOrName)
-      .mockImplementation((input: string) =>
-        input === RECIPIENT_A ? lateA.promise : Promise.resolve(input)
-      );
+      .mockImplementation(() => lateA.promise);
 
-    mockRouteParams = { recipient: RECIPIENT_A, amount: '100000' };
     const screen = await render(<SendScreen />);
     await settle();
-    // The debounce fires and link 1's resolution starts, still pending.
+    await fireEvent.changeText(
+      screen.getByPlaceholderText(RECIPIENT_PLACEHOLDER),
+      'alice.voi'
+    );
+    // The debounce fires and the lookup starts, still pending.
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 600));
     });
     await settle();
 
     await deliver(screen, { recipient: RECIPIENT_B, amount: '100000' });
-    // Link 1's resolution finishes after link 2 arrived.
+    // The lookup finishes after the link arrived.
     await act(async () => {
       lateA.resolve(RECIPIENT_A);
     });
@@ -940,13 +931,6 @@ describe('SendScreen: a new payment request replaces the previous one', () => {
         .filter((c) => c[0] === 'TransactionConfirmation')
         .map((c) => (c[1] as { recipient: string }).recipient);
 
-    await pressSend();
-    expect(confirmedRecipients()).not.toContain(RECIPIENT_A);
-
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 600));
-    });
-    await settle();
     await pressSend();
     expect(confirmedRecipients()).toEqual([RECIPIENT_B]);
   });
@@ -1610,16 +1594,11 @@ describe('canonical send recipients', () => {
     expect(view.getByPlaceholderText('Enter address').props.value).toBe(
       canonical
     );
-    // The prefill hands the resolver the canonical spelling, never the link's.
-    expect(resolver).toHaveBeenCalledWith(canonical, VOI);
-    expect(resolver).not.toHaveBeenCalledWith(alternatives[0], VOI);
+    expect(resolver).not.toHaveBeenCalled();
   });
 
-  it('settles after resolving a typed non-canonical address and confirms the canonical recipient', async () => {
+  it('takes a typed non-canonical address at once and confirms the canonical recipient', async () => {
     const { canonical, alternatives } = addressSpellings();
-    resolver.mockImplementation(
-      jest.requireActual('@/utils/address').resolveAddressOrName
-    );
     const view = await render(<SendScreen />);
     await fireEvent.changeText(
       view.getByPlaceholderText('Enter address'),
@@ -1629,21 +1608,13 @@ describe('canonical send recipients', () => {
       view.getByPlaceholderText(AMOUNT_PLACEHOLDER),
       '0.1'
     );
-    await flushDebounce();
-    await flushDebounce();
-    const calls = resolver.mock.calls.length;
-    expect(calls).toBeGreaterThan(0);
-    expect(calls).toBeLessThanOrEqual(2);
-    await act(async () => {
-      await jest.runOnlyPendingTimersAsync();
-    });
-    await flushDebounce();
-    expect(resolver).toHaveBeenCalledTimes(calls);
     await fireEvent.press(view.getByText('Send Transaction'));
     expect(mockNavigate).toHaveBeenCalledWith(
       'TransactionConfirmation',
       expect.objectContaining({ recipient: canonical })
     );
+    await flushDebounce();
+    expect(resolver).not.toHaveBeenCalled();
   });
 });
 

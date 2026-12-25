@@ -1,6 +1,5 @@
 import type { NameProvider } from '@/services/names/types';
 import { getNetworkConfig } from '@/services/network/config';
-import { getActiveNetworkId } from '@/services/network/activeNetwork';
 import algosdk from 'algosdk';
 import { NetworkId } from '@/types/network';
 import { shouldSkipForOffline } from '@/services/network/offline';
@@ -629,7 +628,4 @@ export class EnvoiService implements NameProvider {
   }
 }
 
-export function getEnvoi(): EnvoiService | null {
-  return EnvoiService.forNetwork(getActiveNetworkId());
-}
 export * from './types';

@@ -4,7 +4,8 @@
  * again right before their own submit. A switch in between ends the claim
  * with the network-changed text; nothing is submitted and the group is not
  * sent to recovery. Opened while another network is active, they offer the
- * switch first.
+ * switch first. A recipient other than the active account is resolved on the
+ * claims network, and the group always pays the recipient on screen.
  */
 import { lightTheme } from '@/constants/themes';
 import { expectPinnedAction } from '@/__tests__/fixtures/mockKeyboardAwareScrollView';
@@ -28,6 +29,7 @@ import { lapseEpoch } from '@/services/auth/flowLapse';
 import { setActiveNetworkResolver } from '@/services/network/activeNetwork';
 import { networkWithCapability } from '@/services/network/config';
 import { useNetworkStore } from '@/store/networkStore';
+import { useFriendsStore } from '@/store/friendsStore';
 import Claim from '../ClaimTokenScreen';
 import All from '../ClaimAllConfirmationScreen';
 
@@ -93,7 +95,6 @@ jest.mock('@/store/networkStore', () => {
     useNetworkStore: store,
     useCurrentNetwork: () =>
       store((state: { currentNetwork: string }) => state.currentNetwork),
-    useCurrentNetworkConfig: () => ({}),
   };
 });
 jest.mock('@/services/auth/transactionAuthController', () => ({
@@ -108,13 +109,18 @@ jest.mock(
     }
 );
 jest.mock('@/components/envoi/EnvoiProfileCard', () => () => null);
+const mockGetAddress = jest.fn();
+const mockSearchNames = jest.fn();
 jest.mock('@/services/envoi', () => ({
   __esModule: true,
-  getEnvoi: () => require('@/services/envoi').EnvoiService.forNetwork(),
   EnvoiService: {
     forNetwork: () => ({
       getName: async () => null,
       configureForNetwork: jest.fn(),
+      getAddress: (name: string) => mockGetAddress(name),
+      searchNames: (pattern: string) => mockSearchNames(pattern),
+      isValidNameFormat: (input: string) =>
+        /^[a-z0-9]{3,}(\.voi)?$/.test(input),
     }),
   },
 }));
@@ -133,7 +139,11 @@ jest.mock('@/components/common/NFTBackground', () => ({
   NFTBackground: MockView,
 }));
 jest.mock('@/components/common/UniversalHeader', () => () => null);
-jest.mock('@/components/account/AccountRecipientModal', () => () => null);
+let mockPickRecipient: (address: string, label?: string) => void;
+jest.mock('@/components/account/AccountRecipientModal', () => (p: any) => {
+  mockPickRecipient = p.onAccountSelect;
+  return null;
+});
 jest.mock('@/services/transactions/arc200', () => {
   const actual = jest.requireActual('@/services/transactions/arc200');
   return {
@@ -189,6 +199,8 @@ beforeEach(() => {
   mockNavigate.mockClear();
   mockDispatch.mockClear();
   mockGoBack.mockClear();
+  mockGetAddress.mockReset().mockResolvedValue(null);
+  mockSearchNames.mockReset().mockResolvedValue([]);
   mockParams = {
     claimableItem: item,
     items: [item],
@@ -445,5 +457,162 @@ it('reviews grouped totals, recipient, fee and atomic claim before opening signi
   expect(view.getByText(warning)).toHaveStyle({
     fontSize: lightTheme.typography.body.fontSize,
     color: lightTheme.colors.warning,
+  });
+});
+
+describe.each(screens)('%s to another recipient', (_name, Screen, label) => {
+  const ALICE = makeAddress(4);
+  const BOB = makeAddress(5);
+  const NICKNAME_TEXT = /^Matches one of your nicknames/;
+  const mom = {
+    id: 'friend_mom',
+    address: BOB,
+    nickname: 'Mom',
+    addedAt: 1,
+    isFavorite: false,
+    profileLastUpdated: 1,
+  };
+  const { initialize } = useFriendsStore.getState();
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    useFriendsStore.setState({ friends: [], isInitialized: true });
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+    useFriendsStore.setState({
+      friends: [],
+      isInitialized: false,
+      initialize,
+    });
+  });
+
+  const wait = (ms: number) =>
+    act(async () => {
+      await jest.advanceTimersByTimeAsync(ms);
+    });
+  type View = Awaited<ReturnType<typeof render>>;
+  const sendToSelf = (view: View, on: boolean) =>
+    fireEvent(view.getByRole('switch'), 'valueChange', on);
+  const input = (view: View) =>
+    view.getByPlaceholderText('Enter address or .voi name');
+  const type = (view: View, text: string) =>
+    fireEvent.changeText(input(view), text);
+  /** Who each group built so far pays. */
+  const paid = (): string[] =>
+    Screen === Claim
+      ? (Arc.buildArc200TransferFromGroup as jest.Mock).mock.calls.map(
+          ([transfer]) => transfer.to
+        )
+      : (Arc.buildBatchClaimTransactionGroup as jest.Mock).mock.calls.map(
+          ([transfers]) => transfers[0].to
+        );
+  async function opened() {
+    const view = await render(<Screen />);
+    await wait(0);
+    await sendToSelf(view, false);
+    return view;
+  }
+
+  it('drops the resolved address as soon as the text changes', async () => {
+    mockGetAddress.mockResolvedValue({ name: 'alice.voi', address: ALICE });
+    const view = await opened();
+    await type(view, 'alice.voi');
+    await wait(500);
+    expect(view.getByText(/^Resolved: alice\.voi/)).toBeTruthy();
+    expect(view.getByText(label)).toBeEnabled();
+
+    await type(view, 'bob.voi');
+    expect(view.getByText(label)).toBeDisabled();
+    expect(view.queryByText(/^Resolved/)).toBeNull();
+    await view.unmount();
+  });
+
+  it.each(['picked', 'pasted'])(
+    'claims to the %s address when an earlier lookup finishes late',
+    async (how) => {
+      let finishLookup!: (info: { name: string; address: string }) => void;
+      mockGetAddress.mockReturnValue(
+        new Promise((resolve) => {
+          finishLookup = resolve;
+        })
+      );
+      const view = await opened();
+      await type(view, 'alice.voi');
+      await wait(500);
+      expect(mockGetAddress).toHaveBeenCalledWith('alice.voi');
+
+      if (how === 'picked') await act(async () => mockPickRecipient(BOB));
+      else await type(view, BOB);
+      await wait(500);
+      await act(async () =>
+        finishLookup({ name: 'alice.voi', address: ALICE })
+      );
+      await wait(500);
+
+      expect(input(view).props.value).toBe(BOB);
+      expect(view.getByText(label)).toBeEnabled();
+      expect(paid().at(-1)).toBe(BOB);
+      expect(paid()).not.toContain(ALICE);
+      await view.unmount();
+    }
+  );
+
+  it('looks up no text that matches a saved nickname', async () => {
+    useFriendsStore.setState({ friends: [mom] });
+    const view = await opened();
+    await type(view, 'mom');
+    await wait(1500);
+    expect(mockGetAddress).not.toHaveBeenCalled();
+    expect(mockSearchNames).not.toHaveBeenCalled();
+    expect(view.getByText(NICKNAME_TEXT)).toBeTruthy();
+    expect(view.getByText(label)).toBeDisabled();
+    await view.unmount();
+  });
+
+  it('looks a name up only once the friends list has loaded', async () => {
+    useFriendsStore.setState({
+      isInitialized: false,
+      isLoading: true,
+      initialize: jest.fn(() => new Promise<void>(() => {})),
+    });
+    const view = await opened();
+    await type(view, 'alice.voi');
+    await wait(1500);
+    expect(mockGetAddress).not.toHaveBeenCalled();
+    expect(mockSearchNames).not.toHaveBeenCalled();
+    expect(useFriendsStore.getState().initialize).toHaveBeenCalled();
+
+    await act(async () =>
+      useFriendsStore.setState({
+        friends: [mom],
+        isInitialized: true,
+        isLoading: false,
+      })
+    );
+    await wait(500);
+    expect(mockGetAddress).toHaveBeenCalledWith('alice.voi');
+    await view.unmount();
+  });
+
+  it('pays the active account while "Send to myself" is on and keeps the typed name for later', async () => {
+    mockGetAddress.mockResolvedValue({ name: 'alice.voi', address: ALICE });
+    const view = await opened();
+    await type(view, 'alice.voi');
+
+    await sendToSelf(view, true);
+    await wait(1500);
+    expect(mockGetAddress).not.toHaveBeenCalled();
+    expect(mockSearchNames).not.toHaveBeenCalled();
+    expect(view.getByText(label)).toBeEnabled();
+    expect(paid().at(-1)).toBe(mockAccount.address);
+
+    await sendToSelf(view, false);
+    expect(view.getByText(label)).toBeDisabled();
+    expect(input(view).props.value).toBe('alice.voi');
+    await wait(500);
+    expect(view.getByText(/^Resolved: alice\.voi/)).toBeTruthy();
+    expect(paid().at(-1)).toBe(ALICE);
+    await view.unmount();
   });
 });

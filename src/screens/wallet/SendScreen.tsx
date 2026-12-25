@@ -1,19 +1,17 @@
-import { useNetworkFriends, useFriendsStore } from '@/store/friendsStore';
+import { useNetworkFriends } from '@/store/friendsStore';
 import { useAddressLabel } from '@/hooks/useAddressLabel';
 import { useAssetImageUrl } from '@/hooks/useAssetImageUrl';
+import { useRecipientResolver } from '@/hooks/useRecipientResolver';
 import { AddressName } from '@/components/social/AddressName';
 import {
   addressAccessibilityLabel,
   friendLabel,
-  matchesNickname,
   matchingFriends,
-  safeNetworkName,
   verifiedEnvoiName,
 } from '@/utils/friendLabel';
 import { columnStyle } from '@/constants/layout';
 import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import algosdk from 'algosdk';
 import {
   View,
   Text,
@@ -74,15 +72,11 @@ import {
 } from '@/services/network/config';
 import { NFTToken } from '@/types/nft';
 import { safeDappText, stripDappText } from '@/utils/dappText';
-import {
-  resolveAddressOrName,
-  isLikelyEnvoiName,
-  formatAddress,
-} from '@/utils/address';
+import { formatAddress } from '@/utils/address';
 import { isAlgorandPaymentUri, parseAlgorandUri } from '@/utils/algorandUri';
 import { canonicalAddress } from '@/utils/canonicalAddress';
 import { toErrorAlert } from '@/utils/errorMapping';
-import { getNameProvider, type NameSearchResult } from '@/services/names';
+import { getNameProvider } from '@/services/names';
 import AccountAvatar from '@/components/account/AccountAvatar';
 import AccountListModal from '@/components/account/AccountListModal';
 import AddAccountModal from '@/components/account/AddAccountModal';
@@ -201,9 +195,6 @@ async function validateAndPrice(
   return { errors, fee: priced.fee };
 }
 
-const NICKNAME_NOT_LOOKED_UP =
-  "Matches one of your nicknames, so it wasn't looked up. Choose the friend from contacts, or enter their address.";
-
 function SendForm() {
   const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
@@ -221,21 +212,20 @@ function SendForm() {
   // the form is remounted when the network changes.
   const selectedNetworkId: NetworkId = currentNetwork;
 
-  const [recipientInput, setRecipientInput] = useState('');
-  const [recipientAddress, setRecipientAddress] = useState('');
+  const {
+    input: recipientInput,
+    setInput: setRecipientInput,
+    choose: chooseRecipient,
+    address: recipientAddress,
+    name: resolvedName,
+    error: nameResolutionError,
+    isResolving: isResolvingName,
+    isSettled: isRecipientSettled,
+    searchResults,
+    isSearching: isSearchingNames,
+  } = useRecipientResolver(selectedNetworkId);
   const recipientLabel = useAddressLabel(recipientAddress);
-  // Typed text that is part of a private nickname never reaches the name
-  // service, so neither lookup below runs until the friends list is known:
-  // loaded, or failed to load (then no nickname is known to protect).
   const friends = useNetworkFriends(selectedNetworkId);
-  const friendsKnown = useFriendsStore(
-    (s) => s.isInitialized || (!s.isLoading && !!s.lastError)
-  );
-  const friendsInitialized = useFriendsStore((s) => s.isInitialized);
-  const initializeFriends = useFriendsStore((s) => s.initialize);
-  useEffect(() => {
-    if (!friendsInitialized) void initializeFriends();
-  }, [friendsInitialized, initializeFriends]);
   const [recipientInputFocused, setRecipientInputFocused] = useState(false);
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
@@ -246,15 +236,8 @@ function SendForm() {
     useState(false);
   const [isAccountRecipientModalVisible, setIsAccountRecipientModalVisible] =
     useState(false);
-  const [isResolvingName, setIsResolvingName] = useState(false);
-  const [nameResolutionError, setNameResolutionError] = useState<string | null>(
-    null
-  );
-  const [resolvedName, setResolvedName] = useState<string | null>(null);
-  const [searchResults, setSearchResults] = useState<NameSearchResult[]>([]);
   const friendMatches = useMemo(() => {
-    const trimmed = recipientInput.trim();
-    if (!trimmed || recipientAddress || canonicalAddress(trimmed)) return [];
+    if (recipientAddress) return [];
     return matchingFriends(friends, recipientInput);
   }, [friends, recipientInput, recipientAddress]);
   // An address has several valid spellings: compare canonical ones.
@@ -265,7 +248,6 @@ function SendForm() {
         (canonicalAddress(friend.address) ?? friend.address) === address
     );
   });
-  const [isSearchingNames, setIsSearchingNames] = useState(false);
   const [selectedAssetId, setSelectedAssetId] = useState<number | null>(null);
   const [showAssetSelector, setShowAssetSelector] = useState(false);
   const [signingLoading, setSigningLoading] = useState(true);
@@ -364,13 +346,6 @@ function SendForm() {
         setAmount('');
         setNote('');
         setIsNoteReadOnly(false);
-        setResolvedName(null);
-        // The resolved address is what Send actually sends to: clear it with
-        // the field, or the previous request's address stays the target until
-        // the debounced resolver catches up. Clearing it also re-runs the
-        // resolver when the new request names the same recipient.
-        setRecipientAddress('');
-        setNameResolutionError(null);
         setEstimatedFee(0);
         feeEstimateSeq.current += 1;
         setFeeRequestNonce((n) => n + 1);
@@ -379,10 +354,7 @@ function SendForm() {
     if (routeParams) {
       const recipient =
         routeParams.recipient && canonicalAddress(routeParams.recipient);
-      if (recipient) {
-        // The debounced resolver sets the send target from this input.
-        setRecipientInput(recipient);
-      }
+      if (recipient) chooseRecipient({ address: recipient });
       if (routeParams.amount && /^\d+$/.test(routeParams.amount)) {
         // routeParams.amount is RAW base units. Resolve the asset's real
         // decimals and convert base -> display exactly once. Native tokens
@@ -447,11 +419,6 @@ function SendForm() {
         if (routeParams.isXnote) {
           setIsNoteReadOnly(true);
         }
-      }
-      // label is display only, used for recipient name
-      if (routeParams.label && routeParams.recipient) {
-        const sanitizedLabel = routeParams.label.slice(0, 100); // Limit label length
-        setResolvedName(safeNetworkName(sanitizedLabel) ?? null);
       }
       // Fee parameter from ARC-0090 URI
       if (routeParams.fee && /^\d+$/.test(routeParams.fee)) {
@@ -950,214 +917,6 @@ function SendForm() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: updateFeeEstimate omitted on purpose (see the item-3 note above).
   }, [contextNftToken, recipientAddress]);
 
-  // Name resolution effect with debouncing.
-  //
-  // `isNameServiceEnabled` is read here but intentionally OMITTED
-  // from the dependency array. It is derived from the send's network, which is
-  // the active network and fixed for the life of this form (a network switch
-  // remounts it), so listing it would never re-run the resolution. The
-  // resolution (`resolveAddressOrName`), the name/address classification
-  // (`isLikelyEnvoiName`) and the type-ahead search below all use that same
-  // network. The resolved CONCRETE address is shown on this screen and again
-  // on the TransactionConfirmation screen before signing.
-  useEffect(() => {
-    // A resolution still in flight when the input or a new payment request
-    // changes is superseded: its result must not become the send target.
-    let cancelled = false;
-    const resolveRecipient = async () => {
-      if (!recipientInput.trim()) {
-        setRecipientAddress('');
-        setResolvedName(null);
-        setNameResolutionError(null);
-        setSearchResults([]);
-        setIsSearchingNames(false);
-        setIsResolvingName(false);
-        return;
-      }
-
-      const input = recipientInput.trim();
-
-      // Skip resolution if we already have a valid address that matches the input
-      if (recipientAddress && algosdk.isValidAddress(recipientAddress)) {
-        // If the input matches the resolved address or resolved name, don't re-resolve
-        if (
-          input === recipientAddress ||
-          (resolvedName && input === resolvedName)
-        ) {
-          setIsResolvingName(false);
-          return;
-        }
-      }
-
-      // A name lookup would send the typed text to the name service: wait
-      // for the friends list, and never send text from a private nickname.
-      if (isNameServiceEnabled && !canonicalAddress(input)) {
-        if (!friendsKnown) {
-          setRecipientAddress('');
-          setResolvedName(null);
-          setNameResolutionError(null);
-          setIsResolvingName(true);
-          return;
-        }
-        if (matchesNickname(friends, input)) {
-          setRecipientAddress('');
-          setResolvedName(null);
-          setNameResolutionError(NICKNAME_NOT_LOOKED_UP);
-          setIsResolvingName(false);
-          return;
-        }
-      }
-
-      try {
-        setIsResolvingName(true);
-        setNameResolutionError(null);
-
-        const resolvedAddress = await resolveAddressOrName(
-          input,
-          selectedNetworkId
-        );
-        if (cancelled) return;
-
-        if (resolvedAddress) {
-          setRecipientAddress(resolvedAddress);
-
-          // If it was a name that we resolved, save the name for display
-          if (
-            isNameServiceEnabled &&
-            isLikelyEnvoiName(input, selectedNetworkId)
-          ) {
-            setResolvedName(safeNetworkName(input) ?? null);
-          } else {
-            setResolvedName(null);
-          }
-        } else {
-          setRecipientAddress('');
-          setResolvedName(null);
-          if (
-            isNameServiceEnabled &&
-            isLikelyEnvoiName(input, selectedNetworkId)
-          ) {
-            setNameResolutionError(
-              getNameProvider(selectedNetworkId)?.unresolvedMessage ??
-                'Name not found'
-            );
-          } else {
-            setNameResolutionError('Invalid address');
-          }
-        }
-      } catch (error) {
-        if (cancelled) return;
-        console.error('Failed to resolve recipient:', error);
-        setRecipientAddress('');
-        setResolvedName(null);
-        setNameResolutionError('Failed to resolve');
-      } finally {
-        // A superseded run leaves the flag to the run that replaced it, which
-        // clears it on every exit path.
-        if (!cancelled) {
-          setIsResolvingName(false);
-        }
-      }
-    };
-
-    // Debounce the resolution
-    const timeoutId = setTimeout(resolveRecipient, 500);
-
-    return () => {
-      cancelled = true;
-      clearTimeout(timeoutId);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `isNameServiceEnabled` and `selectedNetworkId` intentionally omitted; the network is fixed for the life of this form.
-  }, [recipientInput, recipientAddress, resolvedName, friends, friendsKnown]);
-
-  useEffect(() => {
-    const trimmed = recipientInput.trim();
-
-    if (!trimmed || !isNameServiceEnabled) {
-      setSearchResults([]);
-      setIsSearchingNames(false);
-      return;
-    }
-
-    const normalized = trimmed.toLowerCase();
-
-    if (resolvedName && resolvedName.toLowerCase() === normalized) {
-      setSearchResults([]);
-      setIsSearchingNames(false);
-      return;
-    }
-
-    if (algosdk.isValidAddress(normalized)) {
-      setSearchResults([]);
-      setIsSearchingNames(false);
-      return;
-    }
-
-    const looksLikeName =
-      /^[a-z0-9-_.]+$/.test(normalized) && normalized.length >= 2;
-    // A private nickname typed here must not reach the name service.
-    if (
-      !looksLikeName ||
-      !friendsKnown ||
-      matchesNickname(friends, normalized)
-    ) {
-      setSearchResults([]);
-      setIsSearchingNames(false);
-      return;
-    }
-
-    let cancelled = false;
-
-    const runSearch = async () => {
-      try {
-        setIsSearchingNames(true);
-        // The send's network, the same one the resolution below uses.
-        const nameProvider = getNameProvider(selectedNetworkId);
-        const results = (await nameProvider?.searchNames(normalized)) ?? [];
-        if (cancelled) {
-          return;
-        }
-
-        const uniqueResults = results
-          .filter((result) => safeNetworkName(result.name))
-          .filter(
-            (result, index, arr) =>
-              arr.findIndex((item) => item.address === result.address) === index
-          )
-          .slice(0, 5);
-
-        setSearchResults(uniqueResults);
-      } catch (error) {
-        if (!cancelled) {
-          console.error('Failed to search names:', error);
-          setSearchResults([]);
-        }
-      } finally {
-        if (!cancelled) {
-          setIsSearchingNames(false);
-        }
-      }
-    };
-
-    const timeoutId = setTimeout(runSearch, 350);
-
-    return () => {
-      cancelled = true;
-      clearTimeout(timeoutId);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `isNameServiceEnabled` is derived from `selectedNetworkId`, which is in the deps, so a change of the send's network re-runs the search; the search only suggests names, and the sent address is the one the user picks and confirms.
-  }, [recipientInput, resolvedName, selectedNetworkId, friends, friendsKnown]);
-
-  const handleSearchResultSelect = (result: NameSearchResult) => {
-    const address = canonicalAddress(result.address);
-    setRecipientInput(result.name);
-    setResolvedName(safeNetworkName(result.name) ?? null);
-    setRecipientAddress(address ?? result.address);
-    setNameResolutionError(null);
-    setSearchResults([]);
-    setIsSearchingNames(false);
-  };
-
   const handleQRScan = () => {
     (navigation as any).navigate('QRScanner', {
       returnTo: {
@@ -1171,13 +930,7 @@ function SendForm() {
     address: string,
     accountLabel?: string
   ) => {
-    const recipient = canonicalAddress(address) ?? address;
-    setRecipientInput(recipient);
-    setRecipientAddress(recipient);
-    setResolvedName(safeNetworkName(accountLabel || null) ?? null);
-    setNameResolutionError(null);
-    setSearchResults([]);
-    setIsSearchingNames(false);
+    chooseRecipient({ address, name: accountLabel });
   };
 
   const handleAccountRecipientModalOpen = () => {
@@ -1196,9 +949,10 @@ function SendForm() {
             // Parse Algorand payment URI
             const parsed = parseAlgorandUri(qrData);
             if (parsed && parsed.isValid && parsed.address) {
-              setRecipientInput(parsed.address);
-              setRecipientAddress(parsed.address);
-              setNameResolutionError(null);
+              chooseRecipient({
+                address: parsed.address,
+                name: parsed.params.label,
+              });
 
               // If URI contains amount and matches our current asset context
               if (parsed.params.amount && parsed.params.asset) {
@@ -1251,11 +1005,6 @@ function SendForm() {
               if (parsed.params.note || parsed.params.xnote) {
                 setNote(parsed.params.xnote || parsed.params.note || '');
               }
-
-              // Set resolved name if label provided
-              if (parsed.params.label) {
-                setResolvedName(safeNetworkName(parsed.params.label) ?? null);
-              }
             }
           } else {
             // Plain address or a scheme without payment parameters.
@@ -1263,12 +1012,7 @@ function SendForm() {
               /^(algorand|voi|perawallet):\/\/([A-Z2-7]{58})$/
             );
             const address = canonicalAddress(match?.[2] ?? qrData);
-            if (address) {
-              setRecipientInput(address);
-              setRecipientAddress(address);
-              setNameResolutionError(null);
-              setResolvedName(null);
-            }
+            if (address) chooseRecipient({ address });
           }
 
           // Clear the qr result from navigation params
@@ -1281,7 +1025,13 @@ function SendForm() {
       if (params?.qrResult) {
         handleQRResult(params);
       }
-    }, [route.params, navigation, effectiveAssetId, getAssetDecimals])
+    }, [
+      route.params,
+      navigation,
+      effectiveAssetId,
+      getAssetDecimals,
+      chooseRecipient,
+    ])
   );
 
   const updateFeeEstimate = async () => {
@@ -1375,16 +1125,16 @@ function SendForm() {
       return;
     }
 
-    if (!recipientAddress.trim()) {
+    if (!isRecipientSettled) {
+      Alert.alert('Please wait', 'Resolving recipient name...');
+      return;
+    }
+
+    if (!recipientAddress) {
       Alert.alert(
         'Error',
         nameResolutionError || 'Invalid recipient address or name'
       );
-      return;
-    }
-
-    if (isResolvingName) {
-      Alert.alert('Please wait', 'Resolving recipient name...');
       return;
     }
 
@@ -1422,7 +1172,7 @@ function SendForm() {
         const { errors: validationErrors, fee } = await validateAndPrice(
           {
             from: activeAccount.address,
-            to: recipientAddress.trim(),
+            to: recipientAddress,
             amount: contextNftToken.asa ? 1 : 0,
             note: note || undefined,
             ...nftAsset(contextNftToken),
@@ -1438,7 +1188,7 @@ function SendForm() {
 
         // Navigate to transaction confirmation screen for NFT
         (navigation as any).navigate('TransactionConfirmation', {
-          recipient: recipientAddress.trim(),
+          recipient: recipientAddress,
           recipientName: resolvedName || undefined,
           amount: '1', // Display as 1 NFT
           assetSymbol:
@@ -1531,7 +1281,7 @@ function SendForm() {
       const { errors: validationErrors, fee } = await validateAndPrice(
         {
           from: activeAccount.address,
-          to: recipientAddress.trim(),
+          to: recipientAddress,
           amount: amountInBaseUnits,
           note: note || undefined,
           assetId: assetType === 'asa' ? assetOption.assetId : undefined,
@@ -1549,7 +1299,7 @@ function SendForm() {
 
       // Navigate to transaction confirmation screen
       (navigation as any).navigate('TransactionConfirmation', {
-        recipient: recipientAddress.trim(),
+        recipient: recipientAddress,
         recipientName: resolvedName || undefined,
         amount: amount,
         assetSymbol: getAssetSymbol(),
@@ -1814,7 +1564,7 @@ function SendForm() {
                   <Text style={styles.resolutionText}>Resolving name...</Text>
                 </View>
               )}
-              {isNameServiceEnabled && isSearchingNames && (
+              {isSearchingNames && (
                 <View style={styles.searchStatus}>
                   <ActivityIndicator size="small" color={themeColors.primary} />
                   <Text style={styles.searchStatusText}>
@@ -1849,9 +1599,7 @@ function SendForm() {
               )}
               {recipientLabel.kind !== 'nickname' &&
                 !resolvedName &&
-                recipientAddress &&
-                (!isNameServiceEnabled ||
-                  !isLikelyEnvoiName(recipientInput, selectedNetworkId)) && (
+                recipientAddress && (
                   <Text style={styles.addressText}>
                     {recipientAddress.slice(0, 6)}...
                     {recipientAddress.slice(-4)}
@@ -1920,7 +1668,9 @@ function SendForm() {
                         index === remoteMatches.length - 1 &&
                           styles.searchResultItemLast,
                       ]}
-                      onPress={() => handleSearchResultSelect(result)}
+                      onPress={() =>
+                        chooseRecipient({ ...result, input: result.name })
+                      }
                       activeOpacity={0.8}
                       accessible
                       accessibilityRole="button"
