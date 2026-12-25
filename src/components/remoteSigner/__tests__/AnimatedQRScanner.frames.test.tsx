@@ -1,4 +1,6 @@
 import React from 'react';
+import { UR, UREncoder } from '@ngraveio/bc-ur';
+import { encode } from 'cbor-sync';
 import { act, fireEvent, render } from '@testing-library/react-native';
 import { resetCoverForTests } from '@/utils/lockCover';
 import { REMOTE_SIGNER_CONSTANTS } from '@/types/remoteSigner';
@@ -175,6 +177,25 @@ describe('when onScan does not accept the code', () => {
     expect(onScan).toHaveBeenCalledTimes(1);
     expect(onProgress).not.toHaveBeenCalled();
     expect(view.queryByText('Receiving animated QR...')).toBeNull();
+
+    for (const frame of frames) await scan(view, frame);
+    expect(onScan).toHaveBeenCalledTimes(2);
+    expect(onScan).toHaveBeenLastCalledWith(payload);
+  });
+
+  it('refuses an animated code that holds no text, and reads the next one', async () => {
+    // Another hardware wallet's export is a map, not bytes.
+    const map = Object.fromEntries(
+      Array.from({ length: 200 }, (_, i) => [`key-${i}`, i * 7919])
+    );
+    const encoder = new UREncoder(new UR(encode(map)), 200, 0, 10);
+    const onScan = jest.fn((data: string) =>
+      data === payload ? undefined : (false as const)
+    );
+    const view = await render(<AnimatedQRScanner onScan={onScan} />);
+    for (let i = 0; i < encoder.fragmentsLength; i++)
+      await scan(view, encoder.nextPart());
+    expect(onScan).toHaveBeenCalledTimes(1);
 
     for (const frame of frames) await scan(view, frame);
     expect(onScan).toHaveBeenCalledTimes(2);

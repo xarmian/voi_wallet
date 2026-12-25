@@ -200,7 +200,8 @@ export function AnimatedQRScanner({
           if (state.isComplete) {
             hasCompletedRef.current = true;
             let outcome: ReturnType<typeof onScan> = undefined;
-            if (state.isSuccess && state.data) {
+            // A code that holds no text is '': onScan refuses it.
+            if (state.isSuccess && state.data !== undefined) {
               outcome = onScan(state.data);
             } else if (state.error) {
               outcome = onError?.(state.error);
