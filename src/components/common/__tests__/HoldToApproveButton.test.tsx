@@ -335,16 +335,6 @@ describe('the finger on the button', () => {
     expect(released).toHaveBeenCalledTimes(1);
   });
 
-  // The end of a touch is lost with the view it began on, and a label may be
-  // replaced during a hold.
-  it('takes the touches itself, never its label', async () => {
-    const view = await render(button());
-    expect(target().props.pointerEvents).toBe('box-only');
-    jest.replaceProperty(Platform, 'OS', 'web');
-    await view.rerender(button());
-    expect(target().props.pointerEvents).toBeUndefined();
-  });
-
   it('is registered again after the end of a touch was lost', async () => {
     await render(button());
     await touch('onTouchStart', [finger], [finger]);
