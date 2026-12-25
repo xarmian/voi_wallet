@@ -7,6 +7,7 @@ let mockName: {
   nameInfo: { name: string } | null;
   isLoading: boolean;
   failed: boolean;
+  checked: boolean;
 };
 jest.mock('@/store/walletStore', () => ({
   useActiveAccount: () => ({ id: 'a', address: 'ADDR', type: 'standard' }),
@@ -38,8 +39,10 @@ const NONE = 'You have not linked an Envoi name to this account yet.';
 const REGISTER = 'Register at envoi.sh';
 const FAILED = "Couldn't check your Envoi name.";
 
+beforeEach(() => mockReload.mockClear());
+
 it('says that a failed lookup could not be checked, with Retry', async () => {
-  mockName = { nameInfo: null, isLoading: false, failed: true };
+  mockName = { nameInfo: null, isLoading: false, failed: true, checked: false };
   const view = await render(<MyProfileScreen />);
   expect(view.getByText(FAILED)).toBeTruthy();
   expect(view.queryByText(NONE)).toBeNull();
@@ -49,18 +52,39 @@ it('says that a failed lookup could not be checked, with Retry', async () => {
 });
 
 it('claims nothing while the name is loading', async () => {
-  mockName = { nameInfo: null, isLoading: true, failed: false };
+  mockName = { nameInfo: null, isLoading: true, failed: false, checked: false };
   const view = await render(<MyProfileScreen />);
   for (const text of [FAILED, NONE, REGISTER])
     expect(view.queryByText(text)).toBeNull();
 });
 
+it('looks the name up when nobody has, and claims nothing until then', async () => {
+  mockName = {
+    nameInfo: null,
+    isLoading: false,
+    failed: false,
+    checked: false,
+  };
+  const view = await render(<MyProfileScreen />);
+  for (const text of [FAILED, NONE, REGISTER])
+    expect(view.queryByText(text)).toBeNull();
+  expect(mockReload).toHaveBeenCalledTimes(1);
+  // The lookup starts, fails and is not started again by itself.
+  mockName = { nameInfo: null, isLoading: true, failed: false, checked: false };
+  await view.rerender(<MyProfileScreen />);
+  mockName = { nameInfo: null, isLoading: false, failed: true, checked: false };
+  await view.rerender(<MyProfileScreen />);
+  expect(view.getByText(FAILED)).toBeTruthy();
+  expect(mockReload).toHaveBeenCalledTimes(1);
+});
+
 it('offers to register when the account has no name', async () => {
-  mockName = { nameInfo: null, isLoading: false, failed: false };
+  mockName = { nameInfo: null, isLoading: false, failed: false, checked: true };
   const view = await render(<MyProfileScreen />);
   expect(view.getByText(NONE)).toBeTruthy();
   expect(view.getByText(REGISTER)).toBeTruthy();
   expect(view.queryByText(FAILED)).toBeNull();
+  expect(mockReload).not.toHaveBeenCalled();
 });
 
 it('shows a known name', async () => {
@@ -68,6 +92,7 @@ it('shows a known name', async () => {
     nameInfo: { name: 'alice.voi' },
     isLoading: false,
     failed: false,
+    checked: true,
   };
   const view = await render(<MyProfileScreen />);
   expect(view.getByText('alice.voi')).toBeTruthy();

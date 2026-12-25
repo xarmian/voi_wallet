@@ -2,7 +2,7 @@ import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import Animated from 'react-native-reanimated';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import { getBlockExplorerUrl } from '@/utils/blockExplorer';
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Alert,
   Linking,
@@ -51,8 +51,22 @@ export default function MyProfileScreen() {
     nameInfo,
     isLoading: isNameLoading,
     failed: nameLookupFailed,
+    checked: nameChecked,
     reload: reloadEnvoiName,
   } = useAccountEnvoiName(activeAccount?.id || '');
+
+  // Home looks the name up only after the balance, which can take a while.
+  const accountId = activeAccount?.id;
+  useEffect(() => {
+    if (accountId && !nameChecked && !nameLookupFailed && !isNameLoading)
+      void reloadEnvoiName();
+  }, [
+    accountId,
+    nameChecked,
+    nameLookupFailed,
+    isNameLoading,
+    reloadEnvoiName,
+  ]);
 
   const [isRefreshing, setIsRefreshing] = useState(false);
 
@@ -257,8 +271,6 @@ export default function MyProfileScreen() {
                   Your Envoi profile is how friends find you on Voi.
                 </Text>
               </>
-            ) : isNameLoading ? (
-              <Text style={styles.helperText}>Checking your Envoi name...</Text>
             ) : nameLookupFailed ? (
               <>
                 <Text style={styles.helperText}>
@@ -273,6 +285,8 @@ export default function MyProfileScreen() {
                   style={{ marginTop: theme.spacing.sm }}
                 />
               </>
+            ) : isNameLoading || !nameChecked ? (
+              <Text style={styles.helperText}>Checking your Envoi name...</Text>
             ) : (
               <>
                 <Text style={styles.helperText}>

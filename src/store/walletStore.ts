@@ -2487,6 +2487,8 @@ export const useWalletStore = create<WalletState>()(
             [accountId]: {
               ...accountStates[accountId],
               isEnvoiLoading: false,
+              envoiNameFailed:
+                accountStates[accountId]?.envoiName === undefined,
             },
           },
         });
@@ -3441,6 +3443,7 @@ const envoiNameCache = new Map<
       nameInfo: NameInfo | null;
       isLoading: boolean;
       failed: boolean;
+      checked: boolean;
       reload: () => Promise<void>;
     };
   }
@@ -3473,6 +3476,8 @@ export const useAccountEnvoiName = (accountId: string) =>
       nameInfo: accountState.envoiName ?? null,
       isLoading: accountState.isEnvoiLoading,
       failed: !!accountState.envoiNameFailed,
+      // Until a lookup has answered, no name says nothing.
+      checked: accountState.envoiName !== undefined,
       reload: reloadFunction,
     });
 

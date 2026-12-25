@@ -1,8 +1,9 @@
+import { act, renderHook } from '@testing-library/react-native';
 import type { NameInfo } from '@/services/names';
 import { setActiveNetworkResolver } from '@/services/network/activeNetwork';
 import { NetworkId } from '@/types/network';
 import type { AccountMetadata, Wallet } from '@/types/wallet';
-import { useWalletStore } from '../walletStore';
+import { useAccountEnvoiName, useWalletStore } from '../walletStore';
 
 let mockNetworkId: NetworkId;
 const mockNfd = { lookUpName: jest.fn(), getNames: jest.fn() };
@@ -30,8 +31,11 @@ const mockUpdateAccountMetadata = jest.fn(
 );
 jest.mock('@/services/wallet', () => ({
   MultiAccountWalletService: {
-    getAccount: async (id: string) =>
-      mockAccounts.find((account) => account.id === id),
+    getAccount: async (id: string) => {
+      const found = mockAccounts.find((account) => account.id === id);
+      if (!found) throw new Error('Account not found');
+      return found;
+    },
     updateAccountMetadata: (update: Partial<AccountMetadata>) =>
       mockUpdateAccountMetadata(update),
   },
@@ -204,6 +208,34 @@ describe.each(['single', 'batch'])('%s lookup', (mode) => {
     mockEnvoi.lookUpName.mockResolvedValueOnce(null);
     await store().loadEnvoiName(id);
     expect(store().accountStates[id].envoiNameFailed).toBe(false);
+    jest.mocked(console.error).mockRestore();
+  });
+
+  it('tells an account that was never looked up from one without a name', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    setupWallet();
+    mockNetworkId = NetworkId.VOI_MAINNET;
+    const { result } = await renderHook(() => useAccountEnvoiName(id));
+    expect(result.current).toMatchObject({ checked: false, failed: false });
+
+    // The account can't be read: that is a failure, not an open question.
+    const saved = mockAccounts;
+    mockAccounts = [];
+    await act(async () => store().loadEnvoiName(id));
+    expect(result.current).toMatchObject({
+      checked: false,
+      failed: true,
+      isLoading: false,
+    });
+
+    mockAccounts = saved;
+    mockEnvoi.lookUpName.mockResolvedValueOnce(null);
+    await act(async () => store().loadEnvoiName(id));
+    expect(result.current).toMatchObject({
+      nameInfo: null,
+      checked: true,
+      failed: false,
+    });
     jest.mocked(console.error).mockRestore();
   });
 
