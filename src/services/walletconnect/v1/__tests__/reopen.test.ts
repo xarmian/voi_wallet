@@ -1,6 +1,7 @@
 // How a v1 connection gets its socket back: after its retries are used up,
 // after the background and after a network change. An open socket stays in use
-// until the one that replaces it is subscribed.
+// until the one that replaces it is subscribed. These run as the web, where a
+// socket also stays open in the background; background.test.ts has the apps.
 
 jest.mock('@/platform', () => require('./fakeStorage').platform);
 jest.mock(
@@ -23,6 +24,7 @@ jest.mock('expo-crypto', () => ({
     new Uint8Array(jest.requireActual('crypto').randomBytes(count)),
 }));
 
+import { Platform } from 'react-native';
 import { HandledStore } from '../../handledStore';
 import { RequestCoordinator } from '../../requestCoordinator';
 import { requestRefFor } from '../../requestRefs';
@@ -51,6 +53,7 @@ describe('a v1 connection that is reopened', () => {
   beforeEach(() => {
     jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask'] });
     resetStorage();
+    jest.replaceProperty(Platform, 'OS', 'web');
     controlAppState('active');
     jest.spyOn(console, 'warn').mockImplementation(() => {});
     jest.spyOn(console, 'error').mockImplementation(() => {});
@@ -114,6 +117,7 @@ describe('a v1 connection that is reopened', () => {
     expect(shown()).toEqual([7]);
     await wallet.connections.approveRequest(A, 7, ['signed']);
     expect(await dapp.received()).toEqual([
+      ONLINE_UPDATE,
       expect.objectContaining({ id: 7, result: ['signed'] }),
     ]);
   });
@@ -174,6 +178,7 @@ describe('a v1 connection that is reopened', () => {
     await wallet.connections.approveRequest(A, 8, ['signed']);
     expect(sentOn()).toBe(next);
     expect(await dapp.received()).toEqual([
+      ONLINE_UPDATE,
       expect.objectContaining({ id: 7 }),
       expect.objectContaining({ id: 8 }),
     ]);

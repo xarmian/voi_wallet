@@ -491,6 +491,7 @@ describe('a v1 pairing link', () => {
 
     bridge.unreachable = false;
     appState('background');
+    await flush();
     appState('active');
     await flush();
     expect(wallet.openSockets()).toHaveLength(1);

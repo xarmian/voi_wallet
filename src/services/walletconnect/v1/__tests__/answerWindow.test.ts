@@ -57,7 +57,7 @@ const installSession = (
     bridge: 'https://bridge',
     key: KEY,
   };
-  internals.socket = { publishToTopic, destroy };
+  internals.socket = { publishToTopic, ready: async () => {}, destroy };
   internals.sessionData = {
     handshakeTopic: topic,
     peerId,

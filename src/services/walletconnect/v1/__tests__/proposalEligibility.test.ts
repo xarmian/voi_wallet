@@ -45,6 +45,7 @@ it.each(['eligible', 'ineligible', 'error', 'unsupported'])(
       onTopicMessage: jest.fn(),
       subscribeToTopic: jest.fn(),
       publishToTopic: jest.fn(),
+      ready: async () => {},
     };
     const client = new WalletConnectV1Client();
     Object.assign(client, {

@@ -57,6 +57,7 @@ import {
   FakeWebSocket,
   installFakeBridge,
 } from '@/services/walletconnect/v1/__tests__/fakeBridge';
+import { controlAppState } from '@/services/walletconnect/v1/__tests__/harness';
 import { DeepLinkService } from '../index';
 
 const link = (topic: string) =>
@@ -93,6 +94,7 @@ describe('a link that is opened while a v1 pairing is connecting', () => {
     mockUrlListeners.length = 0;
     ({ bridge, restore } = installFakeBridge());
     bridge.holding = true;
+    controlAppState('active');
     service = new DeepLinkService();
     service.setNavigationRef(nav as unknown as NavigationContainerRef<any>);
     await service.initialize();

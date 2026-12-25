@@ -175,6 +175,21 @@ export class Wallet {
     return { dapp, socket, walletId };
   }
 
+  /**
+   * The process ends and a new one begins, over the same stores: the sockets
+   * close without a word, and nothing of the old one acts any more.
+   */
+  async restart(): Promise<Wallet> {
+    this.sockets().forEach((socket) => {
+      socket.onopen = socket.onmessage = socket.onerror = socket.onclose = null;
+      socket.close(1006);
+    });
+    await this.connections.resetForWipe();
+    const next = new Wallet(this.bridge);
+    next.dappSockets.push(...this.dappSockets);
+    return next;
+  }
+
   async close(): Promise<void> {
     await this.connections.resetForWipe();
     this.bridge.sockets.forEach((socket) => socket.close());

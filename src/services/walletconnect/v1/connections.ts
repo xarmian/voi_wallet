@@ -7,7 +7,7 @@
  */
 
 import { EventEmitter } from 'events';
-import { AppState, type AppStateStatus } from 'react-native';
+import { AppState, Platform, type AppStateStatus } from 'react-native';
 import { connectivity, isOffline } from '@/platform';
 import type { ConnectivityState } from '@/platform/types';
 import {
@@ -59,7 +59,15 @@ interface Pairing {
   /** Null once it has failed. */
   client: WalletConnectV1Client | null;
   timer: ReturnType<typeof setTimeout>;
+  /** When the timer is due (ms). It stands still while the app is frozen. */
+  dueAt: number;
 }
+
+/**
+ * Whether the connections close their sockets while the app is in the
+ * background. A page that is hidden goes on running.
+ */
+const closesInBackground = (): boolean => Platform.OS !== 'web';
 
 const isSameLink = (
   a: WalletConnectV1SessionConfig,
@@ -97,6 +105,9 @@ export class WalletConnectV1Connections extends EventEmitter {
    */
   start(): void {
     void this.load();
+  }
+
+  private listen(): void {
     if (this.listening) return;
     this.listening = true;
     // A start in any other state counts as one in the background.
@@ -110,6 +121,9 @@ export class WalletConnectV1Connections extends EventEmitter {
    * rejects, when they are here or could not be read.
    */
   load(): Promise<void> {
+    // Before the first connection is made: one that is made while the app is
+    // not in front opens its socket on `active`.
+    this.listen();
     if (this.loaded) return Promise.resolve();
     this.loading ??= this.restoreStored().finally(() => {
       this.loading = null;
@@ -211,11 +225,12 @@ export class WalletConnectV1Connections extends EventEmitter {
       () =>
         this.failPairing(
           client,
-          client.isBridgeOpen() ? 'unanswered' : 'unreachable'
+          client.isBridgeOpen() || this.isAway() ? 'unanswered' : 'unreachable'
         ),
       V1_PAIRING_WAIT_MS
     );
-    this.pairing = { link, client, timer };
+    const dueAt = Date.now() + V1_PAIRING_WAIT_MS;
+    this.pairing = { link, client, timer, dueAt };
     this.showPairing(CONNECTING);
     void client.connect(link);
   }
@@ -249,6 +264,7 @@ export class WalletConnectV1Connections extends EventEmitter {
 
   private add(topic: string): WalletConnectV1Client {
     const client = new WalletConnectV1Client(this.openKeys);
+    if (this.isAway()) client.pause();
     this.clients.set(topic, client);
     const isHeld = () => this.clients.get(topic) === client;
     const forward = (event: WalletConnectV1Event) =>
@@ -363,13 +379,45 @@ export class WalletConnectV1Connections extends EventEmitter {
     await this.openClient(topic).disconnect();
   }
 
+  /**
+   * Keep the socket on `topic` open until an answer that is still being
+   * prepared is out; the returned function ends that.
+   */
+  holdSocket(topic: string): () => void {
+    return this.clients.get(topic)?.holdSocket() ?? (() => {});
+  }
+
+  /** The app is not in front, and the sockets are closed then. */
+  private isAway(): boolean {
+    return closesInBackground() && AppState.currentState !== 'active';
+  }
+
+  private pauseAll = (): void => {
+    if (!this.isAway()) return;
+    for (const client of this.clients.values()) client.pause();
+  };
+
+  private resumeAll(): void {
+    const { pairing } = this;
+    if (pairing?.client && Date.now() >= pairing.dueAt)
+      this.failPairing(pairing.client, 'unanswered');
+    for (const client of this.clients.values()) client.resume();
+  }
+
   private onAppState = (state: AppStateStatus): void => {
     if (state === 'background') {
       this.backgroundSince ??= Date.now();
+      // After the other listeners of this event: a review that ends with it
+      // holds the socket for its answer.
+      queueMicrotask(this.pauseAll);
       return;
     }
     if (state !== 'active') return;
     void this.load();
+    if (closesInBackground()) {
+      this.resumeAll();
+      return;
+    }
     // Inactive alone (Face ID, the control center) leaves the sockets as is.
     if (this.backgroundSince === null) return;
     const away = Date.now() - this.backgroundSince;

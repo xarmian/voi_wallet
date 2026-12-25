@@ -45,6 +45,10 @@ export class WalletConnectV1WebSocket {
   private connectionTimeout: ReturnType<typeof setTimeout> | null = null;
   private switchTimeout: ReturnType<typeof setTimeout> | null = null;
   private subscribeWaits = new Map<ReturnType<typeof setTimeout>, () => void>();
+  // Callers of ready().
+  private readyWaits = new Set<() => void>();
+  // While set, no socket is opened.
+  private paused = false;
   private ended = false;
   // Settles `connect()`: with the first open, the first failure, or destroy().
   private pendingConnect: {
@@ -78,8 +82,60 @@ export class WalletConnectV1WebSocket {
     if (this.ended) return Promise.reject(new Error('WebSocket closed'));
     return new Promise((resolve, reject) => {
       this.pendingConnect = { resolve, reject };
-      this.openSocket();
+      if (!this.paused) this.openSocket();
     });
+  }
+
+  /**
+   * Close the connection at once, after what was already sent on it, and open
+   * no socket until resume().
+   */
+  pause(): void {
+    if (this.ended || this.paused) return;
+    this.paused = true;
+    this.clearSocketTimers();
+    this.clearReconnect();
+    if (this.opening) this.letGo(this.opening);
+    if (this.socket) this.letGo(this.socket);
+  }
+
+  /** Open the connection again, unless it is open: also without a pause(). */
+  resume(): void {
+    this.paused = false;
+    this.reopen();
+  }
+
+  /**
+   * Resolves when a message can be sent, or when that can't be waited for: the
+   * socket that was opening is lost, or none is opening. A paused connection is
+   * waited for.
+   */
+  ready(): Promise<void> {
+    const waits =
+      !this.ended &&
+      !this.isConnected() &&
+      (this.paused || this.connecting() !== null);
+    if (!waits) return Promise.resolve();
+    return new Promise((resolve) => this.readyWaits.add(resolve));
+  }
+
+  private settleReady(): void {
+    const waits = [...this.readyWaits];
+    this.readyWaits.clear();
+    waits.forEach((resolve) => resolve());
+  }
+
+  /** The socket that is opening, if there is one. */
+  private connecting(): WebSocket | null {
+    if (this.opening) return this.opening;
+    return this.socket?.readyState === WebSocket.CONNECTING
+      ? this.socket
+      : null;
+  }
+
+  private clearReconnect(): void {
+    if (this.reconnectTimeout) clearTimeout(this.reconnectTimeout);
+    this.reconnectTimeout = null;
   }
 
   /**
@@ -87,16 +143,11 @@ export class WalletConnectV1WebSocket {
    * count of retries anew and never opens a second socket while one is opening.
    */
   reopen(reason: ReopenReason = 'check'): void {
-    if (this.ended) return;
+    if (this.ended || this.paused) return;
     this.reconnectAttempts = 0;
-    if (this.reconnectTimeout) {
-      clearTimeout(this.reconnectTimeout);
-      this.reconnectTimeout = null;
-    }
+    this.clearReconnect();
 
-    const connecting =
-      this.opening ??
-      (this.socket?.readyState === WebSocket.CONNECTING ? this.socket : null);
+    const connecting = this.connecting();
     if (connecting) {
       if (reason !== 'network') return;
       this.letGo(connecting);
@@ -145,6 +196,7 @@ export class WalletConnectV1WebSocket {
       console.error('WC v1 WebSocket: Failed to create socket');
       const error = new Error('WebSocket error');
       this.settleConnect(error);
+      this.settleReady();
       // No retry follows. An open socket that was to be replaced stays in use.
       if (!this.isOpen(this.socket)) this.errorHandler?.(error);
       return;
@@ -180,6 +232,7 @@ export class WalletConnectV1WebSocket {
         );
       }
       this.settleConnect();
+      this.settleReady();
       this.openHandler?.();
     };
 
@@ -232,6 +285,7 @@ export class WalletConnectV1WebSocket {
     if (this.socket) this.letGo(this.socket);
     if (retry) this.scheduleReconnect();
     this.settleConnect(error);
+    this.settleReady();
   }
 
   /**
@@ -240,10 +294,7 @@ export class WalletConnectV1WebSocket {
   destroy(): void {
     this.ended = true;
     this.clearSocketTimers();
-    if (this.reconnectTimeout) {
-      clearTimeout(this.reconnectTimeout);
-      this.reconnectTimeout = null;
-    }
+    this.clearReconnect();
     if (this.opening) this.letGo(this.opening);
     if (this.socket) this.letGo(this.socket);
     this.messageHandlers.clear();
@@ -251,6 +302,7 @@ export class WalletConnectV1WebSocket {
     this.errorHandler = null;
     this.openHandler = null;
     this.settleConnect(new Error('WebSocket closed'));
+    this.settleReady();
     const waits = [...this.subscribeWaits];
     this.subscribeWaits.clear();
     waits.forEach(([timer, resolve]) => {

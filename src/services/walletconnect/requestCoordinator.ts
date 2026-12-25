@@ -98,6 +98,11 @@ export interface CoordinatorTransport {
     topic: string,
     error: AnswerError
   ): Promise<void>;
+  /**
+   * Keep the v1 connection on `topic` open until the returned function is
+   * called: it closes when the app goes to the background.
+   */
+  holdV1?(topic: string): () => void;
 }
 
 export type Admission =
@@ -223,7 +228,9 @@ export class RequestCoordinator {
     const wasReset = () => this.generation !== generation;
     try {
       await this.store.load();
-      if (wasReset()) return { action: 'suppressed', reason: 'handled' };
+      // Its session may have ended meanwhile, which needs no answer.
+      if (wasReset() || this.closed.has(key))
+        return { action: 'suppressed', reason: 'handled' };
       if (this.store.isHandled(ref)) {
         this.closed.add(key);
         if (!this.answered.has(key)) {
@@ -349,6 +356,21 @@ export class RequestCoordinator {
   }
 
   async settle(
+    ref: RequestRef,
+    reason: ExitReason
+  ): Promise<'settled' | 'already-settled'> {
+    // Before the first await: leaving the app ends a review, and closes the
+    // connection its answer goes out on.
+    const release =
+      ref.version === 1 ? this.transport.holdV1?.(ref.topic) : undefined;
+    try {
+      return await this.settleHeld(ref, reason);
+    } finally {
+      release?.();
+    }
+  }
+
+  private async settleHeld(
     ref: RequestRef,
     reason: ExitReason
   ): Promise<'settled' | 'already-settled'> {
@@ -481,10 +503,18 @@ export class RequestCoordinator {
   }
 
   async onSessionEnded(topic: string): Promise<void> {
+    // A request still being admitted counts too: it may have come right before
+    // the end. It is closed here, so its admission opens nothing.
+    const refs = [
+      ...[...this.open.values(), ...this.released.values()].map(
+        (entry) => entry.ref
+      ),
+      ...this.admitting.values(),
+    ];
     await Promise.all(
-      [...this.open.values(), ...this.released.values()]
-        .filter((entry) => entry.ref.topic === topic)
-        .map((entry) => this.settle(entry.ref, 'session-ended'))
+      refs
+        .filter((ref) => ref.topic === topic)
+        .map((ref) => this.settle(ref, 'session-ended'))
     );
   }
 

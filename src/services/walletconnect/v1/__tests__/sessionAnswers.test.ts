@@ -55,6 +55,7 @@ const installSession = (
   };
   internals.socket = {
     publishToTopic,
+    ready: async () => {},
     destroy,
     onTopicMessage: jest.fn(),
     subscribeToTopic: jest.fn(async () => {}),
