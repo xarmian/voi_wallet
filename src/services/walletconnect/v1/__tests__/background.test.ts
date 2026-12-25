@@ -535,6 +535,36 @@ describe('v1 connections and the background', () => {
         }
       );
 
+      // No timer has run since, so the new one has not taken over yet.
+      it.each([
+        ['before the app hears of the return', false],
+        ['after the return', true],
+      ])(
+        'the new one is replaced too after a long time: an answer %s',
+        async (_name, returned) => {
+          const { dapp, release } = await holdAndLeave();
+          report('cellular');
+          await flush();
+          const second = wallet.openSockets()[1];
+          die(second);
+          freeze(HOUR);
+          bridge.holding = true;
+          if (returned) appState('active');
+          const answering = wallet.connections.approveRequest(A, 7, ['signed']);
+          await flush();
+          expect(await dapp.received()).toHaveLength(1);
+          expect(wallet.sockets()).toHaveLength(3);
+          wallet.sockets()[2].open();
+          await answering;
+          expect((await dapp.received()).slice(1)).toEqual([SIGNED_7]);
+          if (!returned) appState('active');
+          release();
+          await pass(100);
+          expect(second.readyState).toBe(FakeWebSocket.CLOSED);
+          expect(wallet.openSockets()).toEqual([wallet.sockets()[2]]);
+        }
+      );
+
       it('closes with the one that is still opening when the hold ends', async () => {
         const { release } = await holdAndLeave();
         bridge.holding = true;

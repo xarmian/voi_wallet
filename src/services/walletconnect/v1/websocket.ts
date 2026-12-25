@@ -106,7 +106,15 @@ export class WalletConnectV1WebSocket {
    */
   resume(reason: ReopenReason = 'check'): void {
     this.paused = false;
-    if (reason !== 'check') this.doubted = this.socket;
+    if (reason !== 'check') {
+      // A socket that opened in the background may be as dead by now as the
+      // one before it, and the timer of its switch has not run there.
+      if (this.isOpen(this.opening)) {
+        this.clearSocketTimers();
+        this.switchTo(this.opening);
+      }
+      this.doubted = this.socket;
+    }
     this.reopen(reason);
   }
 
