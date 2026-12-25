@@ -21,12 +21,13 @@ export const proposalRefFor = (proposal: {
 });
 
 export const v1ProposalRefFor = (sessionRequest: {
+  topic: string;
   id?: number | string;
 }): RequestRef => ({
   version: 1,
   kind: 'proposal',
-  topic: 'v1-proposal',
-  id: sessionRequest?.id ?? 'v1',
+  topic: sessionRequest.topic,
+  id: sessionRequest.id ?? 'v1',
 });
 
 export const requestExpiryOf = (event: {

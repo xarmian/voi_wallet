@@ -13,7 +13,6 @@ import {
   reviewGrant,
   walletConnectProposalKey,
   walletConnectRequestKey,
-  walletConnectV1ProposalKey,
 } from '@/services/auth/reviewGrant';
 import type { QueueItem } from '@/services/walletconnect/requestQueue';
 
@@ -148,9 +147,9 @@ const reviewed = [
     ref: { version: 2, kind: 'proposal', topic: 'pairing', id: 7 } as const,
   },
   {
-    key: walletConnectV1ProposalKey('peer-9'),
-    ref: { version: 1, kind: 'proposal', topic: 'v1-proposal', id: 5 } as const,
-    payload: { id: 5, peerId: 'peer-9' },
+    key: walletConnectProposalKey('v1-pairing', 5),
+    ref: { version: 1, kind: 'proposal', topic: 'v1-pairing', id: 5 } as const,
+    payload: { id: 5, topic: 'v1-pairing' },
   },
 ];
 // Never granted: a settled item still queued, a result card, an unrelated key.

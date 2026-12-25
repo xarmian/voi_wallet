@@ -4,6 +4,7 @@
  */
 
 export { WalletConnectV1Client } from './client';
+export { WalletConnectV1Connections } from './connections';
 export * from './types';
 export * from './config';
 export { generateClientId } from './crypto';

@@ -39,7 +39,8 @@ jest.mock('@/platform', () => ({
 }));
 
 import { deleteV1Session, deleteV1Sessions } from '../sessionCleanup';
-import { writeSessionKey, readSessionKey } from '../sessionKeyStore';
+import { putSessionKey, readSessionKeys } from '../sessionKeyStore';
+import { wipeEpoch } from '@/services/wipe/gate';
 import { WC_V1_SESSION_STORAGE_KEY, WC_V1_SESSION_KEY_SLOT } from '../config';
 
 const KEY_A = 'a1b2c3d4'.repeat(8);
@@ -47,6 +48,11 @@ const KEY_B = 'b1c2d3e4'.repeat(8);
 const TOPIC_A = 'topic-a';
 const TOPIC_B = 'topic-b';
 const rowKey = (t: string) => `${WC_V1_SESSION_STORAGE_KEY}:${t}`;
+
+const writeSessionKey = (topic: string, key: string) =>
+  putSessionKey(topic, key, wipeEpoch());
+const readSessionKey = async (topic: string) =>
+  (await readSessionKeys()).find((entry) => entry.topic === topic)?.key ?? null;
 
 beforeEach(() => {
   mockKv.clear();
@@ -68,15 +74,17 @@ describe('deleteV1Session — one session, both stores', () => {
     expect(await readSessionKey(TOPIC_A)).toBeNull();
   });
 
-  it('is TOPIC-CONDITIONAL on the key — a retained session keeps its own', async () => {
-    // The pair-then-reject shape: A is retained, B is being cleared.
+  it('leaves the row and the key of every other session', async () => {
     await writeSessionKey(TOPIC_A, KEY_A);
+    await writeSessionKey(TOPIC_B, KEY_B);
     mockKv.set(rowKey(TOPIC_A), JSON.stringify({ bridge: 'https://b' }));
+    mockKv.set(rowKey(TOPIC_B), JSON.stringify({ bridge: 'https://b' }));
 
     await deleteV1Session(TOPIC_B);
 
     expect(await readSessionKey(TOPIC_A)).toBe(KEY_A);
-    expect(mockKv.has(rowKey(TOPIC_A))).toBe(true);
+    expect(await readSessionKey(TOPIC_B)).toBeNull();
+    expect([...mockKv.keys()]).toEqual([rowKey(TOPIC_A)]);
   });
 });
 
@@ -84,7 +92,6 @@ describe('deleteV1Sessions — bulk wipes', () => {
   it('drops the slot unconditionally when asked, ', async () => {
     mockKv.set(rowKey(TOPIC_A), '{}');
     mockKv.set(rowKey(TOPIC_B), '{}');
-    // Slot bound to B, but A is the "selected" one — the stranding case.
     await writeSessionKey(TOPIC_B, KEY_B);
 
     await deleteV1Sessions([rowKey(TOPIC_A), rowKey(TOPIC_B)], {
@@ -97,8 +104,7 @@ describe('deleteV1Sessions — bulk wipes', () => {
     expect(mockSecure.has(WC_V1_SESSION_KEY_SLOT)).toBe(false);
   });
 
-  it('PRESERVES the slot when dropSlot is false (stale-row pruning)', async () => {
-    // The surviving session owns the slot; pruning stale rows must not touch it.
+  it('PRESERVES the slot when dropSlot is false (rows alone)', async () => {
     mockKv.set(rowKey(TOPIC_A), '{}');
     await writeSessionKey(TOPIC_B, KEY_B);
 

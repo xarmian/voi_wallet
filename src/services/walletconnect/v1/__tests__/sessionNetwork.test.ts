@@ -22,6 +22,8 @@ jest.mock('@/platform', () => ({
     getItem: async (k: string) => mockSecure.get(k) ?? null,
     deleteItem: async (k: string) => void mockSecure.delete(k),
   },
+  connectivity: { subscribe: () => () => {} },
+  isOffline: () => false,
 }));
 jest.mock('@/services/wallet', () => ({
   MultiAccountWalletService: {
@@ -61,6 +63,7 @@ import { chainIdFor, getNetworkConfig } from '@/services/network/config';
 import { NetworkId } from '@/types/network';
 import { WalletConnectService } from '../..';
 import { WalletConnectV1Client } from '../client';
+import { WalletConnectV1Connections } from '../connections';
 import { WC_V1_SESSION_STORAGE_KEY } from '../config';
 import { WalletConnectV1Event, type WalletConnectV1Response } from '../types';
 import { FakeBridge, FakeDapp, installFakeBridge } from './fakeBridge';
@@ -79,8 +82,7 @@ describe('the network of a v1 session', () => {
   let client: WalletConnectV1Client;
   const dapps: FakeDapp[] = [];
 
-  const newClient = () =>
-    new (WalletConnectV1Client as unknown as new () => WalletConnectV1Client)();
+  const newClient = () => new WalletConnectV1Client();
   const link = (topic = TOPIC) => ({
     topic,
     version: '1',
@@ -235,15 +237,18 @@ describe('the network of a v1 session', () => {
     await client.approveSession(['STD'], VOI, REQUEST_ID);
     (client as unknown as { socket: { destroy(): void } }).socket.destroy();
 
-    client = newClient();
-    await client.connect(link(), { onlyIfIdle: true });
-    jest.spyOn(WalletConnectV1Client, 'getInstance').mockReturnValue(client);
+    const connections = new WalletConnectV1Connections();
+    jest
+      .spyOn(WalletConnectV1Connections, 'getInstance')
+      .mockReturnValue(connections);
     const service = new WalletConnectService();
-    expect(client.isConnected()).toBe(true);
+    await connections.load();
+    expect(connections.has(TOPIC)).toBe(true);
     expect(service.getApprovedAccountsForChain(TOPIC, VOI)).toEqual([
       `${VOI}:STD`,
     ]);
     expect(service.getApprovedAccountsForChain(TOPIC, ALGORAND)).toEqual([]);
+    await connections.resetForWipe();
   });
 
   describe('a decline', () => {
@@ -267,64 +272,79 @@ describe('the network of a v1 session', () => {
     });
   });
 
-  describe('an answer to a request the client no longer holds', () => {
-    /** The reviewed request, then a link whose own request replaced it. */
-    const replaced = async () => {
+  describe('an answer that names a request of another connection', () => {
+    /** The reviewed request, and a second connection with its own. */
+    const two = async () => {
       const first = await pair(4160);
       const next = await openDapp('next');
-      await client.connect(link('next-topic'));
-      const proposed = nextRequest();
+      const other = newClient();
+      await other.connect(link('next-topic'));
+      const proposed = new Promise((resolve) =>
+        other.once(WalletConnectV1Event.SESSION_REQUEST, resolve)
+      );
       await next.requestSession('next-topic', NEXT_REQUEST_ID, 5656393);
       await proposed;
-      return { first: first.dapp, next };
+      return { first: first.dapp, next, other };
     };
-    const expectNextIntact = async (first: FakeDapp, next: FakeDapp) => {
+    const expectBothIntact = async (
+      first: FakeDapp,
+      next: FakeDapp,
+      other: WalletConnectV1Client
+    ) => {
       expect(await first.received()).toEqual([]);
       expect(await next.received()).toEqual([]);
-      expect(client.getSessionData()).toMatchObject({
+      expect(other.getSessionData()).toMatchObject({
         peerId: 'next',
         handshakeId: NEXT_REQUEST_ID,
         connected: false,
       });
-      expect(mockKv.has(`${WC_V1_SESSION_STORAGE_KEY}:next-topic`)).toBe(false);
-      // The newer request can still be answered.
-      await client.approveSession(['STD'], VOI, NEXT_REQUEST_ID);
+      expect(mockKv.size).toBe(0);
+      // Each request can still be answered, on its own connection.
+      await other.approveSession(['STD'], VOI, NEXT_REQUEST_ID);
       expect((await answerTo(next)).result).toMatchObject({
         approved: true,
         chainId: 5656393,
       });
+      expect(await first.received()).toEqual([]);
+      await client.approveSession(['STD'], ALGORAND, REQUEST_ID);
+      expect((await answerTo(first)).result.chainId).toBe(4160);
+      await other.disconnect();
     };
 
     it('an approval publishes, changes and stores nothing', async () => {
-      const { first, next } = await replaced();
+      const { first, next, other } = await two();
       await expect(
-        client.approveSession(['STD'], VOI, REQUEST_ID)
+        other.approveSession(['STD'], VOI, REQUEST_ID)
       ).rejects.toThrow('Session request is no longer held');
       expect(mockSigningInfo).not.toHaveBeenCalled();
-      await expectNextIntact(first, next);
+      await expectBothIntact(first, next, other);
     });
 
-    it('a decline publishes nothing and keeps the newer session', async () => {
-      const { first, next } = await replaced();
-      await expect(client.rejectSession(REQUEST_ID)).rejects.toThrow(
+    it('a decline publishes nothing and keeps the connection', async () => {
+      const { first, next, other } = await two();
+      await expect(other.rejectSession(REQUEST_ID)).rejects.toThrow(
         'Session request is no longer held'
       );
-      await expectNextIntact(first, next);
+      await expectBothIntact(first, next, other);
     });
 
-    it('a decline is refused before the newer link sent its request', async () => {
+    it('a decline is refused before the connection has a request', async () => {
       await pair(4160);
-      await client.connect(link('next-topic'));
-      await expect(client.rejectSession(REQUEST_ID)).rejects.toThrow(
+      const other = newClient();
+      await other.connect(link('next-topic'));
+      await expect(other.rejectSession(REQUEST_ID)).rejects.toThrow(
         'Session request is no longer held'
       );
       expect(
         bridge.log.filter(({ entry }) => entry === 'pub next-topic')
       ).toEqual([]);
       const next = await openDapp('next');
-      const proposed = nextRequest();
+      const proposed = new Promise<{ id: number }>((resolve) =>
+        other.once(WalletConnectV1Event.SESSION_REQUEST, resolve)
+      );
       await next.requestSession('next-topic', NEXT_REQUEST_ID, 5656393);
       expect((await proposed).id).toBe(NEXT_REQUEST_ID);
+      await other.disconnect();
     });
   });
 

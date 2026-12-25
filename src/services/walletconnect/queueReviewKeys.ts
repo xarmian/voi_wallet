@@ -1,7 +1,6 @@
 import {
   walletConnectProposalKey,
   walletConnectRequestKey,
-  walletConnectV1ProposalKey,
 } from '@/services/auth/reviewGrant';
 import { RequestCoordinator } from './requestCoordinator';
 import { RequestQueue } from './requestQueue';
@@ -20,11 +19,6 @@ interface Deps {
 export function reviewKeyFor(item: QueueItem): string {
   const { ref } = item;
   if (ref.kind === 'request') return walletConnectRequestKey(ref.topic, ref.id);
-  if (ref.version === 1) {
-    return walletConnectV1ProposalKey(
-      (item.payload as { peerId?: string } | null | undefined)?.peerId
-    );
-  }
   return walletConnectProposalKey(ref.topic, ref.id);
 }
 

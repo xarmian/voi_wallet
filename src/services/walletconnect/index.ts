@@ -5,10 +5,8 @@ import {
   parseExpirerTarget,
 } from '@walletconnect/utils';
 import { EventEmitter } from 'events';
-import { Platform } from 'react-native';
 
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { detectPlatform, isMobile } from '@/platform/detection';
+import { isMobile } from '@/platform/detection';
 import { WalletConnectClient } from './client';
 import { sweepWalletConnectMessageStore } from './messagesRetention';
 import { markWipeResidue, sweepWipeResidue } from './wipeResidue';
@@ -35,16 +33,12 @@ import { DEFAULT_NAMESPACES } from './config';
 import { readVerifyContext } from './verifyContext';
 import { useExperimentalStore } from '@/store/experimentalStore';
 import {
-  isRestorableV1Session,
   WalletConnectV1Event,
-  type WalletConnectV1LegacyPersistedSession,
+  type WalletConnectV1SessionData,
 } from '@/services/walletconnect/v1/types';
-import { WalletConnectV1Client } from '@/services/walletconnect/v1';
-import {
-  WC_V1_SESSION_STORAGE_KEY,
-  resolveV1Chain,
-} from '@/services/walletconnect/v1/config';
-import { redactSensitiveForLog, redactError } from '@/utils/logRedaction';
+import { WalletConnectV1Connections } from '@/services/walletconnect/v1';
+import { resolveV1Chain } from '@/services/walletconnect/v1/config';
+import { redactError } from '@/utils/logRedaction';
 import {
   isWipeWindowOpen,
   registerWipeReset,
@@ -54,16 +48,6 @@ import {
 } from '@/services/wipe/gate';
 import { WRITE_TIMEOUT_MS } from '@/services/secure/boundedWrites';
 import { withTimeout } from '@/utils/withTimeout';
-import {
-  readSessionKey,
-  writeSessionKey,
-  isValidV1SessionKey,
-} from '@/services/walletconnect/v1/sessionKeyStore';
-import {
-  deleteV1Session,
-  deleteV1Sessions,
-  topicFromStorageKey,
-} from '@/services/walletconnect/v1/sessionCleanup';
 
 /**
  * Latched the first time `WalletConnectService.initialize()` is entered, and
@@ -322,8 +306,8 @@ export class WalletConnectService extends EventEmitter {
 
   /**
    * Purge again once a start the wipe stopped waiting for settles: a start
-   * that finishes restores the wiped sessions into the SDK, `activeSessions`
-   * and the v1 bridge. Registered at the timeout directly on the start's own
+   * that finishes restores the wiped sessions into the SDK and
+   * `activeSessions`. Registered at the timeout directly on the start's own
    * promise, so it runs before anything that starts awaiting that start after
    * the timeout. A `pair()` already waiting resumes first; it refuses on its
    * own wipe check. A Core that lived through the wipe is never started,
@@ -404,7 +388,6 @@ export class WalletConnectService extends EventEmitter {
 
   private forgetLocalSessions(): void {
     this.activeSessions.clear();
-    WalletConnectV1Client.getInstance().resetForWipe();
     this.emit('sessions_changed');
   }
 
@@ -506,6 +489,10 @@ export class WalletConnectService extends EventEmitter {
     // yet. Concurrent callers get the same promise back.
     const pendingRetentionSweep = beginRetentionSweep();
 
+    // The v1 connections need nothing of v2: they are restored whatever becomes
+    // of the start below, and a retry of it leaves them alone.
+    WalletConnectV1Connections.getInstance().start();
+
     // Prevent double initialization
     if (this.initialized) {
       console.log('WalletConnect service already initialized, skipping');
@@ -555,7 +542,6 @@ export class WalletConnectService extends EventEmitter {
       if (restartRequired) throw new WalletConnectRestartRequiredError();
       await this.client.initialize();
       await this.loadExistingSessions();
-      await this.loadV1Sessions();
 
       // Set up event handlers directly after initialization
       this.setupEventHandlersDirectly();
@@ -571,313 +557,13 @@ export class WalletConnectService extends EventEmitter {
     }
   }
 
-  /**
-   * Drop a v1 session that cannot be restored (PLAN-260, DR-4/DR-14).
-   *
-   * Reached when the session key is unreadable (Android keystore desync), does
-   * not match the stored topic, is malformed, or is simply absent. A v1 bridge
-   * transport key is cheap to re-establish and there is nothing to recover, so
-   * the session is discarded and the user re-pairs by scanning the QR again.
-   */
-  private async dropV1Session(
-    activeStorageKey: string,
-    topic: string,
-    sessions: { key: string }[]
-  ): Promise<void> {
-    try {
-      const keysToRemove = sessions.map(({ key }) => key);
-      if (!keysToRemove.includes(activeStorageKey)) {
-        keysToRemove.push(activeStorageKey);
-      }
-      if (!keysToRemove.includes(`${WC_V1_SESSION_STORAGE_KEY}:${topic}`)) {
-        keysToRemove.push(`${WC_V1_SESSION_STORAGE_KEY}:${topic}`);
-      }
-
-      // dropSlot is UNCONDITIONAL here: this removes EVERY v1 row, so no
-      // session survives whose key could be destroyed, and a conditional delete
-      // would strand the slot whenever it was bound to a stale row.
-      await deleteV1Sessions(keysToRemove, { dropSlot: true });
-    } catch (error) {
-      console.error(
-        'Failed to drop unrestorable v1 session:',
-        redactError(error)
-      );
-    }
-  }
-
-  private async loadV1Sessions(): Promise<void> {
-    try {
-      // Skip v1 session restoration in extension mode - WebSocket connections can be problematic
-      // and old sessions shouldn't persist across extension reloads
-      const isExtension =
-        Platform.OS === 'web' && detectPlatform() === 'extension';
-      if (isExtension) {
-        console.log('Skipping v1 session restoration in extension mode');
-        // Clean up any stale v1 sessions in extension mode
-        const allKeys = await AsyncStorage.getAllKeys();
-        const v1SessionKeys = allKeys.filter((key) =>
-          key.startsWith(WC_V1_SESSION_STORAGE_KEY)
-        );
-        if (v1SessionKeys.length > 0) {
-          await deleteV1Sessions(v1SessionKeys, { dropSlot: true });
-          console.log('Cleared stale v1 sessions in extension mode');
-        } else {
-          await deleteV1Sessions([], { dropSlot: true });
-        }
-        return;
-      }
-
-      const v1Client = WalletConnectV1Client.getInstance();
-
-      // Get all keys that start with v1 session prefix
-      const allKeys = await AsyncStorage.getAllKeys();
-      const v1SessionKeys = allKeys.filter((key) =>
-        key.startsWith(WC_V1_SESSION_STORAGE_KEY)
-      );
-
-      if (v1SessionKeys.length === 0) {
-        return;
-      }
-
-      const sessions = (
-        await Promise.all(
-          v1SessionKeys.map(async (key) => {
-            const raw = await AsyncStorage.getItem(key);
-            if (!raw) {
-              return null;
-            }
-
-            try {
-              const parsed: unknown = JSON.parse(raw);
-
-              // Must be a non-null OBJECT. `JSON.parse('null')` and a bare
-              // string/array all parse fine, then throw on the first property
-              // access downstream — and that throw happens inside the filter
-              // below, which would abort ALL v1 restoration over one corrupt
-              // row. Treat a wrong shape exactly like unparseable: delete it.
-              if (
-                typeof parsed !== 'object' ||
-                parsed === null ||
-                Array.isArray(parsed)
-              ) {
-                throw new Error('v1 session entry is not an object');
-              }
-
-              // Must also carry the metadata a reconnect actually needs. A
-              // shape-valid but INCOMPLETE row (say `{connected:true,
-              // updatedAt:<now>}`) would otherwise win the freshest-wins
-              // selection below, have no key, and take dropV1Session's
-              // delete-everything path down on top of a perfectly good session.
-              // Reject it here so it is deleted alone and never competes.
-              const candidate = parsed as WalletConnectV1LegacyPersistedSession;
-              if (!isRestorableV1Session(candidate)) {
-                throw new Error('v1 session entry is missing required fields');
-              }
-
-              return { key, session: candidate };
-            } catch (error) {
-              // A row we cannot parse can never restore a session, but it CAN
-              // still contain a valid inline key from before PLAN-260 — and
-              // being skipped, it would escape both the migration and the
-              // stale-row prune, leaving that key in AsyncStorage forever.
-              // Delete it outright: there is nothing recoverable to lose.
-              console.warn(
-                'Deleting unusable v1 session entry',
-                redactSensitiveForLog(key),
-                redactError(error)
-              );
-              // Central cleanup: metadata AND queued requests. This path
-              // bypasses dropV1Session entirely — and when EVERY row is
-              // invalid, dropV1Session never runs at all.
-              await deleteV1Session(topicFromStorageKey(key));
-              return null;
-            }
-          })
-        )
-      ).filter(Boolean) as {
-        key: string;
-        session: WalletConnectV1LegacyPersistedSession;
-      }[];
-
-      if (sessions.length === 0) {
-        return;
-      }
-
-      let candidates = sessions.filter(({ session }) => session.connected);
-      if (candidates.length === 0) {
-        candidates = sessions;
-      }
-
-      const sortedCandidates = candidates.sort((a, b) => {
-        const aTime = a.session.updatedAt ?? 0;
-        const bTime = b.session.updatedAt ?? 0;
-
-        if (aTime === bTime) {
-          return v1SessionKeys.indexOf(a.key) - v1SessionKeys.indexOf(b.key);
-        }
-
-        return bTime - aTime;
-      });
-
-      const latestEntry = sortedCandidates[0];
-
-      if (!latestEntry) {
-        return;
-      }
-
-      const { session } = latestEntry;
-
-      // Extract topic from storage key
-      const topic = latestEntry.key.replace(
-        `${WC_V1_SESSION_STORAGE_KEY}:`,
-        ''
-      );
-
-      // Resolve the session key for the SELECTED session only (DR-7). This is a
-      // selected-session transaction, not a generic migrate-and-delete: the
-      // AsyncStorage row must SURVIVE minus its key, because it carries the
-      // routing metadata reconnection needs.
-      let sessionKey: string | null = null;
-      try {
-        sessionKey = await readSessionKey(topic);
-      } catch {
-        // Android keystore desync (platform/mobile/secureStorage.ts): the guard
-        // throws when a recorded item is present but unreadable. A bridge
-        // transport key is cheap to re-establish and there is nothing to
-        // recover, so drop the session and force a re-pair rather than letting
-        // this escape into app startup (DR-4).
-        console.error('Dropping v1 session: session key unreadable');
-        await this.dropV1Session(latestEntry.key, topic, sessions);
-        return;
-      }
-
-      // Two DIFFERENT questions, deliberately not conflated:
-      //   hasInlineKey — is there a `key` property on the row that must be
-      //     drained? True even for a malformed value: a corrupt or truncated
-      //     key is still key-shaped material sitting in AsyncStorage, and
-      //     leaving it there because it failed validation would be absurd.
-      //   seedableKey  — is that value good enough to seed secure storage and
-      //     restore the session with?
-      const hasInlineKey =
-        session.key !== undefined && session.key !== null && session.key !== '';
-      const seedableKey = isValidV1SessionKey(session.key) ? session.key : null;
-
-      // Whether the SECURE slot is confirmed to hold this topic's key. The
-      // inline key may only be stripped when this is true — see below.
-      let secureKeyConfirmed = sessionKey !== null;
-
-      if (!sessionKey && seedableKey) {
-        // Legacy row still carrying the key inline: copy it into secure storage.
-        try {
-          await writeSessionKey(topic, seedableKey);
-          sessionKey = seedableKey;
-          secureKeyConfirmed = true;
-        } catch {
-          // ACCEPTED RESIDUAL. Could not write secure storage at all, so the
-          // inline key is the only copy and REMAINS AT REST in AsyncStorage
-          // until a later boot succeeds. Deliberate: the row is intact and
-          // carries a usable key, so the session is fully recoverable, and
-          // dropping it would destroy a working session because secure storage
-          // hiccupped. This is the pre-migration status quo, not a new leak.
-          console.error('Failed to write v1 session key to secure storage');
-          sessionKey = seedableKey;
-        }
-      }
-
-      if (!sessionKey) {
-        // No secure key and no usable legacy key: unusable (a topic mismatch, a
-        // malformed envelope, or a row that was left keyless). Restore nothing
-        // and surface no error — the user re-pairs.
-        await this.dropV1Session(latestEntry.key, topic, sessions);
-        return;
-      }
-
-      // Strip the inline key whenever the row still carries one AND the secure
-      // copy is confirmed present. Both halves of that condition are load-bearing.
-      //
-      // Not "did we just migrate?": if a previous boot wrote the secure slot and
-      // died before rewriting the row, this boot's `readSessionKey` SUCCEEDS and
-      // the migration branch above is skipped — a strip conditional on migrating
-      // would leave the key in AsyncStorage forever, defeating the entire point.
-      //
-      // But not unconditional either: if the secure write FAILED just above, the
-      // inline key is the only copy left. Stripping it would leave the next boot
-      // with keyless metadata and no secure key, and the session — which was
-      // perfectly recoverable — would be dropped. Destroying a working session
-      // to tidy up storage is the worse failure.
-      //
-      // Keyed on hasInlineKey, not seedableKey: a MALFORMED inline key must be
-      // drained too. It cannot seed secure storage, but it is still key-shaped
-      // material at rest, and skipping it because it failed validation would
-      // leave it in AsyncStorage forever.
-      if (hasInlineKey && secureKeyConfirmed) {
-        try {
-          const { key: _dropped, ...keyless } = session;
-          await AsyncStorage.setItem(latestEntry.key, JSON.stringify(keyless));
-        } catch {
-          // ACCEPTED RESIDUAL: the key remains at rest in AsyncStorage until a
-          // later boot succeeds in rewriting the row. There is no better move —
-          // the secure copy is already written and the session is usable, and
-          // the only way to remove the key right now would be to delete the row
-          // outright, which would destroy the routing metadata and the session
-          // with it. Retrying beats trading a working session for tidy storage.
-          // Deliberately NOT rolled back: the prior slot may belong to a
-          // different topic, so restoring it would break THIS session too.
-          console.error('Failed to strip inline v1 session key from storage');
-        }
-      }
-
-      // Prune the OTHER rows only after the selected session is safely
-      // migrated, so a failure above cannot destroy a row we might still want.
-      const staleKeys = sessions
-        .map(({ key }) => key)
-        .filter((key) => key !== latestEntry.key);
-
-      if (staleKeys.length > 0) {
-        // Central cleanup so the pruned rows go together with their keys. dropSlot
-        // is FALSE: the selected session survives and its key must not be
-        // touched — deleteV1Sessions only reaps metadata here.
-        await deleteV1Sessions(staleKeys, { dropSlot: false });
-      }
-
-      // Restore never replaces a connection: a pairing link may already hold
-      // the client, awaiting approval, and replacing it would turn the person's
-      // answer into one for this session. Then nothing is restored; the row
-      // stays and the person can re-pair.
-      const connected = await v1Client.connect(
-        {
-          topic,
-          version: '1',
-          bridge: session.bridge,
-          key: sessionKey,
-        },
-        { onlyIfIdle: true }
-      );
-      if (connected === false) {
-        console.warn('Skipped v1 session restore: the client is in use');
-        return;
-      }
-
-      // Signing requests for the restored session go through the ONE v1
-      // `call_request` listener DeepLinkService owns (TASK-257). This used to
-      // add its own listener that both emitted `session_request` (which the
-      // app navigates on) AND navigated directly, so each request navigated
-      // twice, and a later re-pair stacked a second listener on the client.
-      // eslint-disable-next-line @typescript-eslint/no-require-imports -- breaks a REAL require cycle: @/services/deeplink imports this module, so a static import here would form a load-time circular dependency.
-      const DeepLinkService = require('@/services/deeplink').DeepLinkService;
-      DeepLinkService.getInstance().attachV1CallRequests(v1Client, topic);
-    } catch (error) {
-      console.error('Failed to load v1 sessions:', redactError(error));
-      // Don't throw - v1 session restoration failure shouldn't block app startup
-    }
-  }
-
   private setupEventHandlers(): void {
     // Not with the v2 handlers below: a v1 session can live without v2.
-    WalletConnectV1Client.getInstance().on(
-      WalletConnectV1Event.SESSION_ENDED,
-      this.unlessRestartRequired(this.onV1SessionEnded.bind(this))
+    const v1 = WalletConnectV1Connections.getInstance();
+    v1.on(WalletConnectV1Event.SESSION_ENDED, (event) =>
+      this.emit('session_deleted', event)
     );
+    v1.on(WalletConnectV1Event.CHANGED, () => this.emit('sessions_changed'));
     // These will be set up once the client is initialized
     this.on('client_ready', () => {
       this.setupEventHandlersDirectly();
@@ -1206,14 +892,12 @@ export class WalletConnectService extends EventEmitter {
   async disconnectSession(topic: string): Promise<void> {
     try {
       // Check if this is a v1 session
-      const v1Client = WalletConnectV1Client.getInstance();
-      const v1SessionData = v1Client.getSessionData();
+      const v1 = WalletConnectV1Connections.getInstance();
 
-      if (v1SessionData && v1SessionData.handshakeTopic === topic) {
-        // Disconnect v1 session
-        await v1Client.disconnect();
+      if (v1.has(topic)) {
+        // Disconnect v1 session; its `changed` event announces the new list
+        await v1.disconnect(topic);
         this.emit('session_disconnected', topic);
-        this.emit('sessions_changed');
         return;
       }
 
@@ -1269,68 +953,66 @@ export class WalletConnectService extends EventEmitter {
 
   private getV1Sessions(): WalletConnectSession[] {
     try {
-      const v1Client = WalletConnectV1Client.getInstance();
-      const v1SessionData = v1Client.getSessionData();
+      return WalletConnectV1Connections.getInstance()
+        .sessions()
+        .map((session) => this.displayV1Session(session));
+    } catch (error) {
+      console.error('Failed to get v1 sessions:', redactError(error));
+      return [];
+    }
+  }
 
-      if (!v1SessionData || !v1SessionData.connected) {
-        return [];
-      }
-
-      // v1 peer/client metadata permits a null description, but the display
-      // session type requires a string; `normalizeV1Metadata` coerces null ->
-      // '' at the boundary (and returns the fallback when metadata is absent).
-      // This null-safety gap was previously masked by the removed
-      // `require('@/services/walletconnect/v1')` resolving to `any`.
-      // Convert v1 session format to v2 session format for display
-      const v1Session: WalletConnectSession = {
-        topic: v1SessionData.handshakeTopic,
-        peerMetadata: normalizeV1Metadata(v1SessionData.peerMeta, {
+  /** A v1 session in the v2 session format, for display. */
+  private displayV1Session(
+    v1SessionData: WalletConnectV1SessionData
+  ): WalletConnectSession {
+    // v1 peer/client metadata permits a null description, but the display
+    // session type requires a string; `normalizeV1Metadata` coerces null ->
+    // '' at the boundary (and returns the fallback when metadata is absent).
+    return {
+      topic: v1SessionData.handshakeTopic,
+      connectedAt: v1SessionData.updatedAt ?? null,
+      peerMetadata: normalizeV1Metadata(v1SessionData.peerMeta, {
+        name: 'Unknown dApp',
+        description: '',
+        url: '',
+        icons: [],
+      }),
+      namespaces: {
+        algorand: {
+          accounts: v1SessionData.accounts.map(
+            (addr: string) => `algorand:${v1SessionData.chainId}:${addr}`
+          ),
+          methods: ['algo_signTxn'],
+          events: [],
+          chains: [`algorand:${v1SessionData.chainId}`],
+        },
+      },
+      expiry: Math.floor(Date.now() / 1000) + 7 * 24 * 60 * 60, // 7 days from now
+      acknowledged: true,
+      controller: v1SessionData.clientId,
+      self: {
+        publicKey: v1SessionData.clientId,
+        metadata: normalizeV1Metadata(v1SessionData.clientMeta, {
+          name: 'Voi Wallet',
+          description: 'Mobile wallet for Voi Network',
+          url: 'https://getvoi.app',
+          icons: [
+            'https://getvoi.app/android-chrome-192x192.png',
+            'https://getvoi.app/android-chrome-512x512.png',
+          ],
+        }),
+      },
+      peer: {
+        publicKey: v1SessionData.peerId,
+        metadata: normalizeV1Metadata(v1SessionData.peerMeta, {
           name: 'Unknown dApp',
           description: '',
           url: '',
           icons: [],
         }),
-        namespaces: {
-          algorand: {
-            accounts: v1SessionData.accounts.map(
-              (addr: string) => `algorand:${v1SessionData.chainId}:${addr}`
-            ),
-            methods: ['algo_signTxn'],
-            events: [],
-            chains: [`algorand:${v1SessionData.chainId}`],
-          },
-        },
-        expiry: Math.floor(Date.now() / 1000) + 7 * 24 * 60 * 60, // 7 days from now
-        acknowledged: true,
-        controller: v1SessionData.clientId,
-        self: {
-          publicKey: v1SessionData.clientId,
-          metadata: normalizeV1Metadata(v1SessionData.clientMeta, {
-            name: 'Voi Wallet',
-            description: 'Mobile wallet for Voi Network',
-            url: 'https://getvoi.app',
-            icons: [
-              'https://getvoi.app/android-chrome-192x192.png',
-              'https://getvoi.app/android-chrome-512x512.png',
-            ],
-          }),
-        },
-        peer: {
-          publicKey: v1SessionData.peerId,
-          metadata: normalizeV1Metadata(v1SessionData.peerMeta, {
-            name: 'Unknown dApp',
-            description: '',
-            url: '',
-            icons: [],
-          }),
-        },
-      };
-
-      return [v1Session];
-    } catch (error) {
-      console.error('Failed to get v1 sessions:', redactError(error));
-      return [];
-    }
+      },
+    };
   }
 
   getSession(topic: string): WalletConnectSession | undefined {
@@ -1357,17 +1039,13 @@ export class WalletConnectService extends EventEmitter {
     }
 
     try {
-      // v1 first: it keeps a single session whose accounts were retained at
-      // approval time. Its numeric chain id must resolve to the SAME CAIP-2
+      // v1 first: a v1 session keeps the accounts retained at approval time,
+      // and its topic is never a v2 topic. Its numeric chain id must resolve to the SAME CAIP-2
       // chain the caller is asking about (DR-11), otherwise it authorizes
       // nothing here.
       const v1SessionData =
-        WalletConnectV1Client.getInstance().getSessionData();
-      if (
-        v1SessionData &&
-        v1SessionData.connected &&
-        v1SessionData.handshakeTopic === topic
-      ) {
+        WalletConnectV1Connections.getInstance().session(topic);
+      if (v1SessionData) {
         const resolved = resolveV1Chain(v1SessionData.chainId);
         if (!resolved || resolved.chainId !== chainId) {
           return [];
@@ -1523,11 +1201,6 @@ export class WalletConnectService extends EventEmitter {
   }
 
   /** The dApp ended its v1 session, which the v1 client no longer holds. */
-  private onV1SessionEnded(event: { topic: string }): void {
-    this.emit('session_deleted', event);
-    this.emit('sessions_changed');
-  }
-
   private onSessionExpire(
     event: SignClientTypes.EventArguments['session_expire']
   ): void {

@@ -1,6 +1,5 @@
-// A proposal is closed in the coordinator before the client answers it, so a
-// pairing link may connect while the answer is still being built. The answer
-// must then be refused, never published to, or deleting, the replacing session.
+// The answer to a proposal takes a while to build. When the connection ends
+// meanwhile, nothing is published; another connection is never touched.
 
 jest.mock('@/platform', () => ({
   secureStorage: {
@@ -73,27 +72,25 @@ const installSession = (
   return { publishToTopic, destroy };
 };
 
-describe('v1 session answers across a replacing link', () => {
+describe('v1 session answers', () => {
   let client: WalletConnectV1Client;
   beforeEach(() => {
-    client = new (
-      WalletConnectV1Client as unknown as new () => WalletConnectV1Client
-    )();
+    client = new WalletConnectV1Client();
     jest.spyOn(console, 'error').mockImplementation(() => {});
   });
   afterEach(() => jest.restoreAllMocks());
 
-  it('rejectSession refuses, publishes nothing and deletes nothing when the session was replaced', async () => {
+  it('rejectSession publishes nothing when the connection ended meanwhile, and leaves another alone', async () => {
     const old = installSession(client, 'topic-s1', 'peer-s1');
+    const other = new WalletConnectV1Client();
+    const next = installSession(other, 'topic-s2', 'peer-s2');
     const answer = client.rejectSession(1);
-    const next = installSession(client, 'topic-s2', 'peer-s2');
-    await expect(answer).rejects.toThrow('Session was replaced');
+    client.destroy();
+    await expect(answer).rejects.toThrow('Connection is no longer open');
     expect(old.publishToTopic).not.toHaveBeenCalled();
     expect(next.publishToTopic).not.toHaveBeenCalled();
     expect(next.destroy).not.toHaveBeenCalled();
-    expect(
-      (client as unknown as { config: { topic: string } }).config.topic
-    ).toBe('topic-s2');
+    expect(other.getSessionData()?.peerId).toBe('peer-s2');
   });
 
   it('rejectSession on an unchanged session publishes to its peer and disconnects it', async () => {
@@ -122,18 +119,18 @@ describe('v1 session answers across a replacing link', () => {
     expect(only.destroy).toHaveBeenCalledTimes(1);
   });
 
-  it('approveSession refuses, publishes nothing and keeps the replacing session when it was replaced', async () => {
+  it('approveSession publishes nothing when the connection ended meanwhile, and leaves another alone', async () => {
     const old = installSession(client, 'topic-s1', 'peer-s1');
+    const other = new WalletConnectV1Client();
+    const next = installSession(other, 'topic-s2', 'peer-s2');
     const answer = client.approveSession(['ADDR'], undefined, 1);
-    const next = installSession(client, 'topic-s2', 'peer-s2');
+    client.destroy();
     await Promise.resolve();
     mockReleaseAccounts();
-    await expect(answer).rejects.toThrow('Session was replaced');
+    await expect(answer).rejects.toThrow('Connection is no longer open');
     expect(old.publishToTopic).not.toHaveBeenCalled();
     expect(next.publishToTopic).not.toHaveBeenCalled();
-    const data = (client as unknown as { sessionData: { peerId: string } })
-      .sessionData;
-    expect(data.peerId).toBe('peer-s2');
+    expect(other.getSessionData()?.peerId).toBe('peer-s2');
   });
 
   it('approveSession on an unchanged session publishes to its peer', async () => {

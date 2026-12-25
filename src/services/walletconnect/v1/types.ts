@@ -29,6 +29,8 @@ export interface WalletConnectV1SessionData {
   peerMeta: WalletConnectV1PeerMeta | null;
   handshakeId: number;
   handshakeTopic: string;
+  /** When the connection was approved (ms). A stored row may lack it. */
+  updatedAt?: number;
 }
 
 export interface WalletConnectV1SessionRequest {
@@ -190,23 +192,15 @@ export type WalletConnectV1LegacyPersistedSession =
 /**
  * Does a persisted row carry EVERY field a reconnect needs (PLAN-260)?
  *
- * Lives beside the type, and is shared by both restore paths, because a
- * validator that only one caller knows about is how the gap it guards gets
- * reintroduced — the same scattering problem `sessionCleanup.ts` exists to fix.
- *
  * Partial validation is not enough. A row carrying only `bridge`,
- * `handshakeTopic`, `accounts` and `chainId` passes a shallow check, wins the
- * freshest-wins selection, and is then restored with an undefined `clientId`
- * onto a dead handshake topic — an unusable session that looks live, which is
- * worse than deleting it and asking the user to re-pair.
+ * `handshakeTopic`, `accounts` and `chainId` would be restored with an
+ * undefined `clientId` onto a dead handshake topic — an unusable session that
+ * looks live, which is worse than deleting it and asking the user to re-pair.
  *
  * `key` is deliberately NOT checked here: it no longer lives on the row.
  *
- * `connected` is checked for TYPE but not required to be `true`. The restore
- * path deliberately falls back to unconnected rows when no connected candidate
- * exists (`if (candidates.length === 0) candidates = sessions`), and that
- * selection semantic predates PLAN-260. Whether an unconnected row can actually
- * reconnect is a v1 lifecycle question, not a key-storage one — see TASK-264.
+ * `connected` is checked for TYPE only; `loadStoredSessions` restores nothing
+ * that isn't connected.
  */
 export function isRestorableV1Session(
   candidate: WalletConnectV1LegacyPersistedSession | null | undefined
@@ -231,20 +225,22 @@ export function isRestorableV1Session(
 }
 
 /**
- * Event types emitted by WalletConnect v1 client
+ * Events of a v1 connection. Each payload names the topic of its connection.
+ * `WalletConnectV1Connections` forwards them, except CLOSED.
  */
 export enum WalletConnectV1Event {
-  CONNECT = 'connect',
-  DISCONNECT = 'disconnect',
+  /** {topic, id, peerMeta, chainId}: a dApp asks to connect. */
   SESSION_REQUEST = 'session_request',
-  SESSION_UPDATE = 'session_update',
+  /** {topic, chainId, id, method, params}: a dApp asks for signatures. */
   CALL_REQUEST = 'call_request',
-  /** The dApp ended the session. */
+  /** {topic}: the dApp ended the session. */
   SESSION_ENDED = 'session_ended',
-  ERROR = 'error',
-}
-
-export interface WalletConnectV1EventPayload {
-  event: WalletConnectV1Event;
-  params: any;
+  /** {topic, error}: a pairing failed before the dApp asked to connect. */
+  PAIRING_FAILED = 'pairing_failed',
+  /** {topic}: a pairing ended because the dApp never asked to connect. */
+  PAIRING_UNANSWERED = 'pairing_unanswered',
+  /** The list of approved connections changed. */
+  CHANGED = 'changed',
+  /** {wasApproved}, from one connection to its owner: it has ended. */
+  CLOSED = 'closed',
 }

@@ -174,12 +174,17 @@ export default function SessionsScreen({ navigation }: Props) {
         </View>
 
         <View style={styles.sessionDetails}>
-          <View style={styles.detailRow}>
-            <Ionicons name="time" size={16} color={theme.colors.textMuted} />
-            <Text style={styles.detailText}>
-              Expires: {formatSessionExpiry(session.expiry)}
-            </Text>
-          </View>
+          {/* A v1 session doesn't expire; one stored without its time says none. */}
+          {session.connectedAt !== null && (
+            <View style={styles.detailRow}>
+              <Ionicons name="time" size={16} color={theme.colors.textMuted} />
+              <Text style={styles.detailText}>
+                {session.connectedAt === undefined
+                  ? `Expires: ${formatSessionExpiry(session.expiry)}`
+                  : `Connected: ${new Date(session.connectedAt).toLocaleString()}`}
+              </Text>
+            </View>
+          )}
 
           <View style={styles.detailRow}>
             <Ionicons name="wallet" size={16} color={theme.colors.textMuted} />

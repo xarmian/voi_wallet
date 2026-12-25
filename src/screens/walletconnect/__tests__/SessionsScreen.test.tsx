@@ -202,6 +202,36 @@ describe("the sessions list shows each dApp's name, URL and description as safe 
   });
 });
 
+describe('the time on a card', () => {
+  const metadata = { name: 'Dapp', url: '', description: '', icons: [] };
+  const at = Date.UTC(2026, 11, 24, 15, 30);
+
+  it('is when a v1 session was connected, on each card', async () => {
+    const screen = await renderScreen([
+      { ...sessionWith('one', metadata), connectedAt: at },
+      { ...sessionWith('two', metadata), connectedAt: at + 86_400_000 },
+    ]);
+    for (const time of [at, at + 86_400_000]) {
+      const text = `Connected: ${new Date(time).toLocaleString()}`;
+      expect(screen.getByText(text)).toBeTruthy();
+    }
+    expect(screen.queryByText(/Expires/)).toBeNull();
+  });
+
+  it('is left out for a v1 session stored without one', async () => {
+    const screen = await renderScreen([
+      { ...sessionWith('one', metadata), connectedAt: null },
+    ]);
+    expect(screen.queryByText(/Connected:|Expires/)).toBeNull();
+  });
+
+  it('is the expiry for a v2 session', async () => {
+    const screen = await renderScreen([sessionWith('one', metadata)]);
+    expect(screen.getByText(/^Expires: \d+m$|^Expires: 1h$/)).toBeTruthy();
+    expect(screen.queryByText(/Connected:/)).toBeNull();
+  });
+});
+
 describe('while the screen is open', () => {
   const dapp = (name: string) =>
     sessionWith(name, { name, url: '', description: '', icons: [] });

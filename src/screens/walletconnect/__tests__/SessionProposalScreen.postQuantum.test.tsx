@@ -57,7 +57,7 @@ jest.mock('@/services/walletconnect', () => ({
   },
 }));
 jest.mock('@/services/walletconnect/v1', () => ({
-  WalletConnectV1Client: { getInstance: () => ({}) },
+  WalletConnectV1Connections: { getInstance: () => ({}) },
 }));
 jest.mock('@/store/experimentalStore', () => ({
   useExperimentalStore: {
@@ -105,7 +105,6 @@ jest.mock('@/services/auth/reviewGrant', () => ({
   },
   walletConnectProposalKey: (a: string, b: string | number) =>
     JSON.stringify([a, `proposal-${b}`]),
-  walletConnectV1ProposalKey: () => JSON.stringify(['v1', 'proposal-']),
 }));
 jest.mock('@/services/walletconnect/postQuantumDappWarning', () => ({
   isPostQuantumDappWarningAcknowledged: () => mockReadAcknowledged(),

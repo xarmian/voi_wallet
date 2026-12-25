@@ -3,13 +3,14 @@
  * (TASK-518 U4b-2). A v1 call_request and a v1 session_request are admitted by
  * the coordinator and then pushed to RequestQueue through feedQueue; nothing
  * is navigated or dispatched, so the host draws the review. The coordinator,
- * queue and handled store are the real ones; the v1 client is an EventEmitter.
+ * queue and handled store are the real ones; the v1 connections are a fake.
  * No key material: the transactions are opaque placeholders.
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { EventEmitter } from 'events';
 import type { NavigationContainerRef } from '@react-navigation/native';
+import { reviewGrant } from '@/services/auth/reviewGrant';
 import { HandledStore } from '@/services/walletconnect/handledStore';
 import {
   RequestCoordinator,
@@ -43,7 +44,7 @@ jest.mock('@/services/walletconnect', () => ({
   },
 }));
 jest.mock('@/services/walletconnect/v1', () => ({
-  WalletConnectV1Client: { getInstance: jest.fn() },
+  WalletConnectV1Connections: { getInstance: jest.fn() },
 }));
 jest.mock('@/services/notifications', () => ({
   notificationService: { setNotificationTapHandler: jest.fn() },
@@ -71,18 +72,14 @@ jest.mock('@/services/wallet', () => ({
 import { DeepLinkService, V1_BUSY_TOAST } from '../index';
 import Toast from 'react-native-toast-message';
 
-class FakeV1Client extends EventEmitter {
-  constructor(private handshakeTopic: string) {
-    super();
-  }
-  answering = false;
-  isAnswering() {
-    return this.answering;
-  }
-  connect = jest.fn(async (_config: unknown) => {});
-  getSessionData() {
-    return { handshakeTopic: this.handshakeTopic, chainId: 416101 };
-  }
+/** The v1 connections as this service sees them; `pair` is set per test. */
+class FakeV1Connections extends EventEmitter {
+  load = jest.fn(async () => {});
+  wake = jest.fn((_topic: string) => false);
+  pair = jest.fn(async (_config: unknown) => 'connecting');
+  rejectSession = jest.fn(
+    async (_topic: string, _id: unknown, _message?: string) => {}
+  );
 }
 
 const flush = async () => {
@@ -98,13 +95,16 @@ const makeNav = () => ({
   addListener: jest.fn(() => () => {}),
 });
 
-const callRequest = (id: number) => ({
+const callRequest = (id: number, topic = 'handshake-1') => ({
+  topic,
+  chainId: 416101,
   id,
   method: 'algo_signTxn',
   params: [{ txn: 'opaque' }],
 });
 
-const sessionRequest = (id: number) => ({
+const sessionRequest = (id: number, topic = 'A') => ({
+  topic,
   id,
   chainId: 416001,
   peerMeta: {
@@ -120,7 +120,7 @@ describe('v1 producers feed the review queue', () => {
   let coordinator: RequestCoordinator;
   let queue: RequestQueue;
   let transport: jest.Mocked<CoordinatorTransport>;
-  let client: FakeV1Client;
+  let client: FakeV1Connections;
 
   const link = (name: string) =>
     'wc:' +
@@ -169,9 +169,11 @@ describe('v1 producers feed the review queue', () => {
     service = new DeepLinkService();
     nav = makeNav();
     service.setNavigationRef(nav as unknown as NavigationContainerRef<any>);
-    client = new FakeV1Client('handshake-1');
-    const { WalletConnectV1Client } = require('@/services/walletconnect/v1');
-    WalletConnectV1Client.getInstance.mockReturnValue(client);
+    client = new FakeV1Connections();
+    const {
+      WalletConnectV1Connections,
+    } = require('@/services/walletconnect/v1');
+    WalletConnectV1Connections.getInstance.mockReturnValue(client);
   });
 
   afterEach(() => {
@@ -182,7 +184,7 @@ describe('v1 producers feed the review queue', () => {
   });
 
   describe('P3: a v1 call_request', () => {
-    const attach = () => service.attachV1CallRequests(client as any, 'pair');
+    const attach = () => service.listenToV1();
 
     it('the host head appears for the admitted v1 ref and no route is used', async () => {
       attach();
@@ -248,11 +250,8 @@ describe('v1 producers feed the review queue', () => {
 
     it('a session with no chain id gives the request none', async () => {
       attach();
-      jest
-        .spyOn(client, 'getSessionData')
-        .mockReturnValue({ handshakeTopic: 'handshake-1' } as never);
 
-      client.emit('call_request', callRequest(1));
+      client.emit('call_request', { ...callRequest(1), chainId: undefined });
       await flush();
 
       const payload = queue.getSnapshot().head?.payload as {
@@ -370,9 +369,17 @@ describe('v1 producers feed the review queue', () => {
     });
 
     it('re-pairing keeps one listener: one request is queued once', async () => {
-      service.attachV1CallRequests(client as any, 'pair-1');
-      service.attachV1CallRequests(client as any, 'pair-2');
-      expect(client.listenerCount('call_request')).toBe(1);
+      service.listenToV1();
+      await service.testDeepLink(link('A'));
+      await service.testDeepLink(link('B'));
+      for (const event of [
+        'call_request',
+        'session_request',
+        'pairing_failed',
+        'pairing_unanswered',
+      ]) {
+        expect(client.listenerCount(event)).toBe(1);
+      }
 
       client.emit('call_request', callRequest(1));
       await flush();
@@ -419,7 +426,7 @@ describe('v1 producers feed the review queue', () => {
     it('a proposal with no peer metadata still queues', async () => {
       await service.testDeepLink(link('A'));
 
-      client.emit('session_request', { id: 8102, chainId: 416001 });
+      client.emit('session_request', { topic: 'A', id: 8102, chainId: 416001 });
       await flush();
 
       expect(queue.getSnapshot().head?.ref.id).toBe(8102);
@@ -447,9 +454,9 @@ describe('v1 producers feed the review queue', () => {
       client.emit('session_request', sessionRequest(8101));
       await flush();
 
+      client.pair.mockResolvedValueOnce('busy');
       expect(await service.testDeepLink(link('B'))).toBe(false);
 
-      expect(client.connect).toHaveBeenCalledTimes(1);
       expect(Toast.show).toHaveBeenCalledWith({
         type: 'info',
         ...V1_BUSY_TOAST,
@@ -458,55 +465,83 @@ describe('v1 producers feed the review queue', () => {
       noRouteWasUsed();
     });
 
-    it('a link while a v1 request is the head is refused with the busy toast', async () => {
-      await service.testDeepLink(link('A'));
+    it('a link while a v1 request is the head pairs, and changes nothing of the request', async () => {
+      service.listenToV1();
+      const clock = jest.spyOn(Date, 'now');
+      const started = Date.now();
       client.emit('call_request', callRequest(1));
       await flush();
+      const head = queue.getSnapshot().head!;
+      const content = JSON.stringify(head);
+      const ref = requestRefFor({ id: 1, topic: 'handshake-1' }, 1);
+      const deadline = coordinator.describe(ref);
+      const closed = jest.fn();
+      coordinator.subscribe(ref, closed);
+      const permission = jest.fn();
+      const unsubscribe = reviewGrant.subscribe(permission);
 
-      expect(await service.testDeepLink(link('B'))).toBe(false);
+      clock.mockReturnValue(started + 30_000);
+      expect(await service.testDeepLink(link('B'))).toBe(true);
+      expect(client.pair).toHaveBeenCalledTimes(1);
+      client.emit('session_request', sessionRequest(8101, 'B'));
+      await flush();
 
-      expect(client.connect).toHaveBeenCalledTimes(1);
-      expect(Toast.show).toHaveBeenCalledWith({
-        type: 'info',
-        ...V1_BUSY_TOAST,
-      });
-      expect(queue.getSnapshot().head?.ref.id).toBe(1);
+      expect(queue.getSnapshot().head).toBe(head);
+      expect(JSON.stringify(head)).toBe(content);
+      expect(coordinator.describe(ref)).toEqual(deadline);
+      expect(coordinator.isLive(ref)).toBe(true);
+      expect(closed).not.toHaveBeenCalled();
+      expect(permission).not.toHaveBeenCalled();
+      unsubscribe();
+      expect(queue.getSnapshot().waiting.map((w) => w.ref)).toEqual([
+        v1ProposalRefFor(sessionRequest(8101, 'B')),
+      ]);
+      expect(Toast.show).not.toHaveBeenCalled();
       noRouteWasUsed();
     });
 
-    it('a link is refused while the client is still answering a closed item', async () => {
-      await service.testDeepLink(link('A'));
-      const proposal = sessionRequest(8101);
-      client.emit('session_request', proposal);
-      await flush();
-      await coordinator.settle(v1ProposalRefFor(proposal), 'declined');
-      await flush();
-      expect(coordinator.hasOpenV1Item()).toBe(false);
-      client.answering = true;
-
-      expect(await service.testDeepLink(link('B'))).toBe(false);
-
-      expect(client.connect).toHaveBeenCalledTimes(1);
-      expect(Toast.show).toHaveBeenCalledWith({
-        type: 'info',
-        ...V1_BUSY_TOAST,
-      });
-
-      client.answering = false;
-      expect(await service.testDeepLink(link('C'))).toBe(true);
-      expect(client.connect).toHaveBeenCalledTimes(2);
-    });
-
-    it('a link while a v1 request is waiting is refused with the busy toast', async () => {
-      await service.testDeepLink(link('A'));
+    it('a link while a v1 request is waiting pairs', async () => {
+      service.listenToV1();
       client.emit('call_request', callRequest(1));
       client.emit('call_request', callRequest(2));
       await flush();
 
-      expect(await service.testDeepLink(link('B'))).toBe(false);
+      expect(await service.testDeepLink(link('B'))).toBe(true);
 
-      expect(client.connect).toHaveBeenCalledTimes(1);
+      expect(client.pair).toHaveBeenCalledTimes(1);
       expect(queue.getSnapshot().waiting.map((w) => w.ref.id)).toEqual([2]);
+    });
+
+    it('a proposal answered before is closed again, so it does not refuse later links', async () => {
+      service.listenToV1();
+      const proposal = sessionRequest(8101);
+      client.emit('session_request', proposal);
+      await flush();
+      await coordinator.settle(v1ProposalRefFor(proposal), 'declined');
+
+      client.emit('session_request', proposal);
+      await flush();
+
+      expect(queue.getSnapshot().head).toBeNull();
+      expect(client.rejectSession.mock.calls).toEqual([
+        ['A', 8101, 'Request already handled.'],
+      ]);
+    });
+
+    it('two sites with the same request id are two proposals', async () => {
+      service.listenToV1();
+      const first = sessionRequest(8101, 'A');
+      client.emit('session_request', first);
+      await flush();
+      await coordinator.settle(v1ProposalRefFor(first), 'declined');
+
+      client.emit('session_request', sessionRequest(8101, 'B'));
+      await flush();
+
+      // Behind the result card of the first.
+      expect(queue.getSnapshot().waiting.map((w) => w.ref.topic)).toEqual([
+        'B',
+      ]);
     });
 
     it('a malformed link while the host shows is reported by toast, not by a hidden error route', async () => {
@@ -527,7 +562,10 @@ describe('v1 producers feed the review queue', () => {
       client.emit('call_request', callRequest(1));
       await flush();
 
-      client.emit('error', new Error('bridge unreachable'));
+      client.emit('pairing_failed', {
+        topic: 'B',
+        error: new Error('bridge unreachable'),
+      });
       await flush();
 
       expect(Toast.show).toHaveBeenCalledWith(
@@ -574,7 +612,7 @@ describe('v1 producers feed the review queue', () => {
       await coordinator.settle(v1ProposalRefFor(proposal), 'declined');
 
       expect(await service.testDeepLink(link('C'))).toBe(true);
-      expect(client.connect).toHaveBeenCalledTimes(2);
+      expect(client.pair).toHaveBeenCalledTimes(2);
     });
 
     it('a proposal queues behind a request head', async () => {

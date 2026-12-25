@@ -1,5 +1,5 @@
 import { WalletConnectService } from '@/services/walletconnect';
-import { WalletConnectV1Client } from '@/services/walletconnect/v1';
+import { WalletConnectV1Connections } from '@/services/walletconnect/v1';
 import { EXIT_ANSWERS, type CoordinatorTransport } from './requestCoordinator';
 
 export function createCoordinatorTransport(): CoordinatorTransport {
@@ -10,10 +10,10 @@ export function createCoordinatorTransport(): CoordinatorTransport {
         message: error.message,
       }),
     rejectRequestV1: (id, message, topic) =>
-      WalletConnectV1Client.getInstance().rejectRequest(
+      WalletConnectV1Connections.getInstance().rejectRequest(
+        topic,
         id as number,
-        message,
-        topic
+        message
       ),
     rejectProposalV2: (id, _pairingTopic, error) =>
       WalletConnectService.getInstance().rejectProposal(id as number, {
@@ -21,8 +21,9 @@ export function createCoordinatorTransport(): CoordinatorTransport {
         message: error.message,
       }),
     // A rejection by the person keeps the client's own text.
-    rejectProposalV1: (id, error) =>
-      WalletConnectV1Client.getInstance().rejectSession(
+    rejectProposalV1: (id, topic, error) =>
+      WalletConnectV1Connections.getInstance().rejectSession(
+        topic,
         id,
         error.code === EXIT_ANSWERS.declined.code ? undefined : error.message
       ),

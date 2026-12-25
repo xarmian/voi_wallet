@@ -47,7 +47,7 @@ jest.mock('@/services/walletconnect', () => ({
   WalletConnectService: { getInstance: () => ({}) },
 }));
 jest.mock('@/services/walletconnect/v1', () => ({
-  WalletConnectV1Client: {
+  WalletConnectV1Connections: {
     getInstance: () => ({ approveSession: mockApprove }),
   },
 }));
@@ -103,8 +103,8 @@ jest.mock('@/services/auth/reviewGrant', () => ({
     revoke: jest.fn(),
     touch: jest.fn(),
   },
-  walletConnectProposalKey: () => 'v2',
-  walletConnectV1ProposalKey: () => 'v1',
+  walletConnectProposalKey: (topic: string, id: string | number) =>
+    JSON.stringify([topic, `proposal-${id}`]),
 }));
 jest.mock('@/components/walletconnect/LockedRequestGate', () => {
   const { Text } = require('react-native');
@@ -133,6 +133,7 @@ const CHOOSE = 'Choose a network';
 const CHOOSE_BODY =
   "This dApp didn't say which network it uses. Choose the one you use it on. While connected, you can only sign for that network.";
 const REQUEST_ID = 4021;
+const TOPIC = 'pairing-a';
 
 const rejectProposalV1 = jest.fn(async () => {});
 const showResult = jest.fn();
@@ -146,11 +147,12 @@ const mount = async (sessionRequest: Record<string, unknown>) => {
     onLeave: () => () => {},
     showResult,
   } as unknown as ReviewBinding;
-  await coordinator.admit(v1ProposalRefFor({ id: REQUEST_ID }));
+  await coordinator.admit(v1ProposalRefFor({ topic: TOPIC, id: REQUEST_ID }));
   const params = {
     proposal: undefined,
     version: 1,
     sessionRequest: {
+      topic: TOPIC,
       id: REQUEST_ID,
       peerId: 'peer',
       peerMeta: { name: 'dApp', url: 'https://dapp.example', icons: [] },
@@ -222,7 +224,7 @@ describe('a request that states its network', () => {
       await waitFor(() => expect(connect(view)).toBeEnabled());
       await fireEvent.press(connect(view));
       expect(mockApprove.mock.calls).toEqual([
-        [addresses, chain(network), REQUEST_ID],
+        [TOPIC, REQUEST_ID, addresses, chain(network)],
       ]);
     }
   );
@@ -289,7 +291,9 @@ describe('a request that states no network', () => {
     ).toEqual(new Set([VOI]));
 
     await fireEvent.press(connect(view));
-    expect(mockApprove.mock.calls).toEqual([[['STD'], chain(VOI), REQUEST_ID]]);
+    expect(mockApprove.mock.calls).toEqual([
+      [TOPIC, REQUEST_ID, ['STD'], chain(VOI)],
+    ]);
   });
 
   it('changing the pick clears the accounts at once and reloads them', async () => {
@@ -311,7 +315,9 @@ describe('a request that states no network', () => {
     expect(view.getByText('Standard: on')).toBeTruthy();
     expect(view.queryByText(/^Rekeyed/)).toBeNull();
     await fireEvent.press(connect(view));
-    expect(mockApprove.mock.calls).toEqual([[['STD'], chain(VOI), REQUEST_ID]]);
+    expect(mockApprove.mock.calls).toEqual([
+      [TOPIC, REQUEST_ID, ['STD'], chain(VOI)],
+    ]);
   });
 
   it('a load for the earlier pick that finishes late is dropped', async () => {
@@ -347,7 +353,9 @@ describe('a request that states no network', () => {
       fireEvent.press(button);
     });
     expect(mockApprove).not.toHaveBeenCalled();
-    expect(coordinator.isOpen(v1ProposalRefFor({ id: REQUEST_ID }))).toBe(true);
+    expect(
+      coordinator.isOpen(v1ProposalRefFor({ topic: TOPIC, id: REQUEST_ID }))
+    ).toBe(true);
   });
 
   it('a pick is not changed once Connect is recorded', async () => {
@@ -378,8 +386,35 @@ describe('a request that states no network', () => {
     expect(row(view, 'Voi Network')).toBeChecked();
     await waitFor(() => expect(connect(view)).toBeEnabled());
     await fireEvent.press(connect(view));
-    expect(mockApprove.mock.calls).toEqual([[['STD'], chain(VOI), REQUEST_ID]]);
+    expect(mockApprove.mock.calls).toEqual([
+      [TOPIC, REQUEST_ID, ['STD'], chain(VOI)],
+    ]);
   });
+});
+
+it('a network picked for one site is not picked for the next with the same request id', async () => {
+  const { view, element } = await mount({ chainId: 4160 });
+  await fireEvent.press(row(view, 'Voi Network'));
+  await waitFor(() => expect(connect(view)).toBeEnabled());
+  const first = v1ProposalRefFor({ topic: TOPIC, id: REQUEST_ID });
+  await coordinator.settle(first, 'declined');
+
+  await coordinator.admit(
+    v1ProposalRefFor({ topic: 'pairing-b', id: REQUEST_ID })
+  );
+  const { params, binding } = element().props;
+  await view.rerender(
+    <ConnectReview
+      params={{
+        ...params,
+        sessionRequest: { ...params.sessionRequest, topic: 'pairing-b' },
+      }}
+      binding={binding}
+    />
+  );
+  expect(row(view, 'Voi Network')).not.toBeChecked();
+  expect(row(view, 'Algorand Mainnet')).not.toBeChecked();
+  expect(connect(view)).toBeDisabled();
 });
 
 describe('a request for a network the wallet does not offer', () => {
@@ -389,7 +424,7 @@ describe('a request for a network the wallet does not offer', () => {
       const { view, nav } = await mount({ chainId });
       await waitFor(() => expect(nav.goBack).toHaveBeenCalledTimes(1));
       expect(rejectProposalV1.mock.calls).toEqual([
-        [REQUEST_ID, { code: 5100, message: 'Unsupported chains.' }],
+        [REQUEST_ID, TOPIC, { code: 5100, message: 'Unsupported chains.' }],
       ]);
       expect(view.queryByText(CHOOSE)).toBeNull();
       expect(view.queryByRole('button', { name: 'Connect' })).toBeNull();
@@ -426,7 +461,11 @@ it('an answer the client refuses is shown as a failed connection', async () => {
   ]);
   // The decline that follows names the same request.
   expect(rejectProposalV1.mock.calls).toEqual([
-    [REQUEST_ID, { code: -32001, message: 'Request could not be reviewed.' }],
+    [
+      REQUEST_ID,
+      TOPIC,
+      { code: -32001, message: 'Request could not be reviewed.' },
+    ],
   ]);
 });
 

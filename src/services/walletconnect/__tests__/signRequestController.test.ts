@@ -71,7 +71,7 @@ jest.mock('@/services/walletconnect', () => ({
   },
 }));
 jest.mock('@/services/walletconnect/v1', () => ({
-  WalletConnectV1Client: {
+  WalletConnectV1Connections: {
     getInstance: () => ({ approveRequest: mockApproveV1 }),
   },
 }));
@@ -801,9 +801,9 @@ it('REGRESSION v1 signing params chain comes from resolveV1Chain and uses v1 app
   expect(params.walletConnect.ref.version).toBe(1);
   await mockCallbacks.onSuccess(signed);
   expect(mockApproveV1).toHaveBeenCalledWith(
+    'fixture',
     42,
-    signed.signedTransactions,
-    'fixture'
+    signed.signedTransactions
   );
   expect(mockRespond).not.toHaveBeenCalled();
 });

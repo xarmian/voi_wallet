@@ -11,6 +11,8 @@ export class FakeBridge {
   readonly log: { from: FakeWebSocket; entry: string }[] = [];
   /** While set, a new socket fails to open. */
   unreachable = false;
+  /** While set, a new socket stays connecting until `open()` is called. */
+  holding = false;
 
   receive(from: FakeWebSocket, data: string): void {
     const { topic, type } = JSON.parse(data) as { topic: string; type: string };
@@ -41,18 +43,24 @@ export class FakeWebSocket {
   onmessage: ((e: { data: string }) => void) | null = null;
 
   constructor() {
-    const { unreachable } = bridge;
+    const { unreachable, holding } = bridge;
     bridge.sockets.push(this);
+    if (holding) return;
     queueMicrotask(() => {
+      if (this.readyState !== FakeWebSocket.CONNECTING) return;
       if (unreachable) {
         this.readyState = FakeWebSocket.CLOSED;
         this.onerror?.(new Error('Unreachable'));
         this.onclose?.({ code: 1006 });
         return;
       }
-      this.readyState = FakeWebSocket.OPEN;
-      this.onopen?.();
+      this.open();
     });
+  }
+
+  open(): void {
+    this.readyState = FakeWebSocket.OPEN;
+    this.onopen?.();
   }
 
   send(data: string): void {
