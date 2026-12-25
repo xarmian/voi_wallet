@@ -351,11 +351,13 @@ describe('a v1 pairing link', () => {
   describe('followed twice', () => {
     it('keeps its one socket', async () => {
       await follow();
+      await pass(30_000);
       expect(await follow()).toBe('connecting');
       expect(wallet.sockets()).toHaveLength(1);
+      // The time it waits is counted from the last.
+      await pass(59_999);
       expect(wallet.pairings).toEqual([CONNECTING]);
-      // The time it waits is counted from the first.
-      await pass(60_000);
+      await pass(1);
       expect(wallet.pairings).toEqual([CONNECTING, UNANSWERED]);
     });
 

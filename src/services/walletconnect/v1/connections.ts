@@ -175,6 +175,9 @@ export class WalletConnectV1Connections extends EventEmitter {
     // last.
     const { pairing } = this;
     if (pairing?.client && isSameLink(pairing.link, config)) {
+      // The app may be back from a long time away without having heard so.
+      clearTimeout(pairing.timer);
+      Object.assign(pairing, this.countDown(pairing.client));
       pairing.client.reopen();
       return 'connecting';
     }
@@ -221,6 +224,15 @@ export class WalletConnectV1Connections extends EventEmitter {
   private startPairing(link: WalletConnectV1SessionConfig): void {
     this.dropPairing();
     const client = this.add(link.topic);
+    this.pairing = { link, client, ...this.countDown(client) };
+    this.showPairing(CONNECTING);
+    void client.connect(link);
+  }
+
+  /** The time `client` has for its pairing, from now on. */
+  private countDown(
+    client: WalletConnectV1Client
+  ): Pick<Pairing, 'timer' | 'dueAt'> {
     const timer = setTimeout(
       () =>
         this.failPairing(
@@ -229,10 +241,7 @@ export class WalletConnectV1Connections extends EventEmitter {
         ),
       V1_PAIRING_WAIT_MS
     );
-    const dueAt = Date.now() + V1_PAIRING_WAIT_MS;
-    this.pairing = { link, client, timer, dueAt };
-    this.showPairing(CONNECTING);
-    void client.connect(link);
+    return { timer, dueAt: Date.now() + V1_PAIRING_WAIT_MS };
   }
 
   /** Let go of the pairing: its link, its timer and its connection. */
