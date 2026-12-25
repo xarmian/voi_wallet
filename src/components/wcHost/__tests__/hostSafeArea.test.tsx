@@ -144,7 +144,12 @@ jest.mock('@/services/walletconnect', () => ({
   WalletConnectService: { getInstance: () => ({}) },
 }));
 jest.mock('@/services/walletconnect/v1', () => ({
-  WalletConnectV1Connections: { getInstance: () => ({}) },
+  WalletConnectV1Connections: {
+    getInstance: () => ({
+      getPairing: () => null,
+      subscribePairing: () => () => {},
+    }),
+  },
 }));
 jest.mock('@/services/remoteSigner', () => ({ RemoteSignerService: {} }));
 jest.mock('@/components/remoteSigner', () => ({

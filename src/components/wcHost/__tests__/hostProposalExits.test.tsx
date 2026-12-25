@@ -63,6 +63,8 @@ jest.mock('@/services/walletconnect/v1', () => ({
     getInstance: () => ({
       approveSession: mockV1Approve,
       rejectSession: mockDirectReject,
+      getPairing: () => null,
+      subscribePairing: () => () => {},
     }),
   },
 }));

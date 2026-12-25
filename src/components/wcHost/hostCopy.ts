@@ -1,5 +1,6 @@
 import type { QueueDapp } from '@/services/walletconnect/requestQueue';
 import type { SignedSummary } from '@/services/walletconnect/signedSummary';
+import type { V1PairingState } from '@/services/walletconnect/v1/types';
 import { dappHost } from '@/services/walletconnect/waitingSummary';
 import { findNetworkConfig, hasExplorer } from '@/services/network/config';
 import { getTransactionUrl } from '@/utils/blockExplorer';
@@ -11,6 +12,33 @@ export const HOST_NEXT_LABEL = 'Next request';
 /** The card's one action: Done, or Next request while others wait. */
 export function resultActionLabel(waiting: number): string {
   return waiting > 0 ? HOST_NEXT_LABEL : HOST_DONE_LABEL;
+}
+
+export const PAIRING_CANCEL_LABEL = 'Cancel';
+export const PAIRING_RETRY_LABEL = 'Try again';
+export const PAIRING_CLOSE_LABEL = 'Close';
+
+/** The card of a followed link that has no request to review yet. */
+export function pairingCopy(state: NonNullable<V1PairingState>): {
+  title: string;
+  message: string;
+} {
+  if (state.phase === 'connecting') {
+    return {
+      title: 'Connecting to the website',
+      message: 'This can take a few seconds.',
+    };
+  }
+  return state.reason === 'unreachable'
+    ? {
+        title: "Couldn't connect",
+        message: 'Check your internet connection, then try again.',
+      }
+    : {
+        title: 'No answer from the website',
+        message:
+          'Try again, or go back to the website and open the link again.',
+      };
 }
 
 const RETURN_NAME_MAX = 24;

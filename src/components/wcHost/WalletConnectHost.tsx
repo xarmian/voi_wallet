@@ -1,6 +1,11 @@
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { isSheetOpen } from '@/components/common/SheetModal';
-import React, { useEffect, useLayoutEffect, useSyncExternalStore } from 'react';
+import React, {
+  useEffect,
+  useLayoutEffect,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import {
   ActivityIndicator,
   BackHandler,
@@ -19,6 +24,8 @@ import {
   performReturn,
   returnPlan,
 } from '@/services/walletconnect/returnToDapp';
+import { WalletConnectV1Connections } from '@/services/walletconnect/v1';
+import type { V1PairingState } from '@/services/walletconnect/v1/types';
 import { hostMayDraw } from '@/navigation/lockCoverCondition';
 import { useTheme } from '@/contexts/ThemeContext';
 import {
@@ -33,7 +40,11 @@ import {
   type HeadSession,
 } from './headSession';
 import HostNavigation from './HostNavigation';
+import PairingCard from './PairingCard';
 import ResultCard from './ResultCard';
+
+/** A link is mostly answered within this time (ms): no card flashes up then. */
+const CONNECTING_CARD_DELAY = 400;
 
 function HeadBody({ session }: { session: HeadSession }) {
   const params = useSyncExternalStore(
@@ -70,8 +81,33 @@ function dismissResultCard(queue: RequestQueue): void {
   else queue.dismissResult();
 }
 
+/** The state of a followed v1 link, once it is time to draw it. */
+function useDrawnPairing(
+  connections: WalletConnectV1Connections
+): V1PairingState {
+  const state = useSyncExternalStore(
+    connections.subscribePairing,
+    connections.getPairing
+  );
+  const [lasting, setLasting] = useState(false);
+  const isOpen = state !== null;
+  // Counted from when the link was followed, over every phase, so the card
+  // stays when a failed link is tried again.
+  useEffect(() => {
+    if (!isOpen) return;
+    const timer = setTimeout(() => setLasting(true), CONNECTING_CARD_DELAY);
+    return () => {
+      clearTimeout(timer);
+      setLasting(false);
+    };
+  }, [isOpen]);
+  return lasting || state?.phase === 'failed' ? state : null;
+}
+
 export default function WalletConnectHost() {
   const queue = RequestQueue.getInstance();
+  const connections = WalletConnectV1Connections.getInstance();
+  const drawnPairing = useDrawnPairing(connections);
   const snapshot = useSyncExternalStore(
     (listener) => queue.subscribe(listener),
     () => queue.getSnapshot()
@@ -97,7 +133,10 @@ export default function WalletConnectHost() {
     if (!mayDraw && session?.drawn) session.binding.nav.goBack();
   }, [mayDraw, session]);
   const locked = authState.isLocked || !authState.isAuthenticated;
-  const showing = mayDraw && (!!snapshot.head || !!snapshot.result);
+  // A request on screen comes first.
+  const pairing = snapshot.head || snapshot.result ? null : drawnPairing;
+  const showing =
+    mayDraw && (!!snapshot.head || !!snapshot.result || !!pairing);
   // While anything is shown, hardware back must not act on the app stack
   // beneath it. It does what the screen's own back or the card's button does;
   // under the lock cover it does nothing, as the cover's own handler does. An
@@ -114,13 +153,14 @@ export default function WalletConnectHost() {
         if (current.result) dismissResultCard(queue);
         else if (current.head)
           findHeadSession(current.head)?.binding.nav.goBack();
+        else connections.cancelPairing();
         return true;
       }
     );
     return () => subscription.remove();
-  }, [showing, locked, queue]);
+  }, [showing, locked, queue, connections]);
   if (!mayDraw) return null;
-  if (!snapshot.head && !snapshot.result) return null;
+  if (!snapshot.head && !snapshot.result && !pairing) return null;
   const result = snapshot.result;
   // Recomputed on every render: a request that starts waiting replaces the
   // return with Next request.
@@ -165,6 +205,17 @@ export default function WalletConnectHost() {
               : undefined
           }
         />
+      )}
+      {pairing && (
+        // Within a navigation context the card is not read out under the lock
+        // cover.
+        <HostNavigation>
+          <PairingCard
+            state={pairing}
+            onRetry={() => connections.retryPairing()}
+            onClose={() => connections.cancelPairing()}
+          />
+        </HostNavigation>
       )}
     </SafeAreaProvider>
   );

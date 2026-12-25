@@ -1,5 +1,5 @@
 import React from 'react';
-import { View } from 'react-native';
+import { View, type ViewProps } from 'react-native';
 import { useStatusAnnouncement } from '@/hooks/useStatusAnnouncement';
 
 interface StatusRegionProps {
@@ -7,6 +7,7 @@ interface StatusRegionProps {
   message: string | null;
   /** Changes when the same message is a new event. */
   occurrence?: number;
+  style?: ViewProps['style'];
   children?: React.ReactNode;
 }
 
@@ -18,12 +19,13 @@ interface StatusRegionProps {
 export function StatusRegion({
   message,
   occurrence,
+  style,
   children,
 }: StatusRegionProps) {
   useStatusAnnouncement(message, occurrence);
   return (
     // A live region alone does not keep Android from flattening the View.
-    <View accessibilityLiveRegion="polite" collapsable={false}>
+    <View accessibilityLiveRegion="polite" collapsable={false} style={style}>
       {children}
     </View>
   );

@@ -1,5 +1,6 @@
 import { GlassSurface } from '@/components/common/GlassSurface';
 import WholeWordText from '@/components/common/WholeWordText';
+import { StatusRegion } from '@/components/common/StatusRegion';
 import { LockTile } from '@/components/common/LockTile';
 import { CoastSafeArea } from '@/components/common/CoastSafeArea';
 import { PinKeypad, pinStyles } from '@/components/common/PinKeypad';
@@ -25,7 +26,11 @@ import {
 
 import { Ionicons } from '@/components/common/Ionicons';
 import { RequestQueue } from '@/services/walletconnect/requestQueue';
-import { buildWaitingSummary } from '@/services/walletconnect/waitingSummary';
+import { WalletConnectV1Connections } from '@/services/walletconnect/v1';
+import {
+  buildWaitingSummary,
+  pairingLine,
+} from '@/services/walletconnect/waitingSummary';
 import {
   useLockFocus,
   type LockFocusSource,
@@ -206,6 +211,16 @@ function useWaitingSummary(visible: boolean) {
   return visible ? buildWaitingSummary(snapshot, now) : null;
 }
 
+/** The line about a followed v1 link, or null when there is none to show. */
+function usePairingLine(visible: boolean): string | null {
+  const connections = WalletConnectV1Connections.getInstance();
+  const state = useSyncExternalStore(
+    connections.subscribePairing,
+    connections.getPairing
+  );
+  return visible ? pairingLine(state) : null;
+}
+
 export default function LockScreen({
   onEverythingDeleted,
 }: {
@@ -226,9 +241,10 @@ export default function LockScreen({
     recheckAuthState,
     consumeUnlockRefusal,
   } = useAuth();
-  const summary = useWaitingSummary(
-    authState.isLocked || !authState.isAuthenticated
-  );
+  const covers = authState.isLocked || !authState.isAuthenticated;
+  const summary = useWaitingSummary(covers);
+  const linkLine = usePairingLine(covers && !summary);
+  const hasSummary = !!summary || !!linkLine;
   const [pin, setPin] = useState('');
   // The stored credential kind decides the input: numeric keypad for a PIN, a
   // masked text field for a passphrase (PR7). Defaults to 'pin' until a read
@@ -266,7 +282,7 @@ export default function LockScreen({
   const inputDisabled = isLocked || !hydrated;
   const showReset = isLocked || throttle.attemptsRemaining <= 2;
   const compactHeader =
-    useWindowDimensions().height < 760 && (summary || showReset);
+    useWindowDimensions().height < 760 && (hasSummary || showReset);
 
   const refreshThrottle = useCallback(async () => {
     try {
@@ -836,7 +852,9 @@ export default function LockScreen({
       >
         <View
           style={
-            summary ? [styles.header, styles.headerWithSummary] : styles.header
+            hasSummary
+              ? [styles.header, styles.headerWithSummary]
+              : styles.header
           }
         >
           {!compactHeader && <LockTile />}
@@ -863,6 +881,13 @@ export default function LockScreen({
               )}
             </GlassSurface>
           )}
+          <StatusRegion message={linkLine} style={styles.linkRegion}>
+            {linkLine && (
+              <GlassSurface level={2} style={styles.summary}>
+                <Text style={styles.summaryLine}>{linkLine}</Text>
+              </GlassSurface>
+            )}
+          </StatusRegion>
         </View>
 
         {!isPassphrase && renderPinDots()}
@@ -961,6 +986,9 @@ const createStyles = (theme: Theme) =>
       gap: theme.spacing.xs,
       alignItems: 'center',
       marginTop: theme.spacing.sm,
+    },
+    linkRegion: {
+      alignSelf: 'stretch',
     },
     summaryLine: {
       fontSize: 13,
