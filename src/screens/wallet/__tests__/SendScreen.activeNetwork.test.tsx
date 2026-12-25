@@ -227,6 +227,7 @@ jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({
     navigate: mockNavigate,
     getState: () => ({ key: 'home-stack' }),
+    isFocused: () => true,
     goBack: mockGoBack,
     canGoBack: () => true,
     setParams: mockSetParams,
@@ -950,6 +951,44 @@ describe('options from the active account balance', () => {
     expect(mockLoadAccountBalance).toHaveBeenCalledTimes(1);
   });
 
+  it('drops the resolved recipient as soon as the text changes', async () => {
+    mockCurrentNetwork = ALGO;
+    mockResolveAddressOrName.mockResolvedValue(PAYEE);
+    const screen = await render(<SendScreen />);
+    const input = screen.getByPlaceholderText('Enter address');
+    await fireEvent.changeText(input, 'alice.algo');
+    expect(await screen.findByText(/^Resolved: alice\.algo/)).toBeTruthy();
+    await fireEvent.changeText(screen.getByPlaceholderText(/^0\./), '1');
+    await settle();
+    const send = screen.getByRole('button', { name: 'Send Transaction' });
+    expect(send).toBeEnabled();
+
+    await fireEvent.changeText(input, 'bob.algo');
+    expect(send).toBeDisabled();
+    expect(screen.queryByText(/^Resolved/)).toBeNull();
+    await pressSend();
+    expect(Alert.alert).toHaveBeenCalledWith(
+      'Please wait',
+      'Resolving recipient name...'
+    );
+    expect(mockNavigate).not.toHaveBeenCalled();
+    await screen.unmount();
+  });
+
+  it('does not show the label of a scanned payment code as a resolved name', async () => {
+    mockRouteParams = { qrResult: `voi://${PAYEE}?label=Shop` };
+    const screen = await render(<SendScreen />);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+    });
+    expect(screen.getByPlaceholderText('Enter address').props.value).toBe(
+      PAYEE
+    );
+    expect(screen.getByText('AAAAAA...HFKQ')).toBeTruthy();
+    expect(screen.queryByText(/Shop/)).toBeNull();
+    await screen.unmount();
+  });
+
   it('refuses Send when the asset is not held on the active network', async () => {
     mockRouteParams = { asset: '302190', networkId: VOI, recipient: PAYEE };
     const screen = await render(<SendScreen />);
@@ -1168,6 +1207,36 @@ describe('options from the active account balance', () => {
         expect.any(String)
       );
     });
+
+    it.each([
+      ['held', 100n],
+      ['not held', null],
+    ])(
+      'says nothing when a new request arrived before the node answers "%s"',
+      async (_answer, assetAmount) => {
+        let answer = () => {};
+        mockGetAccountFunds.mockImplementation(
+          () =>
+            new Promise((resolve) => {
+              answer = () =>
+                resolve({ amount: 5_000_000n, minBalance: 0n, assetAmount });
+            })
+        );
+        const screen = await render(<SendScreen />);
+        await settle();
+        await prepareSend(screen);
+        await act(async () => {
+          void mockButtonPress.get('Send Transaction')!();
+        });
+        mockRouteParams = { recipient: PAYEE, amount: '1000000' };
+        await screen.rerender(<SendScreen />);
+        await act(async () => answer());
+        expect(Alert.alert).not.toHaveBeenCalled();
+        expect(
+          screen.getByRole('button', { name: 'Send Transaction' })
+        ).toBeEnabled();
+      }
+    );
 
     it('says so for a request that names no network too', async () => {
       mockRouteParams = { assetId: 7, recipient: PAYEE };

@@ -9,13 +9,7 @@ import { ErrorStateView } from '@/components/common/ErrorStateView';
  */
 
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
-import React, {
-  useState,
-  useCallback,
-  useEffect,
-  useRef,
-  useMemo,
-} from 'react';
+import React, { useState, useCallback, useRef, useMemo } from 'react';
 import {
   View,
   Text,
@@ -50,7 +44,6 @@ import { useActiveAccount } from '@/store/walletStore';
 import { fromSerializableClaimableItem } from '@/types/claimable';
 import { Arc200TransactionService } from '@/services/transactions/arc200';
 import { NetworkService } from '@/services/network';
-import { getEnvoi, EnvoiSearchResult } from '@/services/envoi';
 import { normalizeAssetImageUrl } from '@/utils/assetImages';
 import {
   ErrorAlertContent,
@@ -58,23 +51,19 @@ import {
   toErrorAlert,
   toUnsettledTransactionAlert,
 } from '@/utils/errorMapping';
-import {
-  resolveAddressOrName,
-  isLikelyEnvoiName,
-  formatAddress,
-} from '@/utils/address';
+import { formatAddress } from '@/utils/address';
 import { networkWithCapability } from '@/services/network/config';
 import { RouteNetworkGate } from '@/components/network/NetworkSwitchPrompt';
 import {
   assertActiveNetwork,
   NetworkChangedError,
 } from '@/services/network/activeNetwork';
-import { useCurrentNetworkConfig } from '@/store/networkStore';
 import { registerNavigationCallbacks } from '@/services/navigation/callbackRegistry';
 import type { WalletStackParamList } from '@/navigation/AppNavigator';
 import { ARC200_RECONFIRM_MESSAGE } from '@/services/transactions/arc200MbrRace';
 import { useArc200Confirmation } from '@/hooks/useArc200Confirmation';
 import { usePostQuantumSigner } from '@/hooks/usePostQuantumSigner';
+import { useRecipientResolver } from '@/hooks/useRecipientResolver';
 import { POST_QUANTUM_CLAIM_COPY } from '@/services/secure/falcon/postQuantum';
 import {
   FLOW_LAPSE_TITLE,
@@ -143,173 +132,32 @@ function ClaimAllConfirmation() {
   const activeAccount = useActiveAccount();
 
   const [sendToSelf, setSendToSelf] = useState(true);
-  const [recipientInput, setRecipientInput] = useState('');
-  const [recipientAddress, setRecipientAddress] = useState('');
-  const [resolvedName, setResolvedName] = useState<string | null>(null);
-  const [isResolvingName, setIsResolvingName] = useState(false);
-  const [nameResolutionError, setNameResolutionError] = useState<string | null>(
-    null
-  );
+  const {
+    input: recipientInput,
+    setInput: setRecipientInput,
+    choose: chooseRecipient,
+    address: recipientAddress,
+    name: resolvedName,
+    error: nameResolutionError,
+    isResolving: isResolvingName,
+    searchResults,
+    isSearching: isSearchingNames,
+  } = useRecipientResolver(CLAIM_NETWORK_ID, { enabled: !sendToSelf });
   const [isClaiming, setIsClaiming] = useState(false);
   const [isRecipientModalVisible, setIsRecipientModalVisible] = useState(false);
-  const [searchResults, setSearchResults] = useState<EnvoiSearchResult[]>([]);
-  const [isSearchingNames, setIsSearchingNames] = useState(false);
   const hasSubmittedRef = useRef(false);
-
-  const currentNetworkConfig = useCurrentNetworkConfig();
-  const isEnvoiEnabled = currentNetworkConfig?.capabilities?.envoi ?? false;
 
   const finalRecipientAddress = sendToSelf
     ? activeAccount?.address || ''
     : recipientAddress;
 
-  // Resolve custom recipient address
-  useEffect(() => {
-    if (sendToSelf || !recipientInput.trim()) {
-      setRecipientAddress('');
-      setResolvedName(null);
-      setNameResolutionError(null);
-      return;
-    }
-
-    const input = recipientInput.trim();
-
-    // Skip if already resolved
-    if (recipientAddress && algosdk.isValidAddress(recipientAddress)) {
-      if (
-        input === recipientAddress ||
-        (resolvedName && input === resolvedName)
-      ) {
-        return;
-      }
-    }
-
-    const resolveRecipient = async () => {
-      setIsResolvingName(true);
-      setNameResolutionError(null);
-
-      try {
-        if (isLikelyEnvoiName(input)) {
-          const resolved = await resolveAddressOrName(input);
-          if (resolved) {
-            setRecipientAddress(resolved);
-            setResolvedName(input);
-          } else {
-            setNameResolutionError('Could not resolve name');
-            setRecipientAddress('');
-          }
-        } else if (algosdk.isValidAddress(input)) {
-          setRecipientAddress(input);
-          setResolvedName(null);
-        } else {
-          setNameResolutionError('Invalid address');
-          setRecipientAddress('');
-        }
-      } catch {
-        setNameResolutionError('Failed to resolve address');
-        setRecipientAddress('');
-      } finally {
-        setIsResolvingName(false);
-      }
-    };
-
-    const debounceTimer = setTimeout(resolveRecipient, 500);
-    return () => clearTimeout(debounceTimer);
-  }, [recipientInput, sendToSelf, recipientAddress, resolvedName]);
-
-  // Search Envoi names as user types
-  useEffect(() => {
-    const trimmed = recipientInput.trim();
-
-    if (!trimmed || !isEnvoiEnabled || sendToSelf) {
-      setSearchResults([]);
-      setIsSearchingNames(false);
-      return;
-    }
-
-    const normalized = trimmed.toLowerCase();
-
-    // Skip if already resolved to this name
-    if (resolvedName && resolvedName.toLowerCase() === normalized) {
-      setSearchResults([]);
-      setIsSearchingNames(false);
-      return;
-    }
-
-    // Skip if it's a valid address
-    if (algosdk.isValidAddress(trimmed)) {
-      setSearchResults([]);
-      setIsSearchingNames(false);
-      return;
-    }
-
-    // Only search if input looks like a name
-    const looksLikeName =
-      /^[a-z0-9-_.]+$/.test(normalized) && normalized.length >= 2;
-    if (!looksLikeName) {
-      setSearchResults([]);
-      setIsSearchingNames(false);
-      return;
-    }
-
-    let cancelled = false;
-
-    const runSearch = async () => {
-      try {
-        setIsSearchingNames(true);
-        const envoiService = getEnvoi();
-        const results = (await envoiService?.searchNames(normalized)) ?? [];
-        if (cancelled) return;
-
-        // Deduplicate by address and limit to 5 results
-        const uniqueResults = results
-          .filter(
-            (result, index, arr) =>
-              arr.findIndex((item) => item.address === result.address) === index
-          )
-          .slice(0, 5);
-
-        setSearchResults(uniqueResults);
-      } catch (error) {
-        if (!cancelled) {
-          console.error('Failed to search Envoi names:', error);
-          setSearchResults([]);
-        }
-      } finally {
-        if (!cancelled) {
-          setIsSearchingNames(false);
-        }
-      }
-    };
-
-    const timeoutId = setTimeout(runSearch, 350);
-
-    return () => {
-      cancelled = true;
-      clearTimeout(timeoutId);
-    };
-  }, [recipientInput, resolvedName, isEnvoiEnabled, sendToSelf]);
-
-  // Handle search result selection
-  const handleSearchResultSelect = useCallback((result: EnvoiSearchResult) => {
-    setRecipientInput(result.name);
-    setResolvedName(result.name);
-    setRecipientAddress(result.address);
-    setNameResolutionError(null);
-    setSearchResults([]);
-    setIsSearchingNames(false);
-  }, []);
-
   // Handle recipient selection from modal
   const handleRecipientSelect = useCallback(
     (address: string, label?: string) => {
-      setRecipientInput(address);
-      setRecipientAddress(address);
-      setResolvedName(label || null);
-      setNameResolutionError(null);
+      chooseRecipient({ address, name: label });
       setIsRecipientModalVisible(false);
     },
-    []
+    [chooseRecipient]
   );
 
   // Claims sign with activeAccount on CLAIM_NETWORK_ID. A post-quantum signer
@@ -519,8 +367,7 @@ function ClaimAllConfirmation() {
     finalRecipientAddress &&
     algosdk.isValidAddress(finalRecipientAddress) &&
     !!txnGroup &&
-    !isClaiming &&
-    !isResolvingName;
+    !isClaiming;
 
   // Group items by token for summary
   const tokenSummary = items.reduce(
@@ -667,7 +514,7 @@ function ClaimAllConfirmation() {
                     />
                   )}
                 </View>
-                {isEnvoiEnabled && isSearchingNames && (
+                {isSearchingNames && (
                   <View style={styles.searchStatus}>
                     <ActivityIndicator
                       size="small"
@@ -686,13 +533,11 @@ function ClaimAllConfirmation() {
                     Resolved: {resolvedName} → {formatAddress(recipientAddress)}
                   </Text>
                 )}
-                {!resolvedName &&
-                  recipientAddress &&
-                  !isLikelyEnvoiName(recipientInput) && (
-                    <Text style={styles.addressText}>
-                      {formatAddress(recipientAddress)}
-                    </Text>
-                  )}
+                {!resolvedName && recipientAddress && (
+                  <Text style={styles.addressText}>
+                    {formatAddress(recipientAddress)}
+                  </Text>
+                )}
                 {/* Envoi Search Results */}
                 {searchResults.length > 0 && (
                   <View style={styles.searchResults}>
@@ -704,7 +549,9 @@ function ClaimAllConfirmation() {
                           index === searchResults.length - 1 &&
                             styles.searchResultItemLast,
                         ]}
-                        onPress={() => handleSearchResultSelect(result)}
+                        onPress={() =>
+                          chooseRecipient({ ...result, input: result.name })
+                        }
                         activeOpacity={0.8}
                       >
                         {result.avatar ? (

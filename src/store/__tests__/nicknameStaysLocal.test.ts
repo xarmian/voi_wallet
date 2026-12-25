@@ -39,6 +39,8 @@ it('limits friends store imports to reviewed modules', () => {
   const allowed = [
     'components/account/AccountRecipientModal.tsx',
     'hooks/useAddressLabel.ts',
+    // Reads nicknames only to keep a typed one out of the name service.
+    'hooks/useRecipientResolver.ts',
     'screens/social/AddFriendScreen.tsx',
     'screens/social/ChatScreen.tsx',
     'screens/social/FriendProfileScreen.tsx',
@@ -47,7 +49,7 @@ it('limits friends store imports to reviewed modules', () => {
     'screens/social/MessagesInboxScreen.tsx',
     'screens/social/useMemberNames.ts',
     'screens/social/useRecipientSearch.ts',
-    // Reads nicknames only to keep a typed one out of the name search.
+    // Lists friends that match the typed recipient.
     'screens/wallet/SendScreen.tsx',
     'store/groupsStore.ts',
     'store/friendNetworkName.ts',

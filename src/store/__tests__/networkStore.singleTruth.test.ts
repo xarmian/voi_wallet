@@ -21,7 +21,9 @@ jest.mock('../walletStore', () => ({
 import { NetworkService } from '@/services/network';
 import { NetworkId } from '@/types/network';
 import { MimirApiService, getMimir } from '@/services/mimir';
-import { EnvoiService, getEnvoi } from '@/services/envoi';
+import { EnvoiService } from '@/services/envoi';
+import { getActiveNameProvider } from '@/services/names';
+import { NfdNameService } from '@/services/names/nfd';
 import { AppStorage } from '@/utils/storage';
 import { useNetworkStore } from '../networkStore';
 
@@ -109,11 +111,15 @@ describe('single network source of truth', () => {
   });
   it('active optional services and signing assertions follow the resolver', async () => {
     expect(getMimir()).toBe(MimirApiService.forNetwork(NetworkId.VOI_MAINNET));
-    expect(getEnvoi()).toBe(EnvoiService.forNetwork(NetworkId.VOI_MAINNET));
+    expect(getActiveNameProvider()).toBe(
+      EnvoiService.forNetwork(NetworkId.VOI_MAINNET)
+    );
     expect(() => assertActiveNetwork(NetworkId.VOI_MAINNET)).not.toThrow();
     await useNetworkStore.getState().switchNetwork(NetworkId.ALGORAND_MAINNET);
     expect(getMimir()).toBeNull();
-    expect(getEnvoi()).toBeNull();
+    expect(getActiveNameProvider()).toBe(
+      NfdNameService.forNetwork(NetworkId.ALGORAND_MAINNET)
+    );
     expect(() => assertActiveNetwork(NetworkId.VOI_MAINNET)).toThrow(
       NetworkChangedError
     );

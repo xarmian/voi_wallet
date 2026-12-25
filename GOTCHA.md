@@ -234,7 +234,7 @@ _If you encounter similar issues, please update this document with new learnings
 
 - Add network identity, endpoints, explorer paths and capabilities in `src/services/network/config.ts`. Derive URI and WalletConnect identities from that registry; never maintain another chain table.
 - `networkStore` owns the active id. `NetworkService.getInstance()` resolves it at call time; `getInstance(id)` returns a fixed instance for that id. Do not retain a default instance at module scope or try to switch a service.
-- Mimir and Envoi instances belong to a network: use `forNetwork(id)` for an explicit target, or `getMimir()` / `getEnvoi()` for the active network. Handle `null` when the capability is absent. Never enable, disable or reconfigure another network's service.
+- Mimir and name service (Envoi, NFD) instances belong to a network: use `forNetwork(id)` or `getNameProvider(id)` for an explicit target, or `getMimir()` / `getActiveNameProvider()` for the active network. Handle `null` when the capability is absent. Never enable, disable or reconfigure another network's service.
 - Fetch transaction parameters through `getSuggestedParams()` / `getTransactionParams()`, which validate the node's genesis hash. A mismatch must propagate as `NetworkIdentityError` before transaction construction proceeds.
 - Balance pricing uses `nativePrice`. The cache reader translates older persisted price fields without changing BigInt amounts.
 - A feature that serves one network whichever is active (claims, messaging, Mimir lookups) finds it with `networkWithCapability()`, never `DEFAULT_NETWORK_ID`: the default is only the registry's first entry.

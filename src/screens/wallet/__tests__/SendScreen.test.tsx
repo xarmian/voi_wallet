@@ -194,11 +194,13 @@ jest.mock('@/store/networkStore', () => ({
   useCurrentNetworkConfig: () => mockNetworkConfigs[mockCurrentNetwork],
 }));
 
+let mockIsFocused = true;
 jest.mock('@react-navigation/native', () => ({
   useRoute: () => ({ key: 'send-route', params: mockRouteParams }),
   useNavigation: () => ({
     navigate: mockNavigate,
     getState: () => ({ key: 'home-stack' }),
+    isFocused: () => mockIsFocused,
     goBack: jest.fn(),
     setParams: jest.fn(),
     dispatch: jest.fn(),
@@ -358,6 +360,7 @@ function makeDeferred<T>() {
 }
 
 beforeEach(() => {
+  mockIsFocused = true;
   mockActiveAccount = { id: 'a1', address: 'ADDR_VOI' };
   mockCurrentNetwork = VOI;
   mockRouteParams = undefined;
@@ -868,11 +871,6 @@ describe('SendScreen: a new payment request replaces the previous one', () => {
     mockRouteParams = { recipient: RECIPIENT_A, amount: '100000' };
     const screen = await render(<SendScreen />);
     await settle();
-    // Let the debounced recipient resolver settle on link 1's address.
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 600));
-    });
-    await settle();
 
     const pressSend = async () => {
       const send = mockButtonPress.get('Send Transaction');
@@ -886,43 +884,39 @@ describe('SendScreen: a new payment request replaces the previous one', () => {
         .filter((c) => c[0] === 'TransactionConfirmation')
         .map((c) => (c[1] as { recipient: string }).recipient);
 
-    // Link 2 arrives; Send is pressed before the resolver's debounce runs.
+    await pressSend();
+    expect(confirmedRecipients()).toEqual([RECIPIENT_A]);
+
+    // Link 2 arrives: Send goes to its recipient at once.
     await deliver(screen, { recipient: RECIPIENT_B, amount: '100000' });
     await pressSend();
-    expect(confirmedRecipients()).not.toContain(RECIPIENT_A);
-
-    // Once the resolver has run, Send goes to link 2's recipient.
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 600));
-    });
-    await settle();
-    await pressSend();
-    expect(confirmedRecipients()).toEqual([RECIPIENT_B]);
+    expect(confirmedRecipients()).toEqual([RECIPIENT_A, RECIPIENT_B]);
   });
 
-  it("never sends to the previous link's recipient when its resolution finishes late", async () => {
+  it("sends to the new link's recipient when the lookup of a typed name finishes late", async () => {
     mockActiveAccount = { id: 'a1', address: 'ADDR_VOI', type: 'standard' };
     mockBalances[VOI] = bal(VOI, 5_000_000n, 900_000n);
     mockAlgodAmounts = { [VOI]: 5_000_000n, [ALGO]: 3_000_000n };
-    // Link 1's recipient resolves only when the test says so.
+    // The typed name resolves only when the test says so.
     const lateA = makeDeferred<string>();
     jest
       .mocked(require('@/utils/address').resolveAddressOrName)
-      .mockImplementation((input: string) =>
-        input === RECIPIENT_A ? lateA.promise : Promise.resolve(input)
-      );
+      .mockImplementation(() => lateA.promise);
 
-    mockRouteParams = { recipient: RECIPIENT_A, amount: '100000' };
     const screen = await render(<SendScreen />);
     await settle();
-    // The debounce fires and link 1's resolution starts, still pending.
+    await fireEvent.changeText(
+      screen.getByPlaceholderText(RECIPIENT_PLACEHOLDER),
+      'alice.voi'
+    );
+    // The debounce fires and the lookup starts, still pending.
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 600));
     });
     await settle();
 
     await deliver(screen, { recipient: RECIPIENT_B, amount: '100000' });
-    // Link 1's resolution finishes after link 2 arrived.
+    // The lookup finishes after the link arrived.
     await act(async () => {
       lateA.resolve(RECIPIENT_A);
     });
@@ -941,23 +935,84 @@ describe('SendScreen: a new payment request replaces the previous one', () => {
         .map((c) => (c[1] as { recipient: string }).recipient);
 
     await pressSend();
-    expect(confirmedRecipients()).not.toContain(RECIPIENT_A);
-
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 600));
-    });
-    await settle();
-    await pressSend();
     expect(confirmedRecipients()).toEqual([RECIPIENT_B]);
   });
 
-  it('re-resolves the recipient when the new link names the same one', async () => {
+  describe('while the previous send is validated', () => {
+    /** Presses Send for link A; validation ends when `finish` is called. */
+    const pressSendForA = async (outcome: () => string[]) => {
+      jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+      jest.spyOn(console, 'error').mockImplementation(() => {});
+      mockActiveAccount = { id: 'a1', address: 'ADDR_VOI', type: 'standard' };
+      mockBalances[VOI] = bal(VOI, 5_000_000n, 900_000n);
+      mockAlgodAmounts = { [VOI]: 5_000_000n };
+      mockRouteParams = { recipient: RECIPIENT_A, amount: '100000' };
+      const screen = await render(<SendScreen />);
+      await settle();
+      const validation = makeDeferred<void>();
+      jest
+        .mocked(TransactionService.validateTransaction)
+        .mockImplementationOnce(() => validation.promise.then(outcome));
+      await act(async () => {
+        void fireEvent.press(screen.getByText('Send Transaction'));
+      });
+      expect(screen.getByText('Sending...')).toBeTruthy();
+      return { screen, finish: () => act(async () => validation.resolve()) };
+    };
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it.each<[string, () => string[]]>([
+      ['passes', () => []],
+      ['finds an error', () => ['Insufficient balance']],
+      [
+        'fails',
+        () => {
+          throw new Error('offline');
+        },
+      ],
+    ])(
+      'leaves the form to the new link when that validation %s',
+      async (_result, outcome) => {
+        const { screen, finish } = await pressSendForA(outcome);
+        await deliver(screen, { recipient: RECIPIENT_B, amount: '200000' });
+        await finish();
+        expect(mockNavigate).not.toHaveBeenCalled();
+        expect(Alert.alert).not.toHaveBeenCalled();
+
+        await fireEvent.press(
+          screen.getByRole('button', { name: 'Send Transaction' })
+        );
+        expect(mockNavigate.mock.calls).toEqual([
+          [
+            'TransactionConfirmation',
+            expect.objectContaining({ recipient: RECIPIENT_B, amount: '0.2' }),
+          ],
+        ]);
+      }
+    );
+
+    it('opens no review over the switch prompt of a link for another network', async () => {
+      const { screen, finish } = await pressSendForA(() => []);
+      await deliver(screen, {
+        recipient: RECIPIENT_B,
+        networkId: ALGO,
+        paymentRequest: true,
+      });
+      expect(screen.getByText('Switch')).toBeTruthy();
+      await finish();
+      expect(mockNavigate).not.toHaveBeenCalled();
+    });
+  });
+
+  it('keeps the recipient, without a lookup, when the new link names the same one', async () => {
     mockActiveAccount = { id: 'a1', address: 'ADDR_VOI', type: 'standard' };
     mockBalances[VOI] = bal(VOI, 5_000_000n, 900_000n);
     mockAlgodAmounts = { [VOI]: 5_000_000n, [ALGO]: 3_000_000n };
-    jest
-      .mocked(require('@/utils/address').resolveAddressOrName)
-      .mockImplementation(async (input: string) => input);
+    const lookup = jest.mocked(require('@/utils/address').resolveAddressOrName);
+    lookup.mockClear();
     mockRouteParams = { recipient: RECIPIENT_A, amount: '100000' };
     const screen = await render(<SendScreen />);
     await settle();
@@ -972,7 +1027,7 @@ describe('SendScreen: a new payment request replaces the previous one', () => {
     });
     await settle();
 
-    // The address is resolved again, so Send is not left without a target.
+    expect(lookup).not.toHaveBeenCalled();
     const send = mockButtonPress.get('Send Transaction');
     expect(send).toBeDefined();
     await act(async () => {
@@ -1610,16 +1665,11 @@ describe('canonical send recipients', () => {
     expect(view.getByPlaceholderText('Enter address').props.value).toBe(
       canonical
     );
-    // The prefill hands the resolver the canonical spelling, never the link's.
-    expect(resolver).toHaveBeenCalledWith(canonical, VOI);
-    expect(resolver).not.toHaveBeenCalledWith(alternatives[0], VOI);
+    expect(resolver).not.toHaveBeenCalled();
   });
 
-  it('settles after resolving a typed non-canonical address and confirms the canonical recipient', async () => {
+  it('takes a typed non-canonical address at once and confirms the canonical recipient', async () => {
     const { canonical, alternatives } = addressSpellings();
-    resolver.mockImplementation(
-      jest.requireActual('@/utils/address').resolveAddressOrName
-    );
     const view = await render(<SendScreen />);
     await fireEvent.changeText(
       view.getByPlaceholderText('Enter address'),
@@ -1629,21 +1679,13 @@ describe('canonical send recipients', () => {
       view.getByPlaceholderText(AMOUNT_PLACEHOLDER),
       '0.1'
     );
-    await flushDebounce();
-    await flushDebounce();
-    const calls = resolver.mock.calls.length;
-    expect(calls).toBeGreaterThan(0);
-    expect(calls).toBeLessThanOrEqual(2);
-    await act(async () => {
-      await jest.runOnlyPendingTimersAsync();
-    });
-    await flushDebounce();
-    expect(resolver).toHaveBeenCalledTimes(calls);
     await fireEvent.press(view.getByText('Send Transaction'));
     expect(mockNavigate).toHaveBeenCalledWith(
       'TransactionConfirmation',
       expect.objectContaining({ recipient: canonical })
     );
+    await flushDebounce();
+    expect(resolver).not.toHaveBeenCalled();
   });
 });
 
@@ -1779,6 +1821,31 @@ describe('ASA NFT sends', () => {
       expect.objectContaining({ assetId: 2001, estimatedFee: 3000 })
     );
   });
+  it.each([
+    ['passes', []],
+    ['finds an error', ['Recipient must opt-in to receive Ocean.']],
+  ])(
+    'opens nothing once another tab has the focus, when the validation %s',
+    async (_result, errors) => {
+      const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+      const view = await prepare();
+      const validation = makeDeferred<string[]>();
+      jest
+        .mocked(TransactionService.validateTransaction)
+        .mockReturnValueOnce(validation.promise);
+      await act(async () => {
+        void fireEvent.press(view.getByText('Send Transaction'));
+      });
+      // A payment link opens in the Home tab; this form stays mounted in its own.
+      mockIsFocused = false;
+      await act(async () => validation.resolve(errors));
+      expect(mockNavigate).not.toHaveBeenCalled();
+      expect(alert).not.toHaveBeenCalled();
+      expect(
+        view.getByRole('button', { name: 'Send Transaction' })
+      ).toBeEnabled();
+    }
+  );
   it('an ASA NFT fee estimate uses the ASA path', async () => {
     await prepare();
     expect(mockEstimateTransactionCost).toHaveBeenCalledWith(
