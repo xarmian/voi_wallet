@@ -244,6 +244,41 @@ describe('v1 connections and the background', () => {
       }
     );
 
+    // React Native on Android runs no timer while the app is in the background.
+    it.each(['a connection', 'signatures'])(
+      'needs no timer to go out: the approval of %s',
+      async (kind) => {
+        const connecting = kind === 'a connection';
+        const dapp = connecting
+          ? await wallet.pair(A, keyOf(1), 1)
+          : (await connect()).dapp;
+        const before = (await dapp.received()).length;
+        const [socket] = wallet.openSockets();
+        const sending = jest.spyOn(socket, 'send');
+        const answering = connecting
+          ? wallet.approve(A, 1)
+          : wallet.connections.approveRequest(A, 7, ['signed']);
+        appState('background');
+        for (let i = 0; i < 20; i++)
+          await new Promise<void>((resolve) => process.nextTick(resolve));
+
+        const sent = sending.mock.calls.map(([data]) => JSON.parse(data));
+        expect(sent.map(({ type, topic }) => [type, topic])).toEqual([
+          ...(connecting
+            ? [['sub', wallet.connections.session(A)?.clientId]]
+            : []),
+          ['pub', 'dapp-topic-a'],
+        ]);
+        expect(socket.readyState).toBe(FakeWebSocket.CLOSED);
+        await answering;
+        expect((await dapp.received()).slice(before)).toEqual([
+          connecting
+            ? APPROVAL
+            : expect.objectContaining({ id: 7, result: ['signed'] }),
+        ]);
+      }
+    );
+
     it('keeps the socket when the app is back before it was sent', async () => {
       const { dapp } = await connect();
       const answering = wallet.connections.approveRequest(A, 7, ['signed']);
@@ -475,10 +510,11 @@ describe('v1 connections and the background', () => {
           wallet.openSockets()[1].open();
           await answering;
           expect((await dapp.received()).slice(1)).toEqual([SIGNED_7]);
-          await pass(100);
-          expect(old.readyState).toBe(FakeWebSocket.CLOSED);
+          // Also before the timer of the switch, which waits for the return.
           release();
+          expect(old.readyState).toBe(FakeWebSocket.CLOSED);
           expect(wallet.openSockets()).toEqual([]);
+          expect(jest.getTimerCount()).toBe(0);
           expect(wallet.sockets()).toHaveLength(2);
         }
       );
@@ -528,10 +564,9 @@ describe('v1 connections and the background', () => {
     it('closes once a connection is approved, before that is stored', async () => {
       const dapp = await wallet.pair(A, keyOf(1), 1);
       const release = wallet.connections.holdSocket(A);
+      const storing = hold('slotWrite');
       const approving = wallet.approve(A, 1);
       await leave();
-      const storing = hold('slotWrite');
-      await pass(100);
       await storing.reached;
       const open = wallet.openSockets();
       storing.release();

@@ -58,7 +58,7 @@ const installSession = (
     ready: async () => {},
     destroy,
     onTopicMessage: jest.fn(),
-    subscribeToTopic: jest.fn(async () => {}),
+    subscribeToTopic: jest.fn(),
   };
   internals.clientId = `client-${peerId}`;
   internals.handshakeId = 1;

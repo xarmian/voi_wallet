@@ -141,7 +141,7 @@ export class WalletConnectV1Client extends EventEmitter {
 
       // The handshake topic is dead after the approval, so a restored
       // connection subscribes to its client id only. Sent when the socket opens.
-      void socket.subscribeToTopic(restored ? this.clientId : config.topic);
+      socket.subscribeToTopic(restored ? this.clientId : config.topic);
       this.pauseSocket();
       await socket.connect();
     } catch {
@@ -309,8 +309,9 @@ export class WalletConnectV1Client extends EventEmitter {
 
       // Subscribe to OUR clientId topic - this is where dApp will send algo_signTxn requests!
       // The dApp sends requests to this.peerId (which is OUR clientId from their perspective)
-      await socket.subscribeToTopic(clientId);
-      this.assertOpen();
+      // No timer may come between this and the answer: Android runs none while
+      // the app is in the background.
+      socket.subscribeToTopic(clientId);
 
       // WalletConnect v1 protocol: responses go to peerId topic ONLY
       // Per WalletConnect client source: _sendResponse uses this.peerId as topic

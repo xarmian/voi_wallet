@@ -197,6 +197,7 @@ export const WS_RECONNECT_DELAY = 1000;
 export const WS_MAX_RECONNECT_ATTEMPTS = 5;
 
 /**
- * How long a subscribe is given to reach the bridge (ms)
+ * How long the subscribes of a socket that takes over are given to reach the
+ * bridge before the old one is closed (ms)
  */
 export const WS_SUBSCRIBE_WAIT = 100;

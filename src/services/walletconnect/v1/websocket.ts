@@ -46,7 +46,6 @@ export class WalletConnectV1WebSocket {
   // At most one socket is connecting at a time, so one timeout is enough.
   private connectionTimeout: ReturnType<typeof setTimeout> | null = null;
   private switchTimeout: ReturnType<typeof setTimeout> | null = null;
-  private subscribeWaits = new Map<ReturnType<typeof setTimeout>, () => void>();
   // Callers of ready().
   private readyWaits = new Set<() => void>();
   // While set, no socket is opened.
@@ -310,34 +309,18 @@ export class WalletConnectV1WebSocket {
     this.openHandler = null;
     this.settleConnect(new Error('WebSocket closed'));
     this.settleReady();
-    const waits = [...this.subscribeWaits];
-    this.subscribeWaits.clear();
-    waits.forEach(([timer, resolve]) => {
-      clearTimeout(timer);
-      resolve();
-    });
   }
 
   /**
    * Subscribe to a topic on the bridge, now on every open socket and again on
-   * every socket that opens later.
+   * every socket that opens later. What is published after it on the same
+   * socket reaches the bridge after it, so there is nothing to wait for.
    */
-  subscribeToTopic(topic: string): Promise<void> {
-    if (this.ended) return Promise.resolve();
+  subscribeToTopic(topic: string): void {
+    if (this.ended) return;
     this.subscribedTopics.add(topic);
-    const open = [this.socket, this.opening].filter((ws): ws is WebSocket =>
-      this.isOpen(ws)
-    );
-    if (open.length === 0) return Promise.resolve();
-    open.forEach((ws) => this.sendSubscribe(ws, topic));
-
-    // Wait a brief moment for subscription to be processed
-    return new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        this.subscribeWaits.delete(timer);
-        resolve();
-      }, WS_SUBSCRIBE_WAIT);
-      this.subscribeWaits.set(timer, resolve);
+    [this.socket, this.opening].forEach((ws) => {
+      if (this.isOpen(ws)) this.sendSubscribe(ws, topic);
     });
   }
 

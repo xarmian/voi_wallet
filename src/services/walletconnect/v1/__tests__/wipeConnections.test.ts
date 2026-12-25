@@ -205,9 +205,13 @@ describe('v1 connections and a wipe', () => {
     await expectNothingLeft();
   });
 
-  it('while an approval waits for its subscribe', async () => {
+  it('while an approval waits for its socket', async () => {
     wallet.connections.start();
     const dapp = await wallet.pair('topic-a', keyOf(1), 1);
+    appState('background');
+    await flush();
+    bridge.holding = true;
+    appState('active');
     const refused = expect(wallet.approve('topic-a', 1)).rejects.toThrow(
       'Connection is no longer open'
     );
