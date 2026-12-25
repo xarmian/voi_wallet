@@ -2,6 +2,9 @@ import type { AccountBalance } from '@/types/wallet';
 
 export const TOKENS_UNAVAILABLE_TEXT = "Some tokens couldn't be loaded";
 
+/** Shown in place of an amount whose decimals are not known. */
+export const UNKNOWN_AMOUNT_TEXT = 'Unknown amount';
+
 /**
  * Whether an asset missing from `balance` may still be held: some are still
  * loading, or the token service could not be read.

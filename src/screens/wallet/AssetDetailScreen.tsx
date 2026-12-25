@@ -42,6 +42,7 @@ import { fiatValueOfAsset, fiatValueOfNative } from '@/utils/fiatValue';
 import {
   isAssetListIncomplete,
   TOKENS_UNAVAILABLE_TEXT,
+  UNKNOWN_AMOUNT_TEXT,
 } from '@/utils/unresolvedAssets';
 import { formatCurrency } from '@/utils/formatting';
 import {
@@ -261,23 +262,23 @@ function AssetDetailContent() {
   };
 
   const handleTransactionPress = async (transaction: TransactionInfo) => {
+    // Undefined while the asset's details are missing: the detail screen then
+    // shows a placeholder instead of base units.
+    const decimals = effectiveBalance?.assets?.find(
+      (a) =>
+        a.assetId === assetId ||
+        (transaction.isArc200 && a.contractId === assetId)
+    )?.decimals;
     try {
       // Get the account address from the wallet service
       const account = await MultiAccountWalletService.getAccount(accountId);
-
-      // Get the asset to find decimals
-      const asset = effectiveBalance?.assets?.find(
-        (a) =>
-          a.assetId === assetId ||
-          (transaction.isArc200 && a.contractId === assetId)
-      );
 
       navigation.navigate('TransactionDetail', {
         transaction: serializeTransactionForNavigation(transaction),
         assetName,
         assetId,
         accountAddress: account.address,
-        decimals: asset?.decimals,
+        decimals,
       });
     } catch (error) {
       console.error('Failed to get account address:', error);
@@ -287,7 +288,7 @@ function AssetDetailContent() {
         assetName,
         assetId,
         accountAddress: '',
-        decimals: 0,
+        decimals,
       });
     }
   };
@@ -725,17 +726,20 @@ function AssetDetailContent() {
                     ? FIT_ONE_LINE
                     : ({ numberOfLines: 1, ellipsizeMode: 'tail' } as const))}
                 >
-                  {isOutgoing ? '-' : '+'}
                   {(() => {
+                    const sign = isOutgoing ? '-' : '+';
                     if (assetId === 0) {
-                      return `${formatBalance(tx.amount)} ${assetName}`;
+                      return `${sign}${formatBalance(tx.amount)} ${assetName}`;
                     } else {
                       const txAsset = effectiveBalance?.assets?.find(
                         (a) =>
                           a.assetId === assetId ||
                           (tx.isArc200 && a.contractId === assetId)
                       );
-                      return `${formatAssetBalance(tx.amount, txAsset?.decimals || 0)} ${txAsset?.symbol || assetName}`;
+                      if (txAsset?.decimals === undefined) {
+                        return UNKNOWN_AMOUNT_TEXT;
+                      }
+                      return `${sign}${formatAssetBalance(tx.amount, txAsset.decimals)} ${txAsset.symbol || assetName}`;
                     }
                   })()}
                 </Text>

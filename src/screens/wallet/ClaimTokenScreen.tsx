@@ -41,10 +41,8 @@ import { GlassButton } from '@/components/common/GlassButton';
 import KeyboardAwareScrollView from '@/components/common/KeyboardAwareScrollView';
 import AccountRecipientModal from '@/components/account/AccountRecipientModal';
 import { useActiveAccount } from '@/store/walletStore';
-import {
-  fromSerializableClaimableItem,
-  UNKNOWN_AMOUNT_TEXT,
-} from '@/types/claimable';
+import { fromSerializableClaimableItem } from '@/types/claimable';
+import { UNKNOWN_AMOUNT_TEXT } from '@/utils/unresolvedAssets';
 import { Arc200TransactionService } from '@/services/transactions/arc200';
 import { NetworkService } from '@/services/network';
 import {

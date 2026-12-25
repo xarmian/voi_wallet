@@ -3,9 +3,6 @@
  * Allows users to claim ARC-200 tokens that have been approved for transfer to them
  */
 
-/** Shown in place of an amount whose decimals are not known. */
-export const UNKNOWN_AMOUNT_TEXT = 'Unknown amount';
-
 /**
  * Raw approval data from MimirAPI
  * Represents an ARC-200 token approval where owner has approved spender to transfer tokens
