@@ -698,7 +698,7 @@ const ref = proposalRefFor(proposal);
 const v1Request = {
   id: 519,
   peerId: 'test-peer',
-  chainId: 4160,
+  chainId: 416001,
   peerMeta: { name: 'v1 dApp', icons: [] },
 };
 const v1Ref = v1ProposalRefFor(v1Request);

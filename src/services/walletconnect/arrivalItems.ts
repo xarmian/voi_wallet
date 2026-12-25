@@ -1,6 +1,7 @@
 import type { RequestRef } from './requestCoordinator';
 import type { QueueDapp, QueueItem } from './requestQueue';
 import { returnSchemeOf } from './returnToDapp';
+import { resolveV1Chain } from './v1/config';
 
 export type ArrivalItem = Omit<QueueItem, 'arrivalSeq' | 'kind'>;
 
@@ -43,12 +44,16 @@ export function dappFromMetadata(meta: unknown): QueueDapp | undefined {
   return Object.keys(dapp).length > 0 ? dapp : undefined;
 }
 
-/** The chain id a request targets; the summary names it from the registry. */
+/**
+ * The chain id a request targets; the summary names it from the registry. A v1
+ * number the registry knows becomes that network's chain id.
+ */
 function networkOf(requestEvent: unknown): string | undefined {
   const chainId = (requestEvent as { params?: { chainId?: unknown } })?.params
     ?.chainId;
   if (typeof chainId === 'string' && chainId.length > 0) return chainId;
-  if (typeof chainId === 'number') return String(chainId);
+  if (typeof chainId === 'number')
+    return resolveV1Chain(chainId)?.chainId ?? String(chainId);
   return undefined;
 }
 

@@ -25,7 +25,7 @@ Voi Wallet is an open-source, non-custodial mobile wallet for Algorand and Voi. 
 | Post-quantum (Falcon) accounts | ✓ | ✓ |
 | Swaps (experimental) | Snowball | Deflex |
 | Réti staking pools (experimental) | — | ✓ |
-| WalletConnect v1 for legacy dApps | — | ✓ |
+| WalletConnect v1 dApps | ✓ | ✓ |
 | ARC-200 tokens, including claimable tokens | ✓ | — |
 | ARC-72 NFTs and NFT-based themes | ✓ | — |
 | enVoi names | ✓ | — |

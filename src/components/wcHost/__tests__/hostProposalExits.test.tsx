@@ -658,7 +658,7 @@ it.each(['approve', 'reject', 'approval failure'] as const)(
     const sessionRequest = {
       id: 519,
       peerId: 'fixture-peer',
-      chainId: 4160,
+      chainId: 416001,
       peerMeta: { name: 'fixture v1 dApp', icons: [] },
     };
     const v1Ref = v1ProposalRefFor(sessionRequest);

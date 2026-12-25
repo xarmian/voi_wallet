@@ -54,11 +54,12 @@ it.each(['eligible', 'ineligible', 'error', 'unsupported'])(
       sessionData: {
         chainId: answer === 'unsupported' ? 123 : 416001,
         peerId: 'peer',
+        handshakeId: 0,
       },
       storeSession: jest.fn(),
     });
     if (answer === 'eligible') {
-      await client.approveSession(['RK']);
+      await client.approveSession(['RK'], undefined, 0);
       expect(createSessionApprovalResponse).toHaveBeenCalledWith(
         0,
         true,
@@ -69,7 +70,7 @@ it.each(['eligible', 'ineligible', 'error', 'unsupported'])(
       );
       expect(socket.publishToTopic).toHaveBeenCalledTimes(1);
     } else {
-      await expect(client.approveSession(['RK'])).rejects.toThrow(
+      await expect(client.approveSession(['RK'], undefined, 0)).rejects.toThrow(
         answer === 'unsupported'
           ? 'Unsupported v1 chain'
           : 'No signable accounts available'

@@ -51,10 +51,14 @@ export function requestVerifyOf(
 export type VerifyVerdict =
   | { kind: 'none' }
   | { kind: 'verified' }
+  /** The connection has no way to verify a website (WalletConnect v1). */
+  | { kind: 'unverified' }
   | { kind: 'mismatch'; origin: string }
   | { kind: 'scam'; origin: string };
 
 export const NO_VERDICT: VerifyVerdict = { kind: 'none' };
+/** The verdict for every v1 proposal and request, whatever its payload says. */
+export const V1_VERDICT: VerifyVerdict = { kind: 'unverified' };
 
 /**
  * The origin Verify saw, or '' when it is empty or the same website as the

@@ -407,7 +407,8 @@ export class DeepLinkService {
           // Wrap transactions array in another array to match v2 format
           params: [callRequest.params],
         },
-        chainId: sessionData?.chainId || 416001, // Default to Algorand mainnet
+        // The session's own. Without one the request is refused, not guessed.
+        chainId: sessionData?.chainId,
       },
     };
 

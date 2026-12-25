@@ -108,7 +108,11 @@ export class FakeDapp {
     );
   }
 
-  async requestSession(topic: string, id: number): Promise<void> {
+  async requestSession(
+    topic: string,
+    id: number,
+    chainId: unknown = 416001
+  ): Promise<void> {
     const send = await this.prepare(topic, {
       id,
       jsonrpc: '2.0',
@@ -122,7 +126,7 @@ export class FakeDapp {
             url: 'https://dapp.example',
             icons: [],
           },
-          chainId: 416001,
+          chainId,
         },
       ],
     });

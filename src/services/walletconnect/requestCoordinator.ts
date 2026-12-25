@@ -93,7 +93,10 @@ export interface CoordinatorTransport {
     pairingTopic: string,
     error: AnswerError
   ): Promise<void>;
-  rejectProposalV1(): Promise<void>;
+  rejectProposalV1(
+    proposalId: number | string,
+    error: AnswerError
+  ): Promise<void>;
 }
 
 export type Admission =
@@ -500,7 +503,7 @@ export class RequestCoordinator {
       } else if (ref.version === 2) {
         await this.transport.rejectProposalV2(ref.id, ref.topic, error);
       } else {
-        await this.transport.rejectProposalV1();
+        await this.transport.rejectProposalV1(ref.id, error);
       }
       this.unpublished.delete(key);
       return true;

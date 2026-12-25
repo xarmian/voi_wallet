@@ -22,13 +22,20 @@ import type {
   CallbackNavigation,
   NavigationCallbacks,
 } from '@/services/navigation/callbackRegistry';
-import { makeAccount, paymentTxn } from '@/__tests__/fixtures/algorand';
+import {
+  makeAccount,
+  paymentTxn,
+  SUGGESTED_PARAMS,
+} from '@/__tests__/fixtures/algorand';
 import { VOI_CHAIN_DATA, ALGORAND_MAINNET_CHAIN_DATA } from './chainFixtures';
 import { resolveV1Chain } from '../v1/config';
 import { AccountType } from '@/types/wallet';
 import { NetworkId } from '@/types/network';
 import { setActiveNetworkResolver } from '@/services/network/activeNetwork';
-import { DEFAULT_NETWORK_ID } from '@/services/network/config';
+import {
+  DEFAULT_NETWORK_ID,
+  getNetworkConfig,
+} from '@/services/network/config';
 import {
   SignRequestController,
   NavigationTargetGoneError,
@@ -100,8 +107,26 @@ const account = {
   label: 'Owner',
 };
 const otherAccount = { ...account, id: 'other', address: other.addr };
-const txn = Buffer.from(paymentTxn(owner.addr).toByte()).toString('base64');
-const poolTxn = Buffer.from(paymentTxn(pool.addr).toByte()).toString('base64');
+// The bytes carry the genesis identity of the network the request is for.
+const onNetwork = (id: string) => ({
+  suggestedParams: {
+    ...SUGGESTED_PARAMS,
+    genesisID: getNetworkConfig(id).genesisId,
+    genesisHash: new Uint8Array(
+      Buffer.from(getNetworkConfig(id).genesisHash, 'base64')
+    ),
+  },
+});
+const paymentOn = (id: string, sender: string) =>
+  Buffer.from(paymentTxn(sender, onNetwork(id)).toByte()).toString('base64');
+const txn = paymentOn(NetworkId.VOI_MAINNET, owner.addr);
+const poolTxn = paymentOn(NetworkId.VOI_MAINNET, pool.addr);
+const algorandEntries: WalletTransaction[] = [
+  {
+    txn: paymentOn(NetworkId.ALGORAND_MAINNET, owner.addr),
+    signers: [owner.addr],
+  },
+];
 const entries: WalletTransaction[] = [{ txn, signers: [owner.addr] }];
 const event = () => ({
   id: 42,
@@ -181,6 +206,7 @@ async function handOff(version?: number) {
   const request = event();
   if (version === 1) {
     request.params.chainId = 416001;
+    request.params.request.params = [algorandEntries];
     mockApproved = [`${ALGORAND_MAINNET_CHAIN_DATA.chainId}:${owner.addr}`];
     // Signing follows the active network: the v1 chain's network is active.
     setActiveNetworkResolver(() => NetworkId.ALGORAND_MAINNET);
@@ -398,7 +424,7 @@ it.each([
   [
     'v1 ambiguous chain',
     'load-failed',
-    'This WalletConnect v1 session uses a network this wallet cannot identify (v1 sessions carry an ambiguous numeric chain id). Please reconnect the dApp using WalletConnect v2.',
+    'This WalletConnect v1 session uses a network this wallet cannot identify (v1 sessions carry an ambiguous numeric chain id).',
   ],
   [
     'no approved account',
@@ -755,6 +781,7 @@ describe("the request's own Verify result reaches the review", () => {
   it('REGRESSION a v1 request carries no verify', async () => {
     const request = { ...event(), verify };
     request.params.chainId = 416001;
+    request.params.request.params = [algorandEntries];
     mockApproved = [`${ALGORAND_MAINNET_CHAIN_DATA.chainId}:${owner.addr}`];
     setActiveNetworkResolver(() => NetworkId.ALGORAND_MAINNET);
     const h = await setup(request, 1);
@@ -833,9 +860,7 @@ it('REGRESSION hand-off remains unset during synchronous account choice', async 
 
 it('REGRESSION signing account follows sender order among approved owned accounts', async () => {
   const request = event();
-  const otherTxn = Buffer.from(paymentTxn(other.addr).toByte()).toString(
-    'base64'
-  );
+  const otherTxn = paymentOn(NetworkId.VOI_MAINNET, other.addr);
   request.params.request.params = [[...entries, { txn: otherTxn }]];
   mockApproved.push(`${VOI_CHAIN_DATA.chainId}:${other.addr}`);
   const h = await setup(request);

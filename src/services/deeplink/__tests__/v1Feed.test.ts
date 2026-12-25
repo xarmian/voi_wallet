@@ -246,6 +246,46 @@ describe('v1 producers feed the review queue', () => {
       );
     });
 
+    it('a session with no chain id gives the request none', async () => {
+      attach();
+      jest
+        .spyOn(client, 'getSessionData')
+        .mockReturnValue({ handshakeTopic: 'handshake-1' } as never);
+
+      client.emit('call_request', callRequest(1));
+      await flush();
+
+      const payload = queue.getSnapshot().head?.payload as {
+        params: { chainId?: number };
+      };
+      expect(payload.params.chainId).toBeUndefined();
+      expect(queue.getSnapshot().head?.network).toBeUndefined();
+    });
+
+    it('a request answered before a restart is not shown again', async () => {
+      attach();
+      client.emit('call_request', callRequest(1));
+      await flush();
+      const ref = requestRefFor({ id: 1, topic: 'handshake-1' }, 1);
+      expect(await coordinator.decide(ref, 'approved')).toBe(true);
+
+      // A new coordinator and queue over the same storage.
+      const restarted = new RequestCoordinator({
+        store: new HandledStore(),
+        transport,
+      });
+      const emptyQueue = new RequestQueue({ coordinator: restarted });
+      jest.spyOn(RequestCoordinator, 'getInstance').mockReturnValue(restarted);
+      jest.spyOn(RequestQueue, 'getInstance').mockReturnValue(emptyQueue);
+      client.emit('call_request', callRequest(1));
+      await flush();
+
+      expect(emptyQueue.getSnapshot().head).toBeNull();
+      expect(emptyQueue.getSnapshot().waiting).toHaveLength(0);
+      restarted.__resetForTests();
+      emptyQueue.__resetForTests();
+    });
+
     it('a request with no known session still queues', async () => {
       attach();
 

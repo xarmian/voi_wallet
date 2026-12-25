@@ -23,7 +23,12 @@ import { requestRefFor } from '../requestRefs';
 import { reviewGrant } from '@/services/auth/reviewGrant';
 import type { NavigationCallbacks } from '@/services/navigation/callbackRegistry';
 import { AccountType } from '@/types/wallet';
-import { makeAccount, paymentTxn } from '@/__tests__/fixtures/algorand';
+import {
+  makeAccount,
+  paymentTxn,
+  SUGGESTED_PARAMS,
+} from '@/__tests__/fixtures/algorand';
+import { getNetworkConfig } from '@/services/network/config';
 import { VOI_CHAIN_DATA, ALGORAND_MAINNET_CHAIN_DATA } from './chainFixtures';
 import { NetworkId } from '@/types/network';
 import { customConfig } from '@/__tests__/fixtures/customNetwork';
@@ -108,14 +113,30 @@ const account = {
   label: 'Owner',
 };
 const otherAccount = { ...account, id: 'other', address: other.addr };
-const txn = Buffer.from(paymentTxn(owner.addr).toByte()).toString('base64');
-const entries: WalletTransaction[] = [{ txn, signers: [owner.addr] }];
+// The bytes carry the genesis identity of the network the request is for.
+const onNetwork = (id: string) => ({
+  suggestedParams: {
+    ...SUGGESTED_PARAMS,
+    genesisID: getNetworkConfig(id).genesisId,
+    genesisHash: new Uint8Array(
+      Buffer.from(getNetworkConfig(id).genesisHash, 'base64')
+    ),
+  },
+});
+const paymentOn = (id: string, sender: string) =>
+  Buffer.from(paymentTxn(sender, onNetwork(id)).toByte()).toString('base64');
+const entriesOn = (id: string): WalletTransaction[] => [
+  { txn: paymentOn(id, owner.addr), signers: [owner.addr] },
+];
 const event = () => ({
   id: 42,
   topic: 'fixture',
   params: {
     chainId: VOI_CHAIN_DATA.chainId as number | string | undefined,
-    request: { method: 'algo_signTxn', params: [entries] },
+    request: {
+      method: 'algo_signTxn',
+      params: [entriesOn(NetworkId.VOI_MAINNET)],
+    },
   },
 });
 const signed = { signedTransactions: ['signed-fixture'] };
@@ -251,6 +272,7 @@ let active: string;
 const algorandEvent = () => {
   const request = event();
   request.params.chainId = ALGORAND_MAINNET_CHAIN_DATA.chainId;
+  request.params.request.params = [entriesOn(NetworkId.ALGORAND_MAINNET)];
   return request;
 };
 

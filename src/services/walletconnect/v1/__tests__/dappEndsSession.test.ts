@@ -69,6 +69,7 @@ import {
 const KEY_A = 'a1b2c3d4'.repeat(8);
 const KEY_B = 'b1c2d3e4'.repeat(8);
 const KEY_C = 'c1d2e3f4'.repeat(8);
+const REQUEST_ID = 1700000000000001;
 
 const rowKey = (topic: string) => `${WC_V1_SESSION_STORAGE_KEY}:${topic}`;
 
@@ -160,7 +161,7 @@ describe('a v1 session that ends without a Disconnect', () => {
     const proposed = new Promise((resolve) =>
       client.once(WalletConnectV1Event.SESSION_REQUEST, resolve)
     );
-    await dapp.requestSession(topic, 1700000000000001);
+    await dapp.requestSession(topic, REQUEST_ID);
     await proposed;
   };
 
@@ -174,7 +175,7 @@ describe('a v1 session that ends without a Disconnect', () => {
 
   const pairAndApprove = async (topic: string, dappId: string, key: string) => {
     const dapp = await pair(topic, dappId, key);
-    await client.approveSession(['ADDR']);
+    await client.approveSession(['ADDR'], undefined, REQUEST_ID);
     await settle();
     return dapp;
   };
@@ -304,7 +305,7 @@ describe('a v1 session that ends without a Disconnect', () => {
       expect(ended).toEqual([]);
       expect(openWalletSockets()).toHaveLength(1);
       await propose(dappB, 'topic-b');
-      await client.approveSession(['ADDR']);
+      await client.approveSession(['ADDR'], undefined, REQUEST_ID);
       expect(client.isConnected()).toBe(true);
       expect(client.getSessionData()?.peerId).toBe('dapp-b');
       expectStored('topic-b');
@@ -318,7 +319,7 @@ describe('a v1 session that ends without a Disconnect', () => {
       await settle();
       expect(await dappA.received()).toEqual([APPROVAL]);
 
-      await client.approveSession(['ADDR']);
+      await client.approveSession(['ADDR'], undefined, REQUEST_ID);
       await settle();
       expect(await dappA.received()).toEqual([APPROVAL, ENDED_UPDATE]);
       expect(await dappB.received()).toEqual([APPROVAL]);
@@ -331,7 +332,7 @@ describe('a v1 session that ends without a Disconnect', () => {
     it('ends for its dApp once, also when a link in between was declined', async () => {
       const dappA = await pairAndApprove('topic-a', 'dapp-a', KEY_A);
       await pair('topic-b', 'dapp-b', KEY_B);
-      await client.rejectSession();
+      await client.rejectSession(REQUEST_ID);
       await settle();
       expect(await dappA.received()).toEqual([APPROVAL]);
       await pairAndApprove('topic-c', 'dapp-c', KEY_C);
@@ -364,7 +365,7 @@ describe('a v1 session that ends without a Disconnect', () => {
       mockBeforeNextRow = async () => {
         throw new Error('Disk full');
       };
-      await client.approveSession(['ADDR']);
+      await client.approveSession(['ADDR'], undefined, REQUEST_ID);
       await settle();
       expect(await dappB.received()).toEqual([APPROVAL]);
       expect(await dappA.received()).toEqual([APPROVAL]);
@@ -379,7 +380,7 @@ describe('a v1 session that ends without a Disconnect', () => {
     it('does not end when a link replaced it while it was being stored', async () => {
       const dappA = await pair('topic-a', 'dapp-a', KEY_A);
       const { storing, release } = holdNextRow();
-      const approving = client.approveSession(['ADDR']);
+      const approving = client.approveSession(['ADDR'], undefined, REQUEST_ID);
       await storing;
       await client.connect(linkTo('topic-b', KEY_B));
       release();
@@ -395,7 +396,7 @@ describe('a v1 session that ends without a Disconnect', () => {
       const before = bridge.sockets.length;
       jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask'] });
       bridge.unreachable = true;
-      const approving = client.approveSession(['ADDR']);
+      const approving = client.approveSession(['ADDR'], undefined, REQUEST_ID);
       await jest.advanceTimersByTimeAsync(200);
       await expect(approving).resolves.toBeUndefined();
       await jest.advanceTimersByTimeAsync(0);

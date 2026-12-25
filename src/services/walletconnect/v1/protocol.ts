@@ -13,6 +13,7 @@ import {
   AlgoSignTxnRequest,
 } from './types';
 import { encryptMessage, decryptMessage } from './crypto';
+import { readV1ChainId } from './config';
 
 /**
  * Parse encrypted payload from socket message
@@ -143,7 +144,8 @@ export function createSessionApprovalResponse(
   chainId: number,
   accounts: string[],
   peerMeta: WalletConnectV1PeerMeta,
-  peerId: string
+  peerId: string,
+  declineMessage = 'User rejected session'
 ): WalletConnectV1Response {
   if (!approved) {
     return {
@@ -151,7 +153,7 @@ export function createSessionApprovalResponse(
       jsonrpc: '2.0',
       error: {
         code: 5001,
-        message: 'User rejected session',
+        message: declineMessage,
       },
     };
   }
@@ -245,18 +247,19 @@ export const WC_ERROR_CODES = {
 } as const;
 
 /**
- * Parse session request details
+ * Parse session request details. The chain id is peer input of any type, so it
+ * is read here into a number that says which networks the request is offered.
  */
 export function parseSessionRequest(request: WalletConnectV1SessionRequest): {
   peerId: string;
   peerMeta: WalletConnectV1PeerMeta;
-  chainId: number | undefined;
+  chainId: number;
 } {
   const params = request.params[0];
   return {
     peerId: params.peerId,
     peerMeta: params.peerMeta,
-    chainId: params.chainId,
+    chainId: readV1ChainId(params.chainId),
   };
 }
 

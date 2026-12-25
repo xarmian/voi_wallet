@@ -88,7 +88,7 @@ describe('the answer to a v1 connection proposal', () => {
   });
 
   it('reaches the dApp when the user declines', async () => {
-    await client.rejectSession();
+    await client.rejectSession(REQUEST_ID);
     expect(await dapp.received()).toEqual([
       {
         id: REQUEST_ID,
@@ -99,12 +99,12 @@ describe('the answer to a v1 connection proposal', () => {
   });
 
   it('is published to the dApp alone, before the socket closes, when the user declines', async () => {
-    await client.rejectSession();
+    await client.rejectSession(REQUEST_ID);
     expect(walletTraffic()).toEqual([`pub ${DAPP_CLIENT_ID}`, 'close']);
   });
 
   it('reaches the dApp when the user approves', async () => {
-    await client.approveSession(['ADDR']);
+    await client.approveSession(['ADDR'], undefined, REQUEST_ID);
     const received = await dapp.received();
     expect(received).toHaveLength(1);
     expect(received[0]).toMatchObject({
