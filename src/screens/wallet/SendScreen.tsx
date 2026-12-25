@@ -354,8 +354,8 @@ function SendForm() {
     setEstimatedFee(0);
   };
 
-  // Stops the request's amount from being filled in once another asset is
-  // picked: its lookup may still be running.
+  // Stops the request's amount from being filled in once the person enters an
+  // amount or picks another asset: its lookup may still be running.
   const dropRequestedAmount = useRef<() => void>(() => {});
 
   // Pre-fill form fields from payment request parameters
@@ -659,6 +659,8 @@ function SendForm() {
   }, [activeAccount?.address, effectiveNetworkId, balanceAttempt]);
 
   const retryAccountBalance = () => {
+    // The options come from the store's balance, whose read may have failed too.
+    if (activeAccountId) void loadAccountBalance(activeAccountId, true);
     setAccountBalanceRecord(null);
     setBalanceAttempt((attempt) => attempt + 1);
   };
@@ -1843,9 +1845,10 @@ function SendForm() {
                     placeholder={amountPlaceholder}
                     placeholderTextColor={themeColors.placeholder}
                     value={amount}
-                    onChangeText={(t) =>
-                      setAmount((prev) => sanitizeAmountInput(t) ?? prev)
-                    }
+                    onChangeText={(t) => {
+                      dropRequestedAmount.current();
+                      setAmount((prev) => sanitizeAmountInput(t) ?? prev);
+                    }}
                     keyboardType="decimal-pad"
                     editable={!isSending}
                   />
@@ -1885,14 +1888,15 @@ function SendForm() {
                 {getSpendableBase() > 0n && (
                   <TouchableOpacity
                     style={styles.maxTarget}
-                    onPress={() =>
+                    onPress={() => {
+                      dropRequestedAmount.current();
                       setAmount(
                         formatBaseUnitsToAmount(
                           getSpendableBase(),
                           getAssetDecimals()
                         )
-                      )
-                    }
+                      );
+                    }}
                     disabled={isSending}
                     accessibilityRole="button"
                     accessibilityLabel="Send maximum spendable amount"

@@ -180,13 +180,14 @@ function mockActiveAccountBalance() {
   }
   return mockStoreView.value;
 }
+const mockLoadAccountBalance = jest.fn(async (..._args: unknown[]) => {});
 jest.mock('@/store/walletStore', () => ({
   useActiveAccount: () => mockActiveAccount,
   useActiveAccountBalance: () => mockActiveAccountBalance(),
   // Send refreshes the active account's balance when it opens.
   useWalletStore: (
     selector: (state: { loadAccountBalance: () => Promise<void> }) => unknown
-  ) => selector({ loadAccountBalance: async () => {} }),
+  ) => selector({ loadAccountBalance: mockLoadAccountBalance }),
 }));
 
 jest.mock('@/store/networkStore', () => ({
@@ -1194,6 +1195,36 @@ describe('SendScreen: a new payment request replaces the previous one', () => {
     expect(screen.getByDisplayValue('invoice 7')).toBeTruthy();
   });
 
+  it.each(['typed', 'maximum'])(
+    'never replaces a %s amount with the requested one',
+    async (how) => {
+      const decimals = makeDeferred<{ params: { decimals: number } }>();
+      mockGetAssetInfo.mockReturnValue(decimals.promise);
+      mockSingleAssets = {
+        [`${VOI}:12345`]: {
+          assetId: 12345,
+          amount: 7_000_000n,
+          decimals: 6,
+          symbol: 'TST',
+          name: 'Test',
+          assetType: 'asa',
+        },
+      } as unknown as typeof mockSingleAssets;
+      mockRouteParams = { networkId: VOI, asset: '12345', amount: '1000000' };
+      const screen = await render(<SendScreen />);
+      await settle();
+      const field = () => screen.getByPlaceholderText(/^0\./);
+      if (how === 'typed') await fireEvent.changeText(field(), '5');
+      else await fireEvent.press(screen.getByLabelText(MAX_LABEL));
+      const entered = how === 'typed' ? '5' : '7';
+      expect(field().props.value).toBe(entered);
+
+      await act(async () => decimals.resolve({ params: { decimals: 6 } }));
+      await settle();
+      expect(field().props.value).toBe(entered);
+    }
+  );
+
   it("never writes the previous link's late amount into the new request", async () => {
     const decimals = makeDeferred<{ params: { decimals: number } }>();
     mockGetAssetInfo.mockReturnValue(decimals.promise);
@@ -1921,8 +1952,13 @@ describe('a native send while the balance is not known', () => {
     expect(screen.queryByLabelText(MAX_LABEL)).toBeNull();
     await expectNoSend(screen);
 
+    mockLoadAccountBalance.mockClear();
     await fireEvent.press(screen.getByText('Retry'));
     expect(mockGetAccountBalance).toHaveBeenCalledTimes(2);
+    // The options come from the store, whose own read may have failed too.
+    expect(mockLoadAccountBalance.mock.calls).toEqual([
+      [mockActiveAccount!.id, true],
+    ]);
     expect(screen.queryByText(BALANCE_UNREAD)).toBeNull();
     expect(screen.queryByText(/exceeds spendable balance/i)).toBeNull();
     await expectNoSend(screen);
