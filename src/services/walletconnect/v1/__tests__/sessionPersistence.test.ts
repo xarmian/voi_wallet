@@ -1,5 +1,5 @@
 // Tests for v1 session persistence across the AsyncStorage / SecureStore split
-// (PLAN-260, TASK-258), run through the real `loadStoredSessions`:
+// through the real `loadStoredSessions`:
 //   - rows from before the split lose their key to secure storage, all of them,
 //   - an EXISTING session still reconnects after that,
 //   - a step that fails keeps the only copy of a key, and the next start retries,

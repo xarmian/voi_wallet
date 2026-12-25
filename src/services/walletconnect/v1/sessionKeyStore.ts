@@ -1,5 +1,5 @@
 /**
- * WalletConnect v1 session-key store (PLAN-260, TASK-261)
+ * WalletConnect v1 session-key store
  *
  * A v1 symmetric session key encrypts the bridge channel: anyone who reads it
  * can decrypt and forge traffic on that session, including the `algo_signTxn`
@@ -21,7 +21,7 @@
  * and writes at once, so a list read earlier is never written back.
  *
  * SECURITY: every log site in this module emits a FIXED message. No key, no
- * topic, and no raw error value is ever logged (DR-13) — a raw error message is
+ * topic, and no raw error value is ever logged — a raw error message is
  * not provably key-free, so none are passed through.
  */
 
@@ -43,7 +43,7 @@ export interface V1SessionKey {
  * converts without checking, so a non-hex character silently becomes a 0 byte
  * and a short string silently yields a short key — both of which would "work"
  * right up until traffic failed to decrypt for reasons nothing explains. URI
- * parsing only requires the key to be truthy (DR-10).
+ * parsing only requires the key to be truthy.
  */
 export function isValidV1SessionKey(value: unknown): value is string {
   return typeof value === 'string' && /^[0-9a-fA-F]{64}$/.test(value);

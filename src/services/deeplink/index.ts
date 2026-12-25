@@ -378,7 +378,7 @@ export class DeepLinkService {
 
   /**
    * Make this service the ONE owner of the v1 connections' request and pairing
-   * events (TASK-257). Each listener is removed before it is added, so calling
+   * events. Each listener is removed before it is added, so calling
    * this again never stacks a second one and each request is delivered once.
    */
   listenToV1(): void {
@@ -431,7 +431,7 @@ export class DeepLinkService {
   };
 
   private onV1PairingFailed = ({ error }: { error: unknown }): void => {
-    console.error('DeepLinkService: v1 connection error', redactError(error));
+    console.error('DeepLinkService: v1 pairing failed');
     // See showPairingError: the v1 pairing URI carries `key=<hex>`, the
     // symmetric session key, and must not reach navigation state.
     void this.showPairingError(
@@ -1033,10 +1033,7 @@ export class DeepLinkService {
       }
       return true;
     } catch (error) {
-      console.error(
-        'Failed to handle WalletConnect v1 URI:',
-        redactError(error)
-      );
+      console.error('Failed to handle WalletConnect v1 URI');
       throw error;
     }
   }

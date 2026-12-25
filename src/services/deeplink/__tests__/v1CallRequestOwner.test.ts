@@ -172,7 +172,7 @@ describe('DeepLinkService v1 call_request owner (TASK-257)', () => {
     return client;
   };
 
-  it('U8 refuses a link while another pairing is open', async () => {
+  it('refuses a link while another pairing is open', async () => {
     const client = installClient();
     client.pair.mockResolvedValueOnce('busy');
     expect(await service.testDeepLink(link('B'))).toBe(false);
@@ -183,7 +183,7 @@ describe('DeepLinkService v1 call_request owner (TASK-257)', () => {
   });
 
   it.each(['pairing_failed event', 'pair rejection'] as const)(
-    'U8 shows a pairing %s once on the error screen, and permits a retry',
+    'shows a pairing %s once on the error screen, and permits a retry',
     async (failure) => {
       jest.spyOn(console, 'error').mockImplementation(() => {});
       const client = installClient();
@@ -203,7 +203,7 @@ describe('DeepLinkService v1 call_request owner (TASK-257)', () => {
     }
   );
 
-  it('U8 a pairing that never produces a proposal is reported by a toast, not the error screen', async () => {
+  it('a pairing that never produces a proposal is reported by a toast, not the error screen', async () => {
     const client = listen();
     client.emit('pairing_unanswered', { topic: 'A' });
     await flush();

@@ -1,4 +1,4 @@
-// Unit tests for the WalletConnect v1 secure session-key store (PLAN-260, TASK-261).
+// Unit tests for the WalletConnect v1 secure session-key store.
 //
 // Proves the invariants the rest leans on:
 //   - round-trip through the single constant slot, which holds a list,
@@ -6,7 +6,7 @@
 //   - a malformed entry fails closed and the others stay,
 //   - every change runs after the one before it,
 //   - what an unreadable slot means on Android and on iOS,
-//   - and that no key material ever reaches a console call (DR-13).
+//   - and that no key material ever reaches a console call.
 
 jest.mock('@/platform', () => {
   const secure = new Map<string, string>();

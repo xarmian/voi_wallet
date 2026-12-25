@@ -41,7 +41,6 @@ import {
   v1SessionChainId,
   WC_V1_SESSION_STORAGE_KEY,
 } from './config';
-import { redactError } from '@/utils/logRedaction';
 import { wipeEpoch, wipedSince } from '@/services/wipe/gate';
 import { describePeerMethod } from './peerLabels';
 import {
@@ -231,10 +230,7 @@ export class WalletConnectV1Client extends EventEmitter {
       // Store session
       await this.storeSession();
     } catch (error) {
-      console.error(
-        'WC v1 Client: Failed to approve session',
-        redactError(error)
-      );
+      console.error('WC v1 Client: Failed to approve session');
       throw error;
     }
   }
@@ -275,10 +271,7 @@ export class WalletConnectV1Client extends EventEmitter {
       this.assertOpen();
       socket.publishToTopic(responseTopic, encryptedResponse);
     } catch (error) {
-      console.error(
-        'WC v1 Client: Failed to reject session',
-        redactError(error)
-      );
+      console.error('WC v1 Client: Failed to reject session');
       throw error;
     } finally {
       await this.disconnect();
@@ -355,10 +348,7 @@ export class WalletConnectV1Client extends EventEmitter {
       this.assertOpen();
       socket.publishToTopic(responseTopic, encryptedResponse);
     } catch (error) {
-      console.error(
-        'WC v1 Client: Failed to approve request',
-        redactError(error)
-      );
+      console.error('WC v1 Client: Failed to approve request');
       throw error;
     }
   }
@@ -388,10 +378,7 @@ export class WalletConnectV1Client extends EventEmitter {
       this.assertOpen();
       socket.publishToTopic(responseTopic, encryptedResponse);
     } catch (error) {
-      console.error(
-        'WC v1 Client: Failed to reject request',
-        redactError(error)
-      );
+      console.error('WC v1 Client: Failed to reject request');
       throw error;
     }
   }
@@ -646,9 +633,9 @@ export class WalletConnectV1Client extends EventEmitter {
 
   /**
    * Persist the session: routing metadata to AsyncStorage, the symmetric key to
-   * secure storage (PLAN-260).
+   * secure storage.
    *
-   * ORDERING IS LOAD-BEARING (DR-5/DR-5a). The secure key is written FIRST and
+   * ORDERING IS LOAD-BEARING. The secure key is written FIRST and
    * the metadata SECOND, so the metadata row is the commit record — a crash
    * between the two leaves an orphaned key with no pointer, never a pointer to a
    * key that was never written.

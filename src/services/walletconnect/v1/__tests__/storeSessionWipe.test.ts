@@ -1,4 +1,4 @@
-// TASK-469: a v1 session store that a wipe overlaps leaves nothing behind. When
+// A v1 session store that a wipe overlaps leaves nothing behind. When
 // the store fails after a wipe started, it only tries to delete the key it
 // wrote; with no wipe, a failed store removes its own key and no other.
 

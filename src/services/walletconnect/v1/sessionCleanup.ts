@@ -1,5 +1,5 @@
 /**
- * The ONE way to delete WalletConnect v1 session state (PLAN-260).
+ * The ONE way to delete WalletConnect v1 session state.
  *
  * A v1 session is spread across two stores: routing metadata in AsyncStorage
  * and the symmetric key in secure storage, which can't be enumerated. Any code
