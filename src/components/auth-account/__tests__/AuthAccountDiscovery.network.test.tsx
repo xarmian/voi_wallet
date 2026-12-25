@@ -5,7 +5,7 @@
  */
 import React from 'react';
 import { Alert } from 'react-native';
-import { render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { setTestNetworksShownResolver } from '@/services/network/config';
 
 const mockDiscover = jest.fn();
@@ -29,7 +29,10 @@ jest.mock('@/components/common/KeyboardAwareScrollView', () => {
   const { View } = require('react-native');
   return View;
 });
-jest.mock('../AuthAccountList', () => () => null);
+jest.mock('@/components/common/GlassSurface', () => {
+  const { View } = require('react-native');
+  return { GlassSurface: View };
+});
 jest.mock('../AuthAccountPreview', () => () => null);
 
 import AuthAccountDiscovery from '../AuthAccountDiscovery';
@@ -40,6 +43,7 @@ const TESTNET = 'algorand-testnet';
 const LEDGER = [{ address: 'LEDGERADDR' }] as never;
 const found = (networkId: string, address: string) => ({
   address,
+  authAddress: 'LEDGERADDR',
   networkId,
   existsInWallet: false,
 });
@@ -109,6 +113,78 @@ it('one network with results is named inline', async () => {
     expect(summary()).toEqual([
       'Rekeyed Accounts Found',
       'Found 1 rekeyed account on Voi Network',
+    ])
+  );
+});
+
+describe('nothing found while a search failed', () => {
+  const failed = (networkId: string, ledgerAddress = 'LEDGERADDR') => ({
+    networkId,
+    ledgerAddress,
+    error: 'HTTP 503',
+  });
+  const nothing = (...errors: unknown[]) => ({
+    authAccounts: [],
+    totalFound: 0,
+    byNetwork: {},
+    errors: errors.length ? errors : undefined,
+  });
+
+  it('names the networks and says accounts may be missing', async () => {
+    mockDiscover.mockResolvedValue(
+      nothing(failed(ALGO), failed(VOI), failed(VOI, 'OTHER'))
+    );
+    const onSkip = jest.fn();
+    const view = await render(
+      <AuthAccountDiscovery ledgerAccounts={LEDGER} onSkip={onSkip} />
+    );
+    await waitFor(() =>
+      expect(summary()?.slice(0, 2)).toEqual([
+        "Couldn't Search Every Network",
+        "Voi Network and Algorand couldn't be searched, so accounts may be missing. Check your connection and try again.",
+      ])
+    );
+    expect(summary()[2].map((b: { text: string }) => b.text)).toEqual([
+      'Cancel',
+      'Try Again',
+    ]);
+
+    expect(view.getByText("Couldn't search every network.")).toBeTruthy();
+    expect(view.queryByText(/No .*accounts found/i)).toBeNull();
+    expect(view.queryByText(/Found 0/)).toBeNull();
+    await fireEvent.press(view.getByText('Continue Anyway'));
+    expect(onSkip).toHaveBeenCalledTimes(1);
+  });
+
+  it('Try Again searches again', async () => {
+    mockDiscover.mockResolvedValueOnce(nothing(failed(VOI)));
+    const view = await render(<AuthAccountDiscovery ledgerAccounts={LEDGER} />);
+    await waitFor(() =>
+      expect(summary()?.[0]).toBe("Couldn't Search Every Network")
+    );
+    expect(summary()[1]).toContain("Voi Network couldn't be searched,");
+
+    mockDiscover.mockResolvedValueOnce(nothing());
+    await act(async () => summary()[2][1].onPress());
+    expect(mockDiscover).toHaveBeenCalledTimes(2);
+    expect(summary()[0]).toBe('No Rekeyed Accounts Found');
+    expect(view.getByText('Continue - No Rekeyed Accounts Found')).toBeTruthy();
+    expect(view.queryByText("Couldn't search every network.")).toBeNull();
+  });
+});
+
+it('some found while a network failed: the summary says it is incomplete', async () => {
+  mockDiscover.mockResolvedValue({
+    authAccounts: [found(VOI, 'V1')],
+    totalFound: 1,
+    byNetwork: { [VOI]: [found(VOI, 'V1')] },
+    errors: [{ networkId: ALGO, ledgerAddress: 'LEDGERADDR', error: 'x' }],
+  });
+  await render(<AuthAccountDiscovery ledgerAccounts={LEDGER} />);
+  await waitFor(() =>
+    expect(summary()).toEqual([
+      'Rekeyed Accounts Found',
+      'Found 1 rekeyed account on Voi Network\n\nSome networks could not be searched completely.',
     ])
   );
 });
