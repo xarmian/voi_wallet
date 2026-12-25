@@ -220,6 +220,15 @@ export class WalletConnectV1Connections extends EventEmitter {
     return client;
   }
 
+  /**
+   * The approved connection on `topic`. A pairing has no signing request to
+   * answer: one that names its topic was asked on a connection before it.
+   */
+  private openClient(topic: string): WalletConnectV1Client {
+    if (!this.has(topic)) throw new Error('Connection is no longer open');
+    return this.client(topic);
+  }
+
   /** Answer the session request `id` of the pairing on `topic`. */
   async approveSession(
     topic: string,
@@ -246,7 +255,7 @@ export class WalletConnectV1Connections extends EventEmitter {
     id: number,
     signedTxns: (string | null)[]
   ): Promise<void> {
-    await this.client(topic).approveRequest(id, signedTxns);
+    await this.openClient(topic).approveRequest(id, signedTxns);
   }
 
   /** Decline the signing request `id` asked on `topic`. */
@@ -255,12 +264,12 @@ export class WalletConnectV1Connections extends EventEmitter {
     id: number,
     reason?: string
   ): Promise<void> {
-    await this.client(topic).rejectRequest(id, reason);
+    await this.openClient(topic).rejectRequest(id, reason);
   }
 
   /** End the connection on `topic` and delete what is stored of it. */
   async disconnect(topic: string): Promise<void> {
-    await this.client(topic).disconnect();
+    await this.openClient(topic).disconnect();
   }
 
   private onAppState = (state: AppStateStatus): void => {

@@ -364,9 +364,19 @@ describe('v1 connections', () => {
     await settle();
     expect(wallet.requests).toEqual([]);
     expect(await dapp.received()).toEqual([]);
-    await expect(
-      wallet.connections.approveRequest('topic-a', 7, ['signed'])
-    ).rejects.toThrow('Client not connected');
+  });
+
+  it('sends no answer of an ended connection to a new pairing on its topic', async () => {
+    await wallet.connect('topic-a', keyOf(1));
+    await wallet.connections.disconnect('topic-a');
+    const dapp = await wallet.pair('topic-a', keyOf(2), 2);
+    for (const answer of [
+      wallet.connections.approveRequest('topic-a', 7, ['signed']),
+      wallet.connections.rejectRequest('topic-a', 7),
+    ]) {
+      await expect(answer).rejects.toThrow('Connection is no longer open');
+    }
+    expect(await dapp.received()).toEqual([]);
   });
 
   it('lists a new connection, and drops one its dApp ends, saying so once', async () => {
