@@ -28,7 +28,7 @@ export interface CrossNetworkTotal {
   pending: boolean;
   /** The names of the networks whose balance could not be read. */
   unavailable: string[];
-  /** A number in the sum lacks assets that are still loading. */
+  /** A number in the sum lacks assets that are not loaded. */
   incomplete?: true;
 }
 

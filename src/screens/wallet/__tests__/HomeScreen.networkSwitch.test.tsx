@@ -865,7 +865,7 @@ describe('assets still loading', () => {
     const view = await render(<HomeScreen />);
     await flush();
     expect(view.getByTestId('home-cross-network-total')).toHaveTextContent(
-      `All networks ≈ ${formatCurrency(2.5)} · Algorand unavailable · still loading`
+      `All networks ≈ ${formatCurrency(2.5)} · Algorand unavailable · some tokens not loaded`
     );
   });
 
