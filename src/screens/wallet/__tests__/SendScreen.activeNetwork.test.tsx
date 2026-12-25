@@ -1052,7 +1052,7 @@ describe('options from the active account balance', () => {
     expect(selectedOf(screen)).toBe(`${VOI}:302190`);
   });
 
-  it('refuses a native request when the active network has no native option', async () => {
+  it('refuses a native request while the balance is not loaded, and loads it', async () => {
     // With the balance unavailable there is no option at all, native included.
     mockCurrentNetwork = ALGO;
     mockStoreBalance = undefined;
@@ -1063,8 +1063,14 @@ describe('options from the active account balance', () => {
     await prepareSend(screen);
     expect(selectedOf(screen)).toBe('undefined:undefined');
     expect(screen.queryByTestId(`asset-option-${ALGO}-0`)).toBeNull();
+    mockLoadAccountBalance.mockClear();
     await pressSend();
-    expect(Alert.alert).toHaveBeenCalledWith('Error', 'Asset not selected');
+    // It is read again, so another try can go through.
+    expect(mockLoadAccountBalance.mock.calls).toEqual([['a1', true]]);
+    expect(Alert.alert).toHaveBeenCalledWith(
+      'Still loading',
+      'Your balance is still loading. Try again in a moment.'
+    );
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 

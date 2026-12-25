@@ -354,8 +354,8 @@ function SendForm() {
     setEstimatedFee(0);
   };
 
-  // Stops the request's amount from being filled in once the person enters an
-  // amount or picks another asset: its lookup may still be running.
+  // Stops the request's amount from being filled in once another asset is
+  // picked: its lookup may still be running.
   const dropRequestedAmount = useRef<() => void>(() => {});
 
   // Pre-fill form fields from payment request parameters
@@ -448,7 +448,8 @@ function SendForm() {
           }
 
           if (!cancelled) {
-            setAmount(displayAmount);
+            // The lookup can end late: an amount entered meanwhile stays.
+            setAmount((entered) => entered || displayAmount);
           }
         })();
       }
@@ -541,8 +542,8 @@ function SendForm() {
 
   // The options are known once the balance has loaded. Until then (the store
   // gives undefined while it loads, or after a failed load) nothing is
-  // selected: Send says an asset is still loading, and reports a generic
-  // selection error for the native token, never "Not available".
+  // selected: Send says it is still loading and loads again, never "Not
+  // available".
   const optionsBuildFinished = !!storeBalance;
 
   // With no balance in the store yet (Send opened from a link at launch, or
@@ -1286,6 +1287,15 @@ function SendForm() {
       }
 
       if (!selectedAsset) {
+        if (!storeBalance && !effectiveAssetId) {
+          // Load it again, so another try can go through.
+          void loadAccountBalance(activeAccount.id, true);
+          Alert.alert(
+            'Still loading',
+            'Your balance is still loading. Try again in a moment.'
+          );
+          return;
+        }
         const listIncomplete =
           !storeBalance || isAssetListIncomplete(storeBalance);
         if (effectiveAssetId && listIncomplete) {
@@ -1845,10 +1855,9 @@ function SendForm() {
                     placeholder={amountPlaceholder}
                     placeholderTextColor={themeColors.placeholder}
                     value={amount}
-                    onChangeText={(t) => {
-                      dropRequestedAmount.current();
-                      setAmount((prev) => sanitizeAmountInput(t) ?? prev);
-                    }}
+                    onChangeText={(t) =>
+                      setAmount((prev) => sanitizeAmountInput(t) ?? prev)
+                    }
                     keyboardType="decimal-pad"
                     editable={!isSending}
                   />
@@ -1888,15 +1897,14 @@ function SendForm() {
                 {getSpendableBase() > 0n && (
                   <TouchableOpacity
                     style={styles.maxTarget}
-                    onPress={() => {
-                      dropRequestedAmount.current();
+                    onPress={() =>
                       setAmount(
                         formatBaseUnitsToAmount(
                           getSpendableBase(),
                           getAssetDecimals()
                         )
-                      );
-                    }}
+                      )
+                    }
                     disabled={isSending}
                     accessibilityRole="button"
                     accessibilityLabel="Send maximum spendable amount"

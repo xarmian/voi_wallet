@@ -2098,6 +2098,32 @@ describe('a requested token amount that cannot be filled in', () => {
     expect(screen.queryByText(MISSING)).toBeNull();
   });
 
+  it('still says so when an amount was typed meanwhile', async () => {
+    const lookup = makeDeferred<null>();
+    mockGetAssetInfo.mockReturnValue(lookup.promise);
+    mockRouteParams = request;
+    const screen = await render(<SendScreen />);
+    await settle();
+    await fireEvent.changeText(screen.getByPlaceholderText(/^0/), '5');
+    await act(async () => lookup.resolve(null));
+    await settle();
+    expect(screen.getByText(MISSING)).toBeTruthy();
+    expect(screen.getByDisplayValue('5')).toBeTruthy();
+  });
+
+  it('is filled in late when the field was left empty', async () => {
+    const lookup = makeDeferred<{ params: { decimals: number } }>();
+    mockGetAssetInfo.mockReturnValue(lookup.promise);
+    mockRouteParams = request;
+    const screen = await render(<SendScreen />);
+    await settle();
+    await fireEvent.changeText(screen.getByPlaceholderText(/^0/), '$5');
+    await act(async () => lookup.resolve({ params: { decimals: 6 } }));
+    await settle();
+    expect(screen.getByDisplayValue('1')).toBeTruthy();
+    expect(screen.queryByText(MISSING)).toBeNull();
+  });
+
   it("a previous request's late failure says nothing about the new one", async () => {
     let fail!: (error: Error) => void;
     mockGetAssetInfo.mockReturnValue(
