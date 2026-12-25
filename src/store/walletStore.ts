@@ -321,6 +321,7 @@ interface AccountUIState {
    * (filtered-out) rows as an empty list forever.
    */
   transactionsLoadScope: string | null;
+  /** undefined: not looked up. null: looked up, and there is none. */
   envoiName?: NameInfo | null;
   /** The last name lookup failed, so a missing name says nothing. */
   envoiNameFailed?: boolean;
@@ -521,7 +522,6 @@ const createInitialAccountState = (): AccountUIState => ({
   balanceRefreshStartedAt: 0,
   isTransactionsLoading: false,
   transactionsLoadScope: null,
-  envoiName: null,
   isEnvoiLoading: false,
   transactionsPagination: {
     hasMore: true,
@@ -2485,7 +2485,7 @@ export const useWalletStore = create<WalletState>()(
           accountStates: {
             ...accountStates,
             [accountId]: {
-              ...accountStates[accountId],
+              ...(accountStates[accountId] ?? createInitialAccountState()),
               isEnvoiLoading: false,
               envoiNameFailed:
                 accountStates[accountId]?.envoiName === undefined,
@@ -3125,7 +3125,6 @@ const EMPTY_ACCOUNT_UI_STATE: Readonly<AccountUIState> = Object.freeze({
   balanceRefreshStartedAt: 0,
   isTransactionsLoading: false,
   transactionsLoadScope: null,
-  envoiName: null,
   isEnvoiLoading: false,
 });
 

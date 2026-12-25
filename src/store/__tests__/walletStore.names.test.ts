@@ -239,6 +239,39 @@ describe.each(['single', 'batch'])('%s lookup', (mode) => {
     jest.mocked(console.error).mockRestore();
   });
 
+  it('does not take an account new to the store for one without a name', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    setupWallet();
+    const { result } = await renderHook(() => useAccountEnvoiName('acc-2'));
+    expect(result.current).toMatchObject({ checked: false, failed: false });
+
+    let finish!: (info: NameInfo | null) => void;
+    mockNfd.lookUpName.mockReturnValueOnce(
+      new Promise<NameInfo | null>((resolve) => {
+        finish = resolve;
+      })
+    );
+    let loading!: Promise<void>;
+    await act(async () => {
+      loading = store().loadEnvoiName('acc-2');
+    });
+    expect(result.current).toMatchObject({ checked: false, isLoading: true });
+    await act(async () => {
+      finish(null);
+      await loading;
+    });
+    expect(result.current).toMatchObject({ checked: true, isLoading: false });
+
+    // One that can't be read is a failure, with the rest of its state whole.
+    mockAccounts = [];
+    await act(async () => store().loadEnvoiName('acc-3'));
+    expect(store().accountStates['acc-3']).toMatchObject({
+      envoiNameFailed: true,
+      recentTransactions: [],
+    });
+    jest.mocked(console.error).mockRestore();
+  });
+
   it('ignores a result from the previous network', async () => {
     setupWallet();
     let finish!: () => void;
