@@ -2360,19 +2360,30 @@ export class TransactionAuthController {
               return;
             }
             if (!this.currentState.isLedgerFlow) {
-              // SOFTWARE flow: onError already routed to PIN entry; keep it
-              // PIN-shaped and NEVER Ledger-shape it here (PR6.1) — the signer
-              // always calls onComplete after onError, so this branch must not
-              // clobber the PIN prompt with a hidden `ledgerError`. A software-auth
-              // failure re-shows the PIN prompt; any other pre-submit failure
-              // surfaces as a plain error the PIN UI can render.
+              // SOFTWARE flow: the signer calls onError and then onComplete in the
+              // same tick, so listeners that batch updates see only the state
+              // published here. A software-auth failure returns to PIN entry; any
+              // other failure ends the flow in 'error', which the auth modal
+              // reports to its screen. Never Ledger-shape it (PR6.1).
+              if (isSoftwareAuthError(result.error)) {
+                this.updateState({
+                  state: 'authenticating',
+                  ledgerStatus: 'idle',
+                  ledgerError: null,
+                  error: new Error(
+                    'Enter your PIN to authorize this transaction.'
+                  ),
+                });
+                return;
+              }
               this.updateState({
-                state: 'authenticating',
+                state: 'error',
+                result: null,
                 ledgerStatus: 'idle',
                 ledgerError: null,
-                error: isSoftwareAuthError(result.error)
-                  ? new Error('Enter your PIN to authorize this transaction.')
-                  : (result.error ?? null),
+                signingProgress: null,
+                error:
+                  result.error ?? new Error('Signing failed before submission'),
               });
               return;
             }

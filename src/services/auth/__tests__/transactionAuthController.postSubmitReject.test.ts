@@ -281,7 +281,9 @@ it.each(accounts)(
 
     await runFlow(accountType, controller);
 
-    expect(controller.getState().state).toBe('authenticating');
+    expect(controller.getState().state).toBe(
+      accountType === AccountType.LEDGER ? 'authenticating' : 'error'
+    );
     const message =
       accountType === AccountType.LEDGER
         ? controller.getState().ledgerError
@@ -289,6 +291,94 @@ it.each(accounts)(
     expect(message).toBe(error.message);
     expect(message).not.toBe('Transaction cancelled by user');
     expect(controller['isUserRejectedOutcome'](error)).toBe(false);
+  }
+);
+
+/** A signer that fails before anything is sent, as the real one reports it. */
+const failBeforeSubmit = (error?: Error) => {
+  signer.mockImplementationOnce(
+    async (
+      _request: UnifiedTransactionRequest,
+      callbacks: UnifiedSigningCallbacks
+    ) => {
+      if (error) callbacks.onError?.(error);
+      callbacks.onComplete?.({ success: false, error });
+    }
+  );
+};
+
+it('software ends in error with the signer error when it fails before submit', async () => {
+  const controller = new TransactionAuthController();
+  controllers.push(controller);
+  const error = new Error('fee is above the limit');
+  failBeforeSubmit(error);
+
+  await runFlow(AccountType.STANDARD, controller);
+
+  const state = controller.getState();
+  expect(state.state).toBe('error');
+  expect(state.error).toBe(error);
+  expect(state.result).toBeNull();
+  expect(state.signingProgress).toBeNull();
+  expect(state.ledgerStatus).toBe('idle');
+  expect(state.ledgerError).toBeNull();
+  expect(controller.hasEnteredSigner()).toBe(true);
+});
+
+it('software ends in error with a fallback text when the signer gives no error', async () => {
+  const controller = new TransactionAuthController();
+  controllers.push(controller);
+  failBeforeSubmit();
+
+  await runFlow(AccountType.STANDARD, controller);
+
+  expect(controller.getState().state).toBe('error');
+  expect(controller.getState().error?.message).toBe(
+    'Signing failed before submission'
+  );
+  expect(controller.hasEnteredSigner()).toBe(true);
+});
+
+it('software returns to PIN entry when the failure is a software-auth error', async () => {
+  const controller = new TransactionAuthController();
+  controllers.push(controller);
+  // The transfer code wraps the key read's error in a plain Error.
+  failBeforeSubmit(
+    new Error(
+      'Transaction signing failed: PIN or passphrase required to access private key'
+    )
+  );
+
+  await runFlow(AccountType.STANDARD, controller);
+
+  const state = controller.getState();
+  expect(state.state).toBe('authenticating');
+  expect(state.error?.message).toBe(
+    'Enter your PIN to authorize this transaction.'
+  );
+  expect(state.ledgerStatus).toBe('idle');
+  expect(state.ledgerError).toBeNull();
+});
+
+it.each([
+  ['the signer error', new Error('device returned bad data')],
+  ['a fallback text', undefined],
+] as const)(
+  'Ledger stays in authenticating with %s when it fails before submit',
+  async (_label, error) => {
+    const controller = new TransactionAuthController();
+    controllers.push(controller);
+    failBeforeSubmit(error);
+
+    await runFlow(AccountType.LEDGER, controller);
+
+    const state = controller.getState();
+    expect(state.state).toBe('authenticating');
+    expect(state.ledgerStatus).toBe('error');
+    expect(state.ledgerError).toBe(
+      error?.message ?? 'Signing failed before submission'
+    );
+    expect(state.error).toBeNull();
   }
 );
 

@@ -297,7 +297,7 @@ it.each(['PIN', 'biometric'])(
       success: false,
       error: new Error('signing failed'),
     });
-    await assertEnded(controller, 'authenticating');
+    await assertEnded(controller, 'error');
     expect(controller.getState()).toMatchObject({
       requiresPin: true,
       ledgerError: null,
