@@ -22,6 +22,7 @@ import {
   TouchableOpacity,
   Platform,
   ActivityIndicator,
+  type AlertOptions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
@@ -43,6 +44,7 @@ import { AnimatedQRScanner } from '@/components/remoteSigner';
 import { SignerDeviceInfo } from '@/types/remoteSigner';
 import { formatAddress } from '@/utils/address';
 import { getFromClipboard } from '@/utils/clipboard';
+import { alertUntilClosed, useOneCodeAtATime } from './scanAnswers';
 
 /** Verification outcome that gates the preview UI. */
 type VerifiedStatus = 'v2-verified' | 'v1-unsigned';
@@ -55,7 +57,8 @@ const showAlert = (
     text: string;
     onPress?: () => void;
     style?: 'default' | 'cancel' | 'destructive';
-  }[]
+  }[],
+  options?: AlertOptions
 ) => {
   if (Platform.OS === 'web') {
     if (buttons && buttons.length > 1) {
@@ -73,8 +76,14 @@ const showAlert = (
       buttons?.[0]?.onPress?.();
     }
   } else {
-    Alert.alert(title, message, buttons);
+    Alert.alert(title, message, buttons, options);
   }
+};
+
+/** Shows why a code was refused; answers `false` once the alert is closed. */
+const refuse = async (title: string, message: string): Promise<false> => {
+  await alertUntilClosed(showAlert, title, message);
+  return false;
 };
 
 type ScreenState = 'scanning' | 'preview' | 'importing';
@@ -108,40 +117,33 @@ export default function ImportRemoteSignerScreen() {
     Set<string>
   >(new Set());
   const [isImporting, setIsImporting] = useState(false);
-  // Bumped to force-remount the native scanner after a failed scan. A rejected
-  // or malformed QR leaves AnimatedQRScanner in a 'completed' state that ignores
-  // subsequent frames; remounting lets the user retry without leaving the screen.
-  const [scannerKey, setScannerKey] = useState(0);
-  const resetScanner = () => setScannerKey((k) => k + 1);
+  const oneAtATime = useOneCodeAtATime();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   /**
    * Verify a fully-decoded pairing JSON string (raw JSON from a static frame, or
    * the reassembled payload from a BC-UR multipart scan) and route on the result.
+   * Answers `false` for a refused pairing, once its alert is closed.
    */
-  const verifyAndPreview = (json: string) => {
+  const verifyAndPreview = (json: string): void | Promise<false> => {
     let parsed: unknown;
     try {
       parsed = JSON.parse(json);
     } catch {
-      showAlert(
+      return refuse(
         'Invalid QR Code',
         'Could not read the QR code. Make sure you are scanning an air-gapped signer pairing QR code.'
       );
-      resetScanner();
-      return;
     }
 
     const result = RemoteSignerService.verifyPairing(parsed);
 
     if (result.status === 'rejected') {
-      showAlert(
+      return refuse(
         'Pairing Rejected',
         `This pairing could not be verified and was blocked.\n\nReason: ${result.reason}`
       );
-      resetScanner();
-      return;
     }
 
     setVerified(result.pairing);
@@ -158,14 +160,13 @@ export default function ImportRemoteSignerScreen() {
    * already reassembled multipart UR and passes the final decoded string here
    * (or a raw non-UR QR verbatim), so this only needs to verify.
    */
-  const handleScannerResult = (data: string) => {
-    verifyAndPreview(data);
-  };
+  const handleScannerResult = (data: string) =>
+    oneAtATime(data, () => verifyAndPreview(data));
 
-  const handleScannerError = (error: string) => {
-    showAlert('Scan Error', error || 'Failed to read the QR code.');
-    resetScanner();
-  };
+  const handleScannerError = (error: string) =>
+    oneAtATime(error, () =>
+      refuse('Scan Error', error || 'Failed to read the QR code.')
+    );
 
   /**
    * Route a single scanned string that has NOT been through the reassembly path
@@ -396,7 +397,6 @@ export default function ImportRemoteSignerScreen() {
     return (
       <View style={styles.cameraContainer}>
         <AnimatedQRScanner
-          key={scannerKey}
           onScan={handleScannerResult}
           onError={handleScannerError}
           instructionsText="Scan the pairing QR code displayed on your signer device"
