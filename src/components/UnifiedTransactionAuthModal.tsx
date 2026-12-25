@@ -151,6 +151,9 @@ export default function UnifiedTransactionAuthModal({
       // it is cleared on the next genuine open, above.
       controller.resetAfterDismiss();
       initializedRef.current = false;
+      // Callers keep the modal mounted, so digits left from this flow would fill
+      // the next one's entry and block typing.
+      setPin('');
     }
     wasVisibleRef.current = visible;
   }, [visible, controller]);
@@ -244,7 +247,11 @@ export default function UnifiedTransactionAuthModal({
     setIsVerifying(true);
     try {
       const success = await controller.authenticateWithPin(enteredPin);
-      if (!success) {
+      // A right PIN can still come back to PIN entry with an error, when the
+      // signer could not use it to read the key. Six typed digits would block a
+      // new one.
+      const { state, error } = controller.getState();
+      if (!success || (state === 'authenticating' && error)) {
         setPin('');
         hapticNotify('error');
       }
