@@ -80,7 +80,6 @@ export const APPROVAL = expect.objectContaining({
 });
 
 export class Wallet {
-  readonly connections = new WalletConnectV1Connections();
   readonly dappSockets: FakeWebSocket[] = [];
   readonly proposals: { topic: string; id: number }[] = [];
   readonly requests: { topic: string; id: number }[] = [];
@@ -89,8 +88,10 @@ export class Wallet {
   readonly unanswered: unknown[] = [];
   changes = 0;
 
-  constructor(readonly bridge: FakeBridge) {
-    const { connections } = this;
+  constructor(
+    readonly bridge: FakeBridge,
+    readonly connections = new WalletConnectV1Connections()
+  ) {
     connections.on(WalletConnectV1Event.SESSION_REQUEST, (e) =>
       this.proposals.push(e)
     );

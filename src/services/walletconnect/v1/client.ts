@@ -63,7 +63,8 @@ export class WalletConnectV1Client extends EventEmitter {
   private clientId: string | null = null;
   private handshakeId: number = 0;
   private ended = false;
-  // Set by the one approval a connection can have. One that fails ends it.
+  // Set by the one approval a connection can have. When that fails, the review
+  // answers with a decline, which ends the connection.
   private approving = false;
   // A client made before or during a wipe never stores anything after it.
   private readonly epoch = wipeEpoch();

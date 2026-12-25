@@ -29,6 +29,7 @@ import {
   runWipeResets,
 } from '@/services/wipe/gate';
 import { WC_V1_SESSION_KEY_SLOT } from '../config';
+import { WalletConnectV1Connections } from '../connections';
 import { FakeBridge, installFakeBridge } from './fakeBridge';
 import {
   hold,
@@ -112,6 +113,22 @@ describe('v1 connections and a wipe', () => {
     expect(rows.size + secure.size).toBe(0);
     expect(jest.getTimerCount()).toBe(0);
   };
+
+  it('is run by the wipe itself, which waits for it', async () => {
+    store({ 'topic-a': keyOf(1), 'topic-b': keyOf(2) });
+    const app = new Wallet(bridge, WalletConnectV1Connections.getInstance());
+    await app.connections.load();
+    await flush();
+    expect(app.openSockets()).toHaveLength(2);
+    openWipeWindow();
+    const { failed, pending } = runWipeResets();
+    expect(app.openSockets()).toEqual([]);
+    expect(app.topics()).toEqual([]);
+    expect(failed).toEqual([]);
+    const reset = pending.find(({ name }) => name === 'walletconnect-v1');
+    await expect(reset?.done).resolves.toBeUndefined();
+    expect(reset).toBeDefined();
+  });
 
   it('during the load', async () => {
     store({ 'topic-a': keyOf(1), 'topic-b': keyOf(2) });
