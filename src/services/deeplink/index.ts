@@ -241,45 +241,18 @@ async function currentAppMode(): Promise<AppMode> {
   return isInitialized ? appMode : getAppModeEarly();
 }
 
-// Cross-platform alert helper
-const showAlert = (
-  title: string,
-  message: string,
-  buttons?: { text: string; onPress?: () => void; style?: string }[]
-): Promise<boolean> => {
-  return new Promise((resolve) => {
-    if (Platform.OS === 'web') {
-      if (buttons && buttons.length > 1) {
-        const confirmed = window.confirm(`${title}\n\n${message}`);
-        if (confirmed) {
-          const confirmButton =
-            buttons.find((b) => b.style !== 'cancel') || buttons[0];
-          confirmButton?.onPress?.();
-          resolve(true);
-        } else {
-          const cancelButton = buttons.find((b) => b.style === 'cancel');
-          cancelButton?.onPress?.();
-          resolve(false);
-        }
-      } else {
-        window.alert(`${title}\n\n${message}`);
-        buttons?.[0]?.onPress?.();
-        resolve(true);
-      }
-    } else {
-      Alert.alert(
-        title,
-        message,
-        buttons?.map((b) => ({
-          text: b.text,
-          onPress: () => {
-            b.onPress?.();
-            resolve(b.style !== 'cancel');
-          },
-          style: b.style as any,
-        })) || [{ text: 'OK', onPress: () => resolve(true) }]
-      );
-    }
+// Settles when the latest alert's OK is pressed, which may be never: Android
+// can restore the dialog without its listener, and another alert replaces it.
+let lastAlertAnswered: Promise<void> | null = null;
+
+// Cross-platform alert helper. Returns at once, without waiting for OK.
+const showAlert = (title: string, message: string): void => {
+  if (Platform.OS === 'web') {
+    window.alert(`${title}\n\n${message}`);
+    return;
+  }
+  lastAlertAnswered = new Promise((resolve) => {
+    Alert.alert(title, message, [{ text: 'OK', onPress: () => resolve() }]);
   });
 };
 
@@ -870,7 +843,7 @@ export class DeepLinkService {
       if (wakeLinkSessionTopic(url).wake) return true;
 
       if (!isWalletConnectUri(url)) {
-        await showAlert(INVALID_LINK_TITLE, INVALID_LINK_MESSAGE);
+        showAlert(INVALID_LINK_TITLE, INVALID_LINK_MESSAGE);
         return false;
       }
 
@@ -954,21 +927,21 @@ export class DeepLinkService {
     targetTab?: string
   ): Promise<boolean> {
     if (needsWallet && !this.rootRouteNames().includes('Main')) {
-      await showAlert(
+      showAlert(
         'No Wallet Yet',
         'Create or import an account first, then open the link again.'
       );
       return true;
     }
     if (targetTab && (await currentAppMode()) === 'signer') {
-      await showAlert(
+      showAlert(
         'Not Available',
         "Signer mode can't open this link. Open it on a device in wallet mode."
       );
       return true;
     }
     if (this.reviewBlocks(targetTab)) {
-      await showAlert(
+      showAlert(
         'Request Already Open',
         'Finish or close the open request, then open the link again.'
       );
@@ -1028,7 +1001,7 @@ export class DeepLinkService {
         return false;
       }
       if (result === 'full') {
-        await showAlert(V1_FULL_ALERT.title, V1_FULL_ALERT.message);
+        showAlert(V1_FULL_ALERT.title, V1_FULL_ALERT.message);
         return false;
       }
       return true;
@@ -1099,7 +1072,7 @@ export class DeepLinkService {
       // Check if it's a valid ARC-0090 URI
       if (!isArc0090Uri(url)) {
         console.log('[DeepLink] handleArc0090Uri - not a valid ARC-0090 URI');
-        await showAlert(INVALID_LINK_TITLE, INVALID_LINK_MESSAGE);
+        showAlert(INVALID_LINK_TITLE, INVALID_LINK_MESSAGE);
         return false;
       }
 
@@ -1110,7 +1083,7 @@ export class DeepLinkService {
           '[DeepLink] Unknown ARC-0090 URI type:',
           redactSensitiveForLog(url)
         );
-        await showAlert(INVALID_LINK_TITLE, INVALID_LINK_MESSAGE);
+        showAlert(INVALID_LINK_TITLE, INVALID_LINK_MESSAGE);
         return false;
       }
 
@@ -1131,7 +1104,7 @@ export class DeepLinkService {
           '[DeepLink] Failed to parse ARC-0090 URI:',
           redactSensitiveForLog(url)
         );
-        await showAlert(INVALID_LINK_TITLE, INVALID_LINK_MESSAGE);
+        showAlert(INVALID_LINK_TITLE, INVALID_LINK_MESSAGE);
         return false;
       }
 
@@ -1146,7 +1119,7 @@ export class DeepLinkService {
       );
 
       if (parsed.network.type !== 'none' && !targetNetwork) {
-        await showAlert(
+        showAlert(
           'Unsupported Network',
           "This link is for a network this wallet doesn't support."
         );
@@ -1210,12 +1183,12 @@ export class DeepLinkService {
             'Unhandled ARC-0090 URI type:',
             redactSensitiveForLog(uriType)
           );
-          await showAlert(INVALID_LINK_TITLE, INVALID_LINK_MESSAGE);
+          showAlert(INVALID_LINK_TITLE, INVALID_LINK_MESSAGE);
           return false;
       }
     } catch (error) {
       console.error('[DeepLink] handleArc0090Uri - error:', redactError(error));
-      await showAlert(
+      showAlert(
         'Invalid Deep Link',
         error instanceof Error ? error.message : 'Failed to process URI'
       );
@@ -1238,10 +1211,7 @@ export class DeepLinkService {
           'Invalid payment URI:',
           redactSensitiveForLog(validation.errors.join('; '))
         );
-        await showAlert(
-          'Invalid Payment Request',
-          validation.errors.join('\n')
-        );
+        showAlert('Invalid Payment Request', validation.errors.join('\n'));
         return false;
       }
 
@@ -1324,7 +1294,7 @@ export class DeepLinkService {
           'Invalid keyreg URI:',
           redactSensitiveForLog(validation.errors.join('; '))
         );
-        await showAlert(
+        showAlert(
           'Invalid Key Registration Request',
           validation.errors.join('\n')
         );
@@ -1399,7 +1369,7 @@ export class DeepLinkService {
           'Invalid appl URI:',
           redactSensitiveForLog(validation.errors.join('; '))
         );
-        await showAlert(
+        showAlert(
           'Invalid Application Call Request',
           validation.errors.join('\n')
         );
@@ -1550,7 +1520,7 @@ export class DeepLinkService {
             'Unknown Voi URI action:',
             redactSensitiveForLog(parsed.action)
           );
-          await showAlert(INVALID_LINK_TITLE, INVALID_LINK_MESSAGE);
+          showAlert(INVALID_LINK_TITLE, INVALID_LINK_MESSAGE);
           return false;
       }
     } catch (error) {
@@ -1609,7 +1579,7 @@ export class DeepLinkService {
             'No WalletConnect URI found in universal link:',
             redactSensitiveForLog(url)
           );
-          await showAlert(INVALID_LINK_TITLE, INVALID_LINK_MESSAGE);
+          showAlert(INVALID_LINK_TITLE, INVALID_LINK_MESSAGE);
           return false;
         }
       }
@@ -1670,7 +1640,7 @@ export class DeepLinkService {
         return false;
       refusal = "Messaging isn't";
     }
-    void showAlert('Not Available', `${refusal} available on ${cfg.name}.`);
+    showAlert('Not Available', `${refusal} available on ${cfg.name}.`);
     return true;
   }
 
@@ -1782,8 +1752,16 @@ export class DeepLinkService {
     }
   }
 
-  // Utility method to test deep link handling
+  /**
+   * Handle a scanned link. The scanner stays paused until this settles, so it
+   * waits for OK on the alert this link raised. The route queue does not wait:
+   * an OK that never comes would hold every later link and notification tap.
+   * An older alert still unanswered is not waited for either.
+   */
   async testDeepLink(url: string): Promise<boolean> {
-    return await this.handleUrl(url);
+    const before = lastAlertAnswered;
+    const handled = await this.handleUrl(url);
+    if (lastAlertAnswered !== before) await lastAlertAnswered;
+    return handled;
   }
 }
