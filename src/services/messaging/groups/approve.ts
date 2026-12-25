@@ -523,8 +523,11 @@ export async function checkEntries(view: ChangeView) {
   const entries = [...view.added, ...view.updated.map((u) => u.after)];
   for (const entry of entries) {
     const fresh = await readMember(entry.account).catch((error) => {
-      // Not read, so nothing is known to have changed.
-      if (error instanceof GroupMemberError && error.reason === 'failed')
+      // Not read or not verified, so nothing is known to have changed.
+      if (
+        error instanceof GroupMemberError &&
+        (error.reason === 'failed' || error.reason === 'unchecked')
+      )
         throw error;
       return undefined;
     });

@@ -60,6 +60,7 @@ import {
 import { useMemberNames } from './useMemberNames';
 import {
   approvalCopy,
+  memberCheckMessage,
   balanceReason,
   decodePayment,
   groupNetwork,
@@ -242,8 +243,11 @@ function Review({ group, address, ready }: GroupProps) {
             optIn: optIn ?? undefined,
           });
       }
-      void load().catch(() => {
-        if (active) setError('Check your connection and try again.');
+      void load().catch((error) => {
+        if (active)
+          setError(
+            memberCheckMessage(error) ?? 'Check your connection and try again.'
+          );
       });
       return () => {
         active = false;

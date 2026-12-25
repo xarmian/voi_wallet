@@ -391,6 +391,7 @@ describe.each(['propose', 'approve'] as const)('%s a change', (action) => {
     'updated chat key',
     'unreadable added member',
     'unreadable updated member',
+    'unverifiable updated member',
     'valid',
   ])('checks the %s before signing', async (field) => {
     const unreadable = field.startsWith('unreadable');
@@ -405,6 +406,9 @@ describe.each(['propose', 'approve'] as const)('%s a change', (action) => {
         : target.chatKey,
     });
     if (unreadable) read.mockRejectedValue(new Error('timed out'));
+    const unverifiable = field.startsWith('unverifiable');
+    if (unverifiable)
+      read.mockResolvedValue({ kind: 'unchecked', reason: 'unsupported' });
     const tx = changeTx(next);
     if (action === 'approve') rows.push(row(proposal(next), 2));
     sign.mockResolvedValue(signatures([tx], b));
@@ -437,8 +441,8 @@ describe.each(['propose', 'approve'] as const)('%s a change', (action) => {
     } else {
       await expect(job).rejects.toMatchObject({
         account: target.account,
-        ...(unreadable
-          ? { reason: 'failed' }
+        ...(unreadable || unverifiable
+          ? { reason: unreadable ? 'failed' : 'unchecked' }
           : { message: expect.stringMatching(/key changed/) }),
       });
       expect(sign).not.toHaveBeenCalled();

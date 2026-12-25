@@ -298,9 +298,18 @@ export function errorDetails(error: unknown): string {
   return reason.length > 200 ? reason.slice(0, 197) + '...' : reason;
 }
 
+/** What to say when a member's key could not be read or verified. */
+export function memberCheckMessage(error: unknown): string | undefined {
+  if (!(error instanceof GroupMemberError)) return undefined;
+  if (error.reason === 'failed') return 'Check your connection and try again.';
+  if (error.reason === 'unchecked')
+    return "A member's chat key can't be checked on this device.";
+  return undefined;
+}
+
 function paymentErrorMessage(error: unknown) {
-  if (error instanceof GroupMemberError && error.reason === 'failed')
-    return 'Check your connection and try again.';
+  const member = memberCheckMessage(error);
+  if (member) return member;
   const message = errorMessage(error);
   if (/locked|session unavailable/i.test(message))
     return 'Your wallet is locked. Unlock it and try again.';
