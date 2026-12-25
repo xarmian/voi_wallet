@@ -40,6 +40,7 @@ import {
   v1PeerMeta,
   v1ProposalChains,
   v1SessionChainId,
+  V1_REPLACE_AFTER_BACKGROUND_MS,
   WC_V1_SESSION_STORAGE_KEY,
 } from './config';
 import { wipeEpoch, wipedSince } from '@/services/wipe/gate';
@@ -67,10 +68,11 @@ export class WalletConnectV1Client extends EventEmitter {
   // Set by the one approval a connection can have. When that fails, the review
   // answers with a decline, which ends the connection.
   private approving = false;
-  // The app is in the background: no socket is opened. It is closed once no
-  // answer is being sent.
-  private paused = false;
-  private answering = 0;
+  // Since when the app is in the background (ms): no socket is opened. It is
+  // closed once nothing holds it for an answer.
+  private pausedAt: number | null = null;
+  private socketPaused = false;
+  private holds = new Set<() => void>();
   // The requests that were refused here. One that the bridge kept comes again
   // on every join.
   private refused = new Set<string>();
@@ -162,7 +164,7 @@ export class WalletConnectV1Client extends EventEmitter {
 
   /** Open the socket again where needed (see ReopenReason). */
   reopen(reason?: ReopenReason): void {
-    if (!this.ended && !this.paused) this.socket?.reopen(reason);
+    if (!this.ended && this.pausedAt === null) this.socket?.reopen(reason);
   }
 
   /**
@@ -172,21 +174,34 @@ export class WalletConnectV1Client extends EventEmitter {
    * answer that is being sent is out, and stays closed until resume().
    */
   pause(): void {
-    this.paused = true;
+    this.pausedAt ??= Date.now();
     this.pauseSocket();
   }
 
-  /** The app is back: open the socket again. */
+  /**
+   * The app is back: open the socket again. One that was held open for a long
+   * time may be dead, so another one takes over from it.
+   */
   resume(): void {
-    if (!this.paused) return;
-    this.paused = false;
-    if (!this.ended) this.socket?.resume();
+    if (this.pausedAt === null) return;
+    const reason = this.isLongPaused() ? 'replace' : 'check';
+    this.pausedAt = null;
+    this.socketPaused = false;
+    if (!this.ended) this.socket?.resume(reason);
+  }
+
+  private isLongPaused(): boolean {
+    return (
+      this.pausedAt !== null &&
+      Date.now() - this.pausedAt >= V1_REPLACE_AFTER_BACKGROUND_MS
+    );
   }
 
   /** A connection that is ending closes its socket itself. */
   private pauseSocket(): void {
-    if (this.paused && this.answering === 0 && !this.ended)
-      this.socket?.pause();
+    if (this.pausedAt === null || this.holds.size > 0 || this.ended) return;
+    this.socketPaused = true;
+    this.socket?.pause();
   }
 
   /**
@@ -195,14 +210,34 @@ export class WalletConnectV1Client extends EventEmitter {
    * failed, ends that.
    */
   holdSocket(): () => void {
-    let held = true;
-    this.answering += 1;
-    return () => {
-      if (!held) return;
-      held = false;
-      this.answering -= 1;
-      this.pauseSocket();
+    const release = () => {
+      if (this.holds.delete(release)) this.pauseSocket();
     };
+    this.holds.add(release);
+    return release;
+  }
+
+  /**
+   * Resolves when an answer can be sent, or when that can't be waited for. A
+   * refusal that finds the socket closed in the background waits for the
+   * return.
+   */
+  private ready(socket: WalletConnectV1WebSocket): Promise<void> {
+    // The app was frozen and goes on before it hears of its return: the socket
+    // that was held may be dead.
+    if (!this.socketPaused && this.isLongPaused()) {
+      this.pausedAt = Date.now();
+      socket.resume('replace');
+    }
+    return socket.ready();
+  }
+
+  /**
+   * Throws when the socket is closed in the background. An approval does not
+   * wait for the return, which may be much later: the wallet may be locked.
+   */
+  private assertNotAway(): void {
+    if (this.socketPaused) throw new Error('WebSocket not connected');
   }
 
   /**
@@ -228,6 +263,7 @@ export class WalletConnectV1Client extends EventEmitter {
     const release = this.holdSocket();
 
     try {
+      this.assertNotAway();
       const offered = v1ProposalChains(pending.chainId);
       const chain =
         pickedChain ?? (offered.length === 1 ? offered[0].chainId : null);
@@ -261,7 +297,7 @@ export class WalletConnectV1Client extends EventEmitter {
 
       // Encrypt and send response
       const encryptedResponse = await encryptResponse(response, config.key);
-      await socket.ready();
+      await this.ready(socket);
       this.assertOpen();
 
       // Subscribe to OUR clientId topic - this is where dApp will send algo_signTxn requests!
@@ -273,7 +309,11 @@ export class WalletConnectV1Client extends EventEmitter {
       // Per WalletConnect client source: _sendResponse uses this.peerId as topic
       // The dApp subscribes to its clientId (peerId) and listens there for responses
       socket.publishToTopic(pending.peerId, encryptedResponse);
-      release();
+      // The one answer of a pairing is out, so nothing holds the socket any
+      // more, not even the caller: what the dApp asks next is not to be lost
+      // while the session is stored.
+      this.holds.clear();
+      this.pauseSocket();
 
       // Update session data
       this.sessionData = {
@@ -330,7 +370,7 @@ export class WalletConnectV1Client extends EventEmitter {
 
       // Encrypt and send response
       const encryptedResponse = await encryptResponse(response, config.key);
-      await socket.ready();
+      await this.ready(socket);
       this.assertOpen();
       socket.publishToTopic(responseTopic, encryptedResponse);
     } catch (error) {
@@ -406,11 +446,12 @@ export class WalletConnectV1Client extends EventEmitter {
     const release = this.holdSocket();
 
     try {
+      this.assertNotAway();
       const response = createSignTxnResponse(requestId, signedTxns);
 
       // Encrypt and send response to peerId topic
       const encryptedResponse = await encryptResponse(response, key);
-      await socket.ready();
+      await this.ready(socket);
       this.assertOpen();
       socket.publishToTopic(responseTopic, encryptedResponse);
     } catch (error) {
@@ -444,7 +485,7 @@ export class WalletConnectV1Client extends EventEmitter {
 
       // Encrypt and send response to appropriate topic
       const encryptedResponse = await encryptResponse(response, key);
-      await socket.ready();
+      await this.ready(socket);
       this.assertOpen();
       socket.publishToTopic(responseTopic, encryptedResponse);
     } catch (error) {

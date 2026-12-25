@@ -37,6 +37,8 @@ export class WalletConnectV1WebSocket {
   private socket: WebSocket | null = null;
   /** The socket that takes over from `socket` once it is subscribed. */
   private opening: WebSocket | null = null;
+  /** A socket that reads as open and may be dead: ready() does not count it. */
+  private doubted: WebSocket | null = null;
   private bridgeUrl: string;
   private subscribedTopics: Set<string> = new Set();
   private reconnectAttempts = 0;
@@ -99,10 +101,14 @@ export class WalletConnectV1WebSocket {
     if (this.socket) this.letGo(this.socket);
   }
 
-  /** Open the connection again, unless it is open: also without a pause(). */
-  resume(): void {
+  /**
+   * Open the connection again where needed: also without a pause(). With
+   * `replace`, ready() waits for the socket that takes over.
+   */
+  resume(reason: 'check' | 'replace' = 'check'): void {
     this.paused = false;
-    this.reopen();
+    if (reason === 'replace') this.doubted = this.socket;
+    this.reopen(reason);
   }
 
   /**
@@ -111,10 +117,11 @@ export class WalletConnectV1WebSocket {
    * waited for.
    */
   ready(): Promise<void> {
+    const usable =
+      this.isOpen(this.opening) ||
+      (this.isOpen(this.socket) && this.socket !== this.doubted);
     const waits =
-      !this.ended &&
-      !this.isConnected() &&
-      (this.paused || this.connecting() !== null);
+      !this.ended && !usable && (this.paused || this.connecting() !== null);
     if (!waits) return Promise.resolve();
     return new Promise((resolve) => this.readyWaits.add(resolve));
   }

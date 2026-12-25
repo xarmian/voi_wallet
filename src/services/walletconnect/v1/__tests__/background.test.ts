@@ -26,7 +26,7 @@ jest.mock('expo-crypto', () => ({
 
 import { Platform } from 'react-native';
 import { FakeBridge, FakeWebSocket, installFakeBridge } from './fakeBridge';
-import { report, resetStorage } from './fakeStorage';
+import { hold, report, resetStorage } from './fakeStorage';
 import {
   appState,
   APPROVAL,
@@ -309,11 +309,178 @@ describe('v1 connections and the background', () => {
       ).rejects.toThrow('WebSocket not connected');
       await leave();
       const answering = expect(
-        wallet.connections.approveRequest(A, 7, ['signed'])
+        wallet.connections.rejectRequest(A, 7, 'Expired')
       ).rejects.toThrow('Connection is no longer open');
       await flush();
       await wallet.connections.resetForWipe();
       await answering;
+    });
+
+    it('does not wait for the return with signatures: the wallet may be locked by then', async () => {
+      const { dapp } = await connect();
+      await leave();
+      let outcome: unknown = 'waiting';
+      const answering = wallet.connections
+        .approveRequest(A, 7, ['signed'])
+        .then(() => 'sent', String)
+        .then((end) => (outcome = end));
+      await flush();
+      expect(outcome).toBe('Error: WebSocket not connected');
+      await comeBack();
+      await answering;
+      expect(await dapp.received()).toHaveLength(1);
+    });
+
+    it('does not wait for the return with the approval of a connection either', async () => {
+      const dapp = await wallet.pair(A, keyOf(1), 1);
+      await leave();
+      let outcome: unknown = 'waiting';
+      const answering = wallet
+        .approve(A, 1)
+        .then(() => 'sent', String)
+        .then((end) => (outcome = end));
+      await flush();
+      expect(outcome).toBe('Error: WebSocket not connected');
+      await comeBack();
+      await pass(100);
+      await answering;
+      expect(await dapp.received()).toEqual([]);
+      expect(wallet.topics()).toEqual([]);
+      expect(storedKeys()).toEqual([]);
+    });
+  });
+
+  describe('a socket that is held for an answer', () => {
+    const HOUR = 3_600_000;
+    /** The system freezes the app for `ms`: the clock goes on, no timer runs. */
+    const freeze = (ms: number) => jest.setSystemTime(Date.now() + ms);
+    /** The connection is gone, and neither side has noticed. */
+    const die = (socket: FakeWebSocket) => {
+      socket.send = () => {};
+    };
+    const SIGNED_7 = expect.objectContaining({ id: 7, result: ['signed'] });
+
+    it('is open in the background until the last hold has ended', async () => {
+      await connect();
+      const releases = [1, 2].map(() => wallet.connections.holdSocket(A));
+      await leave();
+      releases[0]();
+      releases[0]();
+      expect(wallet.openSockets()).toHaveLength(1);
+      releases[1]();
+      expect(wallet.openSockets()).toEqual([]);
+    });
+
+    it('is replaced on the return after a long time, and the answer waits for the new one', async () => {
+      const { dapp } = await connect();
+      const [old] = wallet.openSockets();
+      const release = wallet.connections.holdSocket(A);
+      await leave();
+      die(old);
+      freeze(HOUR);
+      bridge.holding = true;
+      appState('active');
+      const answering = wallet.connections.approveRequest(A, 7, ['signed']);
+      await flush();
+      expect(wallet.openSockets()).toHaveLength(2);
+      expect(await dapp.received()).toHaveLength(1);
+      wallet.openSockets()[1].open();
+      await answering;
+      release();
+      await pass(100);
+      expect((await dapp.received()).slice(1)).toEqual([SIGNED_7]);
+      expect(wallet.openSockets()).toHaveLength(1);
+      expect(old.readyState).toBe(FakeWebSocket.CLOSED);
+      // The new one is as good as any: the next answer goes out at once.
+      await wallet.connections.approveRequest(A, 8, ['signed']);
+      expect(await dapp.received()).toHaveLength(3);
+      expect(wallet.sockets()).toHaveLength(2);
+    });
+
+    it('is replaced also when the answer is ready before the app hears of the return', async () => {
+      const { dapp } = await connect();
+      const [old] = wallet.openSockets();
+      const release = wallet.connections.holdSocket(A);
+      await leave();
+      die(old);
+      freeze(HOUR);
+      await wallet.connections.approveRequest(A, 7, ['signed']);
+      expect((await dapp.received()).slice(1)).toEqual([SIGNED_7]);
+      await comeBack();
+      await pass(100);
+      release();
+      expect(wallet.sockets()).toHaveLength(2);
+      expect(wallet.openSockets()).toHaveLength(1);
+    });
+
+    it('fails its answer when the new socket can not be opened', async () => {
+      const { dapp } = await connect();
+      const release = wallet.connections.holdSocket(A);
+      await leave();
+      die(wallet.openSockets()[0]);
+      freeze(HOUR);
+      bridge.unreachable = true;
+      appState('active');
+      await expect(
+        wallet.connections.approveRequest(A, 7, ['signed'])
+      ).rejects.toThrow('WebSocket not connected');
+      release();
+      expect(await dapp.received()).toHaveLength(1);
+    });
+
+    it('is kept on the return after a short time', async () => {
+      const { dapp } = await connect();
+      const release = wallet.connections.holdSocket(A);
+      await leave();
+      freeze(29_000);
+      appState('active');
+      await wallet.connections.approveRequest(A, 7, ['signed']);
+      release();
+      expect((await dapp.received()).slice(1)).toEqual([SIGNED_7]);
+      expect(wallet.sockets()).toHaveLength(1);
+    });
+
+    it('closes once a connection is approved, before that is stored', async () => {
+      const dapp = await wallet.pair(A, keyOf(1), 1);
+      const release = wallet.connections.holdSocket(A);
+      const approving = wallet.approve(A, 1);
+      await leave();
+      const storing = hold('slotWrite');
+      await pass(100);
+      await storing.reached;
+      const open = wallet.openSockets();
+      storing.release();
+      await approving;
+      release();
+      expect(open).toEqual([]);
+      expect(await dapp.received()).toEqual([APPROVAL]);
+      await comeBack();
+      expect(wallet.openSockets()).toHaveLength(1);
+    });
+
+    it.each([
+      ['a disconnect', () => wallet.connections.disconnect(A)],
+      ['a wipe', () => wallet.connections.resetForWipe()],
+    ])('closes with its connection: %s', async (_name, end) => {
+      await connect();
+      const release = wallet.connections.holdSocket(A);
+      await leave();
+      await end();
+      expect(wallet.openSockets()).toEqual([]);
+      release();
+      await comeBack();
+      expect(wallet.sockets()).toHaveLength(1);
+    });
+
+    it('closes with its connection: a decline', async () => {
+      await wallet.pair(A, keyOf(1), 1);
+      const release = wallet.connections.holdSocket(A);
+      await leave();
+      await wallet.connections.rejectSession(A, 1);
+      expect(wallet.openSockets()).toEqual([]);
+      release();
+      await comeBack();
+      expect(wallet.sockets()).toHaveLength(1);
     });
   });
 
@@ -398,6 +565,21 @@ describe('v1 connections and the background', () => {
       expect(wallet.pairings).toEqual([CONNECTING, UNANSWERED]);
       expect(wallet.sockets()).toHaveLength(1);
       expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it('goes on when its link is followed again, though its time was over', async () => {
+      const dapp = await wallet.dapp('dapp-a', keyOf(1));
+      await follow();
+      await leave();
+      await dapp.requestSession(A, 1);
+      jest.setSystemTime(Date.now() + 3_600_000);
+      // The link is heard of before the return.
+      await follow();
+      expect(wallet.pairings).toEqual([CONNECTING]);
+      await comeBack();
+      expect(asked()).toEqual([1]);
+      expect(wallet.pairings).toEqual([CONNECTING, null]);
+      expect(wallet.sockets()).toHaveLength(2);
     });
 
     it('goes on trying after the return', async () => {

@@ -171,8 +171,9 @@ export const V1_MAX_CONNECTIONS = 10;
 export const V1_PAIRING_WAIT_MS = 60_000;
 
 /**
- * On the web a socket stays open in the background. One that reads as open after
- * this long there may be dead (ms): it is replaced when the app is back in front.
+ * A socket may stay open in the background: on the web, and while it is held for
+ * an answer. One that reads as open after this long there may be dead (ms): it
+ * is replaced when the app is back in front.
  */
 export const V1_REPLACE_AFTER_BACKGROUND_MS = 30_000;
 
