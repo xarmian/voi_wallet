@@ -124,7 +124,7 @@ describe('a v1 connection that is reopened', () => {
     await start();
     await pass(60_000);
     expect(wallet.topics()).toEqual([A]);
-    expect(wallet.failed).toEqual([]);
+    expect(wallet.pairings).toEqual([]);
     expect(await dapp.received()).toEqual([]);
 
     bridge.unreachable = false;

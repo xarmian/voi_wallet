@@ -41,10 +41,12 @@ import {
 } from './fakeStorage';
 import {
   appState,
+  CONNECTING,
   controlAppState,
   keyOf,
   linkTo,
   store,
+  UNANSWERED,
   Wallet,
 } from './harness';
 
@@ -170,17 +172,36 @@ describe('v1 connections and a wipe', () => {
   it('during a pairing that is connecting, and one that waits for its dApp', async () => {
     wallet.connections.start();
     bridge.holding = true;
-    const pairing = wallet.connections.pair(linkTo('topic-a', keyOf(1)));
-    const ended = expect(pairing).rejects.toThrow('WebSocket closed');
+    await wallet.connections.pair(linkTo('topic-a', keyOf(1)));
     await flush();
     await wipe();
-    await ended;
+    expect(wallet.pairings).toEqual([CONNECTING, null]);
+    wallet.connections.retryPairing();
     await expectNothingLeft();
 
     bridge.holding = false;
     await wallet.connections.pair(linkTo('topic-b', keyOf(2)));
     await wipe();
-    expect(wallet.unanswered).toEqual([]);
+    expect(wallet.pairings).toEqual([CONNECTING, null, CONNECTING, null]);
+    await expectNothingLeft();
+  });
+
+  it('before a pairing has made its socket', async () => {
+    wallet.connections.start();
+    await wallet.connections.load();
+    await wallet.connections.pair(linkTo('topic-a', keyOf(1)));
+    await wipe();
+    expect(wallet.pairings).toEqual([CONNECTING, null]);
+    await expectNothingLeft();
+  });
+
+  it('while a failed pairing is shown, which then can not be tried again', async () => {
+    wallet.connections.start();
+    await wallet.connections.pair(linkTo('topic-a', keyOf(1)));
+    await pass(60_000);
+    await wipe();
+    expect(wallet.pairings).toEqual([CONNECTING, UNANSWERED, null]);
+    wallet.connections.retryPairing();
     await expectNothingLeft();
   });
 

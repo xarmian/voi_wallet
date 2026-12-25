@@ -31,6 +31,8 @@ import {
 import { loadStoredSessions } from './storedSessions';
 import {
   WalletConnectV1Event,
+  type V1PairingFailure,
+  type V1PairingState,
   type WalletConnectV1SessionConfig,
   type WalletConnectV1SessionData,
 } from './types';
@@ -38,16 +40,40 @@ import type { ReopenReason } from './websocket';
 
 /**
  * What became of a pairing link: the connection is being made (or was there
- * already), another pairing is open, or the wallet has all the connections it
- * keeps.
+ * already), a dApp waits for an answer to its session request, or the wallet
+ * has all the connections it keeps.
  */
 export type V1PairResult = 'connecting' | 'busy' | 'full';
+
+// One object for each state, so that a snapshot changes only with the state.
+const CONNECTING: V1PairingState = { phase: 'connecting' };
+const FAILED: Record<V1PairingFailure, V1PairingState> = {
+  unreachable: { phase: 'failed', reason: 'unreachable' },
+  unanswered: { phase: 'failed', reason: 'unanswered' },
+};
+
+/** A followed link that has no session request yet. */
+interface Pairing {
+  /** Holds the session key: it stays in here, for `retryPairing`. */
+  link: WalletConnectV1SessionConfig;
+  /** Null once it has failed. */
+  client: WalletConnectV1Client | null;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+const isSameLink = (
+  a: WalletConnectV1SessionConfig,
+  b: WalletConnectV1SessionConfig
+): boolean => a.topic === b.topic && a.bridge === b.bridge && a.key === b.key;
 
 export class WalletConnectV1Connections extends EventEmitter {
   private static instance: WalletConnectV1Connections | null = null;
   /** Approved connections, and at most one being paired. */
   private clients = new Map<string, WalletConnectV1Client>();
-  private pairingTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Set exactly while `pairingState` is. */
+  private pairing: Pairing | null = null;
+  private pairingState: V1PairingState = null;
+  private pairingListeners = new Set<() => void>();
   private listening = false;
   private loaded = false;
   private loading: Promise<void> | null = null;
@@ -118,9 +144,9 @@ export class WalletConnectV1Connections extends EventEmitter {
   }
 
   /**
-   * Follow a pairing link. Throws when the link is not usable or its bridge
-   * can't be reached. A link of an approved connection only wakes that one,
-   * whatever key it carries.
+   * Follow a pairing link. Throws when the link is not usable. It does not wait
+   * for the bridge: `getPairing` says what becomes of the link. A link of an
+   * approved connection only wakes that one, whatever key it carries.
    */
   async pair(config: WalletConnectV1SessionConfig): Promise<V1PairResult> {
     if (!isValidV1LinkTopic(config.topic) || !isValidV1SessionKey(config.key)) {
@@ -131,33 +157,94 @@ export class WalletConnectV1Connections extends EventEmitter {
     if (wipedSince(epoch)) throw new Error('the wallet was wiped');
 
     if (this.wake(config.topic)) return 'connecting';
-    // No await from here until the client is in the map, so of two links
-    // followed at once only one pairs.
-    // A connection that is still ending keeps its place.
-    const clients = [...this.clients.values()];
+    // No await from here on, so of two links followed at once one pairs: the
+    // last.
+    const { pairing } = this;
+    if (pairing?.client && isSameLink(pairing.link, config)) {
+      pairing.client.reopen();
+      return 'connecting';
+    }
+    // A pairing without a session request gives way to this link. A connection
+    // that is still ending keeps its place.
+    const clients = [...this.clients].filter(
+      ([, client]) => client !== pairing?.client
+    );
     if (
-      this.clients.has(config.topic) ||
-      clients.some((client) => !client.getSessionData()?.connected)
+      clients.some(
+        ([topic, client]) =>
+          topic === config.topic || !client.getSessionData()?.connected
+      )
     ) {
       return 'busy';
     }
     if (clients.length >= V1_MAX_CONNECTIONS) return 'full';
-
-    const client = this.add(config.topic);
-    this.pairingTimer = setTimeout(() => {
-      this.pairingTimer = null;
-      client.destroy();
-      this.emit(WalletConnectV1Event.PAIRING_UNANSWERED, {
-        topic: config.topic,
-      });
-    }, V1_PAIRING_WAIT_MS);
-    await client.connect(config);
+    this.startPairing(config);
     return 'connecting';
   }
 
-  private clearPairingTimer(): void {
-    if (this.pairingTimer) clearTimeout(this.pairingTimer);
-    this.pairingTimer = null;
+  /** What becomes of the link being followed, for useSyncExternalStore. */
+  getPairing = (): V1PairingState => this.pairingState;
+
+  subscribePairing = (listener: () => void): (() => void) => {
+    this.pairingListeners.add(listener);
+    return () => {
+      this.pairingListeners.delete(listener);
+    };
+  };
+
+  /** Follow the link of the failed pairing once more. */
+  retryPairing(): void {
+    if (this.pairing && !this.pairing.client)
+      this.startPairing(this.pairing.link);
+  }
+
+  /** End the pairing and forget its link, also after it has failed. */
+  cancelPairing(): void {
+    this.dropPairing();
+    this.showPairing(null);
+  }
+
+  private startPairing(link: WalletConnectV1SessionConfig): void {
+    this.dropPairing();
+    const client = this.add(link.topic);
+    const timer = setTimeout(
+      () =>
+        this.failPairing(
+          client,
+          client.isBridgeOpen() ? 'unanswered' : 'unreachable'
+        ),
+      V1_PAIRING_WAIT_MS
+    );
+    this.pairing = { link, client, timer };
+    this.showPairing(CONNECTING);
+    void client.connect(link);
+  }
+
+  /** Let go of the pairing: its link, its timer and its connection. */
+  private dropPairing(): void {
+    const { pairing } = this;
+    this.pairing = null;
+    if (!pairing) return;
+    clearTimeout(pairing.timer);
+    pairing.client?.destroy();
+  }
+
+  private failPairing(
+    client: WalletConnectV1Client,
+    reason: V1PairingFailure
+  ): void {
+    const { pairing } = this;
+    if (pairing?.client !== client) return;
+    clearTimeout(pairing.timer);
+    pairing.client = null;
+    client.destroy();
+    this.showPairing(FAILED[reason]);
+  }
+
+  private showPairing(state: V1PairingState): void {
+    if (state === this.pairingState) return;
+    this.pairingState = state;
+    this.pairingListeners.forEach((listener) => listener());
   }
 
   private add(topic: string): WalletConnectV1Client {
@@ -170,18 +257,22 @@ export class WalletConnectV1Connections extends EventEmitter {
       });
 
     client.on(WalletConnectV1Event.SESSION_REQUEST, () => {
-      if (isHeld()) this.clearPairingTimer();
+      if (this.pairing?.client !== client) return;
+      // From here on it is a connection that waits for the person's answer.
+      clearTimeout(this.pairing.timer);
+      this.pairing = null;
+      this.showPairing(null);
     });
     forward(WalletConnectV1Event.SESSION_REQUEST);
     forward(WalletConnectV1Event.CALL_REQUEST);
     forward(WalletConnectV1Event.SESSION_ENDED);
-    forward(WalletConnectV1Event.PAIRING_FAILED);
+    client.on(WalletConnectV1Event.PAIRING_FAILED, ({ reason }) =>
+      this.failPairing(client, reason)
+    );
     client.on(WalletConnectV1Event.CLOSED, ({ wasApproved }) => {
       if (!isHeld()) return;
       this.clients.delete(topic);
-      // The timer is the open pairing's, and only one is open at a time.
       if (wasApproved) this.emit(WalletConnectV1Event.CHANGED);
-      else this.clearPairingTimer();
     });
     return client;
   }
@@ -310,7 +401,7 @@ export class WalletConnectV1Connections extends EventEmitter {
   async resetForWipe(): Promise<void> {
     const clients = [...this.clients.values()];
     this.clients.clear();
-    this.clearPairingTimer();
+    this.cancelPairing();
     clients.forEach((client) => client.destroy());
     this.emit(WalletConnectV1Event.CHANGED);
     await Promise.allSettled([

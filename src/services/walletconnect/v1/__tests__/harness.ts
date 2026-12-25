@@ -4,7 +4,7 @@
 import { AppState, type AppStateStatus } from 'react-native';
 import { WC_V1_SESSION_KEY_SLOT, WC_V1_SESSION_STORAGE_KEY } from '../config';
 import { WalletConnectV1Connections } from '../connections';
-import { WalletConnectV1Event } from '../types';
+import { WalletConnectV1Event, type V1PairingState } from '../types';
 import { FakeBridge, FakeDapp, FakeWebSocket } from './fakeBridge';
 import { rows, secure } from './fakeStorage';
 
@@ -79,13 +79,23 @@ export const APPROVAL = expect.objectContaining({
   result: expect.objectContaining({ approved: true }),
 });
 
+export const CONNECTING: V1PairingState = { phase: 'connecting' };
+export const UNREACHABLE: V1PairingState = {
+  phase: 'failed',
+  reason: 'unreachable',
+};
+export const UNANSWERED: V1PairingState = {
+  phase: 'failed',
+  reason: 'unanswered',
+};
+
 export class Wallet {
   readonly dappSockets: FakeWebSocket[] = [];
   readonly proposals: { topic: string; id: number }[] = [];
   readonly requests: { topic: string; id: number }[] = [];
   readonly ended: unknown[] = [];
-  readonly failed: unknown[] = [];
-  readonly unanswered: unknown[] = [];
+  /** Every state of the followed link that was published, in order. */
+  readonly pairings: V1PairingState[] = [];
   changes = 0;
 
   constructor(
@@ -101,11 +111,8 @@ export class Wallet {
     connections.on(WalletConnectV1Event.SESSION_ENDED, (e) =>
       this.ended.push(e)
     );
-    connections.on(WalletConnectV1Event.PAIRING_FAILED, (e) =>
-      this.failed.push(e)
-    );
-    connections.on(WalletConnectV1Event.PAIRING_UNANSWERED, (e) =>
-      this.unanswered.push(e)
+    connections.subscribePairing(() =>
+      this.pairings.push(connections.getPairing())
     );
     connections.on(WalletConnectV1Event.CHANGED, () => {
       this.changes += 1;

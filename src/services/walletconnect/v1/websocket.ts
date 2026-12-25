@@ -57,6 +57,12 @@ export class WalletConnectV1WebSocket {
   private errorHandler: WebSocketErrorHandler | null = null;
   private openHandler: (() => void) | null = null;
 
+  /**
+   * Whether the bridge's normal closure (1000) of the socket in use is retried
+   * like any other. When it is not, the next reopen() opens it again.
+   */
+  retryNormalClose = false;
+
   constructor(bridgeUrl: string) {
     // Convert HTTPS to WSS for WebSocket connection
     this.bridgeUrl = bridgeUrl
@@ -137,7 +143,10 @@ export class WalletConnectV1WebSocket {
       ws = new WebSocket(this.bridgeUrl);
     } catch {
       console.error('WC v1 WebSocket: Failed to create socket');
-      this.settleConnect(new Error('WebSocket error'));
+      const error = new Error('WebSocket error');
+      this.settleConnect(error);
+      // No retry follows. An open socket that was to be replaced stays in use.
+      if (!this.isOpen(this.socket)) this.errorHandler?.(error);
       return;
     }
 
@@ -193,12 +202,10 @@ export class WalletConnectV1WebSocket {
 
     ws.onclose = (event) => {
       if (!this.isHeld(ws)) return;
-      // The bridge's normal closure (1000) of the socket in use is not
-      // retried; the next reopen() opens it again.
       this.lost(
         ws,
         new Error('WebSocket closed'),
-        event.code !== 1000 || ws === this.opening
+        event.code !== 1000 || ws === this.opening || this.retryNormalClose
       );
     };
   }
@@ -313,7 +320,8 @@ export class WalletConnectV1WebSocket {
   }
 
   /**
-   * Register the handler called when the retries are used up
+   * Register the handler called when the connection is not tried any more: the
+   * retries are used up, or a socket can't be made
    */
   onError(handler: WebSocketErrorHandler): void {
     this.errorHandler = handler;

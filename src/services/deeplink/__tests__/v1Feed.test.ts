@@ -70,12 +70,14 @@ jest.mock('@/services/wallet', () => ({
 }));
 
 import { DeepLinkService, V1_BUSY_TOAST } from '../index';
+import type { V1PairingState } from '@/services/walletconnect/v1/types';
 import Toast from 'react-native-toast-message';
 
 /** The v1 connections as this service sees them; `pair` is set per test. */
 class FakeV1Connections extends EventEmitter {
   load = jest.fn(async () => {});
   wake = jest.fn((_topic: string) => false);
+  getPairing = jest.fn((): V1PairingState => null);
   pair = jest.fn(async (_config: unknown) => 'connecting');
   rejectSession = jest.fn(
     async (_topic: string, _id: unknown, _message?: string) => {}
@@ -372,12 +374,7 @@ describe('v1 producers feed the review queue', () => {
       service.listenToV1();
       await service.testDeepLink(link('A'));
       await service.testDeepLink(link('B'));
-      for (const event of [
-        'call_request',
-        'session_request',
-        'pairing_failed',
-        'pairing_unanswered',
-      ]) {
+      for (const event of ['call_request', 'session_request']) {
         expect(client.listenerCount(event)).toBe(1);
       }
 
@@ -557,22 +554,16 @@ describe('v1 producers feed the review queue', () => {
       noRouteWasUsed();
     });
 
-    it('a v1 connection error while the host shows is reported by toast', async () => {
-      await service.testDeepLink(link('A'));
-      client.emit('call_request', callRequest(1));
-      await flush();
-
-      client.emit('pairing_failed', {
-        topic: 'B',
-        error: new Error('bridge unreachable'),
+    it('a malformed link while the card of a pairing shows is reported by toast', async () => {
+      client.getPairing.mockReturnValue({
+        phase: 'failed',
+        reason: 'unreachable',
       });
-      await flush();
+
+      expect(await service.testDeepLink('wc:bad@1?bridge=x')).toBe(false);
 
       expect(Toast.show).toHaveBeenCalledWith(
-        expect.objectContaining({
-          type: 'error',
-          text2: 'bridge unreachable',
-        })
+        expect.objectContaining({ type: 'error', text1: 'Connection failed' })
       );
       noRouteWasUsed();
     });

@@ -14,6 +14,7 @@ import {
   WalletConnectV1Event,
   AlgoSignTxnRequest,
   WalletConnectV1PersistedSession,
+  type V1PairingFailure,
 } from './types';
 import { WalletConnectV1WebSocket, type ReopenReason } from './websocket';
 import { generateClientId } from './crypto';
@@ -83,8 +84,9 @@ export class WalletConnectV1Client extends EventEmitter {
 
   /**
    * Open the connection: for a new pairing, or for the stored session
-   * `restored`. A pairing whose bridge can't be reached ends and throws. A
-   * restored connection stays, and its socket goes on trying.
+   * `restored`. Resolves when the first socket has opened or failed. After a
+   * failure the socket goes on trying: a pairing ends with PAIRING_FAILED when
+   * that is over, and a restored connection stays.
    */
   async connect(
     config: WalletConnectV1SessionConfig,
@@ -110,9 +112,11 @@ export class WalletConnectV1Client extends EventEmitter {
 
       const socket = new WalletConnectV1WebSocket(config.bridge);
       this.socket = socket;
-      socket.onError((error) => {
+      // A restored connection can wait for the next reopen(), a pairing can't.
+      socket.retryNormalClose = !restored;
+      socket.onError(() => {
         console.error('WC v1 Client: The bridge can not be reached');
-        this.failPairing(error);
+        this.failPairing('unreachable');
       });
       this.listen(socket, config.topic);
       this.listen(socket, this.clientId);
@@ -130,14 +134,10 @@ export class WalletConnectV1Client extends EventEmitter {
       // connection subscribes to its client id only. Sent when the socket opens.
       void socket.subscribeToTopic(restored ? this.clientId : config.topic);
       await socket.connect();
-    } catch (error) {
-      if (restored) {
-        console.warn('WC v1 Client: Restored connection is not open yet');
-        return;
-      }
-      console.error('WC v1 Client: Connection failed');
-      this.destroy();
-      throw error;
+    } catch {
+      console.warn('WC v1 Client: Connection is not open yet');
+      // Without a socket there is nothing that goes on trying.
+      if (!this.socket) this.failPairing('unreachable');
     }
   }
 
@@ -145,6 +145,11 @@ export class WalletConnectV1Client extends EventEmitter {
     socket.onTopicMessage(topic, (payload) => {
       void this.handleMessage(payload);
     });
+  }
+
+  /** Whether the bridge is reached now. */
+  isBridgeOpen(): boolean {
+    return this.socket?.isConnected() === true;
   }
 
   /** Open the socket again where needed (see ReopenReason). */
@@ -470,10 +475,9 @@ export class WalletConnectV1Client extends EventEmitter {
   }
 
   /** A pairing the dApp has not answered yet can't go on: say so and end it. */
-  private failPairing(error: unknown): void {
-    if (this.ended || this.sessionData || !this.config) return;
-    const { topic } = this.config;
-    this.emit(WalletConnectV1Event.PAIRING_FAILED, { topic, error });
+  private failPairing(reason: V1PairingFailure): void {
+    if (this.ended || this.sessionData) return;
+    this.emit(WalletConnectV1Event.PAIRING_FAILED, { reason });
     this.destroy();
   }
 
@@ -493,10 +497,7 @@ export class WalletConnectV1Client extends EventEmitter {
    * Check if session is connected
    */
   isConnected(): boolean {
-    return (
-      this.sessionData?.connected === true &&
-      this.socket?.isConnected() === true
-    );
+    return this.sessionData?.connected === true && this.isBridgeOpen();
   }
 
   /**
@@ -556,9 +557,9 @@ export class WalletConnectV1Client extends EventEmitter {
           `Unsupported method: ${request.method}`
         );
       }
-    } catch (error) {
+    } catch {
       console.error('WC v1 Client: Failed to handle message');
-      this.failPairing(error);
+      this.failPairing('unanswered');
     }
   }
 
@@ -583,6 +584,7 @@ export class WalletConnectV1Client extends EventEmitter {
       handshakeId: request.id,
       handshakeTopic: topic,
     };
+    if (this.socket) this.socket.retryNormalClose = false;
 
     // Emit session_request event for UI to handle
     this.emit(WalletConnectV1Event.SESSION_REQUEST, {
