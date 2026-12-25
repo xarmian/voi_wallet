@@ -440,6 +440,91 @@ describe('v1 connections and the background', () => {
       expect(wallet.sockets()).toHaveLength(1);
     });
 
+    describe('when the network changes in the background', () => {
+      const CHANGES: [string, () => void][] = [
+        ['another network', () => report('cellular')],
+        [
+          'the same one, after a time without any',
+          () => {
+            report('none', false);
+            report('wifi');
+          },
+        ],
+      ];
+      /** Connected on Wi-Fi, held, left, and the socket gone with the network. */
+      const holdAndLeave = async () => {
+        const { dapp } = await connect();
+        report('wifi');
+        const [old] = wallet.openSockets();
+        const release = wallet.connections.holdSocket(A);
+        await leave();
+        die(old);
+        return { dapp, old, release };
+      };
+
+      it.each(CHANGES)(
+        'is replaced at once, and the answer waits for the new one: %s',
+        async (_name, change) => {
+          const { dapp, old, release } = await holdAndLeave();
+          bridge.holding = true;
+          change();
+          const answering = wallet.connections.approveRequest(A, 7, ['signed']);
+          await flush();
+          expect(wallet.openSockets()).toHaveLength(2);
+          expect(await dapp.received()).toHaveLength(1);
+          wallet.openSockets()[1].open();
+          await answering;
+          expect((await dapp.received()).slice(1)).toEqual([SIGNED_7]);
+          await pass(100);
+          expect(old.readyState).toBe(FakeWebSocket.CLOSED);
+          release();
+          expect(wallet.openSockets()).toEqual([]);
+          expect(wallet.sockets()).toHaveLength(2);
+        }
+      );
+
+      it.each(CHANGES)(
+        'is not kept on the return after a short time: %s',
+        async (_name, change) => {
+          const { dapp, old, release } = await holdAndLeave();
+          change();
+          await comeBack();
+          await wallet.connections.approveRequest(A, 7, ['signed']);
+          release();
+          await pass(100);
+          expect((await dapp.received()).slice(1)).toEqual([SIGNED_7]);
+          expect(old.readyState).toBe(FakeWebSocket.CLOSED);
+          expect(wallet.sockets()).toHaveLength(2);
+          expect(wallet.openSockets()).toHaveLength(1);
+        }
+      );
+
+      it('closes with the one that is still opening when the hold ends', async () => {
+        const { release } = await holdAndLeave();
+        bridge.holding = true;
+        report('cellular');
+        expect(wallet.openSockets()).toHaveLength(2);
+        release();
+        expect(wallet.openSockets()).toEqual([]);
+        await pass(60_000);
+        expect(wallet.sockets()).toHaveLength(2);
+        bridge.holding = false;
+        await comeBack();
+        expect(wallet.openSockets()).toHaveLength(1);
+      });
+
+      it('stays closed when it was closed before the hold', async () => {
+        await connect();
+        report('wifi');
+        await leave();
+        const release = wallet.connections.holdSocket(A);
+        report('cellular');
+        await pass(60_000);
+        expect(wallet.sockets()).toHaveLength(1);
+        release();
+      });
+    });
+
     it('closes once a connection is approved, before that is stored', async () => {
       const dapp = await wallet.pair(A, keyOf(1), 1);
       const release = wallet.connections.holdSocket(A);

@@ -162,9 +162,16 @@ export class WalletConnectV1Client extends EventEmitter {
     return this.socket?.isConnected() === true;
   }
 
-  /** Open the socket again where needed (see ReopenReason). */
+  /**
+   * Open the socket again where needed (see ReopenReason). In the background
+   * only a socket that is held for an answer is replaced, when the network it
+   * was opened on is gone: the answer waits for the new one.
+   */
   reopen(reason?: ReopenReason): void {
-    if (!this.ended && this.pausedAt === null) this.socket?.reopen(reason);
+    if (this.ended) return;
+    if (this.pausedAt === null) this.socket?.reopen(reason);
+    else if (reason === 'network' && !this.socketPaused)
+      this.socket?.resume(reason);
   }
 
   /**

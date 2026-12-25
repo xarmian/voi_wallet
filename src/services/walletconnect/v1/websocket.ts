@@ -103,11 +103,11 @@ export class WalletConnectV1WebSocket {
 
   /**
    * Open the connection again where needed: also without a pause(). With
-   * `replace`, ready() waits for the socket that takes over.
+   * `replace` and `network`, ready() waits for the socket that takes over.
    */
-  resume(reason: 'check' | 'replace' = 'check'): void {
+  resume(reason: ReopenReason = 'check'): void {
     this.paused = false;
-    if (reason === 'replace') this.doubted = this.socket;
+    if (reason !== 'check') this.doubted = this.socket;
     this.reopen(reason);
   }
 
