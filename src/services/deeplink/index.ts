@@ -833,6 +833,10 @@ export class DeepLinkService {
       if (version === 1) {
         return await this.handleWalletConnectV1Uri(url);
       } else if (version === 2) {
+        // What the person asked for last wins. A link that names a request
+        // only wakes the wallet, and one that can't pair asks for nothing.
+        if (isWalletConnectPairingUri(url))
+          WalletConnectV1Connections.getInstance().cancelPairing();
         return await this.handleWalletConnectV2Uri(url);
       } else {
         throw new Error('Unable to detect WalletConnect version from URI');

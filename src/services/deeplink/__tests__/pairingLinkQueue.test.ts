@@ -33,8 +33,9 @@ jest.mock(
 jest.mock('@react-navigation/native', () => ({
   StackActions: jest.requireActual('@react-navigation/native').StackActions,
 }));
+const mockPairV2 = jest.fn();
 jest.mock('@/services/walletconnect', () => ({
-  WalletConnectService: { getInstance: () => ({ pair: jest.fn() }) },
+  WalletConnectService: { getInstance: () => ({ pair: mockPairV2 }) },
 }));
 jest.mock('@/services/notifications', () => ({
   notificationService: { setNotificationTapHandler: jest.fn() },
@@ -128,6 +129,35 @@ describe('a link that is opened while a v1 pairing is connecting', () => {
     ]);
     expect(nav.navigate).not.toHaveBeenCalled();
     expect(connections.getPairing()).toEqual({ phase: 'connecting' });
+  });
+
+  describe('and is a v2 one', () => {
+    const TOPIC = 'cd'.repeat(32);
+    beforeEach(() => open(link('topic-a')));
+
+    it('ends the pairing before it is followed', async () => {
+      const pairingThen: unknown[] = [];
+      mockPairV2.mockImplementationOnce(() => {
+        pairingThen.push(connections.getPairing());
+      });
+      await open(`wc:${TOPIC}@2?relay-protocol=irn&symKey=${'ab'.repeat(32)}`);
+      expect(mockPairV2).toHaveBeenCalledTimes(1);
+      expect(pairingThen).toEqual([null]);
+      expect(connections.getPairing()).toBeNull();
+      expect(bridge.sockets).toHaveLength(1);
+      expect(bridge.sockets[0].readyState).toBe(FakeWebSocket.CLOSED);
+    });
+
+    it.each([
+      ['only wakes the wallet', `wc:${TOPIC}@2/wc?requestId=1&sessionTopic=ab`],
+      ['names a request', `wc:${TOPIC}@2/wc?requestId=x&sessionTopic=ab`],
+      ['is not valid', `wc:${TOPIC}@2?symKey=x`],
+    ])('leaves the pairing when it %s', async (_name, url) => {
+      await open(url);
+      expect(mockPairV2).not.toHaveBeenCalled();
+      expect(connections.getPairing()).toEqual({ phase: 'connecting' });
+      expect(bridge.sockets[0].readyState).toBe(FakeWebSocket.CONNECTING);
+    });
   });
 
   describe('or a notification that is tapped', () => {
