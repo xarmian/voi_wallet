@@ -407,8 +407,8 @@ export default function QRScanner({
       const handled = await deepLinkService.testDeepLink(uri);
 
       if (handled) {
-        // For WalletConnect, we'll call onSuccess but the QRScannerScreen
-        // won't auto-close, so errors can still be shown
+        // The QRScannerScreen closes itself for a v1 link only: for a v2 one it
+        // stays, so errors can still be shown
         onSuccess?.(uri);
       } else {
         // If handled is false, it means an error screen was already shown
