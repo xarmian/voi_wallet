@@ -41,7 +41,10 @@ import { GlassButton } from '@/components/common/GlassButton';
 import KeyboardAwareScrollView from '@/components/common/KeyboardAwareScrollView';
 import AccountRecipientModal from '@/components/account/AccountRecipientModal';
 import { useActiveAccount } from '@/store/walletStore';
-import { fromSerializableClaimableItem } from '@/types/claimable';
+import {
+  fromSerializableClaimableItem,
+  UNKNOWN_AMOUNT_TEXT,
+} from '@/types/claimable';
 import { Arc200TransactionService } from '@/services/transactions/arc200';
 import { NetworkService } from '@/services/network';
 import {
@@ -356,6 +359,7 @@ function ClaimToken() {
     finalRecipientAddress &&
     algosdk.isValidAddress(finalRecipientAddress) &&
     !!txnGroup &&
+    claimableItem.tokenDecimals !== undefined &&
     !isClaiming;
 
   const normalizedImageUrl = normalizeAssetImageUrl(
@@ -441,10 +445,12 @@ function ClaimToken() {
             <View style={styles.amountContainer}>
               <Text style={styles.amountLabel}>Amount to Claim</Text>
               <Text style={styles.amount}>
-                {formatTokenAmount(
-                  claimableItem.amount,
-                  claimableItem.tokenDecimals
-                )}
+                {claimableItem.tokenDecimals === undefined
+                  ? UNKNOWN_AMOUNT_TEXT
+                  : formatTokenAmount(
+                      claimableItem.amount,
+                      claimableItem.tokenDecimals
+                    )}
               </Text>
               <Text style={styles.amountSymbol}>
                 {claimableItem.tokenSymbol}

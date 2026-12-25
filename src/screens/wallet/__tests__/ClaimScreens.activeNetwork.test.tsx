@@ -312,6 +312,21 @@ describe.each(screens)('%s', (_name, Screen, label) => {
     expect(view.getByText(label)).toBeEnabled();
   });
 
+  it('shows an unknown amount instead of base units, and does not claim it', async () => {
+    const { tokenDecimals: _decimals, ...unknown } = {
+      ...item,
+      amount: '5000000',
+    };
+    mockParams.claimableItem = unknown;
+    mockParams.items = [unknown];
+    const view = await shown(Screen);
+    expect(view.getByText('Unknown amount')).toBeTruthy();
+    expect(view.queryByText((5000000).toLocaleString())).toBeNull();
+    expect(view.getByText(label)).toBeDisabled();
+    await fireEvent.press(view.getByText(label));
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
   it('signs on the network with the claims capability', async () => {
     const view = await shown(Screen);
     await act(async () => {

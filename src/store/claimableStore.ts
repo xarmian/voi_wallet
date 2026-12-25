@@ -432,15 +432,16 @@ async function runFetchApprovals(
     // Get unique contract IDs for metadata fetch
     const contractIds = [...new Set(tokenApprovals.map((a) => a.contractId))];
 
-    // Fetch token metadata. Metadata failures stay absorbed: they degrade
-    // display (name/symbol/decimals fall back), not correctness, so they do
-    // NOT count as a partial failure.
+    // Fetch token metadata. Name and symbol fall back, but an amount can't be
+    // shown without decimals, so a failed request counts as a partial failure.
+    // A token that a good answer leaves out does not: asking again won't help.
+    let metadataFailed = false;
     const tokenMetadata = new Map<
       number,
       {
         name: string;
         symbol: string;
-        decimals: number;
+        decimals?: number;
         imageUrl?: string;
         verified: boolean;
       }
@@ -454,13 +455,17 @@ async function runFetchApprovals(
           tokenMetadata.set(token.contractId, {
             name: token.name,
             symbol: token.symbol,
-            decimals: token.decimals,
+            decimals:
+              Number.isInteger(token.decimals) && token.decimals >= 0
+                ? token.decimals
+                : undefined,
             imageUrl: token.imageUrl || undefined,
             verified: token.verified === 1,
           });
         }
       } catch (error) {
         console.error('Failed to fetch token metadata:', error);
+        metadataFailed = true;
       }
     }
 
@@ -470,8 +475,7 @@ async function runFetchApprovals(
       contractId: approval.contractId,
     }));
 
-    // Batch fetch owner balances. This is the leg that decides claimability,
-    // so it is the only one whose failures are surfaced.
+    // Batch fetch owner balances, which decide claimability.
     let ownerBalances = new Map<string, string>();
     const failedBalanceIds = new Set<string>();
     if (balancePairs.length > 0) {
@@ -491,7 +495,7 @@ async function runFetchApprovals(
     }
 
     // Resolve Envoi names for owner addresses (Envoi is on Voi mainnet).
-    // Like metadata, name failures are display-only and stay absorbed.
+    // Name failures are display-only and stay absorbed.
     const uniqueOwners = [...new Set(tokenApprovals.map((a) => a.owner))];
     const ownerNames = new Map<string, string | null>();
     if (uniqueOwners.length > 0) {
@@ -529,7 +533,7 @@ async function runFetchApprovals(
         contractId: approval.contractId,
         tokenName: metadata?.name || `Token ${approval.contractId}`,
         tokenSymbol: metadata?.symbol || 'TOKEN',
-        tokenDecimals: metadata?.decimals || 0,
+        tokenDecimals: metadata?.decimals,
         tokenImageUrl: metadata?.imageUrl,
         tokenVerified: metadata?.verified || false,
         owner: approval.owner,
@@ -539,12 +543,16 @@ async function runFetchApprovals(
         ownerBalanceUnknown,
         // An unknown balance is not evidence of a claimable token, so the row
         // stays un-actionable — but it renders as "unknown", not "Insufficient".
-        isClaimable: !ownerBalanceUnknown && ownerBalance >= approvalAmount,
+        // Nobody can confirm an amount that can't be shown either.
+        isClaimable:
+          !ownerBalanceUnknown &&
+          ownerBalance >= approvalAmount &&
+          metadata?.decimals !== undefined,
         approval,
       };
     });
 
-    const hasPartialFailure = failedBalanceIds.size > 0;
+    const hasPartialFailure = metadataFailed || failedBalanceIds.size > 0;
 
     if (!isLatest()) return;
     const now = Date.now();

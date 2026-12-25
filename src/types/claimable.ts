@@ -3,6 +3,9 @@
  * Allows users to claim ARC-200 tokens that have been approved for transfer to them
  */
 
+/** Shown in place of an amount whose decimals are not known. */
+export const UNKNOWN_AMOUNT_TEXT = 'Unknown amount';
+
 /**
  * Raw approval data from MimirAPI
  * Represents an ARC-200 token approval where owner has approved spender to transfer tokens
@@ -37,8 +40,11 @@ export interface ClaimableItem {
   tokenName: string;
   /** Token symbol from metadata */
   tokenSymbol: string;
-  /** Token decimals for display formatting */
-  tokenDecimals: number;
+  /**
+   * Token decimals for display formatting. Absent when they are not known: the
+   * amount can't be shown then, and the item can't be claimed.
+   */
+  tokenDecimals?: number;
   /** Token image URL (may be undefined if no image) */
   tokenImageUrl?: string;
   /** Whether the token is verified */
@@ -58,7 +64,10 @@ export interface ClaimableItem {
    * token cannot be claimed.
    */
   ownerBalanceUnknown?: boolean;
-  /** Whether the claim can be executed (owner has sufficient balance) */
+  /**
+   * Whether the claim can be executed (the owner has sufficient balance, and
+   * the amount can be shown)
+   */
   isClaimable: boolean;
   /** Original approval data */
   approval: TokenApproval;
@@ -113,7 +122,7 @@ export interface SerializableClaimableItem {
   contractId: number;
   tokenName: string;
   tokenSymbol: string;
-  tokenDecimals: number;
+  tokenDecimals?: number;
   tokenImageUrl?: string;
   tokenVerified: boolean;
   owner: string;

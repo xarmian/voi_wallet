@@ -384,8 +384,69 @@ describe('claimableStore.fetchApprovals guards (TASK-188)', () => {
       expect(state.errorBackoffAt[ACCOUNT_A]).toBeUndefined();
     });
 
-    it('metadata and Envoi-name failures stay absorbed and do NOT count as partial', async () => {
-      mockGetMetadata.mockRejectedValue(new Error('metadata down'));
+    const token = (decimals?: unknown) => ({
+      tokens: [{ contractId: 1, name: 'Gold', symbol: 'GLD', decimals }],
+    });
+
+    it('a failed metadata request leaves the amount unknown and counts as partial', async () => {
+      mockGetMetadata.mockRejectedValueOnce(new Error('metadata down'));
+
+      await useClaimableStore.getState().fetchApprovals(ACCOUNT_A);
+
+      let state = useClaimableStore.getState();
+      expect(state.claimableItems[0]).toMatchObject({
+        tokenName: 'Token 1',
+        tokenSymbol: 'TOKEN',
+        isClaimable: false,
+        ownerBalanceUnknown: false,
+      });
+      expect(state.claimableItems[0].tokenDecimals).toBeUndefined();
+      expect(state.hasPartialFailure).toBe(true);
+      expect(state.lastFetchedAt[ACCOUNT_A]).toBeUndefined();
+
+      mockGetMetadata.mockResolvedValue(token(6));
+      await useClaimableStore
+        .getState()
+        .fetchApprovals(ACCOUNT_A, { force: true });
+      state = useClaimableStore.getState();
+      expect(state.claimableItems[0]).toMatchObject({
+        tokenDecimals: 6,
+        isClaimable: true,
+      });
+      expect(state.hasPartialFailure).toBe(false);
+    });
+
+    it.each([
+      ['left out of the answer', { tokens: [] }],
+      ['without decimals', token()],
+      ['with unusable decimals', token(-1)],
+    ])(
+      'a token %s has an unknown amount and does not count as partial',
+      async (_name, answer) => {
+        mockGetMetadata.mockResolvedValue(answer);
+
+        await useClaimableStore.getState().fetchApprovals(ACCOUNT_A);
+
+        const state = useClaimableStore.getState();
+        expect(state.claimableItems[0].tokenDecimals).toBeUndefined();
+        expect(state.claimableItems[0].isClaimable).toBe(false);
+        expect(state.hasPartialFailure).toBe(false);
+        expect(state.lastFetchedAt[ACCOUNT_A]).toBeDefined();
+      }
+    );
+
+    it('real zero decimals stay 0 and claimable', async () => {
+      mockGetMetadata.mockResolvedValue(token(0));
+
+      await useClaimableStore.getState().fetchApprovals(ACCOUNT_A);
+
+      const [item] = useClaimableStore.getState().claimableItems;
+      expect(item.tokenDecimals).toBe(0);
+      expect(item.isClaimable).toBe(true);
+    });
+
+    it('Envoi-name failures stay absorbed and do NOT count as partial', async () => {
+      mockGetMetadata.mockResolvedValue(token(6));
       mockGetNames.mockRejectedValue(new Error('envoi down'));
       const now = 1_000_000;
       jest.spyOn(Date, 'now').mockReturnValue(now);

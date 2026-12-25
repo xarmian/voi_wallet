@@ -41,7 +41,10 @@ import { GlassCard } from '@/components/common/GlassCard';
 import { GlassButton } from '@/components/common/GlassButton';
 import KeyboardAwareScrollView from '@/components/common/KeyboardAwareScrollView';
 import { useActiveAccount } from '@/store/walletStore';
-import { fromSerializableClaimableItem } from '@/types/claimable';
+import {
+  fromSerializableClaimableItem,
+  UNKNOWN_AMOUNT_TEXT,
+} from '@/types/claimable';
 import { Arc200TransactionService } from '@/services/transactions/arc200';
 import { NetworkService } from '@/services/network';
 import { normalizeAssetImageUrl } from '@/utils/assetImages';
@@ -367,6 +370,7 @@ function ClaimAllConfirmation() {
     finalRecipientAddress &&
     algosdk.isValidAddress(finalRecipientAddress) &&
     !!txnGroup &&
+    items.every((item) => item.tokenDecimals !== undefined) &&
     !isClaiming;
 
   // Group items by token for summary
@@ -392,7 +396,7 @@ function ClaimAllConfirmation() {
       {
         name: string;
         symbol: string;
-        decimals: number;
+        decimals?: number;
         imageUrl?: string;
         totalAmount: bigint;
         count: number;
@@ -463,7 +467,9 @@ function ClaimAllConfirmation() {
                   </View>
                   <View style={styles.tokenAmount}>
                     <Text style={styles.amountText}>
-                      {formatTokenAmount(token.totalAmount, token.decimals)}
+                      {token.decimals === undefined
+                        ? UNKNOWN_AMOUNT_TEXT
+                        : formatTokenAmount(token.totalAmount, token.decimals)}
                     </Text>
                     <Text style={styles.symbolText}>{token.symbol}</Text>
                   </View>
