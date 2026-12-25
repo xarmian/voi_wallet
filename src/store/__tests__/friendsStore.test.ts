@@ -181,17 +181,114 @@ describe('loading the friends list', () => {
     expect(store().isInitialized).toBe(true);
   });
 
-  test('a list that is not valid JSON still allows adding', async () => {
+  test('a failure stays while the list is read again', async () => {
+    mockStored.set(KEY, SAVED);
+    mockReadFailures.set(KEY, 1);
+    await store().initialize();
+    const release = holdReads();
+    const again = store().initialize();
+    expect(store().lastError).toBe('Failed to load friends');
+    release();
+    await again;
+    expect(store().lastError).toBeNull();
+  });
+});
+
+describe('a saved list that is damaged', () => {
+  const damaged: [string, string][] = [
+    ['not valid JSON', '{not json'],
+    ['not a list', '{"alice":1}'],
+    ['null', 'null'],
+  ];
+
+  test.each(damaged)(
+    '%s is not loaded, and a change neither applies nor replaces it',
+    async (_, saved) => {
+      mockStored.set(KEY, saved);
+      await store().initialize();
+      expect(store()).toMatchObject({
+        friends: [],
+        isInitialized: false,
+        isLoading: false,
+        isListDamaged: true,
+        lastError: 'Failed to load friends',
+      });
+
+      await expect(store().addFriend('carol', VOI)).rejects.toThrow(
+        FriendStorageError
+      );
+      expect(setItem).not.toHaveBeenCalled();
+      expect(mockStored.get(KEY)).toBe(saved);
+    }
+  );
+
+  test('one damaged row is skipped and the others load', async () => {
+    mockStored.set(KEY, JSON.stringify([null, { id: 1 }, friend('alice')]));
+    await store().initialize();
+    expect(store()).toMatchObject({
+      isInitialized: true,
+      isListDamaged: false,
+    });
+    expect(names(store().friends)).toEqual(['alice']);
+  });
+
+  test('a new list replaces it and can be added to', async () => {
     mockStored.set(KEY, '{not json');
     await store().initialize();
+    await store().startNewList();
+    expect(mockStored.get(KEY)).toBe('[]');
     expect(store()).toMatchObject({
       friends: [],
       isInitialized: true,
-      lastError: 'Failed to load friends',
+      isListDamaged: false,
+      lastError: null,
     });
-
     await store().addFriend('carol', VOI);
     expect(names(storedFriends())).toEqual(['carol']);
+  });
+
+  test('a list that was repaired in the meantime is kept', async () => {
+    mockStored.set(KEY, '{not json');
+    await store().initialize();
+    mockStored.set(KEY, SAVED);
+    await store().startNewList();
+    expect(mockStored.get(KEY)).toBe(SAVED);
+    expect(names(store().friends)).toEqual(['alice', 'bob']);
+  });
+
+  test('a list that only failed to be read is not replaced', async () => {
+    mockStored.set(KEY, SAVED);
+    mockReadFailures.set(KEY, 2);
+    await store().initialize();
+    await expect(store().startNewList()).rejects.toThrow(FriendStorageError);
+    expect(mockStored.get(KEY)).toBe(SAVED);
+  });
+
+  test('a failed save leaves the damaged list as it was', async () => {
+    mockStored.set(KEY, '{not json');
+    await store().initialize();
+    setItem.mockRejectedValueOnce(new Error('disk full'));
+    await expect(store().startNewList()).rejects.toThrow('disk full');
+    expect(store()).toMatchObject({
+      isInitialized: false,
+      isListDamaged: true,
+    });
+    expect(mockStored.get(KEY)).toBe('{not json');
+  });
+
+  test('a wipe while it is replaced writes and installs nothing', async () => {
+    mockStored.set(KEY, '{not json');
+    await store().initialize();
+    const release = holdReads();
+    const replacing = store().startNewList();
+    runWipeResets();
+    release();
+    await replacing;
+    expect(setItem).not.toHaveBeenCalled();
+    expect(store()).toMatchObject({
+      isInitialized: false,
+      isListDamaged: false,
+    });
   });
 });
 
