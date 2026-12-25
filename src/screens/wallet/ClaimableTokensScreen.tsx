@@ -6,6 +6,7 @@ import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
  * Supports hiding tokens, viewing hidden tokens, and claiming all at once.
  */
 
+import { ErrorStateView } from '@/components/common/ErrorStateView';
 import { GlassBanner } from '@/components/common/GlassBanner';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import { GlassSurface } from '@/components/common/GlassSurface';
@@ -54,6 +55,7 @@ import ClaimableTokenItem from '@/components/claimable/ClaimableTokenItem';
 import {
   useClaimableStore,
   useClaimableItemsForAccount,
+  useClaimableError,
   useClaimablePartialFailure,
   useShowHiddenApprovals,
   useClaimableLoading,
@@ -101,6 +103,7 @@ function ClaimableTokens() {
   const showHidden = useShowHiddenApprovals();
   const isLoading = useClaimableLoading();
   const hasPartialFailure = useClaimablePartialFailure(activeAccount?.address);
+  const loadError = useClaimableError(activeAccount?.address);
 
   // Animation for pending refresh indicator
   const reducedMotion = useReducedMotion();
@@ -390,10 +393,35 @@ function ClaimableTokens() {
   // stays available in both states. Memoized: an unstable component identity
   // makes VirtualizedList remount the empty subtree on every render.
   const showLoadingState = isLoading && !isRefreshing;
-  const renderListEmpty = useCallback(
-    () => (showLoadingState ? renderLoadingState() : renderEmptyState()),
-    [showLoadingState, renderLoadingState, renderEmptyState]
-  );
+  const renderListEmpty = useCallback(() => {
+    if (loadError) {
+      return (
+        <ErrorStateView
+          error={loadError}
+          fallbackMessage="Couldn't load claimable tokens."
+          onRetry={handleRefresh}
+          testID="claimable-error"
+        />
+      );
+    }
+    return showLoadingState ? renderLoadingState() : renderEmptyState();
+  }, [
+    loadError,
+    handleRefresh,
+    showLoadingState,
+    renderLoadingState,
+    renderEmptyState,
+  ]);
+
+  // With no rows to show, the list's empty slot reports the failed load.
+  let degradedText: string | null = null;
+  if (loadError) {
+    if (displayedItems.length > 0) {
+      degradedText = "Couldn't refresh claimable tokens.";
+    }
+  } else if (hasPartialFailure) {
+    degradedText = "Some claim statuses couldn't be checked.";
+  }
 
   // Summary + pending-refresh banner scroll with the list, as before.
   const renderListHeader = () => {
@@ -479,9 +507,10 @@ function ClaimableTokens() {
           rightAction={renderHeaderRight()}
         />
 
-        {/* Degraded state: at least one owner balance could not be fetched, so
-            some rows show an unknown claim status rather than a real one. */}
-        {hasPartialFailure && (
+        {/* Degraded state: the rows are from an earlier load, or at least one
+            owner balance could not be fetched, so some rows show an unknown
+            claim status rather than a real one. */}
+        {degradedText !== null && (
           <GlassBanner
             style={styles.degradedBanner}
             accessibilityRole="alert"
@@ -492,13 +521,15 @@ function ClaimableTokens() {
               size={18}
               color={styles.degradedText.color}
             />
-            <Text style={styles.degradedText}>
-              Some claim statuses couldn&apos;t be checked.
-            </Text>
+            <Text style={styles.degradedText}>{degradedText}</Text>
             <TouchableOpacity
               onPress={handleRefresh}
               accessibilityRole="button"
-              accessibilityLabel="Retry loading claim statuses"
+              accessibilityLabel={
+                loadError
+                  ? 'Retry loading claimable tokens'
+                  : 'Retry loading claim statuses'
+              }
               style={styles.retryButton}
               testID="claimable-degraded-retry"
             >
