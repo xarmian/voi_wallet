@@ -38,8 +38,9 @@ jest.mock('@/components/common/GlassButton', () => {
     },
   };
 });
+const mockGoBack = jest.fn();
 jest.mock('@react-navigation/native', () => ({
-  useNavigation: () => ({ goBack: jest.fn() }),
+  useNavigation: () => ({ goBack: mockGoBack }),
   // The Android backdrop reads screen focus from this context (none here).
   NavigationContext: require('react').createContext(undefined),
 }));
@@ -80,6 +81,7 @@ jest.mock('@/services/backup', () => ({
   BackupService: {
     createBackup: jest.fn(),
     shareBackup: jest.fn(async () => {}),
+    cleanupTempFiles: jest.fn(async () => {}),
     setProgressCallback: jest.fn(),
     clearProgressCallback: jest.fn(),
   },
@@ -380,6 +382,8 @@ it.each([
     );
     expect(alert).toHaveBeenCalledWith('Saved', androidSavedAlertText(report));
     expect(mockScrollTo).toHaveBeenCalledWith({ y: 0, animated: true });
+    if (!report.incomplete)
+      expect(view.getByText('Backup Saved!')).toBeTruthy();
     mockScrollTo.mockClear();
     await fireEvent.press(view.getByText('Share to Cloud or Other Apps'));
     expect(BackupService.shareBackup).toHaveBeenCalledWith(result.fileUri);
@@ -516,4 +520,97 @@ it('opens the password prompt from Backup Wallet before creating a file', async 
   await fireEvent.press(view.getByText('Create Backup'));
   expect(view.getByText('Confirm password')).toBeTruthy();
   expect(BackupService.createBackup).not.toHaveBeenCalled();
+});
+
+describe('leaving after the backup was made', () => {
+  const originalOS = Platform.OS;
+  let alert: jest.SpyInstance;
+  beforeEach(() => {
+    alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    mockGoBack.mockClear();
+    jest.mocked(BackupService.cleanupTempFiles).mockClear();
+  });
+  afterEach(() => {
+    Platform.OS = originalOS;
+    alert.mockRestore();
+  });
+
+  const openResult = async (
+    os: 'ios' | 'android',
+    extra: Partial<BackupResult> = {}
+  ) => {
+    Platform.OS = os;
+    jest.mocked(BackupService.createBackup).mockResolvedValue({
+      filename: 'backup.voibackup',
+      fileUri: 'file:///x',
+      fileContent: '{}',
+      size: 100,
+      accountCount: 1,
+      ...extra,
+    } as BackupResult);
+    const view = await render(<BackupWalletScreen />);
+    await fireEvent.press(view.getByText('Create Backup'));
+    await fireEvent.press(view.getByText(/confirm password/i));
+    return view;
+  };
+
+  it.each([
+    ['ios', 'Export Backup'],
+    ['android', 'Share to Cloud or Other Apps'],
+  ] as const)(
+    'on %s a closed share sheet is not a save: Done asks before it deletes the file',
+    async (os, button) => {
+      const view = await openResult(os);
+      await fireEvent.press(view.getByText(button));
+      expect(BackupService.shareBackup).toHaveBeenCalledWith('file:///x');
+      expect(view.queryByText('Backup Saved!')).toBeNull();
+      expect(view.queryByText(/has been saved/)).toBeNull();
+      expect(view.getByText('Backup Created')).toBeTruthy();
+
+      await fireEvent.press(view.getByText('Done'));
+      expect(alert).toHaveBeenCalledTimes(1);
+      const [title, text, buttons] = alert.mock.calls[0];
+      expect(title).toBe('Did you save your backup?');
+      expect(text).toBe(
+        "Voi Wallet can't tell whether the file was saved. If it wasn't, it will be lost when you leave."
+      );
+      expect(buttons.map((b: { text: string }) => b.text)).toEqual([
+        'Go Back',
+        'I Saved It',
+      ]);
+      expect(buttons[0].style).toBe('cancel');
+      expect(buttons[0].onPress).toBeUndefined();
+      expect(BackupService.cleanupTempFiles).not.toHaveBeenCalled();
+      expect(mockGoBack).not.toHaveBeenCalled();
+
+      await act(async () => buttons[1].onPress());
+      expect(BackupService.cleanupTempFiles).toHaveBeenCalledTimes(1);
+      expect(mockGoBack).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it('a folder save on Android is confirmed, also when the file is shared afterwards', async () => {
+    const view = await openResult('android');
+    await fireEvent.press(view.getByText('Save to Device'));
+    expect(view.getByText('Backup Saved!')).toBeTruthy();
+    await fireEvent.press(view.getByText('Share to Cloud or Other Apps'));
+    expect(view.getByText('Backup Saved!')).toBeTruthy();
+    alert.mockClear();
+    await fireEvent.press(view.getByText('Done'));
+    expect(alert).not.toHaveBeenCalled();
+    expect(BackupService.cleanupTempFiles).toHaveBeenCalledTimes(1);
+    expect(mockGoBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('a share that failed counts as neither shared nor saved', async () => {
+    const view = await openResult('ios');
+    jest
+      .mocked(BackupService.shareBackup)
+      .mockRejectedValueOnce(new Error('unavailable'));
+    await fireEvent.press(view.getByText('Export Backup'));
+    alert.mockClear();
+    await fireEvent.press(view.getByText('Done'));
+    expect(alert.mock.calls[0][0]).toBe('Backup Not Saved');
+    expect(BackupService.cleanupTempFiles).not.toHaveBeenCalled();
+  });
 });
