@@ -121,6 +121,17 @@ export function isWalletConnectPairingUri(uri: string): boolean {
   return hasRelay && !hasPath;
 }
 
+/**
+ * The WalletConnect URI that a `voi://wc?uri=…` or `voi://connect?wc_uri=…`
+ * link carries, or null for any other link.
+ */
+export function wrappedWalletConnectUri(link: string): string | null {
+  const [, action, query] = /^voi:\/\/([^?]*)\?([^?]*)/i.exec(link) ?? [];
+  const name = { wc: 'uri', connect: 'wc_uri' }[action];
+  const uri = name ? new URLSearchParams(query).get(name) : null;
+  return uri && isWalletConnectUri(uri) ? uri : null;
+}
+
 export function isWalletConnectRequestUri(uri: string): boolean {
   if (!isWalletConnectUri(uri)) return false;
   // Request URIs include the /wc path and requestId/sessionTopic params

@@ -11,6 +11,7 @@ import {
   isWalletConnectV2Uri,
   isWalletConnectPairingUri,
   isWalletConnectRequestUri,
+  wrappedWalletConnectUri,
   parseWalletConnectRequestUri,
   parseWalletConnectV1Uri,
   isVoiUri,
@@ -365,6 +366,32 @@ describe('isWalletConnectPairingUri', () => {
     expect(isWalletConnectPairingUri('https://x?relay-protocol=irn')).toBe(
       false
     );
+  });
+});
+
+describe('wrappedWalletConnectUri', () => {
+  const URI = 'wc:topic@1?bridge=https%3A%2F%2Fbridge.example&key=ab';
+  const encoded = encodeURIComponent(URI);
+
+  it.each([
+    `voi://wc?uri=${encoded}`,
+    `voi://connect?wc_uri=${encoded}`,
+    `VOI://wc?x=1&uri=${encoded}`,
+  ])('returns the URI that %s carries', (link) => {
+    expect(wrappedWalletConnectUri(link)).toBe(URI);
+  });
+
+  it.each([
+    URI,
+    'voi://wc',
+    'voi://wc?requestId=1&sessionTopic=ab',
+    `voi://wc?wc_uri=${encoded}`,
+    `voi://pay?uri=${encoded}`,
+    `voi://constructor?uri=${encoded}`,
+    'voi://wc?uri=https%3A%2F%2Fexample.com',
+    `algorand://wc?uri=${encoded}`,
+  ])('returns null for %s', (link) => {
+    expect(wrappedWalletConnectUri(link)).toBeNull();
   });
 });
 

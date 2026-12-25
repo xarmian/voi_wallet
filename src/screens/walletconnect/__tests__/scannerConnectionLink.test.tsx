@@ -107,13 +107,32 @@ it('closes for a v1 link that was taken', async () => {
   expect(screens()).toEqual(CLOSED);
 });
 
-it('stays open for a v2 link that was taken', async () => {
-  mockFollow.mockResolvedValue(true);
-  const { scan, screens } = await openScanner();
-  await scan(V2);
-  expect(mockFollow.mock.calls).toEqual([[V2]]);
-  expect(screens()).toEqual(OPEN);
-});
+const wrapped = (uri: string): [string, string][] => [
+  ['voi://wc', `voi://wc?uri=${encodeURIComponent(uri)}`],
+  ['voi://connect', `voi://connect?wc_uri=${encodeURIComponent(uri)}`],
+];
+
+it.each(wrapped(V1))(
+  'closes for a v1 link in a %s link that was taken',
+  async (_name, link) => {
+    mockFollow.mockResolvedValue(true);
+    const { scan, screens } = await openScanner();
+    await scan(link);
+    expect(mockFollow.mock.calls).toEqual([[link]]);
+    expect(screens()).toEqual(CLOSED);
+  }
+);
+
+it.each([['bare', V2], ...wrapped(V2)])(
+  'stays open for a v2 link that was taken: %s',
+  async (_name, link) => {
+    mockFollow.mockResolvedValue(true);
+    const { scan, screens } = await openScanner();
+    await scan(link);
+    expect(mockFollow.mock.calls).toEqual([[link]]);
+    expect(screens()).toEqual(OPEN);
+  }
+);
 
 it('stays open and reads the next code when a v1 link was refused', async () => {
   mockFollow.mockResolvedValue(false);
