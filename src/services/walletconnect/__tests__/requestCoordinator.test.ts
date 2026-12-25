@@ -36,7 +36,7 @@ const makeTransport = (): jest.Mocked<CoordinatorTransport> => ({
     async (_id: number | string, _topic: string, _error: AnswerError) => {}
   ),
   rejectProposalV1: jest.fn(
-    async (_id: number | string, _error: AnswerError) => {}
+    async (_id: number | string, _topic: string, _error: AnswerError) => {}
   ),
 });
 const calls = () =>
@@ -226,10 +226,11 @@ it.each(exits)(
             { code, message }
           );
         else
-          expect(transport.rejectProposalV1).toHaveBeenLastCalledWith(ref.id, {
-            code,
-            message,
-          });
+          expect(transport.rejectProposalV1).toHaveBeenLastCalledWith(
+            ref.id,
+            ref.topic,
+            { code, message }
+          );
       }
     }
     expect(calls()).toBe(4);
@@ -794,137 +795,6 @@ it('U6 lapsed wire answer makes no assertion about signing', () => {
   expect(EXIT_ANSWERS.lapsed).toEqual({
     code: -32000,
     message: 'Request ended.',
-  });
-});
-
-describe('U8 v1 occupancy', () => {
-  const proposal: RequestRef = {
-    version: 1,
-    kind: 'proposal',
-    topic: 'v1-proposal',
-    id: 8101,
-  };
-
-  it.each(['settle', 'decide'] as const)(
-    'U8 counts open and released v1 proposals until %s closes them',
-    async (ending) => {
-      expect(coordinator.hasOpenV1Item()).toBe(false);
-      await coordinator.admit(proposal);
-      expect(coordinator.hasOpenV1Item()).toBe(true);
-      coordinator.release(proposal);
-      expect(coordinator.hasOpenV1Item()).toBe(true);
-      await coordinator.admit(proposal);
-      if (ending === 'settle') await coordinator.settle(proposal, 'declined');
-      else await coordinator.decide(proposal, 'approved');
-      expect(coordinator.hasOpenV1Item()).toBe(false);
-    }
-  );
-
-  it('U8 counts a v1 proposal while admission awaits storage', async () => {
-    const load = store.load.bind(store);
-    let finish!: () => void;
-    jest.spyOn(store, 'load').mockImplementationOnce(
-      () =>
-        new Promise<void>((resolve) => {
-          finish = () => resolve(load());
-        })
-    );
-    const admission = coordinator.admit(proposal);
-    expect(coordinator.hasOpenV1Item()).toBe(true);
-    finish();
-    await admission;
-    expect(coordinator.hasOpenV1Item()).toBe(true);
-  });
-
-  it.each(['settle', 'decide'] as const)(
-    'U8 counts an open or released v1 request until %s closes it',
-    async (ending) => {
-      const request: RequestRef = {
-        version: 1,
-        kind: 'request',
-        topic: 'v1-request',
-        id: 8102,
-      };
-      expect(coordinator.hasOpenV1Item()).toBe(false);
-      await coordinator.admit(request);
-      expect(coordinator.hasOpenV1Item()).toBe(true);
-      coordinator.release(request);
-      expect(coordinator.hasOpenV1Item()).toBe(true);
-      await coordinator.admit(request);
-      if (ending === 'settle') await coordinator.settle(request, 'declined');
-      else await coordinator.decide(request, 'approved');
-      expect(coordinator.hasOpenV1Item()).toBe(false);
-    }
-  );
-
-  it.each([
-    { ...proposal, version: 2 as const },
-    { ...proposal, kind: 'request' as const, version: 2 as const },
-  ])('U8 does not count v2 refs: $version $kind', async (other) => {
-    const admission = coordinator.admit(other);
-    expect(coordinator.hasOpenV1Item()).toBe(false);
-    await admission;
-    expect(coordinator.hasOpenV1Item()).toBe(false);
-    coordinator.release(other);
-    expect(coordinator.hasOpenV1Item()).toBe(false);
-  });
-
-  it('U8 keeps counting a v1 proposal from its close until its answer has finished', async () => {
-    let finishAnswer!: () => void;
-    transport.rejectProposalV1.mockImplementationOnce(
-      () =>
-        new Promise<void>((resolve) => {
-          finishAnswer = resolve;
-        })
-    );
-    await coordinator.admit(proposal);
-    const settling = coordinator.settle(proposal, 'declined');
-    // Closed (no longer open) and the answer not yet sent: still counted.
-    expect(coordinator.isOpen(proposal)).toBe(false);
-    expect(coordinator.hasOpenV1Item()).toBe(true);
-    for (let i = 0; i < 50 && !finishAnswer; i++) await Promise.resolve();
-    expect(finishAnswer).toBeDefined();
-    expect(coordinator.hasOpenV1Item()).toBe(true);
-    finishAnswer();
-    await settling;
-    expect(coordinator.hasOpenV1Item()).toBe(false);
-  });
-
-  it('U8 keeps counting a v1 proposal through sendError after a decision', async () => {
-    let finishAnswer!: () => void;
-    transport.rejectProposalV1.mockImplementationOnce(
-      () =>
-        new Promise<void>((resolve) => {
-          finishAnswer = resolve;
-        })
-    );
-    await coordinator.admit(proposal);
-    expect(await coordinator.decide(proposal, 'approved')).toBe(true);
-    expect(coordinator.hasOpenV1Item()).toBe(false);
-    const sending = coordinator.sendError(proposal, 'load-failed');
-    expect(coordinator.hasOpenV1Item()).toBe(true);
-    finishAnswer();
-    await sending;
-    expect(coordinator.hasOpenV1Item()).toBe(false);
-  });
-
-  it('a test reset forgets a v1 proposal whose answer is still running', async () => {
-    let finishAnswer!: () => void;
-    transport.rejectProposalV1.mockImplementationOnce(
-      () =>
-        new Promise<void>((resolve) => {
-          finishAnswer = resolve;
-        })
-    );
-    await coordinator.admit(proposal);
-    const settling = coordinator.settle(proposal, 'declined');
-    await flush();
-    expect(finishAnswer).toBeDefined();
-    expect(coordinator.hasOpenV1Item()).toBe(true);
-    coordinator.__resetForTests();
-    expect(coordinator.hasOpenV1Item()).toBe(false);
-    finishAnswer();
-    await settling;
   });
 });
 

@@ -42,7 +42,7 @@ import {
 } from './utils';
 import { resolveV1Chain } from './v1/config';
 import { describeNetworkMismatch, findNetworkMismatch } from './networkCheck';
-import { WalletConnectV1Client } from './v1';
+import { WalletConnectV1Connections } from './v1';
 import {
   registerNavigationCallbacks,
   type CallbackNavigation,
@@ -537,11 +537,10 @@ export class SignRequestController {
         // Use v1 client for v1 requests, otherwise use v2
         if (version === 1) {
           // Handle v1 response
-          const v1Client = WalletConnectV1Client.getInstance();
-          await v1Client.approveRequest(
+          await WalletConnectV1Connections.getInstance().approveRequest(
+            (requestEvent as any).topic,
             (requestEvent as any).id,
-            result.signedTransactions,
-            (requestEvent as any).topic
+            result.signedTransactions
           );
         } else {
           // Handle v2 response

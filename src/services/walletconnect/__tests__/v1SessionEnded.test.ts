@@ -1,16 +1,15 @@
 // A v1 dApp that ends its session is announced by the service the way a v2 one
 // is: `session_deleted` closes what that dApp has open, `sessions_changed`
-// updates the list. Core, storage and the v1 client are stubbed.
+// updates the list. Core, storage and the v1 connections are stubbed.
 
 import { EventEmitter } from 'events';
 
-const mockV1Client = Object.assign(new EventEmitter(), {
-  getSessionData: () => null,
-  resetForWipe: () => {},
+const mockV1 = Object.assign(new EventEmitter(), {
+  start: jest.fn(),
 });
 jest.mock('@/services/walletconnect/v1', () => ({
-  get WalletConnectV1Client() {
-    return { getInstance: () => mockV1Client };
+  get WalletConnectV1Connections() {
+    return { getInstance: () => mockV1 };
   },
 }));
 const mockInitialize = jest.fn(async () => {});
@@ -52,9 +51,6 @@ jest.mock('@/services/wallet', () => ({
 }));
 jest.mock('@/services/secure/keyManager', () => ({ SecureKeyManager: {} }));
 
-const CORE = '_walletConnectCore_';
-const target = globalThis as Record<string, unknown>;
-
 /** The service of a new app launch, and what it announces. */
 const launch = () => {
   let service!: import('../index').WalletConnectService;
@@ -69,23 +65,22 @@ const launch = () => {
   return { service, announced };
 };
 
-const endSession = () =>
-  mockV1Client.emit('session_ended', { topic: 'topic-a' });
+const endSession = () => {
+  mockV1.emit('session_ended', { topic: 'topic-a' });
+  mockV1.emit('changed');
+};
 const ANNOUNCED = [
   ['session_deleted', { topic: 'topic-a' }],
   ['sessions_changed'],
 ];
 
 beforeEach(() => {
-  mockV1Client.removeAllListeners();
+  mockV1.removeAllListeners();
   mockInitialize.mockReset().mockResolvedValue(undefined);
   jest.spyOn(console, 'log').mockImplementation(() => {});
   jest.spyOn(console, 'error').mockImplementation(() => {});
 });
-afterEach(() => {
-  delete target[CORE];
-  jest.restoreAllMocks();
-});
+afterEach(() => jest.restoreAllMocks());
 
 it('announces it once, with no v1 session restored', async () => {
   const { service, announced } = launch();
@@ -106,11 +101,13 @@ it('announces it when v2 failed to start, and once after a retry', async () => {
   expect(announced).toEqual([...ANNOUNCED, ...ANNOUNCED]);
 });
 
-it('announces nothing after a wipe that needs a restart', async () => {
-  const { service, announced } = launch();
-  target[CORE] = {};
-  await service.purgeLocalForWipe();
-  announced.length = 0;
-  endSession();
-  expect(announced).toEqual([]);
+it('starts the v1 connections before v2, whatever becomes of that', async () => {
+  const { service } = launch();
+  mockV1.start.mockClear();
+  mockInitialize.mockImplementation(async () => {
+    expect(mockV1.start).toHaveBeenCalledTimes(1);
+    throw new Error('No relay');
+  });
+  await expect(service.initialize()).rejects.toThrow('No relay');
+  expect(mockInitialize).toHaveBeenCalledTimes(1);
 });

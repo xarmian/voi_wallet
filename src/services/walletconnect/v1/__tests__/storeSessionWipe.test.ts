@@ -1,7 +1,6 @@
-// TASK-469: a v1 session store that a wipe overlaps never writes the slot it
-// read before the wipe back. When the store fails after a wipe started, it
-// only tries to delete the key it wrote; with no wipe, a failed store still
-// rolls the slot back to what was there before.
+// A v1 session store that a wipe overlaps leaves nothing behind. When
+// the store fails after a wipe started, it only tries to delete the key it
+// wrote; with no wipe, a failed store removes its own key and no other.
 
 jest.mock('@/platform', () => ({
   secureStorage: {
@@ -23,15 +22,12 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
   },
 }));
 
-const PRIOR_SLOT = 'prior-slot-from-before';
-const mockWriteSessionKey = jest.fn(async (_topic: string, _key: string) => {});
-const mockRestoreSlot = jest.fn(async (_prior: string | null) => {});
+const mockPut = jest.fn(async (_topic: string, _key: string) => true);
+const mockRemove = jest.fn(async (_topic: string) => {});
 jest.mock('../sessionKeyStore', () => ({
   ...jest.requireActual('../sessionKeyStore'),
-  readSessionKeySlotRaw: async () => PRIOR_SLOT,
-  writeSessionKey: (topic: string, key: string) =>
-    mockWriteSessionKey(topic, key),
-  restoreSessionKeySlot: (prior: string | null) => mockRestoreSlot(prior),
+  putSessionKey: (topic: string, key: string) => mockPut(topic, key),
+  removeSessionKey: (topic: string) => mockRemove(topic),
 }));
 
 import { WalletConnectV1Client } from '../client';
@@ -49,12 +45,10 @@ function startWipe() {
 }
 
 function clientWithSession() {
-  const client = new (
-    WalletConnectV1Client as unknown as new () => WalletConnectV1Client
-  )() as unknown as {
+  const client = new WalletConnectV1Client() as unknown as {
     config: unknown;
     sessionData: unknown;
-    storeSession: () => Promise<void>;
+    storeSession: () => Promise<boolean>;
   };
   client.config = {
     topic: 'topic-b',
@@ -80,8 +74,8 @@ function clientWithSession() {
 
 beforeEach(() => {
   mockSetItem.mockReset().mockImplementation(async () => {});
-  mockWriteSessionKey.mockReset().mockImplementation(async () => {});
-  mockRestoreSlot.mockReset().mockImplementation(async () => {});
+  mockPut.mockReset().mockImplementation(async () => true);
+  mockRemove.mockReset().mockImplementation(async () => {});
   jest.spyOn(console, 'error').mockImplementation(() => {});
 });
 afterEach(() => {
@@ -90,17 +84,17 @@ afterEach(() => {
 });
 
 describe('v1 storeSession and a wipe', () => {
-  it('a wipe that starts mid-store, with the delete of the written key failing, never writes the prior slot back', async () => {
-    mockWriteSessionKey.mockImplementation(async () => startWipe());
-    mockRestoreSlot.mockImplementation(async () => {
+  it('a wipe that starts mid-store, with the delete of the written key failing, writes no row', async () => {
+    mockPut.mockImplementation(async () => {
+      startWipe();
       throw new Error('secure delete failed');
     });
-    await clientWithSession().storeSession();
-    expect(mockRestoreSlot).toHaveBeenCalled();
-    expect(mockRestoreSlot).not.toHaveBeenCalledWith(PRIOR_SLOT);
-    expect(mockRestoreSlot.mock.calls.every(([slot]) => slot === null)).toBe(
-      true
-    );
+    mockRemove.mockImplementation(async () => {
+      throw new Error('secure delete failed');
+    });
+    await expect(clientWithSession().storeSession()).resolves.toBe(false);
+    expect(mockPut).toHaveBeenCalledTimes(1);
+    expect(mockRemove.mock.calls).toEqual([['topic-b']]);
     expect(mockSetItem).not.toHaveBeenCalled();
   });
 
@@ -110,14 +104,24 @@ describe('v1 storeSession and a wipe', () => {
       throw new Error('write failed');
     });
     await clientWithSession().storeSession();
-    expect(mockRestoreSlot.mock.calls).toEqual([[null]]);
+    expect(mockPut).toHaveBeenCalledTimes(1);
+    expect(mockRemove.mock.calls).toEqual([['topic-b']]);
   });
 
-  it('with no wipe, a failed metadata write still rolls the slot back to the prior one', async () => {
+  it('with no wipe, a failed metadata write removes only its own key', async () => {
     mockSetItem.mockImplementation(async () => {
       throw new Error('write failed');
     });
     await clientWithSession().storeSession();
-    expect(mockRestoreSlot.mock.calls).toEqual([[PRIOR_SLOT]]);
+    expect(mockRemove.mock.calls).toEqual([['topic-b']]);
+  });
+
+  it('a failed metadata write leaves a key that was there before', async () => {
+    mockPut.mockResolvedValue(false);
+    mockSetItem.mockImplementation(async () => {
+      throw new Error('write failed');
+    });
+    await clientWithSession().storeSession();
+    expect(mockRemove).not.toHaveBeenCalled();
   });
 });

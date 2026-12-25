@@ -206,15 +206,22 @@ export const initializeServices = async ({
         RequestCoordinator.getInstance().setEntryGuard(setupIncompleteGuard);
         try {
           wcService = WalletConnectService.getInstance();
+          // Before initialize(): it restores the v1 connections first, and they
+          // work whether or not v2 starts.
+          DeepLinkService.getInstance().listenToV1();
+          wcService.on('session_deleted', onSessionGone);
+          wcService.on('session_expired', onSessionGone);
+          wcService.on('session_disconnected', onSessionDisconnected);
           await wcService.initialize();
 
           // A signing queue persisted by an earlier build is answered as
           // expired and cleared, never admitted or shown. Only after
-          // initialize() resolves: until then neither the v2 provider nor the
-          // v1 client can publish, the coordinator would keep the failed
-          // answer in memory only, and the migration clears its keys. If
-          // initialize() throws this is never reached, so the keys survive
-          // for the next launch. Not awaited, so startup does not wait on it.
+          // initialize() resolves: until then the v2 provider can't publish,
+          // the coordinator would keep the failed answer in memory only, and
+          // the migration clears its keys. If initialize() throws this is never
+          // reached, so the keys survive for the next launch. A v1 entry is
+          // answered only if its connection is open by then. Not awaited, so
+          // startup does not wait on it.
           void settleLegacyQueue(RequestCoordinator.getInstance());
 
           // Listen for WalletConnect session proposals. An admitted proposal
@@ -293,9 +300,6 @@ export const initializeServices = async ({
             }
           };
           wcService.on('session_request', onRequest);
-          wcService.on('session_deleted', onSessionGone);
-          wcService.on('session_expired', onSessionGone);
-          wcService.on('session_disconnected', onSessionDisconnected);
 
           console.log('WalletConnect service initialized');
         } catch (error) {
@@ -478,6 +482,8 @@ export const initializeServices = async ({
         }
         if (wcService && onRequest) {
           wcService.off?.('session_request', onRequest);
+        }
+        if (wcService) {
           wcService.off?.('session_deleted', onSessionGone);
           wcService.off?.('session_expired', onSessionGone);
           wcService.off?.('session_disconnected', onSessionDisconnected);

@@ -94,9 +94,7 @@ describe('a later session request on the same connection', () => {
 
   beforeEach(async () => {
     ({ bridge, restore: restoreWebSocket } = installFakeBridge());
-    client = new (
-      WalletConnectV1Client as unknown as new () => WalletConnectV1Client
-    )();
+    client = new WalletConnectV1Client();
     dapp = new FakeDapp(DAPP_CLIENT_ID, KEY);
     await dapp.open();
     await client.connect({
@@ -154,28 +152,30 @@ describe('a later session request on the same connection', () => {
   });
 
   it('leaves the topic of the first request as it was', async () => {
-    const topicOf = () =>
-      (client as unknown as { handshakeTopic: string }).handshakeTopic;
     await client.approveSession(['ADDR'], undefined, REQUEST_ID);
     await send(client.getSessionData()!.clientId, sessionRequest());
-    expect(topicOf()).toBe(HANDSHAKE_TOPIC);
+    expect(client.getSessionData()!.handshakeTopic).toBe(HANDSHAKE_TOPIC);
   });
 
-  it('a new pairing link still connects and serves its own request', async () => {
+  it('another connection serves its own request, and this one keeps its peer', async () => {
     const next = new FakeDapp('next-client-id', KEY);
     await next.open();
-    await client.connect({
+    const other = new WalletConnectV1Client();
+    await other.connect({
       topic: 'next-topic',
       version: '1',
       bridge: BRIDGE,
       key: KEY,
     });
     const proposed = new Promise((resolve) =>
-      client.once(WalletConnectV1Event.SESSION_REQUEST, resolve)
+      other.once(WalletConnectV1Event.SESSION_REQUEST, resolve)
     );
     await next.requestSession('next-topic', REQUEST_ID + 9);
     await expect(proposed).resolves.toMatchObject({ id: REQUEST_ID + 9 });
-    expect(client.getSessionData()?.peerId).toBe('next-client-id');
+    expect(other.getSessionData()?.peerId).toBe('next-client-id');
+    expect(client.getSessionData()?.peerId).toBe(DAPP_CLIENT_ID);
+    expect(requests.map(({ id }) => id)).toEqual([REQUEST_ID]);
+    await other.disconnect();
     next.socket.close();
   });
 });

@@ -73,6 +73,7 @@ const mockNav = {
 };
 const mockDeepLinkService = {
   setNavigationRef: jest.fn(),
+  listenToV1: jest.fn(),
   initialize: jest.fn(async () => {}),
   testDeepLink: jest.fn(async () => {}),
   cleanup: jest.fn(),

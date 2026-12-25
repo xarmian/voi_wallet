@@ -144,21 +144,45 @@ export const WALLETCONNECT_V1_VERSION = '1';
 
 /**
  * Session storage key — AsyncStorage prefix for the per-topic session ROUTING
- * metadata (bridge, accounts, chainId, peer info). Never key material: the
- * symmetric session key lives in secure storage under WC_V1_SESSION_KEY_SLOT.
+ * metadata (bridge, accounts, chainId, peer info), one row per connection.
+ * Never key material: the symmetric session keys live in secure storage under
+ * WC_V1_SESSION_KEY_SLOT.
  */
 export const WC_V1_SESSION_STORAGE_KEY = '@voiwallet:wc_v1_sessions';
 
 /**
- * Secure-storage slot holding the v1 symmetric session key (PLAN-260, DR-3).
+ * Secure-storage slot holding the v1 symmetric session keys: a list of
+ * `{topic, key}`, one entry per connection.
  *
- * A single CONSTANT name, with the owning topic bound into the stored value
- * rather than into this key. The v1 topic is attacker-controlled and SecureStore
- * restricts key names to alphanumerics, '.', '-' and '_', so deriving the slot
- * name from the topic would be both a crash and a collision vector. See
- * `sessionKeyStore.ts` for the full reasoning.
+ * A single CONSTANT name, with each topic bound into the stored value rather
+ * than into this key. The v1 topic comes from a link and SecureStore restricts
+ * key names to alphanumerics, '.', '-' and '_', so a name made from the topic
+ * could fail or collide. See `sessionKeyStore.ts`.
  */
 export const WC_V1_SESSION_KEY_SLOT = 'voi_wc_v1_session_key';
+
+/**
+ * How many v1 connections the wallet keeps, the one being paired included. The
+ * keys of ten fit in 2,048 bytes of secure storage.
+ */
+export const V1_MAX_CONNECTIONS = 10;
+
+/** How long a pairing waits for the dApp's session request (ms). */
+export const V1_PAIRING_WAIT_MS = 60_000;
+
+/**
+ * A socket that reads as open after this long in the background may be dead
+ * (ms): it is replaced when the app is back in front.
+ */
+export const V1_REPLACE_AFTER_BACKGROUND_MS = 30_000;
+
+/**
+ * The topic of a pairing link. It bounds what one entry adds to the key slot,
+ * and at 63 characters it can't be a v2 session topic, which is 64 hex digits.
+ */
+export function isValidV1LinkTopic(topic: string): boolean {
+  return /^[A-Za-z0-9._-]{1,63}$/.test(topic);
+}
 
 /**
  * WebSocket connection timeout (ms)
@@ -170,3 +194,8 @@ export const WS_CONNECTION_TIMEOUT = 10000;
  */
 export const WS_RECONNECT_DELAY = 1000;
 export const WS_MAX_RECONNECT_ATTEMPTS = 5;
+
+/**
+ * How long a subscribe is given to reach the bridge (ms)
+ */
+export const WS_SUBSCRIBE_WAIT = 100;

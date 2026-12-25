@@ -79,6 +79,12 @@ export interface WalletConnectSession {
     }
   >;
   expiry: number;
+  /**
+   * v1 sessions only, which don't expire: when the session was approved (ms),
+   * for one stored by an earlier version its last start under that version, or
+   * null when no time was stored.
+   */
+  connectedAt?: number | null;
   acknowledged: boolean;
   controller: string;
   self: {

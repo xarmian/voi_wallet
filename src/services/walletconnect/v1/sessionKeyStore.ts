@@ -1,50 +1,36 @@
 /**
- * WalletConnect v1 session-key store (PLAN-260, TASK-261)
+ * WalletConnect v1 session-key store
  *
- * The v1 symmetric session key encrypts the bridge channel: anyone who reads it
+ * A v1 symmetric session key encrypts the bridge channel: anyone who reads it
  * can decrypt and forge traffic on that session, including the `algo_signTxn`
  * requests presented to the user for approval. `CLAUDE.md` is unambiguous that
- * key material belongs in `expo-secure-store`, never `AsyncStorage`, so the key
- * lives here while the session's ROUTING metadata (bridge, topic, accounts,
- * chainId, peer info) stays in AsyncStorage under `WC_V1_SESSION_STORAGE_KEY`.
+ * key material belongs in `expo-secure-store`, never `AsyncStorage`, so the
+ * keys live here while each session's ROUTING metadata (bridge, topic,
+ * accounts, chainId, peer info) stays in AsyncStorage under
+ * `WC_V1_SESSION_STORAGE_KEY`.
  *
- * DR-2 — why the split rather than moving the whole session blob: the platform
- * `SecureStorageAdapter` (`src/platform/types.ts`) exposes only setItem/getItem/
- * deleteItem, with NO enumeration and NO multi-delete, while boot restore is
- * built on `AsyncStorage.getAllKeys()` + prefix filter + freshest-wins. Moving
- * the blob would require inventing a separate index — strictly more state to
- * desync.
+ * One constant slot holds the keys of all connections, as a list of
+ * `{topic, key}`. The topic comes from a link and SecureStore restricts key
+ * names, so it is part of the value and never of the name; a constant name also
+ * keeps the cleanup to one item in a store that can't be enumerated. The list
+ * is an array, never an object keyed by topic. A slot written by an earlier
+ * version holds one such record, not in a list, and is read as a list of one.
  *
- * DR-3 — why ONE constant slot with the topic bound INTO the value, rather than
- * a per-topic slot name: the v1 topic is ATTACKER-CONTROLLED and unvalidated
- * (`parseWalletConnectV1Uri` takes whatever sits between `wc:` and `@` in a
- * scanned QR / deeplink URI), while SecureStore restricts key names to
- * alphanumerics, '.', '-' and '_'. A topic-derived slot name would therefore be
- * both a crash vector (`Invalid key`) and a collision vector (a topic embedding
- * the delimiter). A constant name removes attacker input from the key namespace
- * entirely, makes cleanup a single deleteItem against a store that cannot be
- * enumerated, and makes a stale key self-overwriting instead of accumulating.
- * Binding the topic into the VALUE is what keeps a stale slot detectable.
- *
- * The v1 client is a singleton that already enforces exactly one live session
- * (`connect` replaces an active session; `removeStaleSessions` keeps only the
- * active metadata row), so one slot is sufficient for the real model.
+ * Every read and write of the slot runs in one chain, because several
+ * connections change the one list. A change reads the list inside the chain
+ * and writes at once, so a list read earlier is never written back.
  *
  * SECURITY: every log site in this module emits a FIXED message. No key, no
- * topic, and no raw error value is ever logged (DR-13) — a raw error message is
+ * topic, and no raw error value is ever logged — a raw error message is
  * not provably key-free, so none are passed through.
  */
 
 import { secureStorage } from '@/platform';
+import { wipeEpoch, wipedSince } from '@/services/wipe/gate';
 import { WC_V1_SESSION_KEY_SLOT } from './config';
 
-/**
- * The shape persisted into the single secure slot. `topic` binds the key to the
- * session it belongs to so a stale slot is detectable (DR-3) — and so a crash
- * between the secure write and the metadata write cannot silently hand the
- * wrong key to a different session (DR-5).
- */
-interface StoredSessionKeyRecord {
+/** A session key and the topic of the connection it belongs to. */
+export interface V1SessionKey {
   topic: string;
   key: string;
 }
@@ -56,161 +42,161 @@ interface StoredSessionKeyRecord {
  * converts without checking, so a non-hex character silently becomes a 0 byte
  * and a short string silently yields a short key — both of which would "work"
  * right up until traffic failed to decrypt for reasons nothing explains. URI
- * parsing only requires the key to be truthy (DR-10).
- *
- * This is NOT the topic-format validation declined in DR-6: a non-hex key could
- * never have worked for AES, so rejecting it cannot break real interop.
+ * parsing only requires the key to be truthy.
  */
 export function isValidV1SessionKey(value: unknown): value is string {
   return typeof value === 'string' && /^[0-9a-fA-F]{64}$/.test(value);
 }
 
-/**
- * Parse and validate the persisted envelope. Anything malformed — not JSON, not
- * an object, missing/blank topic, invalid key — resolves to `null` and is
- * treated by callers as "no key", which fails closed into the ordinary
- * drop-the-session-and-reconnect path (DR-10).
- */
-function parseRecord(raw: string | null): StoredSessionKeyRecord | null {
-  if (!raw) {
-    return null;
-  }
+let chain: Promise<unknown> = Promise.resolve();
 
+/** Run `step` once every earlier step of the slot has finished. */
+function inChain<T>(step: () => Promise<T>): Promise<T> {
+  const done = chain.then(step);
+  chain = done.catch(() => undefined);
+  return done;
+}
+
+/** Resolves, never rejects, when every step asked for so far has finished. */
+export function sessionKeyWritesSettled(): Promise<void> {
+  return chain.then(() => undefined);
+}
+
+function isSessionKey(entry: unknown): entry is V1SessionKey {
+  if (typeof entry !== 'object' || entry === null) return false;
+  const { topic, key } = entry as Partial<V1SessionKey>;
+  return (
+    typeof topic === 'string' && topic.length > 0 && isValidV1SessionKey(key)
+  );
+}
+
+/**
+ * The entries of the stored value. A bad one is skipped and the others stay; of
+ * two with the same topic the first counts. A value that isn't JSON has none.
+ */
+function parseKeys(raw: string): V1SessionKey[] {
+  let stored: unknown[] = [];
+  let malformed = false;
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== 'object' || parsed === null) {
-      return null;
-    }
-
-    const { topic, key } = parsed as Partial<StoredSessionKeyRecord>;
-    if (typeof topic !== 'string' || topic.length === 0) {
-      return null;
-    }
-    if (!isValidV1SessionKey(key)) {
-      return null;
-    }
-
-    return { topic, key };
+    stored = Array.isArray(parsed) ? parsed : [parsed];
   } catch {
-    // Fixed message only — the parse error can quote the malformed payload,
-    // which is exactly the value we must never log.
+    malformed = true;
+  }
+  const keys: V1SessionKey[] = [];
+  for (const entry of stored) {
+    if (!isSessionKey(entry)) malformed = true;
+    else if (!keys.some(({ topic }) => topic === entry.topic))
+      keys.push({ topic: entry.topic, key: entry.key });
+  }
+  if (malformed) {
+    // Fixed message only: the value holds keys.
     console.warn('WC v1 SessionKeyStore: discarding malformed stored record');
-    return null;
   }
+  return keys;
 }
 
 /**
- * Read the RAW slot contents, for rollback capture only (DR-5a).
- *
- * NOTE: this deliberately does NOT catch. On Android the secure-storage adapter
- * THROWS when its presence sentinel says an item exists but the native read
- * returns null (keystore desync), and that distinction is the whole point of
- * the fail-closed guard — callers decide what a read failure means. For v1 the
- * answer is "drop the session and force a reconnect" (DR-4), but that is the
- * caller's call to make, not this module's.
+ * Read the slot, inside the chain. Throws when it is unreadable, and nothing is
+ * deleted for that: an iPhone may be locked, and Android reports a passing
+ * keystore error the same way as an item that is lost. The slot holds the keys
+ * of every connection, so only an approval replaces it (see putSessionKey).
  */
-export async function readSessionKeySlotRaw(): Promise<string | null> {
-  return await secureStorage.getItem(WC_V1_SESSION_KEY_SLOT);
+async function readSlot(): Promise<{ keys: V1SessionKey[]; stored: boolean }> {
+  const raw = await secureStorage.getItem(WC_V1_SESSION_KEY_SLOT);
+  return raw
+    ? { keys: parseKeys(raw), stored: true }
+    : { keys: [], stored: false };
 }
 
 /**
- * Read the session key bound to `topic`.
- *
- * Returns `null` when the slot is empty, malformed, or bound to a DIFFERENT
- * topic. A topic mismatch is not an error condition — it is the expected state
- * after a crash between the two writes, or when a newer pairing has taken the
- * slot — and it must fail closed rather than hand back a key for the wrong
- * session.
- *
- * May THROW on an Android keystore desync; see `readSessionKeySlotRaw`.
+ * Write the list, or delete the slot when it is empty. The keys of a wallet
+ * that is being wiped are never written back: the slot is deleted then too.
  */
-export async function readSessionKey(topic: string): Promise<string | null> {
-  const record = parseRecord(await readSessionKeySlotRaw());
-  if (!record || record.topic !== topic) {
-    return null;
+async function writeSlot(keys: V1SessionKey[], epoch: number): Promise<void> {
+  if (keys.length > 0 && !wipedSince(epoch)) {
+    await secureStorage.setItem(WC_V1_SESSION_KEY_SLOT, JSON.stringify(keys));
+    if (!wipedSince(epoch)) return;
   }
-  return record.key;
-}
-
-/**
- * Bind `key` to `topic` and write it to the slot.
- *
- * Rejects an invalid key rather than persisting garbage that would only fail
- * later at decrypt time, where the cause would be unrecoverable from the logs.
- */
-export async function writeSessionKey(
-  topic: string,
-  key: string
-): Promise<void> {
-  if (!topic) {
-    throw new Error('WC v1 session key: refusing to store without a topic');
-  }
-  if (!isValidV1SessionKey(key)) {
-    throw new Error('WC v1 session key: refusing to store a malformed key');
-  }
-
-  const record: StoredSessionKeyRecord = { topic, key };
-  await secureStorage.setItem(WC_V1_SESSION_KEY_SLOT, JSON.stringify(record));
-}
-
-/**
- * Restore a previously captured raw slot value, or clear the slot when there
- * was nothing there before (DR-5a).
- *
- * Used to roll back a successful secure write whose paired AsyncStorage
- * metadata write then failed. Without this, storing session B while session A
- * is persisted would leave the slot holding B and A's metadata orphaned — and
- * A's topic check would then make A permanently unrestorable, which is STRICTLY
- * WORSE than today, where A survives that failure with its inline key.
- */
-export async function restoreSessionKeySlot(
-  priorRaw: string | null
-): Promise<void> {
-  if (priorRaw === null) {
-    await secureStorage.deleteItem(WC_V1_SESSION_KEY_SLOT);
-    return;
-  }
-  await secureStorage.setItem(WC_V1_SESSION_KEY_SLOT, priorRaw);
-}
-
-/**
- * Delete the slot ONLY if it is bound to `topic` (DR-3a).
- *
- * A blind delete here is a live data-loss bug, not a theoretical one: `connect`
- * deliberately RETAINS the previous session's persisted storage when replacing
- * an active connection, but by that point `this.config` already points at the
- * NEW topic. So pairing session B while session A is stored and then rejecting
- * B (rejectSession -> disconnect -> clearSession) would delete the single slot
- * and destroy A's key while A's metadata survives.
- *
- * An unreadable slot (Android keystore desync) is deleted unconditionally: it
- * cannot be compared, and it cannot be used by anyone either, so clearing the
- * desynced entry is both safe and desirable.
- */
-export async function deleteSessionKeyForTopic(topic: string): Promise<void> {
-  let raw: string | null;
-  try {
-    raw = await readSessionKeySlotRaw();
-  } catch {
-    await deleteSessionKeySlot();
-    return;
-  }
-
-  const record = parseRecord(raw);
-  if (record && record.topic !== topic) {
-    // Belongs to a different session — leave it alone.
-    return;
-  }
-
-  // Bound to this topic, or unparseable and therefore useless: clear it.
-  await deleteSessionKeySlot();
-}
-
-/**
- * Unconditionally clear the slot. For wipes that intentionally drop EVERY v1
- * session (e.g. the extension-mode startup purge), where there is no surviving
- * session whose key could be destroyed.
- */
-export async function deleteSessionKeySlot(): Promise<void> {
   await secureStorage.deleteItem(WC_V1_SESSION_KEY_SLOT);
+}
+
+/** The stored keys. Throws when the slot is unreadable. */
+export function readSessionKeys(): Promise<V1SessionKey[]> {
+  return inChain(async () => (await readSlot()).keys);
+}
+
+/**
+ * Store `key` for `topic`, and resolve to whether this call added it. Nothing
+ * is written once a wipe has started since `epoch`; when one starts during the
+ * write, the slot is deleted.
+ *
+ * `openKeys` gives the keys of the connections that are open. When the slot
+ * can't be read, the new list is made of them and this key.
+ */
+export function putSessionKey(
+  topic: string,
+  key: string,
+  epoch: number,
+  openKeys?: () => V1SessionKey[]
+): Promise<boolean> {
+  return inChain(async () => {
+    if (!topic || !isValidV1SessionKey(key)) {
+      throw new Error('WC v1 session key: refusing to store a malformed entry');
+    }
+    if (wipedSince(epoch)) return false;
+    let keys: V1SessionKey[];
+    try {
+      ({ keys } = await readSlot());
+    } catch (error) {
+      if (!openKeys) throw error;
+      console.warn('WC v1 SessionKeyStore: replacing an unreadable slot');
+      keys = openKeys().filter((entry) => entry.topic !== topic);
+    }
+    if (wipedSince(epoch)) return false;
+    if (keys.some((entry) => entry.topic === topic && entry.key === key)) {
+      return false;
+    }
+    await writeSlot(
+      [...keys.filter((entry) => entry.topic !== topic), { topic, key }],
+      epoch
+    );
+    return !wipedSince(epoch);
+  });
+}
+
+/**
+ * Keep the entries `keep` names and write only when that changes something. A
+ * slot that holds no usable entry is deleted. Throws, and writes nothing, when
+ * the slot is unreadable.
+ */
+async function filterSlot(keep: (topic: string) => boolean): Promise<void> {
+  const epoch = wipeEpoch();
+  const { keys, stored } = await readSlot();
+  const kept = keys.filter(({ topic }) => keep(topic));
+  if (kept.length === keys.length && !(stored && keys.length === 0)) return;
+  await writeSlot(kept, epoch);
+}
+
+/** Remove the key of `topic`; the others stay. */
+export function removeSessionKey(topic: string): Promise<void> {
+  return inChain(() => filterSlot((stored) => stored !== topic));
+}
+
+/**
+ * Remove every key whose topic is not in `topics`. It is asked inside the
+ * chain, so it sees each key stored before this step.
+ */
+export function keepSessionKeys(
+  topics: () => Promise<Iterable<string>>
+): Promise<void> {
+  return inChain(async () => {
+    const wanted = new Set(await topics());
+    await filterSlot((topic) => wanted.has(topic));
+  });
+}
+
+/** Delete the slot with every key in it. */
+export function deleteSessionKeySlot(): Promise<void> {
+  return inChain(() => secureStorage.deleteItem(WC_V1_SESSION_KEY_SLOT));
 }

@@ -1,8 +1,6 @@
-// The v1 client is a singleton: a new connection replaces its session, and an
-// answer is encrypted with the current key and published to the current peer.
-// An answer that names the topic its request arrived on must be refused once
-// that is no longer the current session, so it can never reach a peer that did
-// not make the request.
+// Every v1 connection answers with its own key, to its own peer. An answer names
+// the topic its request arrived on, and is refused when that connection is not
+// open, so it can never reach a peer that did not make the request.
 
 jest.mock('@/platform', () => ({
   secureStorage: {
@@ -24,6 +22,7 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
 }));
 
 import { WalletConnectV1Client } from '../client';
+import { WalletConnectV1Connections } from '../connections';
 
 const KEY = 'a1b2c3d4'.repeat(8);
 
@@ -53,49 +52,46 @@ const installSession = (
 describe('v1 answers name the session their request arrived on', () => {
   let client: WalletConnectV1Client;
   beforeEach(() => {
-    client = new (
-      WalletConnectV1Client as unknown as new () => WalletConnectV1Client
-    )();
+    client = new WalletConnectV1Client();
   });
 
-  it('approves a request of the current session to its peer', async () => {
+  /** A wallet whose only connection is `client`, on `topic`. */
+  const connectionsWith = (topic: string) => {
+    const connections = new WalletConnectV1Connections();
+    (
+      connections as unknown as { clients: Map<string, WalletConnectV1Client> }
+    ).clients.set(topic, client);
+    return connections;
+  };
+
+  it('approves a request to the peer that made it', async () => {
     const publish = installSession(client, 'topic-s1', 'peer-s1');
-    await client.approveRequest(7, ['signed'], 'topic-s1');
+    await client.approveRequest(7, ['signed']);
     expect(publish).toHaveBeenCalledTimes(1);
     expect(publish.mock.calls[0][0]).toBe('peer-s1');
   });
 
-  it('refuses to approve a request of a replaced session and publishes nothing', async () => {
+  it('refuses to approve a request of a topic that is not open and publishes nothing', async () => {
     const publish = installSession(client, 'topic-s2', 'peer-s2');
     await expect(
-      client.approveRequest(7, ['signed'], 'topic-s1')
-    ).rejects.toThrow('Request belongs to a replaced session');
+      connectionsWith('topic-s2').approveRequest('topic-s1', 7, ['signed'])
+    ).rejects.toThrow('Connection is no longer open');
     expect(publish).not.toHaveBeenCalled();
   });
 
-  it('rejects a request of the current session to its peer', async () => {
+  it('rejects a request to the peer that made it', async () => {
     const publish = installSession(client, 'topic-s1', 'peer-s1');
-    await client.rejectRequest(7, 'expired', 'topic-s1');
+    await client.rejectRequest(7, 'expired');
     expect(publish).toHaveBeenCalledTimes(1);
     expect(publish.mock.calls[0][0]).toBe('peer-s1');
   });
 
-  it('refuses to answer a request of a replaced session and publishes nothing', async () => {
+  it('refuses to answer a request of a topic that is not open and publishes nothing', async () => {
     const publish = installSession(client, 'topic-s2', 'peer-s2');
     await expect(
-      client.rejectRequest(7, 'expired', 'topic-s1')
-    ).rejects.toThrow('Request belongs to a replaced session');
+      connectionsWith('topic-s2').rejectRequest('topic-s1', 7, 'expired')
+    ).rejects.toThrow('Connection is no longer open');
     expect(publish).not.toHaveBeenCalled();
-  });
-
-  it('matches the pairing topic before a session exists', async () => {
-    const publish = installSession(client, 'topic-s1', 'peer-s1');
-    (client as unknown as Record<string, unknown>).sessionData = null;
-    await client.rejectRequest(7, 'expired', 'topic-s1');
-    expect(publish).toHaveBeenCalledTimes(1);
-    await expect(client.rejectRequest(8, 'expired', 'other')).rejects.toThrow(
-      'Request belongs to a replaced session'
-    );
   });
 
   it('keeps answering without a topic for the client’s own internal rejections', async () => {
@@ -104,21 +100,29 @@ describe('v1 answers name the session their request arrived on', () => {
     expect(publish).toHaveBeenCalledTimes(1);
   });
 
-  it('publishes an approval to the session it was checked against when a link replaces the session during the encrypt', async () => {
+  it('publishes an approval to its own peer when another connection opens during the encrypt', async () => {
     const oldPublish = installSession(client, 'topic-s1', 'peer-s1');
-    const answer = client.approveRequest(7, ['signed'], 'topic-s1');
-    // Synchronously, before the encrypt resolves: a link replaces the session.
-    const newPublish = installSession(client, 'topic-s2', 'peer-s2');
+    const answer = client.approveRequest(7, ['signed']);
+    // Synchronously, before the encrypt resolves.
+    const newPublish = installSession(
+      new WalletConnectV1Client(),
+      'topic-s2',
+      'peer-s2'
+    );
     await answer;
     expect(oldPublish).toHaveBeenCalledTimes(1);
     expect(oldPublish.mock.calls[0][0]).toBe('peer-s1');
     expect(newPublish).not.toHaveBeenCalled();
   });
 
-  it('publishes a rejection to the session it was checked against when a link replaces the session during the encrypt', async () => {
+  it('publishes a rejection to its own peer when another connection opens during the encrypt', async () => {
     const oldPublish = installSession(client, 'topic-s1', 'peer-s1');
-    const answer = client.rejectRequest(7, 'expired', 'topic-s1');
-    const newPublish = installSession(client, 'topic-s2', 'peer-s2');
+    const answer = client.rejectRequest(7, 'expired');
+    const newPublish = installSession(
+      new WalletConnectV1Client(),
+      'topic-s2',
+      'peer-s2'
+    );
     await answer;
     expect(oldPublish).toHaveBeenCalledTimes(1);
     expect(oldPublish.mock.calls[0][0]).toBe('peer-s1');

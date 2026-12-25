@@ -84,7 +84,7 @@ jest.mock('@/services/walletconnect', () => ({
   },
 }));
 jest.mock('@/services/walletconnect/v1', () => ({
-  WalletConnectV1Client: {
+  WalletConnectV1Connections: {
     getInstance: () => ({
       approveSession: mockV1Approve,
       rejectSession: mockDirectReject,
@@ -171,8 +171,6 @@ jest.mock('@/services/auth/reviewGrant', () => ({
     JSON.stringify([a, String(b)]),
   walletConnectProposalKey: (a: string, b: string | number) =>
     JSON.stringify([a, `proposal-${b}`]),
-  walletConnectV1ProposalKey: (peerId?: string | number) =>
-    JSON.stringify(['v1', `proposal-${peerId ?? ''}`]),
 }));
 // The gate itself is covered by TASK-437's tests; render what it is given.
 jest.mock('@/components/walletconnect/LockedRequestGate', () => {
@@ -696,6 +694,7 @@ const rejectProposalV2 = jest.fn();
 const rejectProposalV1 = jest.fn();
 const ref = proposalRefFor(proposal);
 const v1Request = {
+  topic: 'v1-pairing',
   id: 519,
   peerId: 'test-peer',
   chainId: 416001,

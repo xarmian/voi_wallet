@@ -16,7 +16,9 @@ import {
   detectWalletConnectVersion,
   parseWalletConnectV1Uri,
 } from '@/services/walletconnect/utils';
-import { WalletConnectV1Client } from '@/services/walletconnect/v1';
+import { WalletConnectV1Connections } from '@/services/walletconnect/v1';
+import { V1_MAX_CONNECTIONS } from '@/services/walletconnect/v1/config';
+import { WalletConnectV1Event } from '@/services/walletconnect/v1/types';
 import { RequestCoordinator } from '@/services/walletconnect/requestCoordinator';
 import { feedQueue } from '@/services/walletconnect/feedQueue';
 import { RequestQueue } from '@/services/walletconnect/requestQueue';
@@ -102,11 +104,19 @@ const redactNotificationData = (
 
 export type DeepLinkHandler = (url: string) => Promise<boolean>;
 
-export const V1_PAIRING_WAIT_MS = 60_000;
-
 export const V1_BUSY_TOAST = {
   text1: 'Connection in progress',
   text2: 'Finish or cancel the open connection, then try again.',
+};
+
+export const V1_UNANSWERED_TOAST = {
+  text1: 'No answer from the website',
+  text2: 'Open the link again if you still want to connect.',
+};
+
+export const V1_FULL_ALERT = {
+  title: 'Too Many Connections',
+  message: `You can stay connected to ${V1_MAX_CONNECTIONS} sites this way. Disconnect one in Settings, under Connected dApps, then open the link again.`,
 };
 
 export interface DeepLinkRoute {
@@ -287,12 +297,6 @@ export class DeepLinkService {
   private navigationRefUnsubscribes: (() => void)[] = [];
   private untrackedNotificationCount = 0;
   private readonly routeQueue: PendingRouteQueue = this.createRouteQueue();
-  // TASK-257: the single v1 `call_request` listener and the client and
-  // pairing topic it currently serves (see attachV1CallRequests).
-  private v1CallRequestClient: WalletConnectV1Client | null = null;
-  private v1CallRequestTopic = '';
-  private v1PairingInFlight = false;
-  private v1PairingTimer: ReturnType<typeof setTimeout> | null = null;
 
   static getInstance(): DeepLinkService {
     if (!DeepLinkService.instance) {
@@ -373,34 +377,85 @@ export class DeepLinkService {
   }
 
   /**
-   * Make this service the ONE owner of the v1 client's `call_request`
-   * listener (TASK-257). Both a fresh v1 pairing and a restored v1 session
-   * call this; the listener is removed before it is added, so re-pairing
-   * never stacks a second listener and each request is delivered once.
-   * `fallbackTopic` is the pairing topic used when the session data has no
-   * handshake topic.
+   * Make this service the ONE owner of the v1 connections' request and pairing
+   * events. Each listener is removed before it is added, so calling
+   * this again never stacks a second one and each request is delivered once.
    */
-  attachV1CallRequests(
-    v1Client: WalletConnectV1Client,
-    fallbackTopic: string
-  ): void {
-    if (this.v1CallRequestClient && this.v1CallRequestClient !== v1Client) {
-      this.v1CallRequestClient.off('call_request', this.onV1CallRequest);
+  listenToV1(): void {
+    const connections = WalletConnectV1Connections.getInstance();
+    const handlers: [WalletConnectV1Event, (event: any) => void][] = [
+      [WalletConnectV1Event.SESSION_REQUEST, this.onV1SessionRequest],
+      [WalletConnectV1Event.CALL_REQUEST, this.onV1CallRequest],
+      [WalletConnectV1Event.PAIRING_FAILED, this.onV1PairingFailed],
+      [WalletConnectV1Event.PAIRING_UNANSWERED, this.onV1PairingUnanswered],
+    ];
+    for (const [event, handler] of handlers) {
+      connections.off(event, handler);
+      connections.on(event, handler);
     }
-    this.v1CallRequestClient = v1Client;
-    this.v1CallRequestTopic = fallbackTopic;
-    v1Client.off('call_request', this.onV1CallRequest);
-    v1Client.on('call_request', this.onV1CallRequest);
   }
 
-  private onV1CallRequest = (callRequest: any): void => {
+  private onV1SessionRequest = (sessionRequest: {
+    topic: string;
+    id?: number | string;
+    peerMeta?: unknown;
+  }): void => {
+    const coordinator = RequestCoordinator.getInstance();
+    const ref = v1ProposalRefFor(sessionRequest);
+    void (async () => {
+      const admission = await coordinator.admit(ref);
+      if (admission.action === 'suppressed' && admission.reason === 'handled') {
+        // Answered before, so nothing opens. A pairing that shows nothing must
+        // not stay open: it would refuse every later link.
+        await WalletConnectV1Connections.getInstance()
+          .rejectSession(ref.topic, ref.id, 'Request already handled.')
+          .catch(() => {});
+      }
+      if (admission.action !== 'show') return;
+      try {
+        await feedQueue(
+          proposalArrival({
+            ref,
+            payload: sessionRequest,
+            metadata: sessionRequest.peerMeta,
+            firstSeenMs: admission.firstSeenMs,
+          })
+        );
+      } catch (error) {
+        console.error(
+          'Failed to queue WalletConnect v1 proposal:',
+          redactError(error)
+        );
+      }
+    })();
+  };
+
+  private onV1PairingFailed = ({ error }: { error: unknown }): void => {
+    console.error('DeepLinkService: v1 pairing failed');
+    // See showPairingError: the v1 pairing URI carries `key=<hex>`, the
+    // symmetric session key, and must not reach navigation state.
+    void this.showPairingError(
+      error instanceof Error ? error.message : 'Connection failed'
+    );
+  };
+
+  private onV1PairingUnanswered = (): void => {
+    Toast.show({ type: 'info', ...V1_UNANSWERED_TOAST });
+  };
+
+  private onV1CallRequest = (callRequest: {
+    topic: string;
+    chainId: number;
+    id: number;
+    method: string;
+    params: unknown;
+  }): void => {
     // Transform v1 call_request format to match v2 format
-    // v1 format: { id, method, params: transactions[] }
+    // v1 format: { topic, chainId, id, method, params: transactions[] }
     // v2 format: { id, topic, params: { request: { method, params: [transactions[]] }, chainId } }
-    const sessionData = this.v1CallRequestClient?.getSessionData();
     const transformedRequest = {
       id: callRequest.id,
-      topic: sessionData?.handshakeTopic || this.v1CallRequestTopic,
+      topic: callRequest.topic,
       params: {
         request: {
           method: callRequest.method,
@@ -408,7 +463,7 @@ export class DeepLinkService {
           params: [callRequest.params],
         },
         // The session's own. Without one the request is refused, not guessed.
-        chainId: sessionData?.chainId,
+        chainId: callRequest.chainId,
       },
     };
 
@@ -944,113 +999,41 @@ export class DeepLinkService {
     });
   }
 
-  /**
-   * A v1 pairing blocks a second v1 link only while it can still produce a
-   * proposal: it clears on the proposal, on an error, on a failed connect, and
-   * after a bounded wait, so a dApp that never sends one cannot block v1 links
-   * until the app restarts.
-   */
-  private setV1PairingInFlight(inFlight: boolean): void {
-    if (this.v1PairingTimer) {
-      clearTimeout(this.v1PairingTimer);
-      this.v1PairingTimer = null;
-    }
-    this.v1PairingInFlight = inFlight;
-    if (inFlight) {
-      this.v1PairingTimer = setTimeout(() => {
-        this.v1PairingInFlight = false;
-        this.v1PairingTimer = null;
-      }, V1_PAIRING_WAIT_MS);
-      (this.v1PairingTimer as { unref?: () => void }).unref?.();
-    }
-  }
-
   private async handleWalletConnectV1Uri(url: string): Promise<boolean> {
     try {
+      this.listenToV1();
+      const connections = WalletConnectV1Connections.getInstance();
+
+      // The link of a connection the wallet has only brings the wallet forward.
+      // Before the full parse: it may come back without its parameters. The
+      // link may also be what started the app, so the load comes first.
+      await connections.load();
+      if (connections.wake(parseWalletConnectUri(url).topic ?? '')) return true;
+
       // Parse v1 URI
       const parsed = parseWalletConnectV1Uri(url);
       if (!parsed) {
         throw new Error('Invalid WalletConnect v1 URI format');
       }
 
-      // Initialize WalletConnect v1 client
-      const v1Client = WalletConnectV1Client.getInstance();
-
-      // Busy from a v1 item's admission until its answer, and any disconnect it
-      // ends in, has finished: the coordinator counts it until it is closed and
-      // answered, and the client counts the answer it makes after a decision.
-      if (
-        this.v1PairingInFlight ||
-        RequestCoordinator.getInstance().hasOpenV1Item() ||
-        v1Client.isAnswering()
-      ) {
-        Toast.show({ type: 'info', ...V1_BUSY_TOAST });
-        return false;
-      }
-
-      // Set up event handlers
-      v1Client.once(
-        'session_request',
-        (sessionRequest: { id?: number | string }) => {
-          this.setV1PairingInFlight(false);
-          const coordinator = RequestCoordinator.getInstance();
-          const ref = v1ProposalRefFor(sessionRequest);
-          void (async () => {
-            const admission = await coordinator.admit(ref);
-            if (admission.action !== 'show') return;
-            try {
-              await feedQueue(
-                proposalArrival({
-                  ref,
-                  payload: sessionRequest,
-                  metadata: (sessionRequest as { peerMeta?: unknown })
-                    ?.peerMeta,
-                  firstSeenMs: admission.firstSeenMs,
-                })
-              );
-            } catch (error) {
-              console.error(
-                'Failed to queue WalletConnect v1 proposal:',
-                redactError(error)
-              );
-            }
-          })();
-        }
-      );
-
-      // Transaction signing requests: one permanent listener, owned here
-      // and shared with session restore (TASK-257).
-      this.attachV1CallRequests(v1Client, parsed.topic);
-
-      v1Client.once('error', (error) => {
-        this.setV1PairingInFlight(false);
-        console.error(
-          'DeepLinkService: v1 connection error',
-          redactError(error)
-        );
-        // See showPairingError: the v1 pairing URI carries `key=<hex>`, the
-        // symmetric session key, and must not reach navigation state.
-        void this.showPairingError(
-          error instanceof Error ? error.message : 'Connection failed'
-        );
-      });
-
       // Connect to bridge
-      this.setV1PairingInFlight(true);
-      await v1Client.connect({
+      const result = await connections.pair({
         topic: parsed.topic,
         version: parsed.version,
         bridge: parsed.bridge,
         key: parsed.key,
       });
-
+      if (result === 'busy') {
+        Toast.show({ type: 'info', ...V1_BUSY_TOAST });
+        return false;
+      }
+      if (result === 'full') {
+        await showAlert(V1_FULL_ALERT.title, V1_FULL_ALERT.message);
+        return false;
+      }
       return true;
     } catch (error) {
-      this.setV1PairingInFlight(false);
-      console.error(
-        'Failed to handle WalletConnect v1 URI:',
-        redactError(error)
-      );
+      console.error('Failed to handle WalletConnect v1 URI');
       throw error;
     }
   }

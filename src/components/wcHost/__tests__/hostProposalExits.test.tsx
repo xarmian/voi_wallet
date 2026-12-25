@@ -59,7 +59,7 @@ jest.mock('@/services/walletconnect', () => ({
   },
 }));
 jest.mock('@/services/walletconnect/v1', () => ({
-  WalletConnectV1Client: {
+  WalletConnectV1Connections: {
     getInstance: () => ({
       approveSession: mockV1Approve,
       rejectSession: mockDirectReject,
@@ -656,6 +656,7 @@ it.each(['approve', 'reject', 'approval failure'] as const)(
   async (exit) => {
     queue.__resetForTests();
     const sessionRequest = {
+      topic: 'fixture-pairing',
       id: 519,
       peerId: 'fixture-peer',
       chainId: 416001,

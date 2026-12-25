@@ -94,8 +94,14 @@ jest.mock('@/services/wallet', () => ({
 }));
 
 jest.mock('@/services/walletconnect/v1', () => ({
-  WalletConnectV1Client: {
-    getInstance: () => ({ getSessionData: () => null, on: () => {} }),
+  WalletConnectV1Connections: {
+    getInstance: () => ({
+      start: () => {},
+      on: () => {},
+      has: () => false,
+      session: () => null,
+      sessions: () => [],
+    }),
   },
 }));
 

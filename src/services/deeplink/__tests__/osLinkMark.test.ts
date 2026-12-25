@@ -42,7 +42,7 @@ jest.mock('@/services/walletconnect', () => ({
   WalletConnectService: { getInstance: () => mockWcService },
 }));
 jest.mock('@/services/walletconnect/v1', () => ({
-  WalletConnectV1Client: { getInstance: jest.fn() },
+  WalletConnectV1Connections: { getInstance: jest.fn() },
 }));
 
 jest.mock('@/services/notifications', () => ({

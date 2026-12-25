@@ -1,6 +1,6 @@
-// A v1 session can end without the user pressing Disconnect: the dApp ends it,
-// or another session is approved in its place. These follow both across the
-// bridge, through the real client, websocket class and crypto.
+// A v1 session can end without the user pressing Disconnect: the dApp ends it.
+// These follow that across the bridge, through the real client, websocket class
+// and crypto.
 
 const mockRows = new Map<string, string>();
 const mockSecure = new Map<string, string>();
@@ -68,7 +68,6 @@ import {
 
 const KEY_A = 'a1b2c3d4'.repeat(8);
 const KEY_B = 'b1c2d3e4'.repeat(8);
-const KEY_C = 'c1d2e3f4'.repeat(8);
 const REQUEST_ID = 1700000000000001;
 
 const rowKey = (topic: string) => `${WC_V1_SESSION_STORAGE_KEY}:${topic}`;
@@ -96,13 +95,6 @@ const KILL_SESSION = updateWith([
 const APPROVAL = expect.objectContaining({
   result: expect.objectContaining({ approved: true }),
 });
-const ENDED_UPDATE = {
-  id: expect.any(Number),
-  jsonrpc: '2.0',
-  method: 'wc_sessionUpdate',
-  params: [{ approved: false, chainId: null, networkId: null, accounts: null }],
-};
-
 /** Lets everything that waits on no timer of its own finish. */
 const settle = async () => {
   for (let i = 0; i < 10; i++) await new Promise((done) => setTimeout(done, 0));
@@ -123,18 +115,15 @@ describe('a v1 session that ends without a Disconnect', () => {
     jest.spyOn(console, 'warn').mockImplementation(() => {});
     jest.spyOn(console, 'error').mockImplementation(() => {});
     ({ bridge, restore: restoreWebSocket } = installFakeBridge());
-    client = new (
-      WalletConnectV1Client as unknown as new () => WalletConnectV1Client
-    )();
+    client = new WalletConnectV1Client();
     dappSockets = [];
     ended = [];
     errors = [];
     client.on(WalletConnectV1Event.SESSION_ENDED, (e) => ended.push(e));
-    client.on(WalletConnectV1Event.ERROR, (e) => errors.push(e));
+    client.on(WalletConnectV1Event.PAIRING_FAILED, (e) => errors.push(e));
   });
 
   afterEach(async () => {
-    jest.useRealTimers();
     await client.disconnect();
     await settle();
     bridge.sockets.forEach((socket) => socket.close());
@@ -199,9 +188,9 @@ describe('a v1 session that ends without a Disconnect', () => {
 
   const expectStored = (topic: string) => {
     expect([...mockRows.keys()]).toEqual([rowKey(topic)]);
-    expect(
-      JSON.parse(mockSecure.get(WC_V1_SESSION_KEY_SLOT) ?? '{}')
-    ).toMatchObject({ topic });
+    expect(JSON.parse(mockSecure.get(WC_V1_SESSION_KEY_SLOT) ?? '[]')).toEqual([
+      { topic, key: expect.any(String) },
+    ]);
   };
 
   const expectNothingLeft = () => {
@@ -221,50 +210,23 @@ describe('a v1 session that ends without a Disconnect', () => {
       expect(ended).toEqual([{ topic: 'topic-a' }]);
       expect(errors).toEqual([]);
       expect(await dapp.received()).toEqual([APPROVAL]);
-      expect(client.isAnswering()).toBe(false);
     });
 
-    it('does not come back when a restore is still storing it', async () => {
-      mockRows.set(
-        rowKey('topic-a'),
-        JSON.stringify({
-          connected: true,
-          accounts: ['ADDR'],
-          chainId: 416001,
-          bridge: 'https://bridge.example',
-          clientId: 'stored-client-id',
-          clientMeta: null,
-          peerId: 'dapp-a',
-          peerMeta: null,
-          handshakeId: 1,
-          handshakeTopic: 'topic-a',
-        })
-      );
-      mockSecure.set(
-        WC_V1_SESSION_KEY_SLOT,
-        JSON.stringify({ topic: 'topic-a', key: KEY_A })
-      );
-      const dapp = await openDapp('dapp-a', KEY_A);
+    it('does not come back when its approval is still being stored', async () => {
+      const dapp = await pair('topic-a', 'dapp-a', KEY_A);
       const { storing, release } = holdNextRow();
-      const restoring = client.connect(linkTo('topic-a', KEY_A), {
-        onlyIfIdle: true,
-      });
+      const approving = client.approveSession(['ADDR'], undefined, REQUEST_ID);
       await storing;
-      (await dapp.prepare('stored-client-id', KILL_SESSION))();
+      (await dapp.prepare(walletId(), KILL_SESSION))();
       await settle();
       release();
-      await restoring;
+      await approving;
       await settle();
 
       expectNothingLeft();
       expect(ended).toEqual([{ topic: 'topic-a' }]);
       expect(errors).toEqual([]);
-      expect(await dapp.received()).toEqual([
-        expect.objectContaining({
-          params: [expect.objectContaining({ approved: true })],
-        }),
-      ]);
-      expect(client.isAnswering()).toBe(false);
+      expect(await dapp.received()).toEqual([APPROVAL]);
     });
 
     it('means nothing while only a proposal is waiting', async () => {
@@ -296,126 +258,20 @@ describe('a v1 session that ends without a Disconnect', () => {
       expect(errors).toEqual([]);
     });
 
-    it('leaves alone a connection that replaced it while the update was read', async () => {
+    it('leaves another connection alone', async () => {
       const dappA = await pairAndApprove('topic-a', 'dapp-a', KEY_A);
-      const dappB = await openDapp('dapp-b', KEY_B);
       const end = await dappA.prepare(walletId(), KILL_SESSION);
+      const first = client;
+      client = new WalletConnectV1Client();
+      const dappB = await pairAndApprove('topic-b', 'dapp-b', KEY_B);
       end();
-      await client.connect(linkTo('topic-b', KEY_B));
-      expect(ended).toEqual([]);
-      expect(openWalletSockets()).toHaveLength(1);
-      await propose(dappB, 'topic-b');
-      await client.approveSession(['ADDR'], undefined, REQUEST_ID);
+      await settle();
+      expect(first.getSessionData()).toBeNull();
+      expect(ended).toEqual([{ topic: 'topic-a' }]);
       expect(client.isConnected()).toBe(true);
       expect(client.getSessionData()?.peerId).toBe('dapp-b');
+      expect(await dappB.received()).toEqual([APPROVAL]);
       expectStored('topic-b');
-    });
-  });
-
-  describe('replaced by a new link', () => {
-    it('ends for its dApp once the new session is approved, not before', async () => {
-      const dappA = await pairAndApprove('topic-a', 'dapp-a', KEY_A);
-      const dappB = await pair('topic-b', 'dapp-b', KEY_B);
-      await settle();
-      expect(await dappA.received()).toEqual([APPROVAL]);
-
-      await client.approveSession(['ADDR'], undefined, REQUEST_ID);
-      await settle();
-      expect(await dappA.received()).toEqual([APPROVAL, ENDED_UPDATE]);
-      expect(await dappB.received()).toEqual([APPROVAL]);
-      expect(openWalletSockets()).toHaveLength(1);
-      expect([...openWalletSockets()[0].topics]).toContain(walletId());
-      expectStored('topic-b');
-      expect(errors).toEqual([]);
-    });
-
-    it('ends for its dApp once, also when a link in between was declined', async () => {
-      const dappA = await pairAndApprove('topic-a', 'dapp-a', KEY_A);
-      await pair('topic-b', 'dapp-b', KEY_B);
-      await client.rejectSession(REQUEST_ID);
-      await settle();
-      expect(await dappA.received()).toEqual([APPROVAL]);
-      await pairAndApprove('topic-c', 'dapp-c', KEY_C);
-      expect(await dappA.received()).toEqual([APPROVAL, ENDED_UPDATE]);
-    });
-
-    it('does not end when its own link restores it', async () => {
-      const dappA = await pairAndApprove('topic-a', 'dapp-a', KEY_A);
-      await pair('topic-b', 'dapp-b', KEY_B);
-      await client.connect(linkTo('topic-a', KEY_A));
-      await settle();
-      expect(client.isConnected()).toBe(true);
-      expect(await dappA.received()).toEqual([
-        APPROVAL,
-        expect.objectContaining({
-          params: [expect.objectContaining({ approved: true })],
-        }),
-      ]);
-
-      // Once restored it is no longer a replaced session: a Disconnect tells
-      // its dApp, and the next approval does not tell it again.
-      await client.disconnect();
-      await pairAndApprove('topic-c', 'dapp-c', KEY_C);
-      expect((await dappA.received()).slice(2)).toEqual([ENDED_UPDATE]);
-    });
-
-    it('goes on when the new session could not be stored', async () => {
-      const dappA = await pairAndApprove('topic-a', 'dapp-a', KEY_A);
-      const dappB = await pair('topic-b', 'dapp-b', KEY_B);
-      mockBeforeNextRow = async () => {
-        throw new Error('Disk full');
-      };
-      await client.approveSession(['ADDR'], undefined, REQUEST_ID);
-      await settle();
-      expect(await dappB.received()).toEqual([APPROVAL]);
-      expect(await dappA.received()).toEqual([APPROVAL]);
-      expectStored('topic-a');
-
-      // The next one that is stored ends both.
-      await pairAndApprove('topic-c', 'dapp-c', KEY_C);
-      expect(await dappA.received()).toEqual([APPROVAL, ENDED_UPDATE]);
-      expect(await dappB.received()).toEqual([APPROVAL, ENDED_UPDATE]);
-    });
-
-    it('does not end when a link replaced it while it was being stored', async () => {
-      const dappA = await pair('topic-a', 'dapp-a', KEY_A);
-      const { storing, release } = holdNextRow();
-      const approving = client.approveSession(['ADDR'], undefined, REQUEST_ID);
-      await storing;
-      await client.connect(linkTo('topic-b', KEY_B));
-      release();
-      await approving;
-      await settle();
-      expect(await dappA.received()).toEqual([APPROVAL]);
-      expectStored('topic-a');
-    });
-
-    it('does not hold up the approval when its bridge cannot be reached', async () => {
-      await pairAndApprove('topic-a', 'dapp-a', KEY_A);
-      const dappB = await pair('topic-b', 'dapp-b', KEY_B);
-      const before = bridge.sockets.length;
-      jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask'] });
-      bridge.unreachable = true;
-      const approving = client.approveSession(['ADDR'], undefined, REQUEST_ID);
-      await jest.advanceTimersByTimeAsync(200);
-      await expect(approving).resolves.toBeUndefined();
-      await jest.advanceTimersByTimeAsync(0);
-
-      // One attempt, and nothing left to try again.
-      expect(bridge.sockets).toHaveLength(before + 1);
-      expect(jest.getTimerCount()).toBe(0);
-      expect(openWalletSockets()).toHaveLength(1);
-      expect(client.isConnected()).toBe(true);
-      expect(await dappB.received()).toEqual([APPROVAL]);
-      expect(errors).toEqual([]);
-    });
-
-    it('is forgotten in a wipe', async () => {
-      const dappA = await pairAndApprove('topic-a', 'dapp-a', KEY_A);
-      await pair('topic-b', 'dapp-b', KEY_B);
-      client.resetForWipe();
-      await pairAndApprove('topic-c', 'dapp-c', KEY_C);
-      expect(await dappA.received()).toEqual([APPROVAL]);
     });
   });
 });

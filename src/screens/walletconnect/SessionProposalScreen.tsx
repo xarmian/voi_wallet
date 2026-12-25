@@ -46,7 +46,7 @@ import {
 import { describeClose } from '@/services/walletconnect/resultCopy';
 import { safeDappText, stripDappText } from '@/utils/signingSummary';
 import { v1ProposalChains } from '@/services/walletconnect/v1/config';
-import { WalletConnectV1Client } from '@/services/walletconnect/v1';
+import { WalletConnectV1Connections } from '@/services/walletconnect/v1';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { AccountMetadata } from '@/types/wallet';
 import UniversalHeader from '@/components/common/UniversalHeader';
@@ -68,7 +68,6 @@ import { useAuth } from '@/contexts/AuthContext';
 import {
   reviewGrant,
   walletConnectProposalKey,
-  walletConnectV1ProposalKey,
 } from '@/services/auth/reviewGrant';
 import { AppLockSignal } from '@/services/secure/appLockState';
 import LockedRequestGate from '@/components/walletconnect/LockedRequestGate';
@@ -151,6 +150,7 @@ export function ConnectReview({
   const isV1 = version === 1 || !!v1SessionRequest;
   const hasV1Request = !!v1SessionRequest;
   const v1ProposalId = v1SessionRequest?.id;
+  const v1Topic = v1SessionRequest?.topic;
   // The networks a v1 request is offered: the one it states, or every one the
   // wallet serves over v1 when it states none, for the person to pick from.
   const v1RequestedChainId = v1SessionRequest?.chainId;
@@ -162,15 +162,6 @@ export function ConnectReview({
     [hasV1Request, v1RequestedChainId]
   );
   const choosesNetwork = v1Chains.length > 1;
-  // Held with the request it was made for, as the scam acknowledgement is.
-  const [networkPick, setNetworkPick] = useState<{
-    requestId: unknown;
-    chainId: string;
-  } | null>(null);
-  const pickedChain =
-    choosesNetwork && networkPick?.requestId === v1ProposalId
-      ? (networkPick?.chainId ?? null)
-      : null;
   // A proposal for networks the wallet doesn't offer is refused on load and
   // its review is never drawn.
   const unofferable = isV1
@@ -188,12 +179,23 @@ export function ConnectReview({
   const ref = useMemo(
     () =>
       isV1 && hasV1Request
-        ? v1ProposalRefFor({ id: v1ProposalId })
+        ? v1ProposalRefFor({ topic: v1Topic, id: v1ProposalId })
         : proposalId !== undefined && pairingTopic !== undefined
           ? proposalRefFor({ id: proposalId, pairingTopic })
           : null,
-    [isV1, hasV1Request, v1ProposalId, proposalId, pairingTopic]
+    [isV1, hasV1Request, v1Topic, v1ProposalId, proposalId, pairingTopic]
   );
+  const requestKey = walletConnectProposalKey(ref?.topic ?? '', ref?.id ?? '');
+  // Held with the request it was made for, as the scam acknowledgement is: two
+  // sites may use the same request id, so its key names the connection too.
+  const [networkPick, setNetworkPick] = useState<{
+    requestKey: string;
+    chainId: string;
+  } | null>(null);
+  const pickedChain =
+    choosesNetwork && networkPick?.requestKey === requestKey
+      ? (networkPick?.chainId ?? null)
+      : null;
   const decidedRef = useRef(false);
   const approvingRef = useRef(false);
   // Held while the checks before Connect run. The background handler doesn't
@@ -210,9 +212,6 @@ export function ConnectReview({
   useSecureScreen();
   useAppSwitcherProtection();
   const { authState } = useAuth();
-  const requestKey = proposal
-    ? walletConnectProposalKey(proposal.pairingTopic, proposal.id)
-    : walletConnectV1ProposalKey(v1SessionRequest?.peerId);
   const requiresReviewUnlock = authState.isLocked || !authState.isAuthenticated;
   const grantValid = useSyncExternalStore(reviewGrant.subscribe, () =>
     reviewGrant.isValid(requestKey)
@@ -345,7 +344,7 @@ export function ConnectReview({
     if (checkingRef.current || approvingRef.current || decidedRef.current)
       return;
     if (chainId === pickedChain) return;
-    setNetworkPick({ requestId: v1ProposalId, chainId });
+    setNetworkPick({ requestKey, chainId });
     // Nothing of the earlier pick stays selected or shown while this one loads.
     setSelectedAccountIds(new Set());
     setAccounts([]);
@@ -553,13 +552,13 @@ export function ConnectReview({
 
       if (isV1) {
         // Handle v1 session approval
-        const v1Client = WalletConnectV1Client.getInstance();
         const accountAddresses = selectedAccounts.map((acc) => acc.address);
         // The network these accounts were loaded for, and the request reviewed.
-        await v1Client.approveSession(
+        await WalletConnectV1Connections.getInstance().approveSession(
+          ref.topic,
+          ref.id,
           accountAddresses,
-          approvedChains[0],
-          ref.id
+          approvedChains[0]
         );
       } else {
         // Handle v2 session approval

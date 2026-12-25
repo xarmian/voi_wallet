@@ -40,15 +40,15 @@ it('REGRESSION proposal refs use the pairing topic', () => {
   });
 });
 
-it('DEFECT v1 proposal refs use the emitted id and a stable fallback', () => {
-  expect(v1ProposalRefFor({ id: 0 })).toEqual({
+it('DEFECT v1 proposal refs use the emitted topic and id, and a stable fallback id', () => {
+  expect(v1ProposalRefFor({ topic: 'pairing', id: 0 })).toEqual({
     version: 1,
     kind: 'proposal',
-    topic: 'v1-proposal',
+    topic: 'pairing',
     id: 0,
   });
-  expect(v1ProposalRefFor({ id: '5' }).id).toBe('5');
-  expect(v1ProposalRefFor({}).id).toBe('v1');
+  expect(v1ProposalRefFor({ topic: 'pairing', id: '5' }).id).toBe('5');
+  expect(v1ProposalRefFor({ topic: 'pairing' }).id).toBe('v1');
 });
 
 it('REGRESSION request expiry is passed through without coercion', () => {

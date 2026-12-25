@@ -172,13 +172,14 @@ jest.mock('@walletconnect/utils', () => ({
 jest.mock('@/services/wallet', () => ({
   MultiAccountWalletService: { getAllAccounts: jest.fn(async () => []) },
 }));
-const mockV1Reset = jest.fn();
 jest.mock('@/services/walletconnect/v1', () => ({
-  WalletConnectV1Client: {
+  WalletConnectV1Connections: {
     getInstance: () => ({
-      getSessionData: () => null,
+      start: () => {},
       on: () => {},
-      resetForWipe: mockV1Reset,
+      has: () => false,
+      session: () => null,
+      sessions: () => [],
     }),
   },
 }));
@@ -218,7 +219,6 @@ test('sessions, proposals, requests, pairings, keys, expiries, history and messa
     expect(mockSubscriptions.size).toBe(0);
     expect(mockTopicMapClear).toHaveBeenCalled();
     expect(mockTransportClose).toHaveBeenCalledTimes(1);
-    expect(mockV1Reset).toHaveBeenCalled();
     expect(WalletConnectService.getInstance().getActiveSessions()).toEqual([]);
     await jest.advanceTimersByTimeAsync(WRITE_TIMEOUT_MS);
     expect(jest.getTimerCount()).toBe(0);
@@ -706,17 +706,6 @@ describe('an initialize() and a wipe at the same time', () => {
       await starting;
       await pairing;
       expect(mockSignClientPair).toHaveBeenCalledTimes(1);
-    });
-
-    test('the v1 client is reset once the late start finishes', async () => {
-      const late = await startOutlastingThePurge();
-      mockV1Reset.mockClear();
-      await flush();
-      expect(mockV1Reset).not.toHaveBeenCalled();
-      late.finish();
-      await late.starting;
-      await flush();
-      expect(mockV1Reset).toHaveBeenCalledTimes(1);
     });
   });
 

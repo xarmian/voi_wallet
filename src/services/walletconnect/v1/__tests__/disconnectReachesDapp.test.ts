@@ -62,7 +62,7 @@ jest.mock('expo-crypto', () => ({
 }));
 
 import { WalletConnectV1Client } from '../client';
-import { WC_V1_SESSION_KEY_SLOT, WC_V1_SESSION_STORAGE_KEY } from '../config';
+import { WC_V1_SESSION_STORAGE_KEY } from '../config';
 import { WalletConnectV1Event } from '../types';
 import {
   FakeBridge,
@@ -100,7 +100,9 @@ const tick = async () => {
 describe('a v1 Disconnect', () => {
   let bridge: FakeBridge;
   let restoreWebSocket: () => void;
+  // The connection the test looks at: the one made last.
   let client: WalletConnectV1Client;
+  let clients: WalletConnectV1Client[];
 
   beforeEach(() => {
     mockRows.clear();
@@ -110,23 +112,27 @@ describe('a v1 Disconnect', () => {
     jest.spyOn(console, 'warn').mockImplementation(() => {});
     jest.spyOn(console, 'error').mockImplementation(() => {});
     ({ bridge, restore: restoreWebSocket } = installFakeBridge());
-    client = new (
-      WalletConnectV1Client as unknown as new () => WalletConnectV1Client
-    )();
+    clients = [];
   });
 
   afterEach(async () => {
-    await client.disconnect();
+    await Promise.all(clients.map((made) => made.disconnect()));
     bridge.sockets.forEach((socket) => socket.close());
     restoreWebSocket();
     jest.restoreAllMocks();
   });
 
+  const newClient = () => {
+    client = new WalletConnectV1Client();
+    clients.push(client);
+    return client;
+  };
+
   /** Follows a link to a new dApp, up to the proposal shown to the user. */
   const pair = async (topic: string, dappId: string, key = KEY) => {
     const dapp = new FakeDapp(dappId, key);
     await dapp.open();
-    await client.connect(linkTo(topic, key));
+    await newClient().connect(linkTo(topic, key));
     const socket = bridge.sockets[bridge.sockets.length - 1];
     const proposed = new Promise((resolve) =>
       client.once(WalletConnectV1Event.SESSION_REQUEST, resolve)
@@ -143,25 +149,6 @@ describe('a v1 Disconnect', () => {
     const [answer] = await dapp.received();
     const clientId: string = 'result' in answer ? answer.result.peerId : '';
     return { dapp, socket, clientId };
-  };
-
-  const storeSession = (topic: string) => {
-    mockRows.set(
-      rowKey(topic),
-      JSON.stringify({
-        connected: true,
-        accounts: ['ADDR'],
-        chainId: 416001,
-        bridge: 'https://bridge.example',
-        clientId: STORED_CLIENT_ID,
-        clientMeta: null,
-        peerId: 'stored-dapp',
-        peerMeta: null,
-        handshakeId: 1,
-        handshakeTopic: topic,
-      })
-    );
-    mockSecure.set(WC_V1_SESSION_KEY_SLOT, JSON.stringify({ topic, key: KEY }));
   };
 
   /** What a wallet socket published, and when it closed, in order. */
@@ -230,7 +217,9 @@ describe('a v1 Disconnect', () => {
     const shown: number[] = [];
     const errors: unknown[] = [];
     client.on(WalletConnectV1Event.CALL_REQUEST, ({ id }) => shown.push(id));
-    client.on(WalletConnectV1Event.ERROR, (error) => errors.push(error));
+    client.on(WalletConnectV1Event.PAIRING_FAILED, (error) =>
+      errors.push(error)
+    );
     const request = (id: number, method: string) =>
       dapp.prepare(clientId, {
         id,
@@ -260,7 +249,7 @@ describe('a v1 Disconnect', () => {
     expect((await dapp.received()).slice(1)).toEqual([ENDED_UPDATE]);
   });
 
-  it('leaves alone a connection that replaced it while the update was being encrypted', async () => {
+  it('leaves alone a connection made while the update was being encrypted', async () => {
     const old = await pairAndApprove('topic-a', 'dapp-a');
     const release = holdNextEncryption();
     const disconnecting = client.disconnect();
@@ -295,17 +284,24 @@ describe('a v1 Disconnect', () => {
   });
 
   describe('client id', () => {
-    it('is new for the pairing after a failed connect', async () => {
-      client.on(WalletConnectV1Event.ERROR, () => {});
-      storeSession('topic-stored');
+    it('is new for every connection', async () => {
+      const first = await pairAndApprove('topic-a', 'dapp-a');
+      const second = await pairAndApprove('topic-b', 'dapp-b', OTHER_KEY);
+      expect(first.clientId).toMatch(CLIENT_ID);
+      expect(second.clientId).toMatch(CLIENT_ID);
+      expect(second.clientId).not.toBe(first.clientId);
+    });
+
+    it('is used by one connection: a client that failed to connect connects no more', async () => {
       bridge.unreachable = true;
-      await expect(
-        client.connect(linkTo('topic-stored', KEY))
-      ).rejects.toThrow();
+      await expect(newClient().connect(linkTo('topic-a', KEY))).rejects.toThrow(
+        'WebSocket error'
+      );
       bridge.unreachable = false;
-      const { clientId } = await pairAndApprove('topic-a', 'dapp-a');
-      expect(clientId).not.toBe(STORED_CLIENT_ID);
-      expect(clientId).toMatch(CLIENT_ID);
+      await expect(client.connect(linkTo('topic-a', KEY))).rejects.toThrow(
+        'Connection was already used'
+      );
+      expect(bridge.sockets).toHaveLength(1);
     });
 
     it('is new for the pairing after a Disconnect', async () => {
@@ -329,8 +325,19 @@ describe('a v1 Disconnect', () => {
     });
 
     it('is the stored one for a restored session', async () => {
-      storeSession('topic-stored');
-      await client.connect(linkTo('topic-stored', KEY), { onlyIfIdle: true });
+      await newClient().connect(linkTo('topic-stored', KEY), {
+        connected: true,
+        accounts: ['ADDR'],
+        chainId: 416001,
+        bridge: 'https://bridge.example',
+        key: KEY,
+        clientId: STORED_CLIENT_ID,
+        clientMeta: null,
+        peerId: 'stored-dapp',
+        peerMeta: null,
+        handshakeId: 1,
+        handshakeTopic: 'topic-stored',
+      });
       expect([...bridge.sockets[0].topics]).toEqual([STORED_CLIENT_ID]);
     });
   });

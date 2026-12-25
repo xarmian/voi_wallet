@@ -1,15 +1,12 @@
-// Unit tests for the WalletConnect v1 secure session-key store (PLAN-260, TASK-261).
+// Unit tests for the WalletConnect v1 secure session-key store.
 //
-// Proves the invariants the rest of the plan leans on:
-//   - round-trip through the single constant slot,
-//   - a topic MISMATCH reads as "no key" rather than handing back a wrong key,
-//   - a malformed envelope / non-hex / wrong-length key fails closed,
-//   - deletion is TOPIC-CONDITIONAL (DR-3a) — the regression that would
-//     otherwise destroy a retained session's key,
-//   - rollback restores or clears the prior slot value (DR-5a),
-//   - an Android keystore-desync THROW propagates from reads (so the caller can
-//     decide) but is absorbed by deletion,
-//   - and that no key material ever reaches a console call (DR-13).
+// Proves the invariants the rest leans on:
+//   - round-trip through the single constant slot, which holds a list,
+//   - an entry is only ever read, replaced or removed under its own topic,
+//   - a malformed entry fails closed and the others stay,
+//   - every change runs after the one before it,
+//   - that an unreadable slot is left as it is until an approval,
+//   - and that no key material ever reaches a console call.
 
 jest.mock('@/platform', () => {
   const secure = new Map<string, string>();
@@ -41,13 +38,19 @@ jest.mock('@/platform', () => {
 });
 
 import {
+  closeWipeWindow,
+  openWipeWindow,
+  runWipeResets,
+  wipeEpoch,
+} from '@/services/wipe/gate';
+import {
   isValidV1SessionKey,
-  readSessionKey,
-  readSessionKeySlotRaw,
-  writeSessionKey,
-  restoreSessionKeySlot,
-  deleteSessionKeyForTopic,
+  keepSessionKeys,
+  putSessionKey,
+  readSessionKeys,
+  removeSessionKey,
   deleteSessionKeySlot,
+  sessionKeyWritesSettled,
 } from '../sessionKeyStore';
 import { WC_V1_SESSION_KEY_SLOT } from '../config';
 
@@ -62,6 +65,12 @@ const KEY_A = 'a'.repeat(64);
 const KEY_B = 'b'.repeat(64);
 const TOPIC_A = 'topic-aaaa-1111';
 const TOPIC_B = 'topic-bbbb-2222';
+
+const write = (topic: string, key: string) =>
+  putSessionKey(topic, key, wipeEpoch());
+const readKey = async (topic: string) =>
+  (await readSessionKeys()).find((entry) => entry.topic === topic)?.key ?? null;
+const slot = () => platformMock.__secure.get(WC_V1_SESSION_KEY_SLOT);
 
 beforeEach(() => {
   platformMock.__reset();
@@ -87,38 +96,96 @@ describe('isValidV1SessionKey', () => {
 });
 
 describe('write / read round-trip', () => {
-  it('returns the key for the bound topic', async () => {
-    await writeSessionKey(TOPIC_A, KEY_A);
-    await expect(readSessionKey(TOPIC_A)).resolves.toBe(KEY_A);
+  it('returns the key for the bound topic and says it was added', async () => {
+    await expect(write(TOPIC_A, KEY_A)).resolves.toBe(true);
+    await expect(readKey(TOPIC_A)).resolves.toBe(KEY_A);
+  });
+
+  it('writes nothing when the same pair is there', async () => {
+    await write(TOPIC_A, KEY_A);
+    await expect(write(TOPIC_A, KEY_A)).resolves.toBe(false);
+    await expect(readSessionKeys()).resolves.toHaveLength(1);
   });
 
   it('uses the single constant slot', async () => {
-    await writeSessionKey(TOPIC_A, KEY_A);
+    await write(TOPIC_A, KEY_A);
+    await write(TOPIC_B, KEY_B);
     expect([...platformMock.__secure.keys()]).toEqual([WC_V1_SESSION_KEY_SLOT]);
   });
 
-  it('reads null when the slot is empty', async () => {
-    await expect(readSessionKey(TOPIC_A)).resolves.toBeNull();
+  it('reads nothing when the slot is empty', async () => {
+    await expect(readSessionKeys()).resolves.toEqual([]);
   });
 
   it('refuses to persist a malformed key or a missing topic', async () => {
-    await expect(writeSessionKey(TOPIC_A, 'not-a-key')).rejects.toThrow();
-    await expect(writeSessionKey('', KEY_A)).rejects.toThrow();
+    await expect(write(TOPIC_A, 'not-a-key')).rejects.toThrow();
+    await expect(write('', KEY_A)).rejects.toThrow();
     expect(platformMock.__secure.size).toBe(0);
   });
 });
 
 describe('topic binding (DR-3)', () => {
-  it('returns null for a DIFFERENT topic rather than the stored key', async () => {
-    await writeSessionKey(TOPIC_A, KEY_A);
-    await expect(readSessionKey(TOPIC_B)).resolves.toBeNull();
+  it('has no key for a DIFFERENT topic', async () => {
+    await write(TOPIC_A, KEY_A);
+    await expect(readKey(TOPIC_B)).resolves.toBeNull();
   });
 
-  it('a newer pairing overwrites the slot and the older topic reads null', async () => {
-    await writeSessionKey(TOPIC_A, KEY_A);
-    await writeSessionKey(TOPIC_B, KEY_B);
-    await expect(readSessionKey(TOPIC_B)).resolves.toBe(KEY_B);
-    await expect(readSessionKey(TOPIC_A)).resolves.toBeNull();
+  it('a newer pairing leaves the key of the older topic in place', async () => {
+    await write(TOPIC_A, KEY_A);
+    await write(TOPIC_B, KEY_B);
+    await expect(readKey(TOPIC_B)).resolves.toBe(KEY_B);
+    await expect(readKey(TOPIC_A)).resolves.toBe(KEY_A);
+  });
+
+  it('a new key for a topic replaces the one it had', async () => {
+    await write(TOPIC_A, KEY_A);
+    await write(TOPIC_B, KEY_B);
+    await expect(write(TOPIC_A, KEY_B)).resolves.toBe(true);
+    await expect(readSessionKeys()).resolves.toEqual([
+      { topic: TOPIC_B, key: KEY_B },
+      { topic: TOPIC_A, key: KEY_B },
+    ]);
+  });
+
+  it('reads the one record an earlier version stored', async () => {
+    platformMock.__secure.set(
+      WC_V1_SESSION_KEY_SLOT,
+      JSON.stringify({ topic: TOPIC_A, key: KEY_A })
+    );
+    await expect(readSessionKeys()).resolves.toEqual([
+      { topic: TOPIC_A, key: KEY_A },
+    ]);
+  });
+
+  it('skips a bad entry, and of two with one topic takes the first', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    platformMock.__secure.set(
+      WC_V1_SESSION_KEY_SLOT,
+      JSON.stringify([
+        null,
+        { topic: TOPIC_A, key: KEY_A },
+        { topic: TOPIC_B, key: 'short' },
+        { topic: TOPIC_A, key: KEY_B },
+        { topic: '__proto__', key: KEY_B },
+      ])
+    );
+    await expect(readSessionKeys()).resolves.toEqual([
+      { topic: TOPIC_A, key: KEY_A },
+      { topic: '__proto__', key: KEY_B },
+    ]);
+  });
+
+  it('runs changes asked for at once one after the other', async () => {
+    await Promise.all([
+      write(TOPIC_A, KEY_A),
+      write(TOPIC_B, KEY_B),
+      write('topic-c', KEY_A),
+      removeSessionKey(TOPIC_B),
+    ]);
+    await expect(readSessionKeys()).resolves.toEqual([
+      { topic: TOPIC_A, key: KEY_A },
+      { topic: 'topic-c', key: KEY_A },
+    ]);
   });
 });
 
@@ -133,84 +200,118 @@ describe('malformed envelopes fail closed (DR-10)', () => {
     ['non-hex key', JSON.stringify({ topic: TOPIC_A, key: 'z'.repeat(64) })],
     ['short key', JSON.stringify({ topic: TOPIC_A, key: 'a'.repeat(32) })],
   ])('reads null for %s', async (_label, raw) => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
     platformMock.__secure.set(WC_V1_SESSION_KEY_SLOT, raw);
-    await expect(readSessionKey(TOPIC_A)).resolves.toBeNull();
+    await expect(readSessionKeys()).resolves.toEqual([]);
   });
 });
 
 describe('topic-conditional deletion (DR-3a)', () => {
-  it('deletes the slot when it is bound to the given topic', async () => {
-    await writeSessionKey(TOPIC_A, KEY_A);
-    await deleteSessionKeyForTopic(TOPIC_A);
-    expect(platformMock.__secure.has(WC_V1_SESSION_KEY_SLOT)).toBe(false);
+  it('deletes the slot with its last entry', async () => {
+    await write(TOPIC_A, KEY_A);
+    await removeSessionKey(TOPIC_A);
+    expect(slot()).toBeUndefined();
   });
 
-  it('REGRESSION: leaves a slot bound to a different topic intact', async () => {
-    // The pair-then-reject sequence: session A is stored, B is being paired,
-    // B is rejected and clears "its" session. A's key must survive.
-    await writeSessionKey(TOPIC_A, KEY_A);
-    await deleteSessionKeyForTopic(TOPIC_B);
-    await expect(readSessionKey(TOPIC_A)).resolves.toBe(KEY_A);
+  it('REGRESSION: leaves the entries of other topics intact', async () => {
+    await write(TOPIC_A, KEY_A);
+    await write(TOPIC_B, KEY_B);
+    await removeSessionKey(TOPIC_B);
+    await expect(readSessionKeys()).resolves.toEqual([
+      { topic: TOPIC_A, key: KEY_A },
+    ]);
+    const before = slot();
+    await removeSessionKey(TOPIC_B);
+    expect(slot()).toBe(before);
   });
 
   it('clears an unparseable slot, which is useless to everyone', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
     platformMock.__secure.set(WC_V1_SESSION_KEY_SLOT, 'garbage');
-    await deleteSessionKeyForTopic(TOPIC_A);
-    expect(platformMock.__secure.has(WC_V1_SESSION_KEY_SLOT)).toBe(false);
+    await removeSessionKey(TOPIC_A);
+    expect(slot()).toBeUndefined();
   });
 
   it('is a no-op on an empty slot', async () => {
-    await expect(deleteSessionKeyForTopic(TOPIC_A)).resolves.toBeUndefined();
+    await expect(removeSessionKey(TOPIC_A)).resolves.toBeUndefined();
   });
 
-  it('deleteSessionKeySlot clears regardless of binding', async () => {
-    await writeSessionKey(TOPIC_A, KEY_A);
+  it('deleteSessionKeySlot clears every entry', async () => {
+    await write(TOPIC_A, KEY_A);
+    await write(TOPIC_B, KEY_B);
     await deleteSessionKeySlot();
-    expect(platformMock.__secure.has(WC_V1_SESSION_KEY_SLOT)).toBe(false);
+    expect(slot()).toBeUndefined();
+  });
+
+  it('keepSessionKeys asks for the topics only when the earlier writes are done', async () => {
+    await write(TOPIC_A, KEY_A);
+    const stored: string[] = [];
+    const writing = write(TOPIC_B, KEY_B).then(() => stored.push(TOPIC_B));
+    await Promise.all([writing, keepSessionKeys(async () => stored)]);
+    await expect(readSessionKeys()).resolves.toEqual([
+      { topic: TOPIC_B, key: KEY_B },
+    ]);
   });
 });
 
-describe('rollback (DR-5a)', () => {
-  it('restores the prior value after a failed paired write', async () => {
-    await writeSessionKey(TOPIC_A, KEY_A);
-    const prior = await readSessionKeySlotRaw();
+describe('a wipe', () => {
+  afterEach(() => closeWipeWindow());
 
-    // Session B takes the slot, then its metadata write fails.
-    await writeSessionKey(TOPIC_B, KEY_B);
-    await restoreSessionKeySlot(prior);
-
-    await expect(readSessionKey(TOPIC_A)).resolves.toBe(KEY_A);
-    await expect(readSessionKey(TOPIC_B)).resolves.toBeNull();
+  it('a key put from before it is not written', async () => {
+    const epoch = wipeEpoch();
+    openWipeWindow();
+    runWipeResets();
+    await expect(putSessionKey(TOPIC_A, KEY_A, epoch)).resolves.toBe(false);
+    closeWipeWindow();
+    await expect(putSessionKey(TOPIC_A, KEY_A, epoch)).resolves.toBe(false);
+    expect(slot()).toBeUndefined();
   });
 
-  it('clears the slot when there was nothing there before', async () => {
-    const prior = await readSessionKeySlotRaw();
-    expect(prior).toBeNull();
+  it('a removal during it deletes the slot and writes no other key back', async () => {
+    await write(TOPIC_A, KEY_A);
+    await write(TOPIC_B, KEY_B);
+    openWipeWindow();
+    runWipeResets();
+    await removeSessionKey(TOPIC_A);
+    expect(slot()).toBeUndefined();
+  });
 
-    await writeSessionKey(TOPIC_B, KEY_B);
-    await restoreSessionKeySlot(prior);
-
-    expect(platformMock.__secure.has(WC_V1_SESSION_KEY_SLOT)).toBe(false);
+  it('settles after the writes asked for before it, also failed ones', async () => {
+    const bad = write(TOPIC_A, 'bad').catch(() => {});
+    const good = write(TOPIC_A, KEY_A);
+    await sessionKeyWritesSettled();
+    expect(slot()).toBeDefined();
+    await Promise.all([bad, good]);
   });
 });
 
-describe('Android keystore desync', () => {
-  const desync = new Error(
+describe('an unreadable slot', () => {
+  const unreadable = new Error(
     'Secure storage read failed: a stored item is present but unreadable'
   );
-
-  it('propagates from reads so the caller can decide (DR-4)', async () => {
-    platformMock.__throwOnGet(desync);
-    await expect(readSessionKey(TOPIC_A)).rejects.toThrow(desync);
-    await expect(readSessionKeySlotRaw()).rejects.toThrow(desync);
+  beforeEach(() => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    platformMock.__secure.set(WC_V1_SESSION_KEY_SLOT, 'unreadable');
+    platformMock.__throwOnGet(unreadable);
   });
 
-  it('is absorbed by deletion, which clears the unreadable entry', async () => {
-    platformMock.__secure.set(WC_V1_SESSION_KEY_SLOT, 'unreadable');
-    platformMock.__throwOnGet(desync);
+  it('throws from a read and stays', async () => {
+    await expect(readSessionKeys()).rejects.toThrow(unreadable);
+    await expect(removeSessionKey(TOPIC_A)).rejects.toThrow(unreadable);
+    await expect(keepSessionKeys(async () => [])).rejects.toThrow(unreadable);
+    await expect(write(TOPIC_A, KEY_A)).rejects.toThrow(unreadable);
+    expect(slot()).toBe('unreadable');
+  });
 
-    await expect(deleteSessionKeyForTopic(TOPIC_A)).resolves.toBeUndefined();
-    expect(platformMock.__secure.has(WC_V1_SESSION_KEY_SLOT)).toBe(false);
+  it('is replaced by a put that has the keys of the open connections', async () => {
+    const open = [
+      { topic: TOPIC_A, key: KEY_A },
+      { topic: TOPIC_B, key: KEY_B },
+    ];
+    await expect(
+      putSessionKey(TOPIC_B, KEY_B, wipeEpoch(), () => open)
+    ).resolves.toBe(true);
+    expect(JSON.parse(slot()!)).toEqual(open);
   });
 });
 
@@ -226,7 +327,7 @@ describe('no key material reaches logs (DR-13)', () => {
       WC_V1_SESSION_KEY_SLOT,
       `{ broken json, key=${KEY_A}, ${KEY_A} }`
     );
-    await expect(readSessionKey(TOPIC_A)).resolves.toBeNull();
+    await expect(readSessionKeys()).resolves.toEqual([]);
 
     const logged = [...warn.mock.calls, ...error.mock.calls, ...log.mock.calls]
       .flat()
@@ -245,9 +346,9 @@ describe('no key material reaches logs (DR-13)', () => {
     const error = jest.spyOn(console, 'error').mockImplementation(() => {});
     const log = jest.spyOn(console, 'log').mockImplementation(() => {});
 
-    await writeSessionKey(TOPIC_A, KEY_A);
-    await readSessionKey(TOPIC_A);
-    await deleteSessionKeyForTopic(TOPIC_A);
+    await write(TOPIC_A, KEY_A);
+    await readSessionKeys();
+    await removeSessionKey(TOPIC_A);
 
     expect(warn).not.toHaveBeenCalled();
     expect(error).not.toHaveBeenCalled();

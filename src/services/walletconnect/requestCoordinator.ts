@@ -95,6 +95,7 @@ export interface CoordinatorTransport {
   ): Promise<void>;
   rejectProposalV1(
     proposalId: number | string,
+    topic: string,
     error: AnswerError
   ): Promise<void>;
 }
@@ -171,10 +172,6 @@ export class RequestCoordinator {
   private retrying = new Map<string, Promise<boolean>>();
   /** Moves on every reset, so an admission that began before one stops. */
   private generation = 0;
-  // Refs between their close and the end of their answer. A ref leaves `open`
-  // when it closes, but its answer (and, for a v1 proposal, the client's
-  // disconnect) runs after that, so occupancy keeps counting it until then.
-  private answering = new Map<string, { ref: RequestRef; count: number }>();
 
   constructor(
     deps: {
@@ -314,39 +311,6 @@ export class RequestCoordinator {
     return this.open.has(keyOf(ref));
   }
 
-  /**
-   * Whether any v1 proposal or request is admitting, open or released, or is
-   * closed with its answer still running. The v1 client is a singleton: a new
-   * v1 link replaces its session, and an open request would then be answered
-   * with the new peer's key and sent to the new peer. A closed one counts until
-   * its answer ends, because that answer still uses the session.
-   */
-  hasOpenV1Item(): boolean {
-    return [
-      ...[...this.open.values(), ...this.released.values()].map(
-        (entry) => entry.ref
-      ),
-      ...this.admitting.values(),
-      ...[...this.answering.values()].map((entry) => entry.ref),
-    ].some((ref) => ref.version === 1);
-  }
-
-  private async whileAnswering<T>(
-    ref: RequestRef,
-    run: () => Promise<T>
-  ): Promise<T> {
-    const key = keyOf(ref);
-    const entry = this.answering.get(key) ?? { ref: { ...ref }, count: 0 };
-    entry.count += 1;
-    this.answering.set(key, entry);
-    try {
-      return await run();
-    } finally {
-      entry.count -= 1;
-      if (entry.count === 0) this.answering.delete(key);
-    }
-  }
-
   describe(ref: RequestRef): {
     firstSeenMs: number;
     deadlineMs: number;
@@ -398,20 +362,18 @@ export class RequestCoordinator {
       }
     }
     if (this.closed.has(key)) return 'already-settled';
-    return this.whileAnswering(ref, async () => {
-      this.close(ref, reason);
-      let recorded = true;
-      try {
-        recorded = await this.store.markHandled(ref, OUTCOMES[reason]);
-      } catch {
-        // Still answer when durability is unavailable.
-        warn('Request decision could not be recorded');
-      }
-      if (recorded && reason !== 'session-ended') {
-        await this.sendError(ref, reason);
-      }
-      return 'settled' as const;
-    });
+    this.close(ref, reason);
+    let recorded = true;
+    try {
+      recorded = await this.store.markHandled(ref, OUTCOMES[reason]);
+    } catch {
+      // Still answer when durability is unavailable.
+      warn('Request decision could not be recorded');
+    }
+    if (recorded && reason !== 'session-ended') {
+      await this.sendError(ref, reason);
+    }
+    return 'settled';
   }
 
   async decide(
@@ -449,10 +411,8 @@ export class RequestCoordinator {
     const key = keyOf(ref);
     if (this.answered.has(key)) return;
     this.answered.add(key);
-    await this.whileAnswering(ref, async () => {
-      this.close(ref, reason);
-      await this.answer(ref, EXIT_ANSWERS[reason]);
-    });
+    this.close(ref, reason);
+    await this.answer(ref, EXIT_ANSWERS[reason]);
   }
 
   private close(ref: RequestRef, reason: ExitReason): void {
@@ -503,7 +463,7 @@ export class RequestCoordinator {
       } else if (ref.version === 2) {
         await this.transport.rejectProposalV2(ref.id, ref.topic, error);
       } else {
-        await this.transport.rejectProposalV1(ref.id, error);
+        await this.transport.rejectProposalV1(ref.id, ref.topic, error);
       }
       this.unpublished.delete(key);
       return true;
@@ -557,9 +517,6 @@ export class RequestCoordinator {
 
   __resetForTests(): void {
     this.resetForWipe();
-    // Not in a wipe: there a running answer ends by itself and removes its own
-    // entry.
-    this.answering.clear();
   }
 
   /** TASK-469: forget every open, released and answered request; no answer is sent. */
