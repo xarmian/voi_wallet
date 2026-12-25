@@ -199,7 +199,7 @@ export function AnimatedQRScanner({
 
           if (state.isComplete) {
             hasCompletedRef.current = true;
-            let outcome: ReturnType<typeof onScan>;
+            let outcome: ReturnType<typeof onScan> = undefined;
             if (state.isSuccess && state.data) {
               outcome = onScan(state.data);
             } else if (state.error) {
