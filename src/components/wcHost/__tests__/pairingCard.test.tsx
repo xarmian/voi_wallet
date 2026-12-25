@@ -199,6 +199,27 @@ it.each([
   }
 );
 
+it('draws a new icon tile when it fails: Android squares the corners of one that gets its background later', async () => {
+  const view = await render(<WalletConnectHost />);
+  // The tile is drawn right before the title.
+  const tile = () => {
+    const title = view.getByRole('header');
+    const drawn = title.parent!.children;
+    return drawn[drawn.indexOf(title) - 1] as typeof title;
+  };
+  await show(CONNECTING);
+  await pass(400);
+  const connecting = tile();
+  expect(tile()).toBe(connecting);
+  expect(StyleSheet.flatten(connecting.props.style).borderRadius).toBeDefined();
+  await show(UNREACHABLE);
+  expect(tile()).not.toBe(connecting);
+  expect(StyleSheet.flatten(tile().props.style)).toMatchObject({
+    borderRadius: StyleSheet.flatten(connecting.props.style).borderRadius,
+    backgroundColor: expect.any(String),
+  });
+});
+
 it('comes after a review and its result', async () => {
   const view = await render(<WalletConnectHost />);
   let ref!: ReturnType<typeof push>;

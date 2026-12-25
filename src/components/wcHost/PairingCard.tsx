@@ -45,8 +45,11 @@ export default function PairingCard({
         <ScrollView contentContainerStyle={styles.body}>
           <StatusRegion message={`${title}. ${message}`} style={styles.region}>
             <GlassSurface level={2} style={styles.summary}>
+              {/* Two tiles: Android squares the corners of a view that gets its
+                  background later. */}
               {failed ? (
                 <View
+                  key="failed"
                   style={[
                     styles.icon,
                     { backgroundColor: theme.colors.error + '20' },
@@ -59,7 +62,7 @@ export default function PairingCard({
                   />
                 </View>
               ) : (
-                <View style={styles.icon}>
+                <View key="connecting" style={styles.icon}>
                   <ActivityIndicator
                     size="large"
                     color={theme.colors.primaryDark}
