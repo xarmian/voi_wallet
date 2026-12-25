@@ -1,3 +1,4 @@
+import { AppState, type AppStateStatus } from 'react-native';
 import { beginHold, holdReleased } from '../holdRelease';
 
 const ends: (() => void)[] = [];
@@ -15,8 +16,23 @@ const watch = (maxMs?: number) => {
   return resolved;
 };
 
-beforeEach(() => jest.useFakeTimers());
+let appStateListeners: Set<(state: AppStateStatus) => void>;
+const appState = (state: AppStateStatus) =>
+  [...appStateListeners].forEach((listener) => listener(state));
+
+beforeEach(() => {
+  jest.useFakeTimers();
+  appStateListeners = new Set();
+  jest.spyOn(AppState, 'addEventListener').mockImplementation(((
+    _: string,
+    listener: (state: AppStateStatus) => void
+  ) => {
+    appStateListeners.add(listener);
+    return { remove: () => appStateListeners.delete(listener) };
+  }) as never);
+});
 afterEach(() => {
+  jest.restoreAllMocks();
   ends.splice(0).forEach((end) => end());
   jest.useRealTimers();
 });
@@ -100,4 +116,43 @@ it('releases everyone who waits when the touch ends', async () => {
   expect(one).toHaveBeenCalledTimes(1);
   expect(two).toHaveBeenCalledTimes(1);
   expect(jest.getTimerCount()).toBe(0);
+});
+
+// Android runs no timer in the background, so the limit does not help there.
+it('stops waiting when the app goes to the background', async () => {
+  begin();
+  const resolved = watch();
+  appState('inactive');
+  await flush();
+  expect(resolved).not.toHaveBeenCalled();
+  appState('background');
+  await flush();
+  expect(resolved).toHaveBeenCalledTimes(1);
+  expect(jest.getTimerCount()).toBe(0);
+  expect(appStateListeners.size).toBe(0);
+});
+
+it('does not wait while the app is in the background', async () => {
+  begin();
+  // jest.replaceProperty refuses it: the mock's currentState is a function.
+  const { currentState } = AppState;
+  AppState.currentState = 'background';
+  try {
+    const resolved = watch();
+    await flush();
+    expect(resolved).toHaveBeenCalledTimes(1);
+    expect(jest.getTimerCount()).toBe(0);
+  } finally {
+    AppState.currentState = currentState;
+  }
+});
+
+it('listens to the app only while it waits', async () => {
+  const end = begin();
+  const resolved = watch();
+  expect(appStateListeners.size).toBe(1);
+  end();
+  await flush();
+  expect(resolved).toHaveBeenCalledTimes(1);
+  expect(appStateListeners.size).toBe(0);
 });

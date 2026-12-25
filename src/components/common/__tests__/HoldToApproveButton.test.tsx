@@ -256,10 +256,11 @@ describe('the finger on the button', () => {
   // touch from the platform, but fireEvent leaves disabled buttons out.
   const touch = (
     name: 'onTouchStart' | 'onTouchEnd' | 'onTouchCancel',
-    touches?: unknown[]
+    touches?: unknown[],
+    changedTouches?: unknown[]
   ) =>
     act(() => {
-      target().props[name]?.({ nativeEvent: { touches } });
+      target().props[name]?.({ nativeEvent: { touches, changedTouches } });
     });
   const watch = () => {
     const released = jest.fn();
@@ -270,7 +271,7 @@ describe('the finger on the button', () => {
 
   it('stays registered when the hold completes, the button turns disabled and on press-out alone', async () => {
     const view = await render(button());
-    await touch('onTouchStart', [finger]);
+    await touch('onTouchStart', [finger], [finger]);
     await fireEvent(target(), 'pressIn');
     const released = watch();
     await advance(950);
@@ -288,7 +289,7 @@ describe('the finger on the button', () => {
     'is released on %s',
     async (name) => {
       await render(button());
-      await touch('onTouchStart', [finger]);
+      await touch('onTouchStart', [finger], [finger]);
       const released = watch();
       await settle();
       expect(released).not.toHaveBeenCalled();
@@ -299,7 +300,7 @@ describe('the finger on the button', () => {
 
   it('is released when the button is removed', async () => {
     const view = await render(button());
-    await touch('onTouchStart', [finger]);
+    await touch('onTouchStart', [finger], [finger]);
     const released = watch();
     await settle();
     expect(released).not.toHaveBeenCalled();
@@ -310,21 +311,33 @@ describe('the finger on the button', () => {
 
   it('waits for both of two fingers and leaves nothing registered', async () => {
     await render(button());
-    await touch('onTouchStart', [finger]);
-    await touch('onTouchStart', [finger, secondFinger]);
+    await touch('onTouchStart', [finger], [finger]);
+    await touch('onTouchStart', [finger, secondFinger], [secondFinger]);
     const released = watch();
-    await touch('onTouchEnd', [secondFinger]);
+    await touch('onTouchEnd', [secondFinger], [finger]);
     expect(released).not.toHaveBeenCalled();
-    await touch('onTouchEnd', []);
+    await touch('onTouchEnd', [], [secondFinger]);
     expect(released).toHaveBeenCalledTimes(1);
     const later = watch();
     await settle();
     expect(later).toHaveBeenCalledTimes(1);
   });
 
+  // iOS lists every finger on the screen, and tells the button only about the
+  // ones that went down on it.
+  it('does not wait for a finger that rests elsewhere on the screen', async () => {
+    await render(button());
+    await touch('onTouchStart', [secondFinger, finger], [finger]);
+    const released = watch();
+    await settle();
+    expect(released).not.toHaveBeenCalled();
+    await touch('onTouchEnd', [secondFinger], [finger]);
+    expect(released).toHaveBeenCalledTimes(1);
+  });
+
   it('is released by an end without a list of touches', async () => {
     await render(button());
-    await touch('onTouchStart', [finger]);
+    await touch('onTouchStart', [finger], [finger]);
     const released = watch();
     await settle();
     expect(released).not.toHaveBeenCalled();
@@ -336,7 +349,7 @@ describe('the finger on the button', () => {
     jest.replaceProperty(Platform, 'OS', 'web');
     await render(button());
     expect(target().props.onTouchStart).toBeUndefined();
-    await touch('onTouchStart', [finger]);
+    await touch('onTouchStart', [finger], [finger]);
     const released = watch();
     await settle();
     expect(released).toHaveBeenCalledTimes(1);

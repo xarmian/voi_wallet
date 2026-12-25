@@ -61,6 +61,7 @@ export function HoldToApproveButton({
   const pressing = useRef(false);
   const touchPending = useRef(false);
   const endTouch = useRef<(() => void) | undefined>(undefined);
+  const fingers = useRef(new Set<number>());
   const confirm = useRef(onConfirm);
 
   // Keep the latest handler without restarting a hold on the same request.
@@ -146,14 +147,23 @@ export function HoldToApproveButton({
     return activate();
   };
 
-  // Follows the finger itself: press-out also fires when the finger slides off
-  // the button while it is still down.
-  const touchStart = () => {
+  // Follows the fingers themselves: press-out also fires when a finger slides
+  // off the button while it is still down. Only the ones that went down on the
+  // button count: iOS never tells it about the end of another one.
+  const touchStart = ({ nativeEvent }: GestureResponderEvent) => {
+    nativeEvent.changedTouches?.forEach(({ identifier }) =>
+      fingers.current.add(identifier)
+    );
     endTouch.current ??= beginHold();
   };
 
-  const touchEnd = (event: GestureResponderEvent) => {
-    if (event?.nativeEvent?.touches?.length) return;
+  const touchEnd = ({ nativeEvent }: GestureResponderEvent) => {
+    const { touches, changedTouches } = nativeEvent;
+    changedTouches?.forEach(({ identifier }) =>
+      fingers.current.delete(identifier)
+    );
+    if (!changedTouches || !touches?.length) fingers.current.clear();
+    if (fingers.current.size > 0) return;
     endTouch.current?.();
     endTouch.current = undefined;
   };

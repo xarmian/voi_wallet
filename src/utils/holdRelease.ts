@@ -1,3 +1,5 @@
+import { AppState } from 'react-native';
+
 /**
  * Whether a finger is still on a hold button.
  *
@@ -21,17 +23,24 @@ export function beginHold(): () => void {
 
 /**
  * Resolves at once when no touch is registered, else when the last one ends.
- * Never waits longer than `maxMs`, in case the end of a touch is lost.
+ * Never waits longer than `maxMs`, in case the end of a touch is lost, and not
+ * while the app is in the background, where Android runs no timer.
  */
 export function holdReleased(maxMs = 5000): Promise<void> {
-  if (touches.size === 0) return Promise.resolve();
+  if (touches.size === 0 || AppState.currentState === 'background') {
+    return Promise.resolve();
+  }
   return new Promise((resolve) => {
     const release = () => {
       clearTimeout(timer);
+      appState.remove();
       waiting.delete(release);
       resolve();
     };
     const timer = setTimeout(release, maxMs);
+    const appState = AppState.addEventListener('change', (state) => {
+      if (state === 'background') release();
+    });
     waiting.add(release);
   });
 }
