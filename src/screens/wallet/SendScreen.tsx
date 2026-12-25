@@ -354,9 +354,16 @@ function SendForm() {
     setEstimatedFee(0);
   };
 
+  // Stops the request's amount from being filled in once another asset is
+  // picked: its lookup may still be running.
+  const dropRequestedAmount = useRef<() => void>(() => {});
+
   // Pre-fill form fields from payment request parameters
   useEffect(() => {
     let cancelled = false;
+    dropRequestedAmount.current = () => {
+      cancelled = true;
+    };
     if (prefilledRouteKey.current !== optionRouteKey) {
       const isFirstRun = prefilledRouteKey.current === null;
       prefilledRouteKey.current = optionRouteKey;
@@ -1799,6 +1806,8 @@ function SendForm() {
                           routeKey: optionRouteKey,
                           option: { networkId, assetId },
                         });
+                        dropRequestedAmount.current();
+                        setRequestedAmountMissing(false);
                         setAmount(''); // Clear amount when switching assets
                         clearFeeEstimate();
                       }}

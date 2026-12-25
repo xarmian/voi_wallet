@@ -2080,4 +2080,36 @@ describe('a requested token amount that cannot be filled in', () => {
     await act(async () => fail(new Error('timeout')));
     expect(screen.queryByText(MISSING)).toBeNull();
   });
+
+  const pickNative = async (screen: Awaited<ReturnType<typeof render>>) => {
+    await fireEvent.press(screen.getByTestId(`asset-option-${VOI}-0`));
+    await settle();
+  };
+
+  it('a requested amount found after another token is picked is not filled in', async () => {
+    let find!: (info: unknown) => void;
+    mockGetAssetInfo.mockReturnValue(
+      new Promise((resolve) => {
+        find = resolve;
+      })
+    );
+    mockRouteParams = request;
+    const screen = await render(<SendScreen />);
+    await settle();
+    await pickNative(screen);
+    await act(async () => find({ params: { decimals: 6 } }));
+    await settle();
+    expect(screen.getByPlaceholderText(/^0/).props.value).toBe('');
+    expect(screen.queryByText(MISSING)).toBeNull();
+  });
+
+  it('the message goes away when another token is picked', async () => {
+    mockGetAssetInfo.mockRejectedValue(new Error('timeout'));
+    mockRouteParams = request;
+    const screen = await render(<SendScreen />);
+    await settle();
+    expect(screen.getByText(MISSING)).toBeTruthy();
+    await pickNative(screen);
+    expect(screen.queryByText(MISSING)).toBeNull();
+  });
 });
