@@ -36,8 +36,7 @@ export function pairingCopy(state: NonNullable<V1PairingState>): {
       }
     : {
         title: 'No answer from the website',
-        message:
-          'Try again, or go back to the website and open the link again.',
+        message: 'Go back to the website and start connecting again there.',
       };
 }
 

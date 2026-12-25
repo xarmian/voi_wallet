@@ -175,7 +175,7 @@ it.each([
   [
     UNANSWERED,
     'No answer from the website',
-    'Try again, or go back to the website and open the link again.',
+    'Go back to the website and start connecting again there.',
   ],
 ])(
   'says why %j ended, tries again and closes',
