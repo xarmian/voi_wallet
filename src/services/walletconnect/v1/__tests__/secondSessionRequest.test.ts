@@ -152,11 +152,9 @@ describe('a later session request on the same connection', () => {
   });
 
   it('leaves the topic of the first request as it was', async () => {
-    const topicOf = () =>
-      (client as unknown as { handshakeTopic: string }).handshakeTopic;
     await client.approveSession(['ADDR'], undefined, REQUEST_ID);
     await send(client.getSessionData()!.clientId, sessionRequest());
-    expect(topicOf()).toBe(HANDSHAKE_TOPIC);
+    expect(client.getSessionData()!.handshakeTopic).toBe(HANDSHAKE_TOPIC);
   });
 
   it('another connection serves its own request, and this one keeps its peer', async () => {
