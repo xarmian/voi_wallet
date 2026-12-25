@@ -545,10 +545,17 @@ export default function NotificationSettingsScreen() {
             'Push notifications have been enabled for this account'
           );
         }
-      } else {
+      } else if (
+        (await notificationService.getPermissionState()).status !== 'granted'
+      ) {
         Alert.alert(
           'Permission Required',
           'Please enable notifications in your device settings to receive push notifications.'
+        );
+      } else {
+        Alert.alert(
+          'Error',
+          'Failed to enable notifications. Please try again.'
         );
       }
     } catch (error) {
@@ -755,6 +762,30 @@ export default function NotificationSettingsScreen() {
               }}
               disabled={isSaving || subscription === 'unknown'}
             />
+            {subscription === 'unknown' && (
+              <View style={styles.deviceSettingsNotice}>
+                <View style={styles.deviceSettingsNoticeRow}>
+                  <Ionicons
+                    name="information-circle"
+                    size={16}
+                    color={theme.colors.warning}
+                    style={{ marginRight: theme.spacing.xs }}
+                  />
+                  <Text style={styles.deviceSettingsNoticeText}>
+                    Couldn&apos;t check whether notifications are on for this
+                    account.
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  onPress={loadPreferences}
+                  style={styles.openSettingsButton}
+                  accessibilityRole="button"
+                  accessibilityLabel="Retry"
+                >
+                  <Text style={styles.openSettingsButtonText}>Retry</Text>
+                </TouchableOpacity>
+              </View>
+            )}
             {blockedInDeviceSettings && (
               <View style={styles.deviceSettingsNotice}>
                 <View style={styles.deviceSettingsNoticeRow}>
