@@ -8,9 +8,9 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import * as Clipboard from 'expo-clipboard';
 import { Ionicons } from '@/components/common/Ionicons';
 
+import { copyToClipboard } from '@/utils/clipboard';
 import { LedgerAccountDiscoveryResult } from '@/types/wallet';
 import { LedgerDeviceInfo } from '@/services/ledger/transport';
 import { Theme } from '@/constants/themes';
@@ -46,7 +46,7 @@ const LedgerAccountPreview: React.FC<LedgerAccountPreviewProps> = ({
 
   const handleCopyAddress = () => {
     if (account) {
-      Clipboard.setStringAsync(account.address).catch(() => undefined);
+      void copyToClipboard(account.address, 'Address copied to clipboard');
     }
   };
 

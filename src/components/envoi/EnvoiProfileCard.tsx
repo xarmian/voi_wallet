@@ -134,6 +134,7 @@ const SocialLinkButton: React.FC<SocialLinkProps> = ({ platform, url }) => {
     noteSelfOpenedLink(url);
     Linking.openURL(url).catch((err) => {
       console.error('Failed to open URL:', err);
+      Alert.alert('Error', 'Unable to open this link.');
     });
   };
 

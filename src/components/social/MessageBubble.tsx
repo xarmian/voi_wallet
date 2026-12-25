@@ -141,6 +141,7 @@ export default function MessageBubble({
       Alert.alert('Copied', 'Transaction ID copied to clipboard');
     } catch (error) {
       console.error('Failed to copy:', error);
+      Alert.alert('Error', 'Failed to copy to clipboard');
     }
   }, [message.id]);
 
@@ -150,6 +151,7 @@ export default function MessageBubble({
       Alert.alert('Copied', 'Message copied to clipboard');
     } catch (error) {
       console.error('Failed to copy:', error);
+      Alert.alert('Error', 'Failed to copy to clipboard');
     }
   }, [message.content]);
 

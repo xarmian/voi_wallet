@@ -6,6 +6,7 @@ import {
   StyleSheet,
   TouchableOpacity,
   Linking,
+  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRoute, useNavigation, RouteProp } from '@react-navigation/native';
@@ -84,10 +85,11 @@ export default function TransactionResultScreen() {
       params.transactionId,
       params.networkId as NetworkId | undefined
     );
-    const supported = await Linking.canOpenURL(url);
-
-    if (supported) {
+    try {
       await Linking.openURL(url);
+    } catch (error) {
+      console.error('Failed to open explorer:', error);
+      Alert.alert('Error', 'Unable to open explorer link.');
     }
   };
 

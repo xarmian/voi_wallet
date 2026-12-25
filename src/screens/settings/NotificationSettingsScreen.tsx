@@ -804,6 +804,10 @@ export default function NotificationSettingsScreen() {
                   onPress={() => {
                     Linking.openSettings().catch((error: unknown) => {
                       console.warn('Failed to open device settings:', error);
+                      Alert.alert(
+                        'Error',
+                        'Unable to open your device settings.'
+                      );
                     });
                   }}
                   style={styles.openSettingsButton}

@@ -168,6 +168,21 @@ it('shows the device-settings notice when denied and the app cannot ask again; O
   expect(Linking.openSettings).toHaveBeenCalledTimes(1);
 });
 
+it('says when the device settings could not be opened', async () => {
+  mockGetPermissionState.mockResolvedValue({
+    status: 'denied',
+    canAskAgain: false,
+  });
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  jest.mocked(Linking.openSettings).mockRejectedValue(new Error('no'));
+  const view = await mount();
+  await fireEvent.press(view.getByRole('button', { name: 'Open Settings' }));
+  expect(alert.mock.calls).toEqual([
+    ['Error', 'Unable to open your device settings.'],
+  ]);
+});
+
 it.each([
   ['granted', true],
   ['undetermined', true],

@@ -3,7 +3,7 @@
 // doing: when the OS hands it back it must not count as a link from a dApp.
 import React from 'react';
 import { makeAddress } from '@/__tests__/fixtures/algorand';
-import { Linking } from 'react-native';
+import { Alert, Linking } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { fireEvent, render } from '@testing-library/react-native';
 import EnvoiProfileCard from '../EnvoiProfileCard';
@@ -80,6 +80,24 @@ it('a wallet link in a profile, opened and handed back by the OS, marks nothing'
   expect(openURL).toHaveBeenCalledTimes(1);
   expect(openURL).toHaveBeenCalledWith(WAKE_LINK);
   expect(arrivedByLink(requestRef)).toBe(false);
+});
+
+it('says when a profile link could not be opened', async () => {
+  jest.spyOn(console, 'error').mockImplementation(() => {});
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  jest.spyOn(Linking, 'openURL').mockRejectedValue(new Error('no app'));
+  const view = await render(
+    <EnvoiProfileCard
+      address={ADDRESS}
+      envoiProfile={{
+        name: 'someone.voi',
+        address: ADDRESS,
+        socialLinks: { url: 'https://example.org' },
+      }}
+    />
+  );
+  await fireEvent.press(view.getByLabelText('Open url link'));
+  expect(alert.mock.calls).toEqual([['Error', 'Unable to open this link.']]);
 });
 
 it('keeps the Envoi profile and short address for an ordinary recipient', async () => {

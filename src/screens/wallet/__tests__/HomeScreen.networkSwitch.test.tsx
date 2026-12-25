@@ -16,7 +16,7 @@
  */
 
 import React from 'react';
-import { AccessibilityInfo, StyleSheet } from 'react-native';
+import { AccessibilityInfo, Alert, StyleSheet } from 'react-native';
 import { act, fireEvent, render, within } from '@testing-library/react-native';
 
 const VOI = 'voi-mainnet';
@@ -333,10 +333,15 @@ jest.mock('@/components/assets/AssetOptInModal', () => ({
   __esModule: true,
   default: () => null,
 }));
-jest.mock('@/components/assets/AssetFilterModal', () => ({
-  __esModule: true,
-  default: () => null,
-}));
+jest.mock('@/components/assets/AssetFilterModal', () => {
+  const { Text: RNText } = require('react-native');
+  return {
+    __esModule: true,
+    default: ({ onReset }: { onReset: () => void }) => (
+      <RNText onPress={onReset}>reset-filter</RNText>
+    ),
+  };
+});
 jest.mock('@/components/claimable/ClaimableBanner', () => {
   const { Text: RNText } = require('react-native');
   return {
@@ -1422,4 +1427,21 @@ describe('the asset list', () => {
       StyleSheet.flatten(host.props.contentContainerStyle).flexGrow
     ).toBeUndefined();
   });
+});
+
+it('says when the asset filter could not be reset', async () => {
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const resetAssetFilterSettings = jest.fn(async () => {});
+  useWalletStore.setState({ resetAssetFilterSettings });
+  const view = await render(<HomeScreen />);
+  await fireEvent.press(view.getByText('reset-filter'));
+  expect(resetAssetFilterSettings).toHaveBeenCalledTimes(1);
+  expect(alert).not.toHaveBeenCalled();
+
+  resetAssetFilterSettings.mockRejectedValueOnce(new Error('disk full'));
+  await fireEvent.press(view.getByText('reset-filter'));
+  expect(alert.mock.calls).toEqual([
+    ['Error', "Couldn't reset your filters. Please try again."],
+  ]);
+  alert.mockRestore();
 });

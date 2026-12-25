@@ -1061,7 +1061,11 @@ export default function HomeScreen() {
   };
 
   const handleResetAssetFilter = async () => {
-    await resetAssetFilterSettings();
+    try {
+      await resetAssetFilterSettings();
+    } catch {
+      Alert.alert('Error', "Couldn't reset your filters. Please try again.");
+    }
   };
 
   const formatAddress = (address: string) => {

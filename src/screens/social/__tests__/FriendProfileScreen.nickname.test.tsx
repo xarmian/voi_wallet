@@ -2,11 +2,18 @@ import React from 'react';
 
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import algosdk from 'algosdk';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { runWipeResets } from '@/services/wipe/gate';
 import { useFriendsStore } from '@/store/friendsStore';
 import FriendProfileScreen from '../FriendProfileScreen';
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
   setItem: jest.fn(),
+  getItem: jest.fn(async () => null),
+}));
+const mockToast = jest.fn();
+jest.mock('@/utils/outcomeToast', () => ({
+  showOutcomeToast: (params: unknown) => mockToast(params),
 }));
 jest.mock('@/services/envoi', () => ({}));
 jest.mock('@/services/network', () => ({}));
@@ -162,5 +169,63 @@ it('hides messaging and moved Envoi names and sends the NFD name on Algorand', a
       label: 'alice.algo',
       networkId: 'algorand-mainnet',
     },
+  });
+});
+
+describe('text typed before leaving that could not be saved', () => {
+  const setItem = AsyncStorage.setItem as jest.Mock;
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  beforeEach(() => {
+    mockToast.mockClear();
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    setItem.mockRejectedValue(new Error('disk full'));
+  });
+  afterEach(() => {
+    setItem.mockReset();
+    jest.restoreAllMocks();
+  });
+  const fields = [
+    ['Your nickname', 'Mom', "Couldn't save the nickname"],
+    ['Notes', 'Met in Lisbon', "Couldn't save your notes"],
+  ] as const;
+  const type = async (field: string, text: string) => {
+    const view = await render(<FriendProfileScreen />);
+    const input =
+      field === 'Notes'
+        ? view.getByPlaceholderText('Add details about this friend')
+        : view.getByLabelText(field);
+    await fireEvent.changeText(input, text);
+    return view;
+  };
+
+  it.each(fields)('%s says so', async (field, text, message) => {
+    const view = await type(field, text);
+    await view.unmount();
+    await settle();
+    expect(mockToast.mock.calls).toEqual([
+      [expect.objectContaining({ type: 'error', text1: message })],
+    ]);
+  });
+
+  it.each(fields)(
+    '%s says nothing for a friend who was removed',
+    async (field, text) => {
+      const view = await type(field, text);
+      useFriendsStore.setState({ friends: [] });
+      await view.unmount();
+      await settle();
+      expect(mockToast).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(fields)('%s says nothing after a wipe', async (field, text) => {
+    const view = await type(field, text);
+    runWipeResets();
+    (AsyncStorage.getItem as jest.Mock).mockRejectedValueOnce(
+      new Error('read failed')
+    );
+    await view.unmount();
+    await settle();
+    expect(mockToast).not.toHaveBeenCalled();
   });
 });
