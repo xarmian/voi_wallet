@@ -2,6 +2,7 @@ import React from 'react';
 import { AccessibilityInfo, Platform, Text } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { Easing, ReduceMotion, withTiming } from 'react-native-reanimated';
+import { holdReleased } from '@/utils/holdRelease';
 import { HoldToApproveButton } from '../HoldToApproveButton';
 
 jest.mock('@/contexts/ThemeContext', () => ({
@@ -246,4 +247,98 @@ it('uses the latest handler at 950 ms for the same request', async () => {
   await advance(1);
   expect(latest).toHaveBeenCalledTimes(1);
   expect(confirm).not.toHaveBeenCalled();
+});
+
+describe('the finger on the button', () => {
+  const finger = { identifier: 0 };
+  const secondFinger = { identifier: 1 };
+  // The handler is called directly: a disabled button still gets the end of a
+  // touch from the platform, but fireEvent leaves disabled buttons out.
+  const touch = (
+    name: 'onTouchStart' | 'onTouchEnd' | 'onTouchCancel',
+    touches?: unknown[]
+  ) =>
+    act(() => {
+      target().props[name]?.({ nativeEvent: { touches } });
+    });
+  const watch = () => {
+    const released = jest.fn();
+    void holdReleased().then(released);
+    return released;
+  };
+  const settle = () => act(async () => {});
+
+  it('stays registered when the hold completes, the button turns disabled and on press-out alone', async () => {
+    const view = await render(button());
+    await touch('onTouchStart', [finger]);
+    await fireEvent(target(), 'pressIn');
+    const released = watch();
+    await advance(950);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(released).not.toHaveBeenCalled();
+    await fireEvent(target(), 'pressOut');
+    expect(released).not.toHaveBeenCalled();
+    await view.rerender(button(true));
+    expect(released).not.toHaveBeenCalled();
+    await touch('onTouchEnd', []);
+    expect(released).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['onTouchEnd', 'onTouchCancel'] as const)(
+    'is released on %s',
+    async (name) => {
+      await render(button());
+      await touch('onTouchStart', [finger]);
+      const released = watch();
+      await settle();
+      expect(released).not.toHaveBeenCalled();
+      await touch(name, []);
+      expect(released).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it('is released when the button is removed', async () => {
+    const view = await render(button());
+    await touch('onTouchStart', [finger]);
+    const released = watch();
+    await settle();
+    expect(released).not.toHaveBeenCalled();
+    await view.unmount();
+    await settle();
+    expect(released).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for both of two fingers and leaves nothing registered', async () => {
+    await render(button());
+    await touch('onTouchStart', [finger]);
+    await touch('onTouchStart', [finger, secondFinger]);
+    const released = watch();
+    await touch('onTouchEnd', [secondFinger]);
+    expect(released).not.toHaveBeenCalled();
+    await touch('onTouchEnd', []);
+    expect(released).toHaveBeenCalledTimes(1);
+    const later = watch();
+    await settle();
+    expect(later).toHaveBeenCalledTimes(1);
+  });
+
+  it('is released by an end without a list of touches', async () => {
+    await render(button());
+    await touch('onTouchStart', [finger]);
+    const released = watch();
+    await settle();
+    expect(released).not.toHaveBeenCalled();
+    await touch('onTouchEnd');
+    expect(released).toHaveBeenCalledTimes(1);
+  });
+
+  it('is not registered on web', async () => {
+    jest.replaceProperty(Platform, 'OS', 'web');
+    await render(button());
+    expect(target().props.onTouchStart).toBeUndefined();
+    await touch('onTouchStart', [finger]);
+    const released = watch();
+    await settle();
+    expect(released).toHaveBeenCalledTimes(1);
+  });
 });

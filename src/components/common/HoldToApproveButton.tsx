@@ -20,6 +20,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useTheme } from '@/contexts/ThemeContext';
 import { motionTiming, useMotion } from '@/hooks/useMotion';
+import { beginHold } from '@/utils/holdRelease';
 import { Ionicons } from './Ionicons';
 
 interface HoldToApproveButtonProps {
@@ -59,6 +60,7 @@ export function HoldToApproveButton({
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pressing = useRef(false);
   const touchPending = useRef(false);
+  const endTouch = useRef<(() => void) | undefined>(undefined);
   const confirm = useRef(onConfirm);
 
   // Keep the latest handler without restarting a hold on the same request.
@@ -67,6 +69,14 @@ export function HoldToApproveButton({
   }, [onConfirm]);
 
   useLayoutEffect(() => () => clearTimeout(hintTimer.current), []);
+
+  useLayoutEffect(
+    () => () => {
+      endTouch.current?.();
+      endTouch.current = undefined;
+    },
+    []
+  );
 
   useLayoutEffect(() => {
     return () => {
@@ -136,6 +146,18 @@ export function HoldToApproveButton({
     return activate();
   };
 
+  // Follows the finger itself: press-out also fires when the finger slides off
+  // the button while it is still down.
+  const touchStart = () => {
+    endTouch.current ??= beginHold();
+  };
+
+  const touchEnd = (event: GestureResponderEvent) => {
+    if (event?.nativeEvent?.touches?.length) return;
+    endTouch.current?.();
+    endTouch.current = undefined;
+  };
+
   return (
     <Pressable
       testID={testID}
@@ -149,6 +171,9 @@ export function HoldToApproveButton({
         if (nativeEvent.actionName === 'activate') return activate();
       }}
       disabled={disabled}
+      onTouchStart={web ? undefined : touchStart}
+      onTouchEnd={web ? undefined : touchEnd}
+      onTouchCancel={web ? undefined : touchEnd}
       onPressIn={web ? undefined : start}
       onPressOut={web ? undefined : pressOut}
       onPress={web ? activate : press}
