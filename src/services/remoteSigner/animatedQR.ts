@@ -280,6 +280,20 @@ export class AnimatedQRService {
   }
 
   /**
+   * Whether two multipart UR frames carry parts of the same payload
+   */
+  static isSamePayload(first: string, second: string): boolean {
+    try {
+      // The decoder refuses a part whose checksum or size differs from the first.
+      const decoder = new URDecoder();
+      decoder.receivePart(first.toLowerCase());
+      return decoder.receivePart(second.toLowerCase());
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * Decode a single-part UR directly without using the fountain code decoder
    *
    * @param content - The UR frame content (e.g., "ur:bytes/...")

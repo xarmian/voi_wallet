@@ -154,3 +154,49 @@ it('gives the payload to an onScan that was passed during the scan', async () =>
   expect(second).toHaveBeenCalledTimes(1);
   expect(second).toHaveBeenCalledWith(payload);
 });
+
+describe('when onScan does not accept the code', () => {
+  it('ignores the same animated code and reads the next one', async () => {
+    const wrong = AnimatedQRService.encode(`wrong ${payload}`).frames;
+    const onScan = jest.fn((data: string) =>
+      data === payload ? undefined : (false as const)
+    );
+    const onProgress = jest.fn();
+    const view = await render(
+      <AnimatedQRScanner onScan={onScan} onProgress={onProgress} />
+    );
+    for (const frame of wrong) await scan(view, frame);
+    expect(onScan).toHaveBeenCalledTimes(1);
+    expect(view.queryByText('Receiving animated QR...')).toBeNull();
+
+    onProgress.mockClear();
+    for (let i = 0; i < 3; i++)
+      for (const frame of wrong) await scan(view, frame);
+    expect(onScan).toHaveBeenCalledTimes(1);
+    expect(onProgress).not.toHaveBeenCalled();
+    expect(view.queryByText('Receiving animated QR...')).toBeNull();
+
+    for (const frame of frames) await scan(view, frame);
+    expect(onScan).toHaveBeenCalledTimes(2);
+    expect(onScan).toHaveBeenLastCalledWith(payload);
+  });
+
+  it('ignores the same static code and reads the next one', async () => {
+    const onScan = jest.fn((data: string) =>
+      data === 'right' ? undefined : (false as const)
+    );
+    const view = await render(<AnimatedQRScanner onScan={onScan} />);
+    for (let i = 0; i < 3; i++) await scan(view, 'wrong');
+    expect(onScan).toHaveBeenCalledTimes(1);
+    await scan(view, 'right');
+    expect(onScan).toHaveBeenCalledTimes(2);
+  });
+
+  it('still stops after an accepted code', async () => {
+    const onScan = jest.fn();
+    const view = await render(<AnimatedQRScanner onScan={onScan} />);
+    await scan(view, 'first');
+    await scan(view, 'second');
+    expect(onScan).toHaveBeenCalledTimes(1);
+  });
+});
