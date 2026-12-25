@@ -52,6 +52,8 @@ jest.mock('react-native-toast-message', () => ({
 }));
 
 import Toast from 'react-native-toast-message';
+import { notificationService } from '@/services/notifications';
+import { RequestQueue } from '@/services/walletconnect/requestQueue';
 import { WalletConnectV1Connections } from '@/services/walletconnect/v1';
 import {
   FakeWebSocket,
@@ -126,5 +128,85 @@ describe('a link that is opened while a v1 pairing is connecting', () => {
     ]);
     expect(nav.navigate).not.toHaveBeenCalled();
     expect(connections.getPairing()).toEqual({ phase: 'connecting' });
+  });
+
+  describe('or a notification that is tapped', () => {
+    const PAYEE = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAY5HFKQ';
+    const PAYMENT = `algorand://${PAYEE}?amount=1`;
+    const APP_QUERY = 'algorand://app/123';
+    const tap = async () => {
+      const [[onTap]] = jest.mocked(
+        notificationService.setNotificationTapHandler
+      ).mock.calls;
+      await onTap!({ type: 'payment' }, 'tap-1');
+      await flush();
+    };
+    const navigations = () =>
+      nav.navigate.mock.calls.length + nav.dispatch.mock.calls.length;
+    beforeEach(async () => {
+      nav.navigate.mockReset();
+      nav.dispatch.mockReset();
+      service.setUnlockState(true);
+      await open(link('topic-a'));
+    });
+
+    it.each([
+      ['a payment link', () => open(PAYMENT)],
+      ['a link that is pushed over the app', () => open(APP_QUERY)],
+      ['a notification', tap],
+    ])('ends the pairing before %s opens', async (_name, follow) => {
+      const pairingThen: unknown[] = [];
+      const note = () => pairingThen.push(connections.getPairing());
+      nav.navigate.mockImplementation(note);
+      nav.dispatch.mockImplementation(note);
+      await follow();
+      expect(navigations()).toBe(1);
+      expect(pairingThen).toEqual([null]);
+      expect(bridge.sockets).toHaveLength(1);
+      expect(bridge.sockets[0].readyState).toBe(FakeWebSocket.CLOSED);
+    });
+
+    it('closes the card of a pairing that failed', async () => {
+      await connections.resetForWipe();
+      const target = globalThis as { WebSocket?: unknown };
+      const fake = target.WebSocket;
+      target.WebSocket = Object.assign(
+        () => {
+          throw new Error('Refused');
+        },
+        { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 }
+      );
+      await open(link('topic-b'));
+      target.WebSocket = fake;
+      expect(connections.getPairing()).toMatchObject({ phase: 'failed' });
+      await open(PAYMENT);
+      expect(connections.getPairing()).toBeNull();
+      expect(navigations()).toBe(1);
+    });
+
+    it('counts under the lock when it opens, not when it is tapped', async () => {
+      service.setUnlockState(false);
+      await tap();
+      expect(connections.getPairing()).toEqual({ phase: 'connecting' });
+      service.setUnlockState(true);
+      await flush();
+      expect(navigations()).toBe(1);
+      expect(connections.getPairing()).toBeNull();
+    });
+
+    it.each([
+      ['is not valid', 'algorand://nonsense'],
+      ['is refused while a request is open', PAYMENT],
+    ])('leaves the pairing when the link %s', async (_name, url) => {
+      if (url === PAYMENT)
+        jest.spyOn(RequestQueue.getInstance(), 'getSnapshot').mockReturnValue({
+          head: {},
+          result: null,
+          waiting: [],
+        } as unknown as ReturnType<RequestQueue['getSnapshot']>);
+      await open(url);
+      expect(navigations()).toBe(0);
+      expect(connections.getPairing()).toEqual({ phase: 'connecting' });
+    });
   });
 });

@@ -78,6 +78,7 @@ class FakeV1Connections extends EventEmitter {
   load = jest.fn(async () => {});
   wake = jest.fn((_topic: string) => false);
   getPairing = jest.fn((): V1PairingState => null);
+  cancelPairing = jest.fn();
   pair = jest.fn(async (_config: unknown) => 'connecting');
   rejectSession = jest.fn(
     async (_topic: string, _id: unknown, _message?: string) => {}

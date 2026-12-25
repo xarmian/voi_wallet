@@ -43,7 +43,7 @@ jest.mock('@/services/walletconnect', () => ({
 }));
 jest.mock('@/services/walletconnect/v1', () => ({
   WalletConnectV1Connections: {
-    getInstance: () => ({ getPairing: () => null }),
+    getInstance: () => ({ getPairing: () => null, cancelPairing: () => {} }),
   },
 }));
 

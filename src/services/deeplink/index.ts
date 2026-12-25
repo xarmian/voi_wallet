@@ -1662,6 +1662,10 @@ export class DeepLinkService {
       }
     }
 
+    // What the person asked for last wins: the card of a v1 pairing would cover
+    // the screen that opens now.
+    WalletConnectV1Connections.getInstance().cancelPairing();
+
     try {
       const rootState = this.navigationRef.getRootState();
       // A screen in a tab's stack: pushed onto the stack when it exists,
