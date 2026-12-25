@@ -154,7 +154,10 @@ export function HoldToApproveButton({
     nativeEvent.changedTouches?.forEach(({ identifier }) =>
       fingers.current.add(identifier)
     );
-    endTouch.current ??= beginHold();
+    // The new one first, so that a wait does not end between the two.
+    const end = beginHold();
+    endTouch.current?.();
+    endTouch.current = end;
   };
 
   const touchEnd = ({ nativeEvent }: GestureResponderEvent) => {
@@ -181,6 +184,9 @@ export function HoldToApproveButton({
         if (nativeEvent.actionName === 'activate') return activate();
       }}
       disabled={disabled}
+      // The end of a touch is lost with the view it began on, and a label may
+      // be replaced during a hold: the button takes the touches itself.
+      pointerEvents={web ? undefined : 'box-only'}
       onTouchStart={web ? undefined : touchStart}
       onTouchEnd={web ? undefined : touchEnd}
       onTouchCancel={web ? undefined : touchEnd}

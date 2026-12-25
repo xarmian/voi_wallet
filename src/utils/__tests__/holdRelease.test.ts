@@ -156,3 +156,17 @@ it('listens to the app only while it waits', async () => {
   expect(resolved).toHaveBeenCalledTimes(1);
   expect(appStateListeners.size).toBe(0);
 });
+
+it('forgets a touch whose end was lost, so that the next wait is short', async () => {
+  const lost = begin();
+  watch();
+  jest.advanceTimersByTime(5000);
+  const next = watch();
+  await flush();
+  expect(next).toHaveBeenCalledTimes(1);
+  begin();
+  const later = watch();
+  lost();
+  await flush();
+  expect(later).not.toHaveBeenCalled();
+});

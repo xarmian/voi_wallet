@@ -37,7 +37,11 @@ export function holdReleased(maxMs = 5000): Promise<void> {
       waiting.delete(release);
       resolve();
     };
-    const timer = setTimeout(release, maxMs);
+    const timer = setTimeout(() => {
+      // The end was lost: it must not delay the next request as well.
+      touches.clear();
+      release();
+    }, maxMs);
     const appState = AppState.addEventListener('change', (state) => {
       if (state === 'background') release();
     });
