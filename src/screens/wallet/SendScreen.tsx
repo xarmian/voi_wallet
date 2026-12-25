@@ -957,10 +957,8 @@ function SendForm() {
             // Parse Algorand payment URI
             const parsed = parseAlgorandUri(qrData);
             if (parsed && parsed.isValid && parsed.address) {
-              chooseRecipient({
-                address: parsed.address,
-                name: parsed.params.label,
-              });
+              // Its label is the payee's own text, not a resolved name.
+              chooseRecipient({ address: parsed.address });
 
               // If URI contains amount and matches our current asset context
               if (parsed.params.amount && parsed.params.asset) {
@@ -1146,10 +1144,12 @@ function SendForm() {
       return;
     }
 
-    // A new request can replace the form while this one is awaited below. Its
-    // review, errors and alerts then no longer belong on screen.
+    // While this request is awaited below, a new one can replace the form, or
+    // open in another tab. The review, errors and alerts of this one then no
+    // longer belong on screen.
     const pressedRouteKey = prefilledRouteKey.current;
-    const isReplaced = () => prefilledRouteKey.current !== pressedRouteKey;
+    const isLeft = () =>
+      prefilledRouteKey.current !== pressedRouteKey || !navigation.isFocused();
 
     // Set loading state
     setIsSending(true);
@@ -1194,7 +1194,7 @@ function SendForm() {
           activeAccount as unknown as WalletAccount
         );
 
-        if (isReplaced()) return;
+        if (isLeft()) return;
         if (validationErrors.length > 0) {
           Alert.alert('Transaction Error', validationErrors.join('\n'));
           return;
@@ -1251,7 +1251,7 @@ function SendForm() {
                 (funds) => funds.assetAmount !== null,
                 () => true
               ));
-          if (isReplaced()) return;
+          if (isLeft()) return;
           if (mayBeHeld) {
             Alert.alert(
               'Still loading',
@@ -1307,7 +1307,7 @@ function SendForm() {
         activeAccount as unknown as WalletAccount
       );
 
-      if (isReplaced()) return;
+      if (isLeft()) return;
       if (validationErrors.length > 0) {
         Alert.alert('Transaction Error', validationErrors.join('\n'));
         return;
@@ -1332,7 +1332,7 @@ function SendForm() {
       });
     } catch (error) {
       console.error('Error preparing transaction:', redactError(error));
-      if (isReplaced()) return;
+      if (isLeft()) return;
       // TASK-41: never surface the raw SDK/algod message here — it produces
       // strings like "TransactionPool.Remember: ... overspend ..." at the most
       // stressful moment in the app.

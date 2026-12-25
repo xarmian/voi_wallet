@@ -227,6 +227,7 @@ jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({
     navigate: mockNavigate,
     getState: () => ({ key: 'home-stack' }),
+    isFocused: () => true,
     goBack: mockGoBack,
     canGoBack: () => true,
     setParams: mockSetParams,
@@ -974,7 +975,7 @@ describe('options from the active account balance', () => {
     await screen.unmount();
   });
 
-  it('keeps showing the label of a scanned payment code as the name', async () => {
+  it('does not show the label of a scanned payment code as a resolved name', async () => {
     mockRouteParams = { qrResult: `voi://${PAYEE}?label=Shop` };
     const screen = await render(<SendScreen />);
     await act(async () => {
@@ -983,7 +984,8 @@ describe('options from the active account balance', () => {
     expect(screen.getByPlaceholderText('Enter address').props.value).toBe(
       PAYEE
     );
-    expect(screen.getByText('Resolved: Shop → AAAAAA...HFKQ')).toBeTruthy();
+    expect(screen.getByText('AAAAAA...HFKQ')).toBeTruthy();
+    expect(screen.queryByText(/Shop/)).toBeNull();
     await screen.unmount();
   });
 

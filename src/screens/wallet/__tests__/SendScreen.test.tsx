@@ -194,11 +194,13 @@ jest.mock('@/store/networkStore', () => ({
   useCurrentNetworkConfig: () => mockNetworkConfigs[mockCurrentNetwork],
 }));
 
+let mockIsFocused = true;
 jest.mock('@react-navigation/native', () => ({
   useRoute: () => ({ key: 'send-route', params: mockRouteParams }),
   useNavigation: () => ({
     navigate: mockNavigate,
     getState: () => ({ key: 'home-stack' }),
+    isFocused: () => mockIsFocused,
     goBack: jest.fn(),
     setParams: jest.fn(),
     dispatch: jest.fn(),
@@ -358,6 +360,7 @@ function makeDeferred<T>() {
 }
 
 beforeEach(() => {
+  mockIsFocused = true;
   mockActiveAccount = { id: 'a1', address: 'ADDR_VOI' };
   mockCurrentNetwork = VOI;
   mockRouteParams = undefined;
@@ -1004,13 +1007,12 @@ describe('SendScreen: a new payment request replaces the previous one', () => {
     });
   });
 
-  it('re-resolves the recipient when the new link names the same one', async () => {
+  it('keeps the recipient, without a lookup, when the new link names the same one', async () => {
     mockActiveAccount = { id: 'a1', address: 'ADDR_VOI', type: 'standard' };
     mockBalances[VOI] = bal(VOI, 5_000_000n, 900_000n);
     mockAlgodAmounts = { [VOI]: 5_000_000n, [ALGO]: 3_000_000n };
-    jest
-      .mocked(require('@/utils/address').resolveAddressOrName)
-      .mockImplementation(async (input: string) => input);
+    const lookup = jest.mocked(require('@/utils/address').resolveAddressOrName);
+    lookup.mockClear();
     mockRouteParams = { recipient: RECIPIENT_A, amount: '100000' };
     const screen = await render(<SendScreen />);
     await settle();
@@ -1025,7 +1027,7 @@ describe('SendScreen: a new payment request replaces the previous one', () => {
     });
     await settle();
 
-    // The address is resolved again, so Send is not left without a target.
+    expect(lookup).not.toHaveBeenCalled();
     const send = mockButtonPress.get('Send Transaction');
     expect(send).toBeDefined();
     await act(async () => {
@@ -1823,7 +1825,7 @@ describe('ASA NFT sends', () => {
     ['passes', []],
     ['finds an error', ['Recipient must opt-in to receive Ocean.']],
   ])(
-    'leaves the form to a payment link that arrives before the validation %s',
+    'opens nothing once another tab has the focus, when the validation %s',
     async (_result, errors) => {
       const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
       const view = await prepare();
@@ -1834,13 +1836,8 @@ describe('ASA NFT sends', () => {
       await act(async () => {
         void fireEvent.press(view.getByText('Send Transaction'));
       });
-      mockRouteParams = {
-        networkId: ALGO,
-        recipient: addressSpellings().canonical,
-        amount: '100000',
-        paymentRequest: true,
-      };
-      await view.rerender(<SendScreen />);
+      // A payment link opens in the Home tab; this form stays mounted in its own.
+      mockIsFocused = false;
       await act(async () => validation.resolve(errors));
       expect(mockNavigate).not.toHaveBeenCalled();
       expect(alert).not.toHaveBeenCalled();
