@@ -379,6 +379,29 @@ it.each(['load', 'noteSeen'] as const)(
     expect(coordinator.isOpen(ref)).toBe(false);
   }
 );
+it.each(['load', 'noteSeen'] as const)(
+  'DEFECT %s rejecting after the session has ended sends no answer',
+  async (step) => {
+    let fail!: (error: Error) => void;
+    jest.spyOn(store, step).mockImplementationOnce(
+      () =>
+        new Promise<never>((_resolve, reject) => {
+          fail = reject;
+        })
+    );
+    const admission = coordinator.admit(ref);
+    await flush();
+    await coordinator.onSessionEnded(ref.topic);
+    fail(new Error('store failed'));
+    expect(await admission).toEqual({
+      action: 'suppressed',
+      reason: 'handled',
+    });
+    expect(coordinator.isOpen(ref)).toBe(false);
+    expect(calls()).toBe(0);
+  }
+);
+
 it('DEFECT unavailable best-effort answer tolerates a rejecting transport', async () => {
   jest.spyOn(store, 'load').mockRejectedValueOnce(new Error('store failed'));
   transport.rejectRequestV2.mockRejectedValue(new Error('send failed'));

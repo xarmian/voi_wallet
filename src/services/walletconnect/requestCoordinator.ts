@@ -282,7 +282,9 @@ export class RequestCoordinator {
       this.armTimer(entry);
       return { action: 'show', ref, firstSeenMs, deadlineMs, source };
     } catch {
-      if (wasReset()) return { action: 'suppressed', reason: 'handled' };
+      // Closed meanwhile: its session has ended, or what closed it answers it.
+      if (wasReset() || this.closed.has(key))
+        return { action: 'suppressed', reason: 'handled' };
       await this.sendError(ref, 'timing-unknown');
       return { action: 'unavailable' };
     } finally {
