@@ -228,6 +228,8 @@ function SendForm() {
   const friends = useNetworkFriends(selectedNetworkId);
   const [recipientInputFocused, setRecipientInputFocused] = useState(false);
   const [amount, setAmount] = useState('');
+  // The open request asks for an amount that could not be converted.
+  const [requestedAmountMissing, setRequestedAmountMissing] = useState(false);
   const [note, setNote] = useState('');
   const [estimatedFee, setEstimatedFee] = useState<number>(0);
   const [isSending, setIsSending] = useState(false);
@@ -344,6 +346,7 @@ function SendForm() {
     if (prefilledRouteKey.current !== optionRouteKey) {
       const isFirstRun = prefilledRouteKey.current === null;
       prefilledRouteKey.current = optionRouteKey;
+      setRequestedAmountMissing(false);
       // React Navigation updates the params of an already-open Send in place,
       // so the previous request's values would otherwise stay next to the new
       // one. Params carrying only a scanned `qrResult` fill in a recipient for
@@ -390,11 +393,13 @@ function SendForm() {
               if (rawDecimals === undefined || rawDecimals === null) {
                 // Params unavailable (e.g. a 404 resolves to null): don't
                 // prefill a wrong-magnitude amount.
+                if (!cancelled) setRequestedAmountMissing(true);
                 return;
               }
               decimals = Number(rawDecimals);
             } catch {
               // Don't guess a wrong value: leave the field empty on failure.
+              if (!cancelled) setRequestedAmountMissing(true);
               return;
             }
           }
@@ -556,8 +561,10 @@ function SendForm() {
   const [accountBalanceRecord, setAccountBalanceRecord] = useState<{
     address: string;
     networkId: NetworkId;
-    balance: AccountBalance;
+    /** null when the balance could not be read. */
+    balance: AccountBalance | null;
   } | null>(null);
+  const [balanceAttempt, setBalanceAttempt] = useState(0);
 
   // The network this screen actually SENDS on: the active one. Options are
   // built for it only, so `selectedAsset` is always on it too. The same value
@@ -574,12 +581,13 @@ function SendForm() {
   // UNSAFE (0n) rather than as `minBalance = 0`. This check runs during render,
   // so no stale reserve can survive even a single render after the identity
   // changes (correctness does not depend on effect ordering).
-  const accountBalance: AccountBalance | null =
+  const currentBalanceRecord =
     accountBalanceRecord &&
     accountBalanceRecord.address === activeAccount?.address &&
     accountBalanceRecord.networkId === effectiveNetworkId
-      ? accountBalanceRecord.balance
+      ? accountBalanceRecord
       : null;
+  const accountBalance = currentBalanceRecord?.balance ?? null;
 
   // Load the single-network AccountBalance for the effective transaction network
   // so the native spendable/Max math can subtract this network's minimum-balance
@@ -601,7 +609,8 @@ function SendForm() {
   useEffect(() => {
     const address = activeAccount?.address;
     const networkId = effectiveNetworkId;
-    balanceIdentityRef.current = { address, networkId };
+    const identity = { address, networkId };
+    balanceIdentityRef.current = identity;
     if (!address) return;
 
     (async () => {
@@ -612,27 +621,23 @@ function SendForm() {
           );
         // Re-check identity after the await (do not trust the dep array): a newer
         // account/network selection may have superseded this run.
-        if (
-          balanceIdentityRef.current.address !== address ||
-          balanceIdentityRef.current.networkId !== networkId
-        ) {
-          return;
-        }
+        if (balanceIdentityRef.current !== identity) return;
         setAccountBalanceRecord({ address, networkId, balance });
       } catch (error) {
-        if (
-          balanceIdentityRef.current.address !== address ||
-          balanceIdentityRef.current.networkId !== networkId
-        ) {
-          return;
-        }
+        if (balanceIdentityRef.current !== identity) return;
         console.error(
           '[SendScreen] Failed to load account balance for spendable math:',
           redactError(error)
         );
+        setAccountBalanceRecord({ address, networkId, balance: null });
       }
     })();
-  }, [activeAccount?.address, effectiveNetworkId]);
+  }, [activeAccount?.address, effectiveNetworkId, balanceAttempt]);
+
+  const retryAccountBalance = () => {
+    setAccountBalanceRecord(null);
+    setBalanceAttempt((attempt) => attempt + 1);
+  };
 
   // Balance is already in assetOptions - no need to fetch separately
 
@@ -735,6 +740,13 @@ function SendForm() {
         (a.assetType === 'arc200' && a.contractId === effectiveAssetId)
     );
   };
+
+  // Without the balance and its reserve, no native amount can be judged or sent.
+  const sendsNativeToken =
+    !contextNftToken &&
+    (getCurrentAssetOption()?.assetId ?? effectiveAssetId ?? 0) === 0;
+  const nativeBalanceUnknown = sendsNativeToken && !accountBalance;
+  const nativeBalanceUnread = nativeBalanceUnknown && !!currentBalanceRecord;
 
   // The balance omits held assets whose details have not loaded, and counts
   // them. Until it is complete, an asset missing from it may still be held:
@@ -848,7 +860,7 @@ function SendForm() {
   // Inline (as-you-type) amount validation — mirrors the recipient inline-error
   // pattern. Exact BigInt comparison against the spendable base-unit amount.
   const amountError = React.useMemo<string | null>(() => {
-    if (!amount || assetStillLoading) return null;
+    if (!amount || assetStillLoading || nativeBalanceUnknown) return null;
     const option = getCurrentAssetOption();
     const isNative = option
       ? option.assetId === 0
@@ -865,7 +877,7 @@ function SendForm() {
     } catch {
       return 'Enter a valid amount';
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- deps hand-mirror the inputs of the helpers this memo calls (getCurrentAssetOption / getAssetDecimals / getSpendableBase): amount, accountBalance, estimatedFee, effectiveAssetId, selectedAsset, assetOptions; the memo reads assetStillLoading itself. `accountBalance` here is the identity-validated DERIVED value (it already folds in accountBalanceRecord, activeAccount.address and effectiveNetworkId), so listing it also covers the effective-network keying. Those helpers are read at the current commit; mirror any new read they gain here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- deps hand-mirror the inputs of the helpers this memo calls (getCurrentAssetOption / getAssetDecimals / getSpendableBase): amount, accountBalance, estimatedFee, effectiveAssetId, selectedAsset, assetOptions; the memo reads assetStillLoading and nativeBalanceUnknown itself. `accountBalance` here is the identity-validated DERIVED value (it already folds in accountBalanceRecord, activeAccount.address and effectiveNetworkId), so listing it also covers the effective-network keying. Those helpers are read at the current commit; mirror any new read they gain here.
   }, [
     amount,
     accountBalance,
@@ -874,6 +886,7 @@ function SendForm() {
     selectedAsset,
     assetOptions,
     assetStillLoading,
+    nativeBalanceUnknown,
   ]);
 
   // Removed problematic useEffect that was causing infinite balance reloading
@@ -1282,6 +1295,8 @@ function SendForm() {
         return;
       }
 
+      if (nativeBalanceUnknown) return;
+
       const amountInBaseUnits = convertAmountToBaseUnits(amount);
 
       // Determine asset type from assetOption (which now includes assetType)
@@ -1459,6 +1474,7 @@ function SendForm() {
                 !recipientAddress ||
                 (!contextNftToken && !amount) ||
                 !!amountError ||
+                nativeBalanceUnknown ||
                 isSending ||
                 (activeAccount?.type === AccountType.WATCH &&
                   (signingLoading || signingError || !watchCanSign))
@@ -1788,6 +1804,27 @@ function SendForm() {
                 </View>
                 {amountError && (
                   <Text style={styles.errorText}>{amountError}</Text>
+                )}
+                {requestedAmountMissing && (
+                  <Text style={styles.errorText}>
+                    {
+                      "The requested amount couldn't be filled in. Check it with the person who sent the request."
+                    }
+                  </Text>
+                )}
+                {nativeBalanceUnread && (
+                  <NoticeSurface tone="error" style={styles.watchNotice}>
+                    <Text style={styles.watchAccountWarningText}>
+                      {"Couldn't check your balance"}
+                    </Text>
+                    <TouchableOpacity
+                      style={styles.retry}
+                      accessibilityRole="button"
+                      onPress={retryAccountBalance}
+                    >
+                      <Text style={styles.watchAccountWarningText}>Retry</Text>
+                    </TouchableOpacity>
+                  </NoticeSurface>
                 )}
                 {getSpendableBase() > 0n && (
                   <TouchableOpacity

@@ -350,6 +350,7 @@ const bal = (
 
 const MAX_LABEL = 'Send maximum spendable amount';
 const AMOUNT_PLACEHOLDER = '0.000000';
+const BALANCE_UNREAD = "Couldn't check your balance";
 
 function makeDeferred<T>() {
   let resolve!: (value: T) => void;
@@ -579,10 +580,11 @@ describe('SendScreen native minimum-balance math (TASK-239)', () => {
     // Max is gone — NOT a figure derived from VOI's reserve.
     expect(screen.queryByLabelText(MAX_LABEL)).toBeNull();
 
-    // And the validator rejects any positive amount while spendable is 0n.
+    // The amount is not judged against a balance that is not known yet.
     const amountInput = screen.getByPlaceholderText(AMOUNT_PLACEHOLDER);
     await fireEvent.changeText(amountInput, '0.1');
-    expect(screen.queryByText(/exceeds spendable balance/i)).toBeTruthy();
+    expect(screen.queryByText(/exceeds spendable balance/i)).toBeNull();
+    expect(screen.queryByText(BALANCE_UNREAD)).toBeNull();
 
     // Once ALGO resolves, Max returns and the amount is within spendable again.
     await act(async () => {
@@ -1870,5 +1872,212 @@ describe('ASA NFT sends', () => {
     await send();
     expect(alert).toHaveBeenCalledWith('Transaction Error', message);
     expect(mockNavigate).not.toHaveBeenCalled();
+  });
+});
+
+describe('a native send while the balance is not known', () => {
+  const recipient = require('algosdk').generateAccount().addr.toString();
+  const open = async () => {
+    mockRouteParams = { recipient };
+    jest.mocked(resolveAddressOrName).mockResolvedValue(recipient);
+    const screen = await render(<SendScreen />);
+    await settle();
+    await fireEvent.changeText(
+      screen.getByPlaceholderText(AMOUNT_PLACEHOLDER),
+      '1'
+    );
+    await settle();
+    return screen;
+  };
+  const expectNoSend = async (screen: Awaited<ReturnType<typeof open>>) => {
+    expect(
+      screen.getByRole('button', { name: 'Send Transaction' })
+    ).toBeDisabled();
+    await act(async () => mockButtonPress.get('Send Transaction')?.());
+    expect(TransactionService.validateTransaction).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
+  };
+
+  beforeEach(() => {
+    mockAlgodAmounts = { [VOI]: 5_000_000n, [ALGO]: 3_000_000n };
+    jest.mocked(TransactionService.validateTransaction).mockClear();
+    jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    jest.mocked(resolveAddressOrName).mockResolvedValue('');
+    jest.restoreAllMocks();
+  });
+
+  it('says the balance could not be checked, and Retry reads it again', async () => {
+    const second = makeDeferred<AccountBalance>();
+    mockGetAccountBalance
+      .mockRejectedValueOnce(new Error('timeout'))
+      .mockReturnValueOnce(second.promise);
+    const screen = await open();
+
+    expect(screen.getByText(BALANCE_UNREAD)).toBeTruthy();
+    expect(screen.queryByText(/exceeds spendable balance/i)).toBeNull();
+    expect(screen.queryByLabelText(MAX_LABEL)).toBeNull();
+    await expectNoSend(screen);
+
+    await fireEvent.press(screen.getByText('Retry'));
+    expect(mockGetAccountBalance).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(BALANCE_UNREAD)).toBeNull();
+    expect(screen.queryByText(/exceeds spendable balance/i)).toBeNull();
+    await expectNoSend(screen);
+
+    await act(async () => second.resolve(bal(VOI, 5_000_000n, 900_000n)));
+    expect(screen.queryByText(BALANCE_UNREAD)).toBeNull();
+    expect(screen.getByLabelText(MAX_LABEL)).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: 'Send Transaction' })
+    ).not.toBeDisabled();
+  });
+
+  it('a late failure of the previous account changes nothing', async () => {
+    let failFirst!: (error: Error) => void;
+    mockGetAccountBalance.mockImplementation((_network, address: string) =>
+      address === 'ADDR_VOI'
+        ? new Promise((_, reject) => {
+            failFirst = reject;
+          })
+        : Promise.resolve(bal(VOI, 5_000_000n, 900_000n))
+    );
+    const screen = await open();
+    mockActiveAccount = { id: 'a2', address: 'ADDR_OTHER' };
+    await act(async () => {
+      await screen.rerender(<SendScreen />);
+    });
+    await settle();
+    expect(screen.getByLabelText(MAX_LABEL)).toBeTruthy();
+    await act(async () => failFirst(new Error('timeout')));
+    expect(screen.queryByText(BALANCE_UNREAD)).toBeNull();
+    expect(screen.getByLabelText(MAX_LABEL)).toBeTruthy();
+  });
+
+  it('a failure is not carried to the next account', async () => {
+    mockGetAccountBalance.mockImplementation((_network, address: string) =>
+      address === 'ADDR_VOI'
+        ? Promise.reject(new Error('timeout'))
+        : new Promise(() => {})
+    );
+    const screen = await open();
+    expect(screen.getByText(BALANCE_UNREAD)).toBeTruthy();
+    mockActiveAccount = { id: 'a2', address: 'ADDR_OTHER' };
+    await act(async () => {
+      await screen.rerender(<SendScreen />);
+    });
+    await settle();
+    expect(screen.queryByText(BALANCE_UNREAD)).toBeNull();
+    await expectNoSend(screen);
+  });
+
+  it('a failed read hides a balance read earlier for the same account', async () => {
+    mockGetAccountBalance
+      .mockResolvedValueOnce(bal(VOI, 5_000_000n, 900_000n))
+      .mockReturnValueOnce(new Promise(() => {}))
+      .mockRejectedValueOnce(new Error('timeout'));
+    const screen = await open();
+    expect(screen.getByLabelText(MAX_LABEL)).toBeTruthy();
+    for (const account of [
+      { id: 'a2', address: 'ADDR_OTHER' },
+      { id: 'a1', address: 'ADDR_VOI' },
+    ]) {
+      mockActiveAccount = account;
+      await act(async () => {
+        await screen.rerender(<SendScreen />);
+      });
+      await settle();
+    }
+    expect(screen.getByText(BALANCE_UNREAD)).toBeTruthy();
+    expect(screen.queryByLabelText(MAX_LABEL)).toBeNull();
+    await expectNoSend(screen);
+  });
+
+  it('does not concern a token, whose balance comes with the token', async () => {
+    mockGetAccountBalance.mockRejectedValue(new Error('timeout'));
+    mockSingleAssets = {
+      [`${VOI}:302190`]: {
+        assetId: 302190,
+        amount: 5_000_000n,
+        decimals: 6,
+        symbol: 'aUSDC',
+        name: 'aUSDC',
+        assetType: 'asa',
+      },
+    };
+    mockRouteParams = { recipient, networkId: VOI, asset: '302190' };
+    jest.mocked(resolveAddressOrName).mockResolvedValue(recipient);
+    const screen = await render(<SendScreen />);
+    await settle();
+    await fireEvent.changeText(screen.getByPlaceholderText(/^0\./), '1');
+    await settle();
+    expect(screen.queryByText(BALANCE_UNREAD)).toBeNull();
+    expect(
+      screen.getByRole('button', { name: 'Send Transaction' })
+    ).not.toBeDisabled();
+  });
+});
+
+describe('a requested token amount that cannot be filled in', () => {
+  const MISSING =
+    "The requested amount couldn't be filled in. Check it with the person who sent the request.";
+  const request = { networkId: VOI, asset: '12345', amount: '1000000' };
+
+  it.each([
+    ['the lookup fails', () => Promise.reject(new Error('timeout'))],
+    ['the token has no details', () => Promise.resolve(null)],
+  ])('says so when %s, and leaves the amount empty', async (_name, lookup) => {
+    mockGetAssetInfo.mockImplementation(lookup);
+    mockRouteParams = request;
+    const screen = await render(<SendScreen />);
+    await settle();
+    expect(screen.getByText(MISSING)).toBeTruthy();
+    expect(screen.getByPlaceholderText(/^0/).props.value).toBe('');
+
+    // The next request starts clean.
+    mockRouteParams = { ...request, asset: undefined };
+    await act(async () => {
+      await screen.rerender(<SendScreen />);
+    });
+    await settle();
+    expect(screen.queryByText(MISSING)).toBeNull();
+    expect(screen.getByDisplayValue('1')).toBeTruthy();
+  });
+
+  it('says nothing when the request has no amount or it was filled in', async () => {
+    mockGetAssetInfo.mockResolvedValue({ params: { decimals: 6 } });
+    mockRouteParams = request;
+    const screen = await render(<SendScreen />);
+    await settle();
+    expect(screen.getByDisplayValue('1')).toBeTruthy();
+    expect(screen.queryByText(MISSING)).toBeNull();
+    mockGetAssetInfo.mockRejectedValue(new Error('timeout'));
+    mockRouteParams = { networkId: VOI, asset: '12345' };
+    await act(async () => {
+      await screen.rerender(<SendScreen />);
+    });
+    await settle();
+    expect(screen.queryByText(MISSING)).toBeNull();
+  });
+
+  it("a previous request's late failure says nothing about the new one", async () => {
+    let fail!: (error: Error) => void;
+    mockGetAssetInfo.mockReturnValue(
+      new Promise((_, reject) => {
+        fail = reject;
+      })
+    );
+    mockRouteParams = request;
+    const screen = await render(<SendScreen />);
+    await settle();
+    mockRouteParams = { networkId: VOI, asset: '12345' };
+    await act(async () => {
+      await screen.rerender(<SendScreen />);
+    });
+    await settle();
+    await act(async () => fail(new Error('timeout')));
+    expect(screen.queryByText(MISSING)).toBeNull();
   });
 });
