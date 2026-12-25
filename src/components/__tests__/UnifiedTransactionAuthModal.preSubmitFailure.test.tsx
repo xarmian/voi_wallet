@@ -185,7 +185,11 @@ it('reports a refusal before submit to its caller once', async () => {
 });
 
 it('takes a new PIN and signs again after a software-auth error', async () => {
-  failWith(new Error('PIN required to access private key'));
+  failWith(
+    new Error(
+      'Transaction signing failed: PIN or passphrase required to access private key'
+    )
+  );
   const { onComplete, onCancel, typePin } = await open();
 
   await typePin();

@@ -85,6 +85,7 @@ import algosdk from 'algosdk';
 import * as platform from '@/platform';
 import { AccountSecureStorage } from '../AccountSecureStorage';
 import { SessionKeyVault } from '../SessionKeyVault';
+import { isSoftwareAuthError } from '../authErrors';
 import { encryptKeyEnvelopeV2, KeyEnvelopeV2 } from '../envelopeV2';
 import type { ScryptKdfParams } from '../../backup/types';
 
@@ -377,6 +378,25 @@ describe('§6.4 reader gate — pin=undefined works under an unlocked vault', ()
     await expect(AccountSecureStorage.getPrivateKey('acct')).rejects.toThrow(
       /required to access private key/
     );
+  });
+
+  it('a locked read is still a software-auth error after its type is lost', async () => {
+    const k = makeAlgoKey();
+    await AccountSecureStorage.setupPin(PIN, 'pin');
+    seedFormatA('acct', k.sk);
+    SessionKeyVault.clear();
+
+    const error: Error = await AccountSecureStorage.getPrivateKey('acct').then(
+      () => {
+        throw new Error('the read did not fail');
+      },
+      (e) => e
+    );
+    expect(
+      isSoftwareAuthError(
+        new Error(`Transaction signing failed: ${error.message}`)
+      )
+    ).toBe(true);
   });
 
   // Codex PR7 P1 (lock-race) regression: a pin=undefined Format-A read authorized

@@ -333,7 +333,7 @@ describe('software signing failure is never Ledger-shaped (PR6.1, onError + onCo
     // Ledger-shaped — this pins the onComplete-clobber Codex found.
     mockASS.isBiometricEnabled.mockResolvedValue(false); // PIN flow (Case A)
     const authErr = new Error(
-      'Failed to retrieve private key: PIN required to access private key'
+      'Failed to retrieve private key: PIN or passphrase required to access private key'
     );
     mockSignTransaction.mockImplementation(
       async (_req: any, callbacks: any) => {

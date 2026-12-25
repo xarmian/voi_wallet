@@ -342,7 +342,12 @@ it('software ends in error with a fallback text when the signer gives no error',
 it('software returns to PIN entry when the failure is a software-auth error', async () => {
   const controller = new TransactionAuthController();
   controllers.push(controller);
-  failBeforeSubmit(new Error('PIN required to access private key'));
+  // The transfer code wraps the key read's error in a plain Error.
+  failBeforeSubmit(
+    new Error(
+      'Transaction signing failed: PIN or passphrase required to access private key'
+    )
+  );
 
   await runFlow(AccountType.STANDARD, controller);
 

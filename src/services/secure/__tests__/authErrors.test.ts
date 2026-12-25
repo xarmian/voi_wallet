@@ -10,7 +10,9 @@ describe('isSoftwareAuthError', () => {
   it('matches the AuthenticationRequiredError type (preserved through keyManager)', () => {
     expect(
       isSoftwareAuthError(
-        new AuthenticationRequiredError('PIN required to access private key')
+        new AuthenticationRequiredError(
+          'PIN or passphrase required to access private key'
+        )
       )
     ).toBe(true);
     // Type match holds even with an unrelated message.
@@ -24,7 +26,7 @@ describe('isSoftwareAuthError', () => {
     expect(
       isSoftwareAuthError(
         new Error(
-          'Failed to retrieve private key: PIN required to access private key'
+          'Failed to retrieve private key: PIN or passphrase required to access private key'
         )
       )
     ).toBe(true);
@@ -36,7 +38,9 @@ describe('isSoftwareAuthError', () => {
 
   it('is case-insensitive on the message', () => {
     expect(
-      isSoftwareAuthError(new Error('PIN REQUIRED TO ACCESS PRIVATE KEY'))
+      isSoftwareAuthError(
+        new Error('PIN OR PASSPHRASE REQUIRED TO ACCESS PRIVATE KEY')
+      )
     ).toBe(true);
   });
 
