@@ -3,7 +3,6 @@ import { fireEvent, render } from '@testing-library/react-native';
 import MyProfileScreen from '../MyProfileScreen';
 
 const mockReload = jest.fn(async () => {});
-let mockNetworkId = 'voi-mainnet';
 let mockName: {
   nameInfo: { name: string } | null;
   isLoading: boolean;
@@ -18,7 +17,7 @@ jest.mock('@/services/wallet/falconAddressCopy', () => ({}));
 jest.mock('expo-clipboard', () => ({}));
 jest.mock('@/store/networkStore', () => ({
   useCurrentNetworkConfig: () =>
-    require('@/services/network/config').getNetworkConfig(mockNetworkId),
+    require('@/services/network/config').NETWORK_REGISTRY[0],
 }));
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({ goBack: jest.fn() }),
@@ -40,10 +39,7 @@ const NONE = 'You have not linked an Envoi name to this account yet.';
 const REGISTER = 'Register at envoi.sh';
 const FAILED = "Couldn't check your Envoi name.";
 
-beforeEach(() => {
-  mockReload.mockClear();
-  mockNetworkId = 'voi-mainnet';
-});
+beforeEach(() => mockReload.mockClear());
 
 it('says that a failed lookup could not be checked, with Retry', async () => {
   mockName = { nameInfo: null, isLoading: false, failed: true, checked: false };
@@ -103,17 +99,3 @@ it('shows a known name', async () => {
   for (const text of [FAILED, NONE, REGISTER])
     expect(view.queryByText(text)).toBeNull();
 });
-
-it.each([null, { name: 'alice.algo' }])(
-  'says nothing about an Envoi name on a network without Envoi (%j)',
-  async (nameInfo) => {
-    mockNetworkId = 'algorand-mainnet';
-    mockName = { nameInfo, isLoading: false, failed: false, checked: true };
-    const view = await render(<MyProfileScreen />);
-    expect(
-      view.getByText('Envoi names are on Voi. Switch to Voi to see yours.')
-    ).toBeTruthy();
-    for (const text of [FAILED, NONE, REGISTER, 'Envoi Name'])
-      expect(view.queryByText(text)).toBeNull();
-  }
-);

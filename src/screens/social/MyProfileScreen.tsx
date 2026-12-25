@@ -263,12 +263,7 @@ export default function MyProfileScreen() {
           {/* Envoi Identity */}
           <GlassSurface style={styles.card} level={2}>
             <Text style={styles.cardTitle}>Envoi Identity</Text>
-            {!networkConfig.capabilities.envoi ? (
-              // Any name found here is from another name service.
-              <Text style={styles.helperText}>
-                Envoi names are on Voi. Switch to Voi to see yours.
-              </Text>
-            ) : hasEnvoiName ? (
+            {hasEnvoiName ? (
               <>
                 <Text style={styles.identityLabel}>Envoi Name</Text>
                 <Text style={styles.identityValue}>{nameInfo?.name}</Text>
