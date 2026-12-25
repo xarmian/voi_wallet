@@ -1799,8 +1799,14 @@ function SendForm() {
                           : contextAssetName || 'Asset'
                       }
                       options={assetOptions}
-                      selectedAssetId={(selectedAsset ?? userPick)?.assetId}
-                      selectedNetworkId={(selectedAsset ?? userPick)?.networkId}
+                      // One missing from the options is named too: with none
+                      // named, a single option is shown as the chosen one.
+                      selectedAssetId={
+                        selectedAsset?.assetId ?? effectiveAssetId ?? undefined
+                      }
+                      selectedNetworkId={
+                        selectedAsset?.networkId ?? effectiveNetworkId
+                      }
                       onSelect={(networkId, assetId) => {
                         setManualPick({
                           routeKey: optionRouteKey,

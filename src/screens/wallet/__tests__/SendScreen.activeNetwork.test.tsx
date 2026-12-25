@@ -345,7 +345,10 @@ jest.mock('@/components/send/NetworkAssetSelector', () => {
       onSelect: (networkId: string, assetId: number) => void;
       disabled?: boolean;
     }) => (
-      <View>
+      <View
+        testID="asset-selector"
+        accessibilityValue={{ text: `${selectedNetworkId}:${selectedAssetId}` }}
+      >
         {options.map((o) => (
           <Pressable
             key={`${o.networkId}-${o.assetId}`}
@@ -1409,6 +1412,19 @@ describe('options from the active account balance', () => {
     beforeEach(() => {
       mockStoreBalance = storeBalance([buck]);
       mockRouteParams = { recipient: PAYEE };
+    });
+
+    it('a requested token that is missing is named to the selector', async () => {
+      // With no asset named, the selector would show VOI as the chosen one.
+      mockStoreBalance = withoutTokens();
+      mockRouteParams = { assetId: BUCK, networkId: VOI, recipient: PAYEE };
+      const screen = await render(<SendScreen />);
+      await settle();
+      const chosen = () =>
+        screen.getByTestId('asset-selector').props.accessibilityValue.text;
+      expect(chosen()).toBe(`${VOI}:${BUCK}`);
+      await fireEvent.press(screen.getByTestId(`asset-option-${VOI}-0`));
+      expect(chosen()).toBe(`${VOI}:0`);
     });
 
     it('is not swapped for VOI when a refresh loses it, and comes back with its amount', async () => {
