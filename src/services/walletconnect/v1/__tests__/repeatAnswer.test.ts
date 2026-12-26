@@ -125,16 +125,19 @@ describe('the last answer of a v1 connection', () => {
   /** Connected on topic A, asked for a signature there, and signed. */
   const connectAndSign = async () => {
     const connected = await connect();
-    await ask(connected, 7);
+    const again = await ask(connected, 7);
     await sign();
-    return connected;
+    return { ...connected, again };
   };
+  /** The returned function publishes the same bytes again. */
   const ask = async (
     { dapp, walletId }: { dapp: FakeDapp; walletId: string },
     id: number
-  ) => {
-    (await dapp.prepare(walletId, signRequest(id)))();
+  ): Promise<() => void> => {
+    const send = await dapp.prepare(walletId, signRequest(id));
+    send();
     await flush();
+    return send;
   };
   /** What the wallet has published on `topic`: the payloads, as sent. */
   const published = (topic = `dapp-${A}`): string[] =>
@@ -249,7 +252,7 @@ describe('the last answer of a v1 connection', () => {
     ])(
       'an answer that was sent in the background, %s',
       async (_name, isHeld) => {
-        await connect();
+        await ask(await connect(), 7);
         const release = wallet.connections.holdSocket(A);
         await leave();
         await sign();
@@ -268,7 +271,7 @@ describe('the last answer of a v1 connection', () => {
     );
 
     it('only the last answer', async () => {
-      await connectAndSign();
+      await ask(await connectAndSign(), 8);
       await sign(8);
       const [, , sent] = published();
       await leave();
@@ -278,9 +281,10 @@ describe('the last answer of a v1 connection', () => {
     });
 
     it('not a new answer in place of the one that was due', async () => {
-      await connectAndSign();
+      const connected = await connectAndSign();
       await leave();
       await comeBack();
+      await ask(connected, 8);
       await sign(8);
       await pass(60_000);
       expect(published()).toHaveLength(3);
@@ -394,62 +398,33 @@ describe('the last answer of a v1 connection', () => {
       expect(received.mock.calls.slice(-1)[0][0]).toBe(next);
     });
 
-    describe('for a message that is still being read', () => {
-      /** Request `id` arrives; it is decrypted once `read` is called. */
-      const askSlowly = async (
-        connected: Awaited<ReturnType<typeof connect>>,
-        id: number
-      ) => {
-        let read: () => void = () => {};
-        const reading = new Promise<void>((resolve) => {
-          read = resolve;
+    it('for nothing that is still being read: what is new ends it at once', async () => {
+      const connected = await connectAndSign();
+      await leave();
+      await comeBack();
+      let read: () => void = () => {};
+      const reading = new Promise<void>((resolve) => {
+        read = resolve;
+      });
+      const { decryptRequest: decrypt } = jest.requireActual('../protocol');
+      jest
+        .mocked(decryptRequest)
+        .mockImplementationOnce(async (payload, key) => {
+          await reading;
+          return decrypt(payload, key);
         });
-        const { decryptRequest: decrypt } = jest.requireActual('../protocol');
-        jest
-          .mocked(decryptRequest)
-          .mockImplementationOnce(async (payload, key) => {
-            await reading;
-            return decrypt(payload, key);
-          });
-        await ask(connected, id);
-        return read;
-      };
-
-      it.each([
-        ['a new request', 8, 0],
-        ['one that came before', 7, 1],
-      ])('%s', async (_name, id, repeats) => {
-        const connected = await connectAndSign();
-        await leave();
-        await comeBack();
-        const read = await askSlowly(connected, id);
-        await pass(10_000);
-        expect(published()).toHaveLength(2);
-        read();
-        await flush();
-        expect(published()).toHaveLength(2 + repeats);
-      });
-
-      it('and anew when another socket opens meanwhile', async () => {
-        const connected = await connectAndSign();
-        report('wifi');
-        await leave();
-        await comeBack();
-        const read = await askSlowly(connected, 7);
-        await pass(1_000);
-        report('cellular');
-        await flush();
-        read();
-        await pass(WAIT - 1);
-        expect(published()).toHaveLength(2);
-        await pass(1);
-        expect(published()).toHaveLength(3);
-      });
+      await ask(connected, 8);
+      expect(jest.getTimerCount()).toBe(0);
+      await pass(10_000);
+      read();
+      await flush();
+      expect(wallet.requests.map(({ id }) => id)).toEqual([7, 8]);
+      expect(published()).toHaveLength(2);
     });
   });
 
   describe('is forgotten', () => {
-    type Connected = Awaited<ReturnType<typeof connect>>;
+    type Connected = Awaited<ReturnType<typeof connectAndSign>>;
     /** Whether the answer goes out again although `happen` came before. */
     const isRepeatedAfter = async (
       happen: (connected: Connected) => unknown,
@@ -579,11 +554,16 @@ describe('the last answer of a v1 connection', () => {
         ).toBe(repeated);
       });
 
-      it('not by a request that comes again', async () => {
-        feedArrivals();
+      it('by a new request with the id of an old one', async () => {
         expect(
           await isRepeatedAfter((connected) => ask(connected, 7), when)
-        ).toBe(true);
+        ).toBe(false);
+      });
+
+      it('not by a request that comes again', async () => {
+        feedArrivals();
+        expect(await isRepeatedAfter(({ again }) => again(), when)).toBe(true);
+        expect(wallet.requests.map(({ id }) => id)).toEqual([7, 7]);
       });
 
       it('not by a lock', async () => {
@@ -626,6 +606,65 @@ describe('the last answer of a v1 connection', () => {
       await comeBack();
       await pass(60_000);
       expect(published()).toHaveLength(2);
+    });
+
+    describe('when a newer request came before the answer', () => {
+      const isRepeated = async (): Promise<boolean> => {
+        await sign();
+        const before = published().length;
+        await leave();
+        await comeBack();
+        await pass(60_000);
+        return published().length > before;
+      };
+
+      it('on the same connection', async () => {
+        const connected = await connect();
+        feedArrivals();
+        await ask(connected, 7);
+        await ask(connected, 8);
+        expect(await isRepeated()).toBe(false);
+      });
+
+      it('and the older one comes again', async () => {
+        const connected = await connect();
+        const again = await ask(connected, 7);
+        await ask(connected, 8);
+        again();
+        await flush();
+        expect(await isRepeated()).toBe(false);
+      });
+
+      it.each([
+        ['of its website', undefined, false],
+        ['not of another website', 'https://other.example', true],
+      ])('on another connection, %s', async (_name, site, repeated) => {
+        const other = await connect(B, 2, site);
+        const connected = await connect();
+        feedArrivals();
+        await ask(connected, 7);
+        await ask(other, 8);
+        expect(await isRepeated()).toBe(repeated);
+      });
+
+      it('over v2', async () => {
+        const connected = await connect();
+        const { v2 } = feedArrivals();
+        await ask(connected, 7);
+        await v2('https://dapp.example');
+        expect(await isRepeated()).toBe(false);
+      });
+
+      it('but not when it is the newer one that is answered', async () => {
+        const connected = await connect();
+        const { v2 } = feedArrivals();
+        await v2('https://dapp.example');
+        const again = await ask(connected, 6);
+        await ask(connected, 7);
+        again();
+        await flush();
+        expect(await isRepeated()).toBe(true);
+      });
     });
 
     it('not by the requests that the bridge gives again on every join', async () => {

@@ -14,7 +14,6 @@ import {
   WalletConnectV1Event,
   AlgoSignTxnRequest,
   WalletConnectV1PersistedSession,
-  WalletConnectV1Request,
   type V1PairingFailure,
 } from './types';
 import { WalletConnectV1WebSocket, type ReopenReason } from './websocket';
@@ -103,10 +102,13 @@ export class WalletConnectV1Client extends EventEmitter {
   private repeatTimer: ReturnType<typeof setTimeout> | null = null;
   // How long the last socket took to open (ms).
   private openTook = 0;
-  // The ids of everything the peer has asked or said on this connection.
-  private seen = new Set<string>();
-  // The messages that are being decrypted.
-  private reading = new Set<Promise<unknown>>();
+  // Every message that has arrived here, still encrypted. The bridge hands the
+  // same bytes over again on a join, and a new message never has them.
+  private arrived = new Set<string>();
+  // Counts what is new from the website, here and on its other connections,
+  // and holds what the count was at each request.
+  private news = 0;
+  private askedAt = new Map<string, number>();
   // A client made before or during a wipe never stores anything after it.
   private readonly epoch = wipeEpoch();
   // The store and the disconnect in progress: a delete waits for the store, so
@@ -234,13 +236,27 @@ export class WalletConnectV1Client extends EventEmitter {
     if (this.socket?.isNewestOpen()) this.waitToRepeat();
   }
 
-  private rememberAnswer(topic: string, payload: string): void {
+  /** The answer to request `id` is out. With newer news it is not repeated. */
+  private rememberAnswer(
+    id: number | string,
+    topic: string,
+    payload: string
+  ): void {
     this.forgetAnswer();
+    if (this.askedAt.get(String(id)) !== this.news) return;
     this.lastAnswer = { topic, payload, sentAt: Date.now(), due: false };
   }
 
-  /** The last answer is not sent again. */
-  forgetAnswer(): void {
+  /**
+   * The website has something new: neither its last answer nor one to an
+   * earlier request, still to be given, is sent again.
+   */
+  noteNews(): void {
+    this.news += 1;
+    this.forgetAnswer();
+  }
+
+  private forgetAnswer(): void {
     this.lastAnswer = null;
     this.clearRepeatTimer();
   }
@@ -262,7 +278,7 @@ export class WalletConnectV1Client extends EventEmitter {
     this.repeatTimer = setTimeout(
       () => {
         this.repeatTimer = null;
-        void this.repeatAnswer(answer);
+        this.repeatAnswer(answer);
       },
       Math.max(V1_REPEAT_WAIT_MS, this.openTook)
     );
@@ -272,12 +288,9 @@ export class WalletConnectV1Client extends EventEmitter {
    * Publish `answer` once more, for a dApp whose connection was dead the first
    * time. A dApp that has it ignores it.
    */
-  private async repeatAnswer(answer: LastAnswer): Promise<void> {
-    while (this.reading.size > 0) await Promise.allSettled(this.reading);
+  private repeatAnswer(answer: LastAnswer): void {
     if (this.lastAnswer !== answer || this.ended || this.pausedAt !== null)
       return;
-    // Another socket has opened meanwhile, and the wait began anew.
-    if (this.repeatTimer) return;
     const age = Date.now() - answer.sentAt;
     if (age < 0 || age > V1_REPEAT_WITHIN_MS) {
       this.forgetAnswer();
@@ -416,7 +429,7 @@ export class WalletConnectV1Client extends EventEmitter {
       // Per WalletConnect client source: _sendResponse uses this.peerId as topic
       // The dApp subscribes to its clientId (peerId) and listens there for responses
       socket.publishToTopic(pending.peerId, encryptedResponse);
-      this.rememberAnswer(pending.peerId, encryptedResponse);
+      this.rememberAnswer(requestId, pending.peerId, encryptedResponse);
       // The one answer of a pairing is out, so nothing holds the socket any
       // more, not even the caller: what the dApp asks next is not to be lost
       // while the session is stored.
@@ -563,7 +576,7 @@ export class WalletConnectV1Client extends EventEmitter {
       await this.ready(socket);
       this.assertOpen();
       socket.publishToTopic(responseTopic, encryptedResponse);
-      this.rememberAnswer(responseTopic, encryptedResponse);
+      this.rememberAnswer(requestId, responseTopic, encryptedResponse);
     } catch (error) {
       console.error('WC v1 Client: Failed to approve request');
       throw error;
@@ -731,25 +744,6 @@ export class WalletConnectV1Client extends EventEmitter {
   }
 
   /**
-   * Decrypt a message; null when it is no request. Anything new from the dApp
-   * ends the repeat of the last answer, and so does what can't be read. What
-   * the bridge hands over again on a join is not new.
-   */
-  private async readRequest(
-    payloadString: string,
-    key: string
-  ): Promise<WalletConnectV1Request | null> {
-    const encryptedPayload = parseEncryptedPayload(payloadString);
-    if (!encryptedPayload)
-      console.error('WC v1 Client: Failed to parse encrypted payload');
-    const request =
-      encryptedPayload && (await decryptRequest(encryptedPayload, key));
-    if (!request || !this.seen.has(String(request.id))) this.forgetAnswer();
-    if (request) this.seen.add(String(request.id));
-    return request;
-  }
-
-  /**
    * Handle incoming message
    */
   private async handleMessage(payloadString: string): Promise<void> {
@@ -760,14 +754,29 @@ export class WalletConnectV1Client extends EventEmitter {
       }
       if (this.ended) return;
 
-      const reading = this.readRequest(payloadString, this.config.key);
-      this.reading.add(reading);
-      const request = await reading.finally(() => this.reading.delete(reading));
+      // Before it is read: a repeat that is due must not go out meanwhile.
+      const isNew = !this.arrived.has(payloadString);
+      if (isNew) {
+        this.arrived.add(payloadString);
+        this.noteNews();
+      }
+      const { news } = this;
+
+      // Parse encrypted payload
+      const encryptedPayload = parseEncryptedPayload(payloadString);
+      if (!encryptedPayload) {
+        console.error('WC v1 Client: Failed to parse encrypted payload');
+        return;
+      }
+
+      // Decrypt request
+      const request = await decryptRequest(encryptedPayload, this.config.key);
       if (!request) {
         // Silently ignore - could be a response message or invalid data
         return;
       }
       if (this.ended) return;
+      if (isNew) this.askedAt.set(String(request.id), news);
 
       // Handle different request types
       if (isSessionRequest(request)) {

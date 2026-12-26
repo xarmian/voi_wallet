@@ -228,7 +228,9 @@ describe('the last v1 answer to the website of a new arrival', () => {
     const forgetAnswers = jest.fn();
     await coordinator.admit(ref);
     expect(await feed(ref, forgetAnswers)).toBe('head');
-    expect(forgetAnswers.mock.calls).toEqual([[url]]);
+    // The v1 connection it came on has noted it itself.
+    const askedOn = ref.version === 1 ? ref.topic : undefined;
+    expect(forgetAnswers.mock.calls).toEqual([[url, askedOn]]);
     await coordinator.admit(requestRef(2));
     expect(await feed(requestRef(2), forgetAnswers)).toBe('queued');
     expect(forgetAnswers).toHaveBeenCalledTimes(2);
@@ -241,7 +243,7 @@ describe('the last v1 answer to the website of a new arrival', () => {
     const forgetAnswers = jest.fn(() => expect(answers()).toBe(0));
     await coordinator.admit(requestRef(5000));
     const feeding = feed(requestRef(5000), forgetAnswers);
-    expect(forgetAnswers.mock.calls).toEqual([[url]]);
+    expect(forgetAnswers.mock.calls).toEqual([[url, undefined]]);
     expect(await feeding).toBe('full');
     expect(answers()).toBe(1);
   });
@@ -261,6 +263,6 @@ describe('the last v1 answer to the website of a new arrival', () => {
     );
     await coordinator.admit(requestRef(1));
     await feed(requestRef(1));
-    expect(forgetAnswers.mock.calls).toEqual([[url]]);
+    expect(forgetAnswers.mock.calls).toEqual([[url, undefined]]);
   });
 });

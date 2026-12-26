@@ -411,15 +411,17 @@ export class WalletConnectV1Connections extends EventEmitter {
   }
 
   /**
-   * Send no last answer again to the website `siteUrl`, which has a newer
+   * Send no earlier answer again to the website `siteUrl`, which has a newer
    * request, on whatever connection. A website that can't be read, here or
-   * there, may be the same one. Without `siteUrl` it is every connection.
+   * there, may be the same one. Without `siteUrl` it is every connection. The
+   * v1 connection `askedOn` that the request came on has noted it already.
    */
-  forgetAnswers(siteUrl?: string): void {
+  forgetAnswers(siteUrl?: string, askedOn?: string): void {
     const host = hostOf(siteUrl);
-    for (const client of this.clients.values()) {
+    for (const [topic, client] of this.clients) {
+      if (topic === askedOn) continue;
       const own = hostOf(client.getSessionData()?.peerMeta?.url);
-      if (!host || !own || own === host) client.forgetAnswer();
+      if (!host || !own || own === host) client.noteNews();
     }
   }
 
