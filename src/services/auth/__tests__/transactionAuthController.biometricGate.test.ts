@@ -142,7 +142,10 @@ jest.mock('@/services/walletconnect/v1', () => ({
   },
 }));
 jest.mock('@/services/transactions', () => ({
-  TransactionService: { buildTransaction: jest.fn() },
+  TransactionService: {
+    buildTransaction: jest.fn(),
+    forgetSubmittedTransaction: jest.fn(),
+  },
 }));
 
 import * as LocalAuthentication from 'expo-local-authentication';

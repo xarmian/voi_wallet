@@ -3246,11 +3246,15 @@ export class TransactionAuthController {
       // response we verified against request.net.
       const networkService = netService;
 
+      // Loaded before the submit: a failed load must not report a sent payment
+      // as failed.
+      const { TransactionService } = await import('@/services/transactions');
+      if (isStale()) return;
+
       // A QR round trip can outlast the builder's custody check, so the key
       // receiving authority is checked again right before submitting
       // (TASK-425 U3 Codex confirm 3).
       if (requestType === 'rekey' || requestType === 'rekey_reverse') {
-        const { TransactionService } = await import('@/services/transactions');
         const rekey = transactionRequest?.rekeyParams;
         const receiver =
           requestType === 'rekey' ? rekey?.rekeyToAddress : rekey?.fromAddress;
@@ -3269,6 +3273,8 @@ export class TransactionAuthController {
         await networkService.submitTransaction(
           signedTxns.length === 1 ? signedTxns[0] : signedTxns
         );
+      // Before the stale check: it was sent even if the flow has closed.
+      TransactionService.forgetSubmittedTransaction(transactionId);
 
       if (requestType === 'rekey' || requestType === 'rekey_reverse') {
         invalidateRekeyStatus();
