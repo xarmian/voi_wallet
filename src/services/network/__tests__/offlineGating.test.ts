@@ -260,27 +260,29 @@ describe('offline gating of retry ladders (TASK-191)', () => {
       fetchMock.mockRejectedValue(new Error('boom'));
 
       await AlgorandPriceService.getAssetPrices([31566704]);
-      expect(fetchMock).toHaveBeenCalledTimes(3);
+      const callsTo = (host: string) =>
+        fetchMock.mock.calls.filter(([url]) => url.includes(host)).length;
+      expect(callsTo('perawallet.app')).toBe(3);
+      expect(callsTo('tinyman.org')).toBe(3);
+      // The last resort for ALGO gets a single attempt.
+      expect(callsTo('llama.fi')).toBe(1);
     });
 
     it('leaves a successful request untouched while online', async () => {
       goOnline();
-      fetchMock.mockResolvedValue(
-        jsonResponse([
-          {
-            network_id: 0,
-            asset_id: 31566704,
-            denominating_asset_id: 31566704,
-            price: 1,
-            confidence: 1,
-            total_lockup: 0,
-          },
-        ])
+      fetchMock.mockImplementation(async (url: string) =>
+        url.includes('perawallet.app')
+          ? jsonResponse({
+              next: null,
+              results: [{ asset_id: 31566704, usd_value: '1.000000000000' }],
+            })
+          : jsonResponse({ '0': { price: 0.1 } })
       );
 
       const prices = await AlgorandPriceService.getAssetPrices([31566704]);
       expect(prices.get(31566704)).toBe(1);
-      expect(fetchMock).toHaveBeenCalledTimes(1);
+      // One request to Pera and one to Tinyman.
+      expect(fetchMock).toHaveBeenCalledTimes(2);
     });
   });
 

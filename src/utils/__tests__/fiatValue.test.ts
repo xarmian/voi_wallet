@@ -2,7 +2,7 @@ import { fiatValueOfAsset, fiatValueOfBalance } from '../fiatValue';
 
 const cfg = {
   nativeDecimals: 6,
-  capabilities: { pricing: { provider: 'vestige' as const, apiUrl: '' } },
+  capabilities: { pricing: { provider: 'pera' as const, apiUrl: '' } },
 };
 // A test or custom network: nothing on it has a fiat value.
 const unpricedNetwork = { nativeDecimals: 6, capabilities: {} };

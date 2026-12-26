@@ -100,7 +100,10 @@ export const NETWORK_REGISTRY: readonly NetworkConfiguration[] = [
       rgb: '0, 0, 0',
     },
     capabilities: {
-      pricing: { provider: 'vestige', apiUrl: 'https://api.vestigelabs.org' },
+      pricing: {
+        provider: 'pera',
+        apiUrl: 'https://mainnet.api.perawallet.app/v1',
+      },
       nfts: { provider: 'asa' },
       assetMetadata: {
         provider: 'pera',

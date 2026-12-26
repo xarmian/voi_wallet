@@ -24,7 +24,7 @@ export interface NetworkCapabilities {
   envoi?: { apiUrl: string };
   /** A name service other than Envoi. Envoi keeps its own capability because messaging depends on it. */
   names?: { provider: 'nfd'; apiUrl: string };
-  pricing?: { provider: 'voirewards' | 'vestige'; apiUrl: string };
+  pricing?: { provider: 'voirewards' | 'pera'; apiUrl: string };
   swap?: { provider: 'snowball' | 'deflex'; defaultOutputAssetId: number };
   /** ARC-72 tokens from an indexer or ASA holdings enriched by Pera and ARC-3, ARC-19 and ARC-69 metadata. */
   nfts?: { provider: 'arc72'; arc72IndexerUrl: string } | { provider: 'asa' };

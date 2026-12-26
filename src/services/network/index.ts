@@ -986,7 +986,7 @@ export class NetworkService {
         // For Voi, just get the native VOI price
         const nativePrice = await VoiPriceService.getVoiPrice();
         return { nativePrice: usableNativePrice(nativePrice) };
-      } else if (this.config.capabilities.pricing?.provider === 'vestige') {
+      } else if (this.config.capabilities.pricing?.provider === 'pera') {
         // For Algorand, get prices for ALGO and all user's assets. Reuse the
         // caller's in-flight account request when provided so this path doesn't
         // issue a duplicate accountInformation call for the same address; fall
@@ -1093,10 +1093,7 @@ export class NetworkService {
     assets: AssetBalance[],
     assetPrices?: Map<number, number>
   ): AssetBalance[] {
-    if (
-      !assetPrices ||
-      this.config.capabilities.pricing?.provider !== 'vestige'
-    ) {
+    if (!assetPrices || this.config.capabilities.pricing?.provider !== 'pera') {
       return assets;
     }
 
