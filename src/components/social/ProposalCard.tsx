@@ -129,6 +129,9 @@ export function ProposalCard({
   const quotedFee = quote?.text === text ? quote.fee : undefined;
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
+  const closeRejecting = () => {
+    if (!busy) setRejecting(false);
+  };
   const signal = usePaymentSignal();
   const count = byteCount(text);
   const again = status === 'expired' || status === 'declined';
@@ -553,9 +556,8 @@ export function ProposalCard({
       {rejecting && open && (
         <GlassSheet
           visible={rejecting && open}
-          onClose={() => {
-            if (!busy) setRejecting(false);
-          }}
+          onClose={closeRejecting}
+          onLink={closeRejecting}
           title="Reject proposal"
           scrollable
           keyboardAvoiding

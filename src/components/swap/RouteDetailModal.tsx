@@ -247,6 +247,7 @@ export const RouteDetailModal: React.FC<RouteDetailModalProps> = ({
       transparent
       animationType="fade"
       onRequestClose={onClose}
+      onLink={onClose}
     >
       <View style={styles.overlay}>
         <Pressable

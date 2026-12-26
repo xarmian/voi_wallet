@@ -18,6 +18,7 @@ import {
 import type { ProposalState } from '@/services/messaging/groups/proposals';
 import type { GroupRow } from '@/store/groupsStore';
 import { resetCoverForTests, setCovered } from '@/utils/lockCover';
+import { closeSheets } from '@/utils/openSheets';
 
 /** The animation of each native Modal rendered visible, in order. */
 const mockShown: (string | undefined)[] = [];
@@ -232,6 +233,22 @@ beforeEach(() => {
 afterEach(() => {
   jest.useRealTimers();
   jest.restoreAllMocks();
+});
+
+it('a link closes the sheet and keeps the reason', async () => {
+  const screen = await openSheet();
+  await act(async () => closeSheets());
+  expect(modals(screen)).toEqual([]);
+  await fireEvent.press(screen.getByLabelText('Reject'));
+  expect(screen.getByLabelText(REASON).props.value).toBe('Later');
+});
+
+it('a link leaves the sheet open while the rejection is sent', async () => {
+  const { screen, current } = await startRejection();
+  await act(async () => closeSheets());
+  expect(screen.getByLabelText(SHEET, ANYWHERE)).toBeTruthy();
+  expect(current.signal.aborted).toBe(false);
+  await act(async () => current.finish());
 });
 
 describe('on iOS', () => {

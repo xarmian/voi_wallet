@@ -2113,6 +2113,7 @@ function SendForm() {
           transparent={true}
           animationType="slide"
           onRequestClose={() => setShowAssetSelector(false)}
+          onLink={() => setShowAssetSelector(false)}
         >
           <View style={styles.modalOverlay}>
             <GlassSurface level={3} style={styles.assetSelectorModal}>

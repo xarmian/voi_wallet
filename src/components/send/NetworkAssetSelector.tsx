@@ -450,6 +450,7 @@ export default function NetworkAssetSelector({
         transparent
         animationType="fade"
         onRequestClose={closePicker}
+        onLink={closePicker}
       >
         <KeyboardAvoidingView
           style={styles.keyboardView}

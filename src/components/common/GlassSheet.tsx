@@ -27,6 +27,8 @@ import { Ionicons } from './Ionicons';
 interface GlassSheetProps {
   visible: boolean;
   onClose: () => void;
+  /** See AppModal. */
+  onLink?: () => void;
   title: string;
   children: React.ReactNode;
   testID?: string;
@@ -43,6 +45,7 @@ interface GlassSheetProps {
 export function GlassSheet({
   visible,
   onClose,
+  onLink,
   title,
   children,
   testID,
@@ -94,6 +97,7 @@ export function GlassSheet({
       animationType="none"
       statusBarTranslucent
       onRequestClose={onClose}
+      onLink={onLink}
     >
       <Container
         style={styles.container}

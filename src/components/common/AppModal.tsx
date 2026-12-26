@@ -1,6 +1,16 @@
-import React from 'react';
+import React, { useEffectEvent, useLayoutEffect } from 'react';
 import { Modal, type ModalProps } from 'react-native';
 import { useCoverPaused } from '@/hooks/useCoverPaused';
+import { addOpenSheet } from '@/utils/openSheets';
+
+type AppModalProps = ModalProps & {
+  /**
+   * Closes the modal when a link or notification tap opens something, which
+   * would sit behind it. Only for pickers and small forms: leave it out where
+   * the person signs, enters a secret or waits for running work.
+   */
+  onLink?: () => void;
+};
 
 /**
  * React Native's Modal, hidden while the app's lock cover is up. A Modal draws
@@ -11,7 +21,14 @@ import { useCoverPaused } from '@/hooks/useCoverPaused';
  * Do not put another native Modal inside it. iOS cannot dismiss both at once:
  * on a lock the outer one would stay on screen, empty, over the lock screen.
  */
-export function AppModal(props: ModalProps) {
+export function AppModal({ onLink, visible = true, ...props }: AppModalProps) {
   const covered = useCoverPaused();
-  return <Modal {...props} visible={(props.visible ?? true) && !covered} />;
+  // Under the lock cover too, or the modal would be back after the unlock.
+  const closes = visible && !!onLink;
+  const closeForLink = useEffectEvent(() => onLink?.());
+  useLayoutEffect(
+    () => (closes ? addOpenSheet(() => closeForLink()) : undefined),
+    [closes]
+  );
+  return <Modal {...props} visible={visible && !covered} />;
 }

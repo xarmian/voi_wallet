@@ -1,6 +1,7 @@
 import React from 'react';
 import { act, fireEvent, render } from '@testing-library/react-native';
 import { resetCoverForTests, setCovered } from '@/utils/lockCover';
+import { closeSheets } from '@/utils/openSheets';
 
 jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
@@ -46,4 +47,13 @@ it('keeps a typed name across a lock, with Save out of reach while covered', asy
   await fireEvent.press(view.getByRole('button', { name: 'Save' }));
   expect(onConfirm).toHaveBeenCalledTimes(1);
   expect(onConfirm).toHaveBeenCalledWith('Holiday fund');
+});
+
+it('a link cancels the rename', async () => {
+  const onCancel = jest.fn();
+  await render(
+    <RenameAccountModal visible onConfirm={jest.fn()} onCancel={onCancel} />
+  );
+  await act(async () => closeSheets());
+  expect(onCancel).toHaveBeenCalledTimes(1);
 });

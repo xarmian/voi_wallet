@@ -73,6 +73,7 @@ export default function RenameAccountModal({
       transparent
       animationType="fade"
       onRequestClose={onCancel}
+      onLink={onCancel}
     >
       <View style={styles.overlay}>
         <KeyboardAwareScrollView
