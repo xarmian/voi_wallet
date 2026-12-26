@@ -269,14 +269,13 @@ function decodeNoteForDisplay(note: Uint8Array): string | undefined {
  * uint64 above MAX_SAFE_INTEGER as something other than the value being
  * signed. `formatBaseUnitsToAmount` is exact for any bigint.
  *
- * 'pending' shows an asset still resolving as '…'; 'exact' (for a result that
- * outlives the lookup) shows it as base units, as for an unknown asset.
+ * An asset not resolved yet, or not resolvable, shows as exact base units:
+ * never the network currency, never a guessed scale.
  */
 export function describeAmount(
   txn: { amount?: bigint; assetId?: bigint },
   assetParams: Record<string, AssetParams | null>,
-  currency: string | null,
-  mode: 'pending' | 'exact'
+  currency: string | null
 ): string {
   if (txn.amount === undefined) {
     return '';
@@ -286,11 +285,6 @@ export function describeAmount(
     return currency ? `${value} ${currency}` : `${value} (unknown currency)`;
   }
   const key = txn.assetId.toString();
-  if (!(key in assetParams) && mode === 'pending') {
-    // Still resolving — never fall back to the network currency, which is
-    // the lie this task removes.
-    return '…';
-  }
   const params = assetParams[key];
   if (!params) {
     // Decimals unknown: showing a scaled figure would be a guess, so the
@@ -884,36 +878,29 @@ export function TransactionReview({
     // networkId and keys its cache off the ACTIVE network, which is the bug
     // this task exists to fix.
     const service = NetworkService.getInstance(boundNetworkId);
-    (async () => {
-      const resolved = await Promise.all(
-        pending.map(async (id) => {
-          const numeric = BigInt(id);
-          if (numeric > BigInt(Number.MAX_SAFE_INTEGER)) {
-            // Not addressable by the numeric lookup API; render as `ASA #<id>`
-            // with an exact base-unit amount rather than guessing decimals.
-            return [id, null] as const;
-          }
-          try {
-            return [
-              id,
-              await service.getCachedAssetParams(Number(numeric)),
-            ] as const;
-          } catch {
-            return [id, null] as const;
-          }
-        })
-      );
-      if (cancelled) {
-        return;
+    const resolve = async (id: string): Promise<AssetParams | null> => {
+      const numeric = BigInt(id);
+      if (numeric > BigInt(Number.MAX_SAFE_INTEGER)) {
+        // Not addressable by the numeric lookup API; render as `ASA #<id>`
+        // with an exact base-unit amount rather than guessing decimals.
+        return null;
       }
-      setAssetParams((prev) => {
-        const next = { ...prev };
-        for (const [id, params] of resolved) {
-          next[id] = params;
+      try {
+        return await service.getCachedAssetParams(Number(numeric));
+      } catch {
+        return null;
+      }
+    };
+    // Each result is stored as it answers, so one slow asset does not hold
+    // back the others.
+    for (const id of pending) {
+      void resolve(id).then((params) => {
+        if (cancelled) {
+          return;
         }
-        return next;
+        setAssetParams((prev) => ({ ...prev, [id]: params }));
       });
-    })();
+    }
 
     return () => {
       cancelled = true;
@@ -1616,12 +1603,7 @@ export function TransactionReview({
       parsedTransactions.map((txn, index) => ({
         signs: txn.signs === true && entrySigners[index]?.kind === 'sign',
         ...(txn.amount !== undefined && {
-          amount: describeAmount(
-            txn,
-            assetParams,
-            networkInfo.currency,
-            'exact'
-          ),
+          amount: describeAmount(txn, assetParams, networkInfo.currency),
         }),
       })),
     [parsedTransactions, entrySigners, assetParams, networkInfo.currency]
@@ -1738,7 +1720,7 @@ export function TransactionReview({
 
   const renderAmount = useCallback(
     (txn: ParsedTransaction): string =>
-      describeAmount(txn, assetParams, networkInfo.currency, 'pending'),
+      describeAmount(txn, assetParams, networkInfo.currency),
     [assetParams, networkInfo.currency]
   );
 
