@@ -27,3 +27,22 @@ export function forgetLink(url: string): void {
     // Not logged: the error could hold the link, and a link can hold a key.
   }
 }
+
+/**
+ * Whether the link that started the app may be opened. iOS keeps that link in
+ * the launch options until the process ends, and Linking.getInitialURL() would
+ * return it again after a JavaScript restart. True once per process on iOS;
+ * always true on other platforms and in a build without the native function.
+ * Never throws.
+ */
+export function takeStartLink(): boolean {
+  if (Platform.OS !== 'ios') return true;
+  try {
+    const answer: unknown = requireOptionalNativeModule<{
+      takeStartLink?: () => unknown;
+    }>('VoiProcessSession')?.takeStartLink?.();
+    return answer !== false;
+  } catch {
+    return true;
+  }
+}

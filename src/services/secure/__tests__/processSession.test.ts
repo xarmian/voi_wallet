@@ -112,3 +112,74 @@ describe('forgetLink', () => {
     for (const log of logs) expect(log).not.toHaveBeenCalled();
   });
 });
+
+describe('takeStartLink', () => {
+  const { takeStartLink } = jest.requireActual(
+    '../../../../modules/voi-process-session'
+  ) as typeof import('../../../../modules/voi-process-session');
+  const core =
+    require('expo-modules-core') as typeof import('expo-modules-core');
+  const native = { takeStartLink: jest.fn() };
+  let lookup: jest.SpyInstance;
+
+  beforeEach(() => {
+    native.takeStartLink.mockReset();
+    jest.replaceProperty(Platform, 'OS', 'ios');
+    lookup = jest
+      .spyOn(core, 'requireOptionalNativeModule')
+      .mockReturnValue(native);
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  test.each([true, false])('returns the native answer %s on iOS', (answer) => {
+    native.takeStartLink.mockReturnValue(answer);
+    expect(takeStartLink()).toBe(answer);
+    expect(lookup).toHaveBeenCalledWith('VoiProcessSession');
+    expect(native.takeStartLink.mock.calls).toEqual([[]]);
+  });
+
+  test.each(['android', 'web'] as const)(
+    'returns true on %s without the native module',
+    (os) => {
+      jest.replaceProperty(Platform, 'OS', os as typeof Platform.OS);
+      native.takeStartLink.mockReturnValue(false);
+      expect(takeStartLink()).toBe(true);
+      expect(lookup).not.toHaveBeenCalled();
+    }
+  );
+
+  test('returns true when the native module or its function is missing', () => {
+    for (const older of [null, { id: 'native-id' }]) {
+      lookup.mockReturnValue(older);
+      expect(takeStartLink()).toBe(true);
+    }
+    expect(lookup).toHaveBeenCalledTimes(2);
+  });
+
+  test.each([undefined, null, 0, '', 'false'])(
+    'returns true for the non-boolean answer %p',
+    (answer) => {
+      native.takeStartLink.mockReturnValue(answer);
+      expect(takeStartLink()).toBe(true);
+      expect(native.takeStartLink).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  test('returns true and logs nothing when the native side throws', () => {
+    const logs = (['log', 'info', 'warn', 'error', 'debug'] as const).map(
+      (level) => jest.spyOn(console, level).mockImplementation(() => {})
+    );
+    const fail = () => {
+      throw new Error('native failure');
+    };
+    native.takeStartLink.mockImplementation(fail);
+    expect(takeStartLink()).toBe(true);
+    expect(native.takeStartLink).toHaveBeenCalledTimes(1);
+    lookup.mockImplementation(fail);
+    expect(takeStartLink()).toBe(true);
+    for (const log of logs) expect(log).not.toHaveBeenCalled();
+  });
+});
