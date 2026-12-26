@@ -91,8 +91,9 @@ export async function clearOrphanPin(): Promise<void> {
 
     // TASK-413: steps 3→4 are not under the key mutex. SecuritySetup's
     // synchronous submit guard is safe here: it guards the only creation path
-    // live on this screen. These strict probes are authoritative; deletePin's
-    // under-mutex guard is only a second layer (its reader swallows failures).
+    // live on this screen. These strict probes refuse on any stored secret;
+    // deletePin's under-mutex guard is a second layer that refuses on a stored
+    // key or a failed read.
     for (const id of new Set([...before, ...after])) {
       if (
         (await AccountSecureStorage.probeSecretPresenceStrict(id)) !== false

@@ -11,6 +11,7 @@ import { act, fireEvent, render } from '@testing-library/react-native';
 import ChangePinScreen from '../ChangePinScreen';
 import { AccountSecureStorage } from '@/services/secure';
 import {
+  AccountKeyUnreadableError,
   AccountStorageError,
   PinChangeOutcomeUnknownError,
 } from '@/types/wallet';
@@ -31,6 +32,20 @@ jest.mock('@/services/secure', () => ({
     setupPin: jest.fn(),
     changePin: jest.fn(),
   },
+}));
+type WalletAccount = {
+  id: string;
+  label?: string;
+  address: string;
+  type: string;
+};
+const mockWalletState: {
+  wallet: {
+    accounts: WalletAccount[];
+  } | null;
+} = { wallet: null };
+jest.mock('@/store/walletStore', () => ({
+  useWalletStore: { getState: () => mockWalletState },
 }));
 const mockLock = jest.fn();
 const mockRecheckAuthState = jest.fn();
@@ -65,6 +80,7 @@ afterEach(() => {
   mockLock.mockReset();
   mockRecheckAuthState.mockReset();
   mockGoBack.mockReset();
+  mockWalletState.wallet = null;
 });
 
 it('a failed credential read asks for nothing new: no first-time setup, an alert that leaves', async () => {
@@ -375,4 +391,148 @@ describe('a current secret that could not be checked', () => {
       );
     }
   );
+});
+
+describe('an account key that could not be read', () => {
+  // The zero address: valid, and nobody's.
+  const ADDRESS = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAY5HFKQ';
+  const ADVICE =
+    "If this keeps happening, make sure you have this account's recovery phrase before you remove it. Removing it deletes its key from this phone.";
+  const UNNAMED =
+    "The key for one of your accounts couldn't be read, so nothing was changed. Restart the app and try again.";
+  const named = (name: string) =>
+    `The key for "${name}" couldn't be read, so nothing was changed. Restart the app and try again.\n\n${ADVICE}`;
+
+  /** The wallet holds `accounts` only once the change is under way. */
+  function refuseWith(
+    operation: 'changePin' | 'setupPin',
+    accounts: WalletAccount[] | null
+  ): void {
+    jest
+      .mocked(AccountSecureStorage[operation])
+      .mockImplementationOnce(async () => {
+        mockWalletState.wallet = accounts && { accounts };
+        throw new AccountKeyUnreadableError('acct-b');
+      });
+  }
+
+  it('names the account by its current label and does not lock', async () => {
+    refuseWith('changePin', [
+      { id: 'acct-a', label: 'Savings', address: ADDRESS, type: 'standard' },
+      { id: 'acct-b', label: 'Spending', address: ADDRESS, type: 'standard' },
+    ]);
+
+    await changeCredential(false);
+
+    expect(jest.mocked(Alert.alert).mock.calls).toEqual([
+      ['PIN not changed', named('Spending')],
+    ]);
+    expect(mockLock).not.toHaveBeenCalled();
+    expect(mockGoBack).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, '', '  '])(
+    'falls back to the short address for the label %p',
+    async (label) => {
+      refuseWith('changePin', [
+        { id: 'acct-b', label, address: ADDRESS, type: 'standard' },
+      ]);
+
+      await changeCredential(false);
+
+      expect(jest.mocked(Alert.alert).mock.calls).toEqual([
+        ['PIN not changed', named('AAAAAA...HFKQ')],
+      ]);
+    }
+  );
+
+  it.each(['ledger', 'watch', 'remote_signer'])(
+    'gives no advice on removing a %s account, which has no key here',
+    async (type) => {
+      refuseWith('changePin', [
+        { id: 'acct-b', label: 'Spending', address: ADDRESS, type },
+      ]);
+
+      await changeCredential(false);
+
+      expect(jest.mocked(Alert.alert).mock.calls).toEqual([
+        [
+          'PIN not changed',
+          '"Spending" couldn\'t be checked, so nothing was changed. Restart the app and try again.',
+        ],
+      ]);
+    }
+  );
+
+  it('blames no account of the wallet for a key that is not in it', async () => {
+    refuseWith('changePin', [
+      { id: 'acct-a', label: 'Savings', address: ADDRESS, type: 'standard' },
+    ]);
+
+    // PIN to passphrase: the title names the current kind.
+    await changeCredential(true);
+
+    expect(jest.mocked(Alert.alert).mock.calls).toEqual([
+      [
+        'PIN not changed',
+        "A key on this phone that isn't in your wallet couldn't be read, so nothing was changed. Restart the app and try again.",
+      ],
+    ]);
+  });
+
+  it('gives the generic sentence, with no advice, when no wallet is loaded', async () => {
+    refuseWith('changePin', null);
+
+    await changeCredential(false);
+
+    expect(jest.mocked(Alert.alert).mock.calls).toEqual([
+      ['PIN not changed', UNNAMED],
+    ]);
+  });
+
+  it('titles a passphrase change by the current kind', async () => {
+    refuseWith('changePin', [
+      { id: 'acct-b', label: 'Spending', address: ADDRESS, type: 'standard' },
+    ]);
+    jest
+      .mocked(AccountSecureStorage.getCredentialSource)
+      .mockResolvedValueOnce('passphrase');
+    jest.mocked(AccountSecureStorage.verifyPin).mockResolvedValueOnce(true);
+    const view = await render(<ChangePinScreen />);
+    await flush();
+    await type(view, 'Enter passphrase', NEW_PASSPHRASE);
+    await press(view, 'Next');
+    await press(view, '6-digit PIN');
+    await type(view, '••••••', NEW_PIN);
+    await press(view, 'Next');
+    await type(view, '••••••', NEW_PIN);
+    await press(view, 'Update');
+
+    expect(jest.mocked(Alert.alert).mock.calls).toEqual([
+      ['Passphrase not changed', named('Spending')],
+    ]);
+  });
+
+  it.each([
+    ['PIN not set', '••••••', NEW_PIN],
+    ['Passphrase not set', 'Enter passphrase', NEW_PASSPHRASE],
+  ])('on initial setup says "%s"', async (title, placeholder, entry) => {
+    refuseWith('setupPin', [
+      { id: 'acct-b', label: 'Spending', address: ADDRESS, type: 'standard' },
+    ]);
+    jest
+      .mocked(AccountSecureStorage.getCredentialSource)
+      .mockResolvedValueOnce(null);
+    const view = await render(<ChangePinScreen />);
+    await flush();
+    if (entry === NEW_PASSPHRASE) await press(view, 'Passphrase');
+    await type(view, placeholder, entry);
+    await press(view, 'Next');
+    await type(view, placeholder, entry);
+    await press(view, 'Set');
+
+    expect(jest.mocked(Alert.alert).mock.calls).toEqual([
+      [title, named('Spending')],
+    ]);
+  });
 });
