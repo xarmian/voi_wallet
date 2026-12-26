@@ -81,6 +81,7 @@ export default function OnboardingOptionsModal({
       transparent={true}
       animationType="slide"
       onRequestClose={onClose}
+      onLink={onClose}
     >
       <View style={styles.overlay}>
         <TouchableOpacity

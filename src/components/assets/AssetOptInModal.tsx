@@ -316,6 +316,7 @@ export default function AssetOptInModal({
       animationType={reduced ? 'fade' : 'slide'}
       presentationStyle="pageSheet"
       onRequestClose={showAuthModal ? handleAuthCancel : handleClose}
+      onLink={showAuthModal ? undefined : handleClose}
     >
       <View
         style={[

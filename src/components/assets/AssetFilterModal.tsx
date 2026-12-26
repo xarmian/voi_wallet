@@ -172,6 +172,7 @@ export default function AssetFilterModal({
     <GlassSheet
       visible={visible}
       onClose={onClose}
+      onLink={onClose}
       title="Filter & Sort Assets"
     >
       <KeyboardAvoidingView

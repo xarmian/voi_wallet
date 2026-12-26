@@ -667,6 +667,7 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
       transparent
       animationType="fade"
       onRequestClose={onClose}
+      onLink={onClose}
     >
       <KeyboardAvoidingView
         style={styles.keyboardView}

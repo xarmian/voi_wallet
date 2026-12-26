@@ -8,6 +8,7 @@ import { submitAsaOptIn } from '@/services/transactions/asa';
 import { TransactionPendingError } from '@/types/network';
 import { PENDING_TRANSACTION_ALERT } from '@/utils/errorMapping';
 import { resetCoverForTests, setCovered } from '@/utils/lockCover';
+import { closeSheets } from '@/utils/openSheets';
 import {
   installCoveredAlerts,
   resetCoveredAlertsForTests,
@@ -364,4 +365,15 @@ describe('with the alerts the app installs', () => {
       ['Success', 'Successfully opted into USD Coin'],
     ]);
   });
+});
+
+it('a link closes the sheet, but not once authentication is open', async () => {
+  const view = await openAsset(false);
+  await act(async () => closeSheets());
+  expect(onClose).toHaveBeenCalledTimes(1);
+
+  await fireEvent.press(view.getByRole('button', { name: 'Opt In' }));
+  await act(async () => closeSheets());
+  expect(view.getByText(AUTH_TITLE)).toBeTruthy();
+  expect(onClose).toHaveBeenCalledTimes(1);
 });

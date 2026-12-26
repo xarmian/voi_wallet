@@ -76,6 +76,7 @@ export default function MessagingInfoModal({
       transparent
       animationType="fade"
       onRequestClose={onClose}
+      onLink={onClose}
     >
       <View style={styles.overlay}>
         {/* Behind the sheet, not around it, so that a touch or a scroll on the
