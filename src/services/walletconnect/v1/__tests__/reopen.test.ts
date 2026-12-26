@@ -184,6 +184,26 @@ describe('a v1 connection that is reopened', () => {
     ]);
   });
 
+  it('answers on the new socket only, once it is open, after a network change', async () => {
+    await start();
+    const dapp = await wallet.dapp(`dapp-${A}`, keyOf(1));
+    bridge.holding = true;
+    report('cellular');
+    const answering = wallet.connections.approveRequest(A, 7, ['signed']);
+    await flush();
+    expect(wallet.openSockets()).toHaveLength(2);
+    expect(await dapp.received()).toEqual([ONLINE_UPDATE]);
+
+    const [, next] = wallet.sockets();
+    next.open();
+    await answering;
+    expect(bridge.log.slice(-1)[0].from).toBe(next);
+    expect(await dapp.received()).toEqual([
+      ONLINE_UPDATE,
+      expect.objectContaining({ id: 7, result: ['signed'] }),
+    ]);
+  });
+
   it.each([
     ['a short background', () => away(5_000)],
     [
