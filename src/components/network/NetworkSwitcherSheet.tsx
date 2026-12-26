@@ -30,19 +30,12 @@ export default function NetworkSwitcherSheet({
   const styles = useThemedStyles(createStyles);
   const insets = useSafeAreaInsets();
   const sheetRef = useRef<BottomSheetModal>(null);
-  const { onChange: syncVisibility, onDismiss } = useBottomSheetModalVisibility(
+  const { onChange, onDismiss } = useBottomSheetModalVisibility(
     sheetRef,
-    visible
+    visible,
+    onClose
   );
   const isSwitching = useIsNetworkSwitching();
-
-  const handleChange = useCallback(
-    (index: number) => {
-      syncVisibility(index);
-      if (index === -1) onClose();
-    },
-    [onClose, syncVisibility]
-  );
 
   const renderBackdrop = useCallback(
     (props: BottomSheetDefaultBackdropProps) => (
@@ -76,7 +69,7 @@ export default function NetworkSwitcherSheet({
     <SheetModal
       containerStyle={bottomSheetColumnStyle}
       ref={sheetRef}
-      onChange={handleChange}
+      onChange={onChange}
       onDismiss={onDismiss}
       backdropComponent={renderBackdrop}
       enablePanDownToClose

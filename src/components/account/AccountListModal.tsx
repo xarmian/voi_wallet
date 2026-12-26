@@ -61,8 +61,8 @@ export default function AccountListModal({
 }: AccountListModalProps) {
   const bottomSheetRef = useRef<BottomSheetModal>(null);
   // Open/close the bottom sheet based on visibility (guarded, TASK-432)
-  const { onChange: syncSheetVisibility, onDismiss: handleSheetDismiss } =
-    useBottomSheetModalVisibility(bottomSheetRef, isVisible);
+  const { onChange: handleSheetChanges, onDismiss: handleSheetDismiss } =
+    useBottomSheetModalVisibility(bottomSheetRef, isVisible, onClose);
   const accounts = useAccounts();
   const activeAccount = useActiveAccount();
   const deleteAccount = useWalletStore((state) => state.deleteAccount);
@@ -103,17 +103,6 @@ export default function AccountListModal({
 
     return result;
   }, [accounts, searchQuery, filterSignable, onlyAccountIds]);
-
-  // Handle sheet changes
-  const handleSheetChanges = useCallback(
-    (index: number) => {
-      syncSheetVisibility(index);
-      if (index === -1) {
-        onClose();
-      }
-    },
-    [onClose, syncSheetVisibility]
-  );
 
   // Render backdrop
   const renderBackdrop = useCallback(

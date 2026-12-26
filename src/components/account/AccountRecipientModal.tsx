@@ -104,9 +104,6 @@ export default function AccountRecipientModal({
   const styles = useThemedStyles(createStyles);
   const themeColors = useThemeColors();
   const bottomSheetRef = useRef<BottomSheetModal>(null);
-  // Open/close the bottom sheet based on visibility (guarded, TASK-432)
-  const { onChange: syncSheetVisibility, onDismiss: handleSheetDismiss } =
-    useBottomSheetModalVisibility(bottomSheetRef, isVisible);
   const accounts = useAccounts();
   const activeAccount = useActiveAccount();
   const networkId = useCurrentNetwork();
@@ -231,18 +228,14 @@ export default function AccountRecipientModal({
       );
   }, [groups, searchQuery]);
 
-  // Handle sheet changes
-  const handleSheetChanges = useCallback(
-    (index: number) => {
-      syncSheetVisibility(index);
-      if (index === -1) {
-        onClose();
-        setSearchQuery(''); // Clear search when closing
-        setActiveTab(tabs[0]); // Reset to accounts tab when closing
-      }
-    },
-    [onClose, syncSheetVisibility]
-  );
+  const handleSheetClose = useCallback(() => {
+    onClose();
+    setSearchQuery(''); // Clear search when closing
+    setActiveTab(tabs[0]); // Reset to accounts tab when closing
+  }, [onClose]);
+  // Open/close the bottom sheet based on visibility (guarded, TASK-432)
+  const { onChange: handleSheetChanges, onDismiss: handleSheetDismiss } =
+    useBottomSheetModalVisibility(bottomSheetRef, isVisible, handleSheetClose);
 
   // Render backdrop
   const renderBackdrop = useCallback(
