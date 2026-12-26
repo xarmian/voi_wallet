@@ -23,6 +23,7 @@ import {
 } from '@gorhom/bottom-sheet';
 
 import { resetCoverForTests, setCovered } from '@/utils/lockCover';
+import { closeSheets } from '@/utils/openSheets';
 import { HiddenBehindSheet, SheetModal } from '../SheetModal';
 
 type InnerSheetProps = {
@@ -300,6 +301,35 @@ describe('SheetModal', () => {
     await finishClose();
     expect(behind()).toEqual(SHOWN);
     expect(homeRendered).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a link', () => {
+  afterEach(() => resetCoverForTests());
+
+  it.each([
+    ['', false],
+    [' under the lock cover', true],
+  ])('closes the open sheet%s', async (_where, covered) => {
+    const ref = createRef<BottomSheetModal>();
+    await render(
+      app(
+        <SheetModal ref={ref}>
+          <Text>Networks</Text>
+        </SheetModal>
+      )
+    );
+    closeSheets();
+    expect(mockCloses).toHaveLength(0);
+
+    await present(ref);
+    await act(async () => setCovered(covered));
+    closeSheets();
+    expect(mockCloses).toHaveLength(1);
+
+    await finishClose();
+    closeSheets();
+    expect(mockCloses).toHaveLength(1);
   });
 });
 
