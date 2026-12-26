@@ -166,7 +166,7 @@ it('ignores a result that arrives after the scanner was dismissed without its cl
   const tree = await mount();
   const key = await tree.openSendScanner();
   const callbacks = mockScannerProps;
-  // A swipe-down or hardware back removes the route without calling onClose.
+  // A swipe back or hardware back removes the route without calling onClose.
   await act(async () => tree.ref.goBack());
   tree.expectOnlyMain();
   await act(async () => callbacks.onSuccess(ADDRESS));

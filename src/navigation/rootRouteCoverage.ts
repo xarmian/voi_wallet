@@ -1,11 +1,11 @@
 // What this census proves: every root <Stack.Screen> in AppNavigator has exactly
 // one row here and no row is stale. rootRouteCoverage.test.ts compares route
-// NAMES only.
-// What it does not prove: that a route is hidden by the lock cover. The cover
-// is a sibling View over the navigator, so it hides what the navigator draws
-// inside the React Native root view. Routes with `presentation: 'modal'` are
-// presented by the platform on iOS, outside that view: seen on the iOS 27
-// simulator, RestoreWallet stayed above the cover while it was one (TASK-540).
+// names.
+// The cover is a sibling View over the navigator, so it hides only what the
+// navigator draws inside the React Native root view. iOS presents a route with
+// `presentation: 'modal'`, and every route opened from it, outside that view:
+// it stays above the cover and takes taps. The same test keeps `presentation`
+// off every root route.
 // In S2 (PIN setup resumed, no PIN) only SecuritySetup is exempt. Every other
 // route covers, but with no PIN the boundary never mounts a PIN pad and sends
 // the person back to SecuritySetup (RootLockBoundary.tsx).

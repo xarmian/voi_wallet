@@ -23,16 +23,21 @@ it('DEFECT regex self-check excludes nested WalletStack screens', () => {
   expect(extract('<WalletStack.Screen name="Foo" />')).toEqual([]);
   expect(extract('<Stack.Screen\n name="Main" />')).toEqual(['Main']);
 });
-it('the restore screen is not a modal route, which iOS would present above the lock cover', () => {
+it('no root screen sets a presentation, since iOS would show it, and every screen opened from it, above the lock cover', () => {
   const source = readFileSync(
     resolve(__dirname, '../AppNavigator.tsx'),
     'utf8'
   );
-  const screens = source
-    .split(/(?=<Stack\.Screen\s)/)
-    .filter((part) => /^<Stack\.Screen\s+name="RestoreWallet"/.test(part));
-  expect(screens).toHaveLength(1);
-  const [screen] = screens[0].split('/>');
-  expect(screen).toContain('component={RestoreWalletScreen}');
-  expect(screen).not.toMatch(/presentation:/);
+  const navigator = source.slice(
+    source.lastIndexOf('<Stack.Navigator'),
+    source.lastIndexOf('</Stack.Navigator>')
+  );
+  const [defaults, ...screens] = navigator.split(/(?=<Stack\.Screen\s)/);
+  expect(screens).toHaveLength(Object.keys(ROOT_ROUTE_COVERAGE).length);
+  expect(defaults).not.toMatch(/presentation:/);
+  expect(
+    screens
+      .filter((screen) => /presentation:/.test(screen))
+      .flatMap((screen) => extract(screen))
+  ).toEqual([]);
 });

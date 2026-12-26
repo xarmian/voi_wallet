@@ -1261,7 +1261,7 @@ function AppStack() {
   // below) from genuine absence (→ Onboarding) and presence (→ Main) with bounded
   // retry, so the route can NEVER diverge from the fail-closed lock state — e.g.
   // a stale Onboarding route can no longer expose the UN-guarded setup flow after
-  // a recovery Retry or a transient blip (the root boundary covers the root routes it renders in-view; iOS modal-presented routes are TASK-540). hasWallet
+  // a recovery Retry or a transient blip (the root boundary covers every root route). hasWallet
   // is meaningful only once authChecked is true, which gates the render below.
   const { authState, recheckAuthState } = useAuth();
   // TASK-213 (restore-before-PIN): when the boot verdict is "resume PIN setup"
@@ -1331,6 +1331,8 @@ function AppStack() {
 
   return (
     <Stack.Navigator
+      // No screen here may set `presentation`: iOS shows a modal route, and every
+      // screen opened from it, above the lock cover.
       initialRouteName={initialRoute}
       screenOptions={{
         headerShown: false,
@@ -1406,26 +1408,12 @@ function AppStack() {
       <Stack.Screen
         name="QRScanner"
         component={QRScannerScreen}
-        options={{
-          ...fullWidthScreen,
-          presentation: 'modal',
-          headerShown: false,
-          animation: modal,
-          gestureEnabled: true,
-          gestureDirection: 'vertical',
-        }}
+        options={{ ...fullWidthScreen, animation: modal }}
       />
       <Stack.Screen
         name="QRAccountImport"
         component={QRAccountImportScreen}
-        options={{
-          ...fullWidthScreen,
-          presentation: 'modal',
-          headerShown: false,
-          animation: modal,
-          gestureEnabled: true,
-          gestureDirection: 'vertical',
-        }}
+        options={{ ...fullWidthScreen, animation: modal }}
       />
       <Stack.Screen
         name="AccountImportPreview"
@@ -1435,34 +1423,18 @@ function AppStack() {
       <Stack.Screen
         name="LedgerAccountImport"
         component={LedgerAccountImportScreen}
-        options={{
-          ...fullWidthScreen,
-          headerShown: false,
-          presentation: 'modal',
-          animation: modal,
-          gestureEnabled: true,
-          gestureDirection: 'vertical',
-        }}
+        options={{ ...fullWidthScreen, animation: modal }}
       />
       {/* Remote Signer signing flow screens */}
       <Stack.Screen
         name="RestoreWallet"
         component={RestoreWalletScreen}
-        // Not a modal: iOS presents a modal route above the lock cover, and a
-        // lock can land while a backup is being restored.
         options={fullWidthScreen}
       />
       <Stack.Screen
         name="SignRequestScanner"
         component={SignRequestScannerScreen}
-        options={{
-          ...fullWidthScreen,
-          headerShown: false,
-          presentation: 'modal',
-          animation: modal,
-          gestureEnabled: true,
-          gestureDirection: 'vertical',
-        }}
+        options={{ ...fullWidthScreen, animation: modal }}
       />
       <Stack.Screen
         name="RemoteSignerTransactionReview"
@@ -1478,38 +1450,17 @@ function AppStack() {
       <Stack.Screen
         name="KeyregConfirm"
         component={KeyregConfirmScreen}
-        options={{
-          ...fullWidthScreen,
-          headerShown: false,
-          presentation: 'modal',
-          animation: modal,
-          gestureEnabled: true,
-          gestureDirection: 'vertical',
-        }}
+        options={{ ...fullWidthScreen, animation: modal }}
       />
       <Stack.Screen
         name="AppCallConfirm"
         component={AppCallConfirmScreen}
-        options={{
-          ...fullWidthScreen,
-          headerShown: false,
-          presentation: 'modal',
-          animation: modal,
-          gestureEnabled: true,
-          gestureDirection: 'vertical',
-        }}
+        options={{ ...fullWidthScreen, animation: modal }}
       />
       <Stack.Screen
         name="AppInfoModal"
         component={AppInfoModal}
-        options={{
-          ...fullWidthScreen,
-          headerShown: false,
-          presentation: 'modal',
-          animation: modal,
-          gestureEnabled: true,
-          gestureDirection: 'vertical',
-        }}
+        options={{ ...fullWidthScreen, animation: modal }}
       />
     </Stack.Navigator>
   );
