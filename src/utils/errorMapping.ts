@@ -78,6 +78,7 @@ export type MappedErrorType =
   | 'insufficient_funds'
   | 'min_balance'
   | 'not_opted_in'
+  | 'asset_not_empty'
   | 'transaction_expired'
   | 'duplicate_transaction'
   | 'maybe_submitted'
@@ -419,6 +420,16 @@ const NOT_OPTED_IN: Rule = {
     'Opt in to the asset first — the recipient must opt in before they can receive it.',
 };
 
+const ASSET_NOT_EMPTY: Rule = {
+  type: 'asset_not_empty',
+  message: 'You still have some of this asset.',
+  retryable: false,
+  userAction: 'Send it to another account first, then remove it.',
+};
+
+/** Why an asset that is not empty can't be removed, as one text. */
+export const ASSET_NOT_EMPTY_MESSAGE = `${ASSET_NOT_EMPTY.message} ${ASSET_NOT_EMPTY.userAction}`;
+
 const TRANSACTION_EXPIRED: Rule = {
   type: 'transaction_expired',
   message: 'The transaction expired before it reached the network.',
@@ -629,6 +640,10 @@ const MESSAGE_RULES: { pattern: RegExp; rule: Rule }[] = [
 
   // --- on-chain rejections (order-sensitive) ---
   {
+    pattern: /asset \d+ not zero \(\d+\) after closing/,
+    rule: ASSET_NOT_EMPTY,
+  },
+  {
     pattern:
       /below min|minimum balance|min balance|would result in a balance below/,
     rule: MIN_BALANCE,
@@ -788,6 +803,9 @@ function ruleFromTypedError(error: unknown): Rule | undefined {
     };
   }
   if (error instanceof NetworkError) return OFFLINE;
+  // The app's own refusal, thrown before anything is signed.
+  if (error instanceof Error && error.message === ASSET_NOT_EMPTY_MESSAGE)
+    return ASSET_NOT_EMPTY;
   if (error instanceof FriendError) {
     return {
       type: 'validation',
@@ -891,6 +909,7 @@ const TITLE_BY_TYPE: Partial<Record<MappedErrorType, string>> = {
   insufficient_funds: 'Not Enough Balance',
   min_balance: 'Minimum Balance',
   not_opted_in: 'Opt-In Required',
+  asset_not_empty: 'Asset Not Empty',
   transaction_expired: 'Transaction Expired',
   duplicate_transaction: 'Already Submitted',
   maybe_submitted: 'May Have Been Sent',

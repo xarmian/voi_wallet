@@ -8,6 +8,7 @@ import {
 } from '@/services/network/activeNetwork';
 import { getNetworkConfig } from '@/services/network/config';
 import { boundedNodeRead } from '@/services/network/nodeRead';
+import { ASSET_NOT_EMPTY_MESSAGE } from '@/utils/errorMapping';
 import { applyFalconPerByteFee, senderFeeParams } from './pqFees';
 
 export interface AsaOptInParams {
@@ -21,7 +22,6 @@ export interface AsaOptOutParams {
   assetId: number;
   from: string;
   networkId?: NetworkId;
-  creator?: string;
   suggestedParams?: algosdk.SuggestedParams;
 }
 
@@ -63,12 +63,13 @@ export async function buildAsaOptInTransaction(
 
 /**
  * Build an ASA opt-out transaction
- * Opt-out requires closing out the asset by sending entire balance back to creator
+ * Opt-out is a zero transfer that closes the holding to the account itself, so
+ * the network rejects it if the balance is not zero when it executes.
  */
 export async function buildAsaOptOutTransaction(
   params: AsaOptOutParams
 ): Promise<algosdk.Transaction> {
-  const { assetId, from, creator, networkId } = params;
+  const { assetId, from, networkId } = params;
 
   const networkService = networkId
     ? NetworkService.getInstance(networkId)
@@ -84,21 +85,6 @@ export async function buildAsaOptOutTransaction(
       );
   const suggestedParams = params.suggestedParams ?? fee!.params;
 
-  // Get asset info if creator not provided
-  let assetCreator = creator;
-  if (!assetCreator) {
-    const assetInfo = await boundedNodeRead(
-      networkService.getAlgodClient().getAssetByID(assetId).do()
-    );
-    // algosdk >=3.8 types Asset.params as optional. Without params there is
-    // no creator to close out to, and algosdk would reject the undefined
-    // receiver anyway, so fail here with the not-found error.
-    if (!assetInfo?.params) {
-      throw new Error(`Asset ${assetId} not found`);
-    }
-    assetCreator = assetInfo.params.creator;
-  }
-
   // Get account info to determine balance
   const accountInfo = await boundedNodeRead(
     networkService.getAlgodClient().accountInformation(from).do()
@@ -112,14 +98,16 @@ export async function buildAsaOptOutTransaction(
     throw new Error(`Account is not opted into asset ${assetId}`);
   }
 
-  const balance = assetHolding.amount;
+  if (BigInt(assetHolding.amount) > 0n) {
+    throw new Error(ASSET_NOT_EMPTY_MESSAGE);
+  }
 
   const optOutTxn = algosdk.makeAssetTransferTxnWithSuggestedParamsFromObject({
     sender: from,
-    receiver: assetCreator, // Send remaining balance to creator
-    amount: balance,
+    receiver: from,
+    amount: 0,
     assetIndex: assetId,
-    closeRemainderTo: assetCreator, // Close out the asset
+    closeRemainderTo: from,
     suggestedParams,
   });
   if (fee) applyFalconPerByteFee(optOutTxn, fee);
@@ -238,13 +226,13 @@ export async function validateAsaOptIn(
 
 /**
  * Validate if account can opt-out of an asset
- * Ensures balance is zero or handles close-out
+ * Only a zero balance can be removed
  */
 export async function validateAsaOptOut(
   address: string,
   assetId: number,
   networkId?: NetworkId
-): Promise<{ valid: boolean; error?: string; warning?: string }> {
+): Promise<{ valid: boolean; error?: string }> {
   try {
     const id = networkId ?? getActiveNetworkId();
     const networkService = NetworkService.getInstance(id);
@@ -268,13 +256,8 @@ export async function validateAsaOptOut(
       return { valid: false, error: AIRGAP_ASSET_COPY };
     }
 
-    const balance = assetHolding.amount || 0;
-
-    if (balance > 0) {
-      return {
-        valid: true,
-        warning: `You have a balance of ${balance} units. This will be sent back to the asset creator.`,
-      };
+    if (BigInt(assetHolding.amount) > 0n) {
+      return { valid: false, error: ASSET_NOT_EMPTY_MESSAGE };
     }
 
     return { valid: true };

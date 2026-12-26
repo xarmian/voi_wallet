@@ -325,7 +325,7 @@ beforeEach(() => {
     standard('r', R)
   );
   mockAccountInfo.mockImplementation(async () => ({
-    assets: [{ assetId: BigInt(ASSET_ID), amount: 5n }],
+    assets: [{ assetId: BigInt(ASSET_ID), amount: 0n }],
   }));
   mockSignTransaction.mockReset();
 });

@@ -46,6 +46,8 @@ import {
 } from '@/utils/unresolvedAssets';
 import { formatCurrency } from '@/utils/formatting';
 import {
+  ASSET_NOT_EMPTY_MESSAGE,
+  mapError,
   toErrorAlert,
   toUnsettledTransactionAlert,
 } from '@/utils/errorMapping';
@@ -432,10 +434,15 @@ function AssetDetailContent() {
       : EMPTY_TRANSACTIONS;
   };
 
+  // Tokens arrived since the balance on screen was read, so load it again.
+  const showAssetNotEmpty = () => {
+    void loadAccountBalance(accountId, true);
+    Alert.alert('Cannot Opt Out', ASSET_NOT_EMPTY_MESSAGE);
+  };
+
   const handleOptOut = async () => {
     if (!currentAccount) return;
 
-    // Check if balance is zero or if user wants to opt out with remaining balance
     const asset = getAsset();
     if (!asset || asset.assetType !== 'asa') {
       return;
@@ -446,6 +453,10 @@ function AssetDetailContent() {
       assetId,
       currentNetwork
     );
+    if (validation.error === ASSET_NOT_EMPTY_MESSAGE) {
+      showAssetNotEmpty();
+      return;
+    }
     if (!validation.valid) {
       Alert.alert(
         'Cannot Opt Out',
@@ -454,26 +465,18 @@ function AssetDetailContent() {
       return;
     }
 
-    if (validation.warning) {
-      Alert.alert('Opt Out Warning', validation.warning, [
+    Alert.alert(
+      'Remove Asset',
+      `Are you sure you want to remove ${assetName} from your wallet?`,
+      [
         { text: 'Cancel', style: 'cancel' },
-        { text: 'Continue', onPress: () => setShowAuthModal(true) },
-      ]);
-    } else {
-      // Confirm opt-out even if balance is zero
-      Alert.alert(
-        'Remove Asset',
-        `Are you sure you want to remove ${assetName} from your wallet?`,
-        [
-          { text: 'Cancel', style: 'cancel' },
-          {
-            text: 'Remove',
-            style: 'destructive',
-            onPress: () => setShowAuthModal(true),
-          },
-        ]
-      );
-    }
+        {
+          text: 'Remove',
+          style: 'destructive',
+          onPress: () => setShowAuthModal(true),
+        },
+      ]
+    );
   };
 
   const handleAuthSuccess = async (pin?: string) => {
@@ -516,6 +519,10 @@ function AssetDetailContent() {
       const unsettled = toUnsettledTransactionAlert(error);
       if (unsettled) {
         Alert.alert(unsettled.title, unsettled.message);
+        return;
+      }
+      if (mapError(error).type === 'asset_not_empty') {
+        showAssetNotEmpty();
         return;
       }
       // TASK-41: this was the literal `Failed to opt out: ${error.message}`

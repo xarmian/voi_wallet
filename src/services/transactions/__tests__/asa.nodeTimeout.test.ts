@@ -32,7 +32,6 @@ import {
 
 const NET = NetworkId.VOI_MAINNET;
 const ADDRESS = algosdk.generateAccount().addr.toString();
-const CREATOR = algosdk.generateAccount().addr.toString();
 const ASSET_ID = 31566704;
 const TEXT = 'The network request timed out';
 
@@ -44,7 +43,6 @@ const account = async () => ({
 });
 
 const accountRead = jest.fn();
-const assetRead = jest.fn();
 const submitTransaction = jest.fn();
 
 /** Still pending 1 ms before the limit, settled at it. */
@@ -68,11 +66,9 @@ beforeEach(() => {
   jest.useFakeTimers();
   setActiveNetworkResolver(() => NET);
   accountRead.mockImplementation(never);
-  assetRead.mockImplementation(never);
   jest.mocked(NetworkService.getInstance).mockReturnValue({
     getAlgodClient: () => ({
       accountInformation: () => ({ do: accountRead }),
-      getAssetByID: () => ({ do: assetRead }),
     }),
     getSuggestedParams: async () => ({
       fee: 1000,
@@ -88,23 +84,15 @@ beforeEach(() => {
 });
 afterEach(() => jest.useRealTimers());
 
-const optOut = (creator?: string) =>
+const optOut = () =>
   buildAsaOptOutTransaction({
     assetId: ASSET_ID,
     from: ADDRESS,
     networkId: NET,
-    creator,
   });
 
-it('building an opt-out rejects when the asset read never answers', async () => {
-  const { error } = await settlesAtTheLimit(() => optOut());
-  expect(assetRead).toHaveBeenCalledTimes(1);
-  expect(accountRead).not.toHaveBeenCalled();
-  expect(error?.message).toBe(TEXT);
-});
-
 it('building an opt-out rejects when the account read never answers', async () => {
-  const { error } = await settlesAtTheLimit(() => optOut(CREATOR));
+  const { error } = await settlesAtTheLimit(() => optOut());
   expect(accountRead).toHaveBeenCalledTimes(1);
   expect(error?.message).toBe(TEXT);
 });
@@ -139,20 +127,8 @@ describe('submitting signs and sends nothing', () => {
     expect(mapError(error).type).toBe('timeout');
   });
 
-  it('when the asset read of an opt-out times out', async () => {
-    accountRead.mockImplementation(account);
-    const { error } = await settlesAtTheLimit(() =>
-      submitAsaOptOut(ASSET_ID, ADDRESS, NET, '1234')
-    );
-    expect(assetRead).toHaveBeenCalledTimes(1);
-    expect(error?.message).toBe(TEXT);
-  });
-
   it('when the second account read of an opt-out times out', async () => {
     accountRead.mockImplementationOnce(account);
-    assetRead.mockImplementation(async () => ({
-      params: { creator: CREATOR },
-    }));
     const { error } = await settlesAtTheLimit(() =>
       submitAsaOptOut(ASSET_ID, ADDRESS, NET, '1234')
     );
