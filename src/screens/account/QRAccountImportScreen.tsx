@@ -1,6 +1,7 @@
 import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { CoastSafeArea } from '@/components/common/CoastSafeArea';
+import { CameraStatusBar } from '@/components/common/CameraStatusBar';
 import { redactError } from '@/utils/logRedaction';
 import { useCoverPaused } from '@/hooks/useCoverPaused';
 import { isCovered } from '@/utils/lockCover';
@@ -287,6 +288,7 @@ export default function QRAccountImportScreen({ navigation, route }: Props) {
       ]}
       edges={tabBar.safeEdges}
     >
+      <CameraStatusBar />
       {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity

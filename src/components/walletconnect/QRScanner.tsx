@@ -1,4 +1,5 @@
 import { NFTBackground } from '@/components/common/NFTBackground';
+import { CameraStatusBar } from '@/components/common/CameraStatusBar';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { redactError } from '@/utils/logRedaction';
 import { useCoverPaused } from '@/hooks/useCoverPaused';
@@ -822,6 +823,7 @@ export default function QRScanner({
   // Native: Camera scanner
   return (
     <NFTBackground>
+      <CameraStatusBar />
       <View style={styles.container}>
         {!covered && (
           <CameraView
