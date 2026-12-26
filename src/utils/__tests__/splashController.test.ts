@@ -1,6 +1,6 @@
-// Unit tests for the F-48 splash controller (TASK-182). The module keeps a
-// process-wide "already hidden" latch, so each test resets the module registry
-// and re-mocks expo-splash-screen to get a fresh latch + fresh spy.
+// Unit tests for the F-48 splash controller (TASK-182). The module keeps the
+// attempt in flight in module scope, so each test resets the module registry and
+// re-mocks expo-splash-screen to get a fresh module and a fresh spy.
 
 type SplashModule = typeof import('../splashController');
 
@@ -21,7 +21,7 @@ function loadFresh(hideImpl?: () => Promise<void>): {
 }
 
 describe('hideSplashScreen', () => {
-  it('dismisses the native splash exactly once', async () => {
+  it('dismisses the native splash', async () => {
     const { mod, hideAsync } = loadFresh();
 
     await mod.hideSplashScreen();
@@ -29,17 +29,18 @@ describe('hideSplashScreen', () => {
     expect(hideAsync).toHaveBeenCalledTimes(1);
   });
 
-  it('is idempotent — repeat calls never fire hideAsync again', async () => {
+  it('hides again for a second app root in the same runtime', async () => {
     const { mod, hideAsync } = loadFresh();
 
     await mod.hideSplashScreen();
-    await mod.hideSplashScreen();
-    await mod.hideSplashScreen();
-
     expect(hideAsync).toHaveBeenCalledTimes(1);
+
+    // iOS connected a new window: a second root mounts under a new splash.
+    await mod.hideSplashScreen();
+    expect(hideAsync).toHaveBeenCalledTimes(2);
   });
 
-  it('latches even under concurrent callers (single hideAsync)', async () => {
+  it('shares one attempt between concurrent callers', async () => {
     const { mod, hideAsync } = loadFresh();
 
     await Promise.all([
@@ -60,34 +61,16 @@ describe('hideSplashScreen', () => {
     expect(hideAsync).toHaveBeenCalledTimes(1);
   });
 
-  // Hardening (F-48): latch ONLY after a confirmed hide. A hideAsync that rejects
-  // while the splash may still be visible must NOT latch — otherwise a failed
-  // early caller would neuter the watchdog and could strand the user.
-  it('does not permanently latch after a rejection — a later call retries', async () => {
-    let calls = 0;
-    const { mod, hideAsync } = loadFresh(() => {
-      calls += 1;
-      // First attempt rejects (splash may still be visible); second succeeds.
-      return calls === 1
-        ? Promise.reject(new Error('still visible'))
-        : Promise.resolve();
-    });
+  // A hideAsync that rejects may leave the splash up, so a later caller must be
+  // able to try again.
+  it('tries again after a rejection', async () => {
+    const { mod, hideAsync } = loadFresh();
+    hideAsync.mockRejectedValueOnce(new Error('still visible'));
 
-    await mod.hideSplashScreen(); // attempt 1: rejects, does NOT latch
-    await mod.hideSplashScreen(); // attempt 2: resolves, latches
-    await mod.hideSplashScreen(); // now genuinely hidden: no-op
+    await mod.hideSplashScreen();
+    await mod.hideSplashScreen();
 
     expect(hideAsync).toHaveBeenCalledTimes(2);
-  });
-
-  it('latches once a hideAsync resolves — no double-hide spam afterward', async () => {
-    const { mod, hideAsync } = loadFresh();
-
-    await mod.hideSplashScreen();
-    await mod.hideSplashScreen();
-    await mod.hideSplashScreen();
-
-    expect(hideAsync).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -120,25 +103,27 @@ describe('armSplashWatchdog', () => {
     expect(hideAsync).toHaveBeenCalledTimes(1);
   });
 
-  it('is a no-op once the readiness owner has already hidden the splash', async () => {
+  it('covers a second app root after the first splash was hidden', async () => {
     const { mod, hideAsync } = loadFresh();
 
     await mod.hideSplashScreen();
+    expect(hideAsync).toHaveBeenCalledTimes(1);
+
+    // The second root arms it again and then hangs.
     mod.armSplashWatchdog();
     jest.advanceTimersByTime(mod.SPLASH_WATCHDOG_MS);
 
-    expect(hideAsync).toHaveBeenCalledTimes(1);
+    expect(hideAsync).toHaveBeenCalledTimes(2);
   });
 
   it('still fires/retries if an earlier hide attempt rejected while visible', async () => {
     // A non-watchdog caller fires first and its hideAsync REJECTS while the
-    // splash is still visible. Because the latch is on-resolve, the watchdog must
-    // still be able to retry — it is not neutered by the failed attempt.
+    // splash is still visible. The watchdog must still be able to retry.
     const { mod, hideAsync } = loadFresh(() =>
       Promise.reject(new Error('still visible'))
     );
 
-    await mod.hideSplashScreen(); // failed early attempt (does not latch)
+    await mod.hideSplashScreen(); // failed early attempt
     expect(hideAsync).toHaveBeenCalledTimes(1);
 
     mod.armSplashWatchdog();

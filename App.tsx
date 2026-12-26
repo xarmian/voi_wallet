@@ -8,6 +8,7 @@ import { ThemeProvider, useTheme } from './src/contexts/ThemeContext';
 import { debugLogger } from './src/services/debug/logger';
 import { createToastConfig } from './src/config/toastConfig';
 import OfflineBanner from './src/components/common/OfflineBanner';
+import { armSplashWatchdog } from './src/utils/splashController';
 
 function AppContent() {
   const { theme, themeMode, isDark } = useTheme();
@@ -81,6 +82,13 @@ function AppContent() {
 }
 
 export default function App() {
+  // iOS can mount a second root in the running app, under a new splash screen,
+  // after the watchdog that index.ts armed is over. Here, outside the error
+  // boundary, it covers every root, whatever its content does.
+  useEffect(() => {
+    armSplashWatchdog();
+  }, []);
+
   return (
     <ErrorBoundary>
       <ThemeProvider>

@@ -14,6 +14,7 @@ const withExpoUpdatesEmbeddedAssetWins = require('./plugins/withExpoUpdatesEmbed
 const withAsyncStorageReadErrorKeepsKey = require('./plugins/withAsyncStorageReadErrorKeepsKey');
 const withAsyncStorageSize = require('./plugins/withAsyncStorageSize');
 const withAndroidEarlyLink = require('./plugins/withAndroidEarlyLink');
+const withIosWindowReconnect = require('./plugins/withIosWindowReconnect');
 
 // One source of truth for the marketing version (PLAN-375): package.json.
 // runtimeVersion uses the appVersion policy, so changing package.json's
@@ -350,6 +351,10 @@ export default {
       // an old link does not open again when Android recreates the activity.
       // Throws if MainActivity changes.
       withAndroidEarlyLink,
+      // iOS: when iOS drops the window of the app in the background and connects
+      // a new one, the running app moves to it instead of starting a second time
+      // under a new splash screen. Throws if SceneDelegate changes.
+      withIosWindowReconnect,
     ]
   }
 };

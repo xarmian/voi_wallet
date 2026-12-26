@@ -58,8 +58,8 @@ export default class ErrorBoundary extends React.Component<
     console.error('Error info:', errorInfo);
     // Fail-safe for the cold-boot splash (F-48, TASK-182): a render throw on the
     // init path would otherwise leave the branded native splash overlay up,
-    // hiding this fallback UI and trapping the user. hideSplashScreen() is
-    // idempotent, so this is a no-op once the readiness owner has run.
+    // hiding this fallback UI and trapping the user. hideSplashScreen() does
+    // nothing when no splash is up.
     void hideSplashScreen();
   }
 
