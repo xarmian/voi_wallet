@@ -290,6 +290,20 @@ export class TransactionService {
     TransactionService.transactionCache.delete(cacheKey);
   }
 
+  /**
+   * Forget a transaction that was sent, so the same request builds a new one.
+   * Found by id, not by a rebuilt key: the key holds the sender's signer
+   * scheme, which a rekey that just landed can change.
+   */
+  static forgetSubmittedTransaction(txId: string): void {
+    for (const [key, { txn }] of TransactionService.transactionCache) {
+      const first = 'transactions' in txn ? txn.transactions[0] : txn.txn;
+      if (first.txID() === txId) {
+        TransactionService.transactionCache.delete(key);
+      }
+    }
+  }
+
   private static pruneExpiredEntries(): void {
     const now = Date.now();
     for (const [key, value] of TransactionService.transactionCache.entries()) {

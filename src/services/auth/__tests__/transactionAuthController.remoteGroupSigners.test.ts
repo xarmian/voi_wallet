@@ -41,7 +41,10 @@ jest.mock('@/services/network', () => ({
   NetworkService: { getInstance: jest.fn() },
 }));
 jest.mock('@/services/transactions', () => ({
-  TransactionService: { buildTransaction: jest.fn() },
+  TransactionService: {
+    buildTransaction: jest.fn(),
+    forgetSubmittedTransaction: jest.fn(),
+  },
 }));
 
 import algosdk from 'algosdk';
