@@ -184,7 +184,7 @@ export default {
       "supportsTablet": true,
       "jsEngine": "hermes",
       "bundleIdentifier": IS_DEV ? "com.voinetwork.wallet.dev" : "com.voinetwork.wallet",
-      "buildNumber": "36",
+      "buildNumber": "37",
       "icon": APP_ICON,
       "splash": SPLASH,
       "associatedDomains": ["applinks:www.getvoi.app"],
@@ -212,7 +212,7 @@ export default {
       "predictiveBackGestureEnabled": false,
       "package": IS_DEV ? "com.voinetwork.wallet.dev" : "com.voinetwork.wallet",
       "googleServicesFile": IS_DEV ? "./google-services-dev.json" : "./google-services.json",
-      "versionCode": 36,
+      "versionCode": 37,
       "permissions": [
         "CAMERA",
         "USE_BIOMETRIC",
