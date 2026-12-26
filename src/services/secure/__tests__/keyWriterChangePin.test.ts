@@ -13,6 +13,8 @@
 //     partial-verify, before/after commit) leaves ≥1 readable copy and NEVER
 //     strands an account (§4.4 / AC3/AC5);
 //   * deletePin throws for a key-bearing wallet, allowed for watch-only;
+//   * an account secret that cannot be read refuses a PIN change, setup or
+//     removal before any write; it is never taken for an account with no key;
 //   * setupPin migrates device-key (Format A) accounts to v2;
 //   * the global mutex serializes a concurrent storeAccount vs changePin so a
 //     new account is never wrapped under the old secret and stranded (P1-B);
@@ -98,7 +100,11 @@ import {
   KeyEnvelopeV2,
 } from '../envelopeV2';
 import type { ScryptKdfParams } from '../../backup/types';
-import { AccountStorageError, AccountType } from '../../../types/wallet';
+import {
+  AccountKeyUnreadableError,
+  AccountStorageError,
+  AccountType,
+} from '../../../types/wallet';
 import type {
   RekeyedAccountMetadata,
   StandardAccountMetadata,
@@ -299,6 +305,75 @@ async function seedCredential(pin: string): Promise<void> {
   });
 }
 
+/** Stored text that no error or log may repeat; the JSON parser quotes it. */
+const CORRUPT_VALUE = 'zq988zq';
+const THROTTLE_KEY = 'voi_pin_throttle';
+
+type BadRead = 'throwing' | 'corrupt' | 'null' | 'an array';
+const BAD_READS: BadRead[] = ['throwing', 'corrupt', 'null', 'an array'];
+
+/** The FIRST secure-store read of `key` is bad; every later read is normal. */
+function failReadOnce(key: string, bad: BadRead): void {
+  let fired = false;
+  mockPlatform.secureStorage.getItem.mockImplementation(async (k: string) => {
+    if (k === key && !fired) {
+      fired = true;
+      if (bad === 'throwing') throw new Error('keychain read refused');
+      if (bad === 'null') return 'null';
+      return bad === 'an array' ? '[]' : CORRUPT_VALUE;
+    }
+    return mockPlatform.__secure.has(k) ? mockPlatform.__secure.get(k)! : null;
+  });
+}
+
+/** Everything stored, less the throttle record that verifying a PIN writes. */
+function storeSnapshot(): Record<string, string>[] {
+  return [mockPlatform.__secure, mockPlatform.__kv].map((store) =>
+    Object.fromEntries([...store].filter(([key]) => key !== THROTTLE_KEY))
+  );
+}
+
+/** The operation refuses with the typed error, which quotes nothing stored. */
+async function expectKeyUnreadable(
+  operation: Promise<unknown>,
+  id: string
+): Promise<void> {
+  const error = await operation.then(
+    () => null,
+    (e) => e
+  );
+  expect(error).toBeInstanceOf(AccountKeyUnreadableError);
+  expect(error.accountId).toBe(id);
+  expect(error.message).toBe(
+    "The key for one of your accounts couldn't be read, so nothing was changed. Restart the app and try again."
+  );
+  expect(error.cause).toBeUndefined();
+}
+
+/** The account's key reads byte-identically from storage, not from the cache. */
+async function expectReadable(
+  id: string,
+  pin: string,
+  k: ReturnType<typeof makeAlgoKey>
+): Promise<void> {
+  AccountSecureStorage.clearPrivateKeyCache();
+  const out = await AccountSecureStorage.getPrivateKey(id, pin);
+  expect(hex(out)).toBe(hex(k.sk));
+}
+
+/** A listed account whose payload holds no key. */
+function seedKeyless(id: string): void {
+  mockPlatform.__secure.set(
+    secretKey(id),
+    JSON.stringify({
+      accountId: id,
+      encryptedPrivateKey: '',
+      authMethod: 'pin',
+    })
+  );
+  addToList(id);
+}
+
 /** Minimal STANDARD account metadata for storeAccount. */
 function makeStandardMeta(
   id: string,
@@ -460,6 +535,33 @@ describe('setupPin — first-secret device→v2 migration (§5.4)', () => {
       );
     }
   });
+
+  it.each(BAD_READS)(
+    'refuses, with nothing written, when one account read is %s; a retry succeeds',
+    async (bad) => {
+      useFastWriter();
+      const a = makeAlgoKey();
+      const b = makeAlgoKey();
+      seedFormatA('acct-a', a.sk);
+      seedFormatA('acct-b', b.sk);
+      const before = storeSnapshot();
+      failReadOnce(secretKey('acct-b'), bad);
+
+      await expectKeyUnreadable(
+        AccountSecureStorage.setupPin('123456', 'pin'),
+        'acct-b'
+      );
+
+      expect(await AccountSecureStorage.hasPin()).toBe(false);
+      expect(storeSnapshot()).toEqual(before);
+
+      await AccountSecureStorage.setupPin('123456', 'pin');
+      expect(await AccountSecureStorage.verifyPin('123456')).toBe(true);
+      await expectReadable('acct-a', '123456', a);
+      await expectReadable('acct-b', '123456', b);
+    },
+    20000
+  );
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -499,6 +601,118 @@ describe('changePin — atomic re-wrap of every account (§5.3)', () => {
     expect(await AccountSecureStorage.verifyPin('222222')).toBe(true);
     expect(await AccountSecureStorage.verifyPin('111111')).toBe(false);
   }, 20000);
+
+  it.each(BAD_READS)(
+    'refuses, with nothing written, when one account read is %s; a retry succeeds',
+    async (bad) => {
+      useFastWriter();
+      const a = makeAlgoKey();
+      const b = makeAlgoKey();
+      await seedV2('acct-a', a.sk, '111111');
+      await seedV2('acct-b', b.sk, '111111');
+      await seedCredential('111111');
+      const before = storeSnapshot();
+      failReadOnce(secretKey('acct-b'), bad);
+
+      await expectKeyUnreadable(
+        AccountSecureStorage.changePin('111111', '222222'),
+        'acct-b'
+      );
+
+      expect(storeSnapshot()).toEqual(before);
+      expect(await AccountSecureStorage.verifyPin('111111')).toBe(true);
+      expect(await AccountSecureStorage.verifyPin('222222')).toBe(false);
+      await expectReadable('acct-a', '111111', a);
+      await expectReadable('acct-b', '111111', b);
+
+      await AccountSecureStorage.changePin('111111', '222222');
+      expect(await AccountSecureStorage.verifyPin('222222')).toBe(true);
+      await expectReadable('acct-a', '222222', a);
+      await expectReadable('acct-b', '222222', b);
+    },
+    20000
+  );
+
+  it.each(['throwing', 'corrupt'] as const)(
+    'refuses when a legacy-only account read is %s, keeps the legacy blob, and a retry succeeds',
+    async (bad) => {
+      useFastWriter();
+      const a = makeAlgoKey();
+      const legacyKey = 'voi_account_acct-legacy';
+      mockPlatform.__secure.set(
+        legacyKey,
+        JSON.stringify({
+          ...makeStandardMeta('acct-legacy', a),
+          accountId: 'acct-legacy',
+          encryptedPrivateKey: makeFormatA(a.sk),
+          authMethod: 'pin',
+        })
+      );
+      addToList('acct-legacy');
+      await seedCredential('111111');
+      const before = storeSnapshot();
+      // The legacy fold logs its own failed read.
+      jest.spyOn(console, 'error').mockImplementation(() => {});
+      failReadOnce(legacyKey, bad);
+
+      await expectKeyUnreadable(
+        AccountSecureStorage.changePin('111111', '222222'),
+        'acct-legacy'
+      );
+
+      expect(storeSnapshot()).toEqual(before);
+      expect(mockPlatform.__secure.has(legacyKey)).toBe(true);
+      expect(await AccountSecureStorage.verifyPin('111111')).toBe(true);
+      expect(await AccountSecureStorage.verifyPin('222222')).toBe(false);
+
+      await AccountSecureStorage.changePin('111111', '222222');
+      expect(await AccountSecureStorage.verifyPin('222222')).toBe(true);
+      await expectReadable('acct-legacy', '222222', a);
+    },
+    20000
+  );
+
+  it('logs no stored text when it refuses a corrupt secret', async () => {
+    useFastWriter();
+    const a = makeAlgoKey();
+    await seedV2('acct-a', a.sk, '111111');
+    await seedCredential('111111');
+    const logs = (['log', 'warn', 'error'] as const).map((level) =>
+      jest.spyOn(console, level).mockImplementation(() => {})
+    );
+    failReadOnce(secretKey('acct-a'), 'corrupt');
+
+    await expectKeyUnreadable(
+      AccountSecureStorage.changePin('111111', '222222'),
+      'acct-a'
+    );
+
+    const logged = logs
+      .flatMap((spy) => spy.mock.calls.flat())
+      .map((arg) => (arg instanceof Error ? String(arg) : JSON.stringify(arg)))
+      .join(' ');
+    expect(logged).not.toContain(CORRUPT_VALUE);
+  }, 20000);
+
+  it.each(['no secret slot', 'a keyless payload'])(
+    'still succeeds beside a watch-only account with %s',
+    async (slot) => {
+      useFastWriter();
+      const a = makeAlgoKey();
+      await seedV2('acct-a', a.sk, '111111');
+      if (slot === 'a keyless payload') seedKeyless('acct-watch');
+      else addToList('acct-watch');
+      const before = mockPlatform.__secure.get(secretKey('acct-watch'));
+      await seedCredential('111111');
+
+      await AccountSecureStorage.changePin('111111', '222222');
+
+      expect(await AccountSecureStorage.verifyPin('222222')).toBe(true);
+      await expectReadable('acct-a', '222222', a);
+      expect(mockPlatform.__secure.get(secretKey('acct-watch'))).toBe(before);
+    },
+    20000
+  );
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -794,6 +1008,31 @@ describe('deletePin policy (§5.5)', () => {
     }
     expect(await AccountSecureStorage.hasPin()).toBe(false);
   });
+
+  it.each(BAD_READS)(
+    'refuses and keeps the PIN when an account read is %s',
+    async (bad) => {
+      const a = makeAlgoKey();
+      await seedV2('acct-a', a.sk, '111111');
+      await seedCredential('111111');
+      const before = storeSnapshot();
+      failReadOnce(secretKey('acct-a'), bad);
+
+      await expectKeyUnreadable(AccountSecureStorage.deletePin(), 'acct-a');
+
+      expect(storeSnapshot()).toEqual(before);
+      expect(await AccountSecureStorage.verifyPin('111111')).toBe(true);
+      await expectReadable('acct-a', '111111', a);
+    }
+  );
+
+  it('ALLOWS removing the PIN when the only stored payload holds no key', async () => {
+    seedKeyless('acct-watch');
+    await seedCredential('111111');
+
+    await expect(AccountSecureStorage.deletePin()).resolves.toBeUndefined();
+    expect(await AccountSecureStorage.hasPin()).toBe(false);
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -940,6 +1179,35 @@ describe('global key-mutation mutex (P1-B / P1-1a) — writers serialize with re
 // PR7 — passphrase credentials are now supported end-to-end. That behavior is
 // covered by src/services/secure/__tests__/passphrase.test.ts (setupPin +
 // verifyPin + changePin PIN↔passphrase + the length-only policy).
+
+// ─────────────────────────────────────────────────────────────────────────────
+describe('writeSecretV2 — never overwrites a secret it could not read', () => {
+  it.each(BAD_READS)(
+    'rejects and leaves the payload unchanged when the read is %s',
+    async (bad) => {
+      const a = makeAlgoKey();
+      await seedV2('acct-a', a.sk, '111111');
+      const before = storeSnapshot();
+      const added = await encryptKeyEnvelopeV2({
+        plaintext: a.sk,
+        secret: '222222',
+        secretSource: 'pin',
+        deviceSecret: DEVICE_ID,
+        kdfParams: FAST_PARAMS,
+      });
+      failReadOnce(secretKey('acct-a'), bad);
+
+      await expectKeyUnreadable(
+        AccountSecureStorage.writeSecretV2('acct-a', added),
+        'acct-a'
+      );
+      expect(storeSnapshot()).toEqual(before);
+
+      await AccountSecureStorage.writeSecretV2('acct-a', added);
+      expect(readPayload('acct-a').blobs).toHaveLength(2);
+    }
+  );
+});
 
 // ─────────────────────────────────────────────────────────────────────────────
 describe('payload budget enforced on write (§2.4 / PR1 carry-forward)', () => {

@@ -625,6 +625,20 @@ export class AccountStorageError extends AccountError {
 }
 
 /**
+ * An account's stored key could not be read, so a PIN change, a first PIN setup
+ * or a PIN removal was refused before any write. `accountId` is for the caller
+ * to name the account; the message carries no id and no stored text.
+ */
+export class AccountKeyUnreadableError extends AccountStorageError {
+  constructor(readonly accountId: string) {
+    super(
+      "The key for one of your accounts couldn't be read, so nothing was changed. Restart the app and try again."
+    );
+    this.name = 'AccountKeyUnreadableError';
+  }
+}
+
+/**
  * TASK-574: a PIN change whose credential write threw and whose read-back
  * could not say whether it landed (the read threw or timed out). The new secret
  * may be the live one. Distinct from a plain AccountStorageError so the caller

@@ -26,7 +26,12 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { useThemeColors, useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { useAuth } from '@/contexts/AuthContext';
-import { PinChangeOutcomeUnknownError } from '@/types/wallet';
+import {
+  AccountKeyUnreadableError,
+  PinChangeOutcomeUnknownError,
+} from '@/types/wallet';
+import { useWalletStore } from '@/store/walletStore';
+import { formatAddress } from '@/utils/address';
 import { showAlertOverLock } from '@/utils/coveredAlerts';
 import { pinUnreadableText, pinUnreadableTitle } from '@/utils/pinUnreadable';
 
@@ -42,6 +47,16 @@ function isValidFor(source: SecretSource, value: string): boolean {
 }
 
 const noun = (s: SecretSource) => (s === 'passphrase' ? 'passphrase' : 'PIN');
+
+/** The refusal, naming the account as the wallet lists it now, if it does. */
+function keyUnreadableReason(error: AccountKeyUnreadableError): string {
+  const account = useWalletStore
+    .getState()
+    .wallet?.accounts.find(({ id }) => id === error.accountId);
+  if (!account) return error.message;
+  const name = account.label?.trim() || formatAddress(account.address);
+  return `The key for "${name}" couldn't be read, so nothing was changed. Restart the app and try again.`;
+}
 
 export default function ChangePinScreen() {
   const covered = useCoverPaused();
@@ -284,6 +299,12 @@ export default function ChangePinScreen() {
           showAlertOverLock(
             "Couldn't confirm the change",
             `We couldn't confirm whether your new ${noun(newSource)} was saved, so the wallet is now locked. Unlock with your new ${noun(newSource)} first. If it isn't accepted, use your old ${noun(currentSource)}. If you use biometric unlock, turn it back on in Settings after unlocking.`
+          );
+        } else if (error instanceof AccountKeyUnreadableError) {
+          const kind = noun(isInitialSetup ? newSource : currentSource);
+          showAlertOverLock(
+            `${kind === 'PIN' ? 'PIN' : 'Passphrase'} not ${isInitialSetup ? 'set' : 'changed'}`,
+            `${keyUnreadableReason(error)}\n\nIf this keeps happening, make sure you have this account's recovery phrase before you remove it. Removing it deletes its key from this phone.`
           );
         } else {
           showAlertOverLock(

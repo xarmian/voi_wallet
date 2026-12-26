@@ -42,6 +42,7 @@ import {
   FalconAccountMetadata,
   SecureAccountStorage,
   AccountStorageError,
+  AccountKeyUnreadableError,
   PinChangeOutcomeUnknownError,
   WipeIncompleteError,
   AccountRetrievalError,
@@ -956,10 +957,12 @@ export class AccountSecureStorage {
   }
 
   /**
-   * Read a secret payload. `Locked`: the caller ALREADY holds the key-mutation
-   * mutex (every internal reader — rewrap / deletePin / writeSecretV2 — is inside
-   * it), so a needed legacy fold uses the RAW migrateLegacyAccountDataLocked and
-   * never re-acquires the promise-chain lock (which would deadlock). The two
+   * Read a secret payload, LENIENTLY: null means no secret, a failed read or a
+   * value that does not parse. Only for callers that can leave the account as it
+   * is on null (the v2 migration and the rollbacks); any other caller uses
+   * readSecretStrictLocked. `Locked`: the caller ALREADY holds the key-mutation
+   * mutex, so a needed legacy fold uses the RAW migrateLegacyAccountDataLocked
+   * and never re-acquires the promise-chain lock (which would deadlock). The two
    * OTHER read entry points that can trigger a legacy fold — readMetadata and
    * getPrivateKey — run OUTSIDE the mutex and call the MUTEX-GUARDED
    * migrateLegacyAccountData directly, so no secret write ever bypasses the lock
@@ -998,6 +1001,48 @@ export class AccountSecureStorage {
       );
       return null;
     }
+  }
+
+  /**
+   * Read a secret payload, STRICTLY: null only when the account is confirmed to
+   * have no secret. A failed read, a value that is not an object, or a legacy
+   * copy that could not be folded throws AccountKeyUnreadableError. The cause is
+   * neither attached nor logged: a parser's message can quote the stored text.
+   * An unknown or unresolved write in the fold propagates as itself. `Locked`:
+   * as readSecretLocked.
+   */
+  private static async readSecretStrictLocked(
+    accountId: string
+  ): Promise<AccountSecretPayload | null> {
+    const readPrimary = async (): Promise<AccountSecretPayload | null> => {
+      const stored = await secureStorage.getItem(this.secretKey(accountId));
+      if (!stored) return null;
+      const parsed: unknown = JSON.parse(stored);
+      if (
+        parsed === null ||
+        typeof parsed !== 'object' ||
+        Array.isArray(parsed)
+      ) {
+        throw new AccountKeyUnreadableError(accountId);
+      }
+      return parsed as AccountSecretPayload;
+    };
+    try {
+      const primary = await readPrimary();
+      if (primary) return primary;
+
+      // The fold reports a failure as null, so its result is not used: the
+      // slot is read again, and then checked for a copy the fold left behind.
+      await this.migrateLegacyAccountDataLocked(accountId);
+      const migrated = await readPrimary();
+      if (migrated) return migrated;
+      if (!(await this.slotHoldsKeyMaterialStrictLocked(accountId))) {
+        return null;
+      }
+    } catch (error) {
+      this.ignoreKnownWriteFailure(error);
+    }
+    throw new AccountKeyUnreadableError(accountId);
   }
 
   private static async saveSecret(
@@ -1102,8 +1147,10 @@ export class AccountSecureStorage {
    * the current payload, appends the blob, and writes via saveSecretV2Checked so
    * the 2-blob / 2048-byte cap is enforced. Legacy `encryptedPrivateKey` is
    * retained (dual-readable) — cleanup happens in the atomic rewrap flow, never
-   * here. NOTE: general-purpose primitive; the changePin/setupPin rewrap uses the
-   * lower-level appendBlob + saveSecretV2Checked directly for keeper-blob control.
+   * here. A current payload that cannot be read throws, so it is never
+   * overwritten. NOTE: general-purpose primitive; the changePin/setupPin rewrap
+   * uses the lower-level appendBlob + saveSecretV2Checked directly for
+   * keeper-blob control.
    */
   static async writeSecretV2(
     accountId: string,
@@ -1121,7 +1168,7 @@ export class AccountSecureStorage {
     accountId: string,
     blob: KeyEnvelopeV2
   ): Promise<void> {
-    const existing = await this.readSecretLocked(accountId);
+    const existing = await this.readSecretStrictLocked(accountId);
     const base: AccountSecretPayload = existing ?? {
       accountId,
       encryptedPrivateKey: '',
@@ -1672,8 +1719,9 @@ export class AccountSecureStorage {
    * Public read-path legacy fold (Format B → Format A). Acquires the GLOBAL
    * key-mutation mutex so its secret write can never bypass the lock (P1-1a).
    * Reached ONLY outside the mutex (readMetadata / getPrivateKey); in-mutex
-   * readers use readSecretLocked → migrateLegacyAccountDataLocked to avoid
-   * nesting the promise-chain lock on itself (which would deadlock).
+   * readers use readSecretLocked or readSecretStrictLocked →
+   * migrateLegacyAccountDataLocked to avoid nesting the promise-chain lock on
+   * itself (which would deadlock).
    */
   private static async migrateLegacyAccountData(
     accountId: string
@@ -5828,8 +5876,14 @@ export class AccountSecureStorage {
       this.legacyCheckRequired = false;
       await this.clearLedgerChatKeysAfterSecretChange();
     } catch (error) {
-      // A kept PIN is reported as itself, so a caller can ask for that PIN.
-      if (error instanceof FoundKeyNeedsPinError) throw error;
+      // A kept PIN is reported as itself, so a caller can ask for that PIN; an
+      // unreadable key too, so a caller can name the account.
+      if (
+        error instanceof FoundKeyNeedsPinError ||
+        error instanceof AccountKeyUnreadableError
+      ) {
+        throw error;
+      }
       // TASK-574: the shared commit reports a credential write whose outcome
       // could not be read back as PinChangeOutcomeUnknownError. Only changePin
       // acts on it; setupPin reports the write error it always reported.
@@ -6364,6 +6418,8 @@ export class AccountSecureStorage {
         void this.clearLedgerChatKeysAfterSecretChange();
         throw error;
       }
+      // Nothing was changed; the caller can name the account.
+      if (error instanceof AccountKeyUnreadableError) throw error;
       throw new AccountStorageError(
         `Failed to change PIN: ${error instanceof Error ? error.message : 'Unknown error'}`
       );
@@ -6392,8 +6448,9 @@ export class AccountSecureStorage {
    *
    *   1. UNWRAP every key-bearing account under the OLD secret (or the device key
    *      when `currentSecret` is undefined = first-secret setup) into an
-   *      in-memory buffer. ALL-OR-NOTHING: if any account cannot be unwrapped,
-   *      abort before touching storage (old credential + copies stay intact).
+   *      in-memory buffer. ALL-OR-NOTHING: if any account cannot be read or
+   *      unwrapped, abort before re-wrapping any (old credential + copies stay
+   *      intact).
    *   2. ADD a NEW-secret v2 blob to each account (dual-blob). ALL readable old
    *      copies are preserved through commit (the old v2 blob(s) AND the Format-A
    *      field) — nothing is removed pre-commit (Codex P2-5). Blobs are trimmed
@@ -6474,9 +6531,10 @@ export class AccountSecureStorage {
 
     try {
       // PHASE 1 — UNWRAP every key-bearing account under the OLD secret. Uses the
-      // RAW readSecretLocked (we already hold the key mutex).
+      // RAW strict reader (we already hold the key mutex): a secret that cannot
+      // be read throws here, before any re-wrap, and is never taken for absence.
       for (const id of ids) {
-        const payload = await this.readSecretLocked(id);
+        const payload = await this.readSecretStrictLocked(id);
         if (!payload) {
           continue; // watch-only / already deleted — nothing to re-wrap
         }
@@ -6872,6 +6930,8 @@ export class AccountSecureStorage {
    * key-bearing wallet this THROWS. The genuine "no PIN" escape hatch is the
    * explicit, mnemonic-required destructive Reset Wallet, never a silent
    * downgrade. Watch-only wallets (no key material) may still remove the PIN.
+   * An account whose secret cannot be read is not taken for watch-only: it
+   * throws AccountKeyUnreadableError and the PIN stays.
    * A refused delete of the secure-store PIN throws, so it is never reported
    * as removed.
    *
@@ -6889,12 +6949,13 @@ export class AccountSecureStorage {
         }
         const ids = await this.getAllAccountIds();
         for (const id of ids) {
-          // readSecretLocked: we already hold the key mutex (no nesting).
-          const payload = await this.readSecretLocked(id);
-          const holdsKey =
-            !!payload &&
-            (!!payload.encryptedPrivateKey ||
-              (Array.isArray(payload.blobs) && payload.blobs.length > 0));
+          // Takes no lock: we already hold the key mutex (no nesting).
+          let holdsKey: boolean;
+          try {
+            holdsKey = await this.slotHoldsKeyMaterialStrictLocked(id);
+          } catch {
+            throw new AccountKeyUnreadableError(id);
+          }
           if (holdsKey) {
             throw new AccountStorageError(
               'Cannot remove PIN while accounts hold keys — use Change PIN or Reset Wallet'

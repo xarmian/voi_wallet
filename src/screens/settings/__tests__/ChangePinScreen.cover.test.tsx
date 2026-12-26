@@ -25,6 +25,9 @@ jest.mock('@/services/secure', () => ({
     changePin: jest.fn(),
   },
 }));
+jest.mock('@/store/walletStore', () => ({
+  useWalletStore: { getState: () => ({ wallet: null }) },
+}));
 const mockAuth = { recheckAuthState: jest.fn(), lock: jest.fn() };
 jest.mock('@/contexts/AuthContext', () => ({
   useAuth: () => mockAuth,
