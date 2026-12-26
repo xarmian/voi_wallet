@@ -52,7 +52,11 @@ import {
   NetworkError,
   NetworkId,
   NetworkUnavailableError,
+  TransactionRejectedError,
 } from '@/types/network';
+
+const ASSET_NOT_EMPTY_TEXT =
+  'You still have some of this asset. Send it to another account first, then remove it.';
 
 /** A real-shaped 25-word Algorand mnemonic (never used for a real account). */
 const MNEMONIC_25 =
@@ -290,6 +294,30 @@ describe('mapError — notorious algod strings become plain language', () => {
     );
     expect(mapped.type).toBe('duplicate_transaction');
     expect(mapped.retryable).toBe(false);
+  });
+
+  it.each([
+    [
+      'the bare rejection',
+      new Error(
+        'TransactionPool.Remember: transaction ABC: asset 302189 not zero (6490500) after closing'
+      ),
+    ],
+    [
+      'the submit error, with a transaction id that spells another rule',
+      new TransactionRejectedError(
+        'DEADABC',
+        'Network request error. Received status 400: TransactionPool.Remember: transaction DEADABC: asset 302189 not zero (6490500) after closing'
+      ),
+    ],
+    ["the app's own refusal", new Error(ASSET_NOT_EMPTY_TEXT)],
+  ])('maps an asset that is not empty: %s', (_name, error) => {
+    const mapped = mapError(error);
+    expect(mapped.type).toBe('asset_not_empty');
+    expect(mapped.retryable).toBe(false);
+    expect(mapped.details).toBeUndefined();
+    expect(getUserFacingMessage(error)).toBe(ASSET_NOT_EMPTY_TEXT);
+    expect(toErrorAlert(error).title).toBe('Asset Not Empty');
   });
 
   it('maps a below-threshold fee', () => {

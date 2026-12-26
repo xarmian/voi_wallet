@@ -35,8 +35,10 @@ const mockResolveRoute = jest.mocked(SecureKeyManager.resolveSigningRoute);
 const ADDRESS = algosdk.generateAccount().addr.toString();
 const ASSET_ID = 31566704;
 const CREATOR = algosdk.generateAccount().addr.toString();
+const NOT_EMPTY =
+  'You still have some of this asset. Send it to another account first, then remove it.';
 
-function serviceWith(assets: { assetId: number; amount: number }[]) {
+function serviceWith(assets: { assetId: number; amount: number | bigint }[]) {
   return {
     getAlgodClient: () => ({
       accountInformation: () => ({
@@ -132,6 +134,88 @@ describe('ASA opt-in/opt-out with no network given', () => {
     for (const [networkId] of mockGetInstance.mock.calls) {
       expect(networkId).toBe(NetworkId.ALGORAND_MAINNET);
     }
+  });
+});
+
+describe('ASA opt-out closes to the account itself', () => {
+  const NET = NetworkId.VOI_MAINNET;
+  const accountRead = jest.fn();
+  const assetRead = jest.fn();
+  let service: ReturnType<typeof serviceWith>;
+
+  const holding = (amount: number | bigint) => ({
+    amount: 10_000_000n,
+    minBalance: 100_000n,
+    assets: [{ assetId: BigInt(ASSET_ID), amount }],
+  });
+  const build = () =>
+    buildAsaOptOutTransaction({
+      assetId: ASSET_ID,
+      from: ADDRESS,
+      networkId: NET,
+    });
+
+  beforeEach(() => {
+    accountRead.mockReset();
+    assetRead.mockReset().mockResolvedValue({ params: { creator: CREATOR } });
+    service = {
+      ...serviceWith([]),
+      getAlgodClient: () => ({
+        accountInformation: () => ({ do: accountRead }),
+        getAssetByID: () => ({ do: assetRead }),
+      }),
+    };
+    mockGetInstance.mockReturnValue(service);
+  });
+
+  it.each([0, 0n])(
+    'builds a zero transfer from, to and closing to the account (balance %p)',
+    async (amount) => {
+      accountRead.mockResolvedValue(holding(amount));
+
+      const txn = await build();
+
+      expect(txn.sender.toString()).toBe(ADDRESS);
+      expect(txn.assetTransfer?.receiver.toString()).toBe(ADDRESS);
+      expect(txn.assetTransfer?.closeRemainderTo?.toString()).toBe(ADDRESS);
+      expect(txn.assetTransfer?.amount).toBe(0n);
+      expect(txn.assetTransfer?.assetIndex).toBe(BigInt(ASSET_ID));
+      expect(assetRead).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([1, 25n, 2n ** 64n - 1n])(
+    'the check and the builder refuse a balance of %p',
+    async (amount) => {
+      accountRead.mockResolvedValue(holding(amount));
+
+      await expect(validateAsaOptOut(ADDRESS, ASSET_ID, NET)).resolves.toEqual({
+        valid: false,
+        error: NOT_EMPTY,
+      });
+      await expect(build()).rejects.toThrow(new Error(NOT_EMPTY));
+    }
+  );
+
+  it('the builder refuses an account that is not opted in', async () => {
+    accountRead.mockResolvedValue({ ...holding(0n), assets: [] });
+    await expect(build()).rejects.toThrow(
+      `Account is not opted into asset ${ASSET_ID}`
+    );
+  });
+
+  it('signs nothing when tokens arrive between the check and the build', async () => {
+    accountRead
+      .mockResolvedValueOnce(holding(0n))
+      .mockResolvedValueOnce(holding(25n));
+
+    await expect(
+      submitAsaOptOut(ASSET_ID, ADDRESS, NET, '1234')
+    ).rejects.toThrow(new Error(NOT_EMPTY));
+
+    expect(accountRead).toHaveBeenCalledTimes(2);
+    expect(mockSignTransaction).not.toHaveBeenCalled();
+    expect(service.submitTransaction).not.toHaveBeenCalled();
   });
 });
 
