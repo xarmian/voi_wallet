@@ -1292,7 +1292,7 @@ function AppStack() {
   // always sets isInitialized (even on its caught-error path); and
   // walletStore.initialize() — kicked off early in initializeServices() AND again
   // by Home's mount effect — always sets isInitialized (success and caught-error
-  // paths alike). The error boundary and the index.ts watchdog cover the
+  // paths alike). The error boundary and the splash watchdog cover the
   // render-throw and hard-hang cases as belt-and-suspenders.
   //
   // The recovery screen is real, ready-to-paint content — lift the splash for it

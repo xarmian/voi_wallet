@@ -9,63 +9,42 @@ import * as SplashScreen from 'expo-splash-screen';
 // frame can paint — see isColdBootContentReady() for the exact gate set.
 //
 // hideSplashScreen() is the SINGLE funnel through which the splash is ever
-// dismissed. It is idempotent and never throws, so every caller — the readiness
-// owner (AppStack), the error-boundary fallback, and the watchdog safety net —
-// can invoke it freely without coordinating. The readiness owner is the only
-// place that decides *when* the happy path hides; the other two are fail-safes
-// that guarantee a throw or a silent hang on the init path can NEVER leave the
-// user stuck on the splash forever.
-
-// True only AFTER a hideAsync() has actually RESOLVED — i.e. the native splash
-// is genuinely gone. Latching on success (not on attempt) means a hideAsync that
-// REJECTS while the splash is still visible does NOT neuter later callers: the
-// watchdog (or any subsequent caller) can retry. Module-scoped: shared across
-// every import of this module for the life of the JS runtime.
-let splashHidden = false;
+// dismissed. It never throws and may be called at any time, so every caller — the
+// readiness owner (AppStack), the error-boundary fallback, and the watchdog
+// safety net — can invoke it freely without coordinating. The readiness owner is
+// the only place that decides *when* the happy path hides; the other two are
+// fail-safes that guarantee a throw or a silent hang on the init path can NEVER
+// leave the user stuck on the splash forever.
+//
+// There can be more than one splash in the life of the JS runtime: when iOS
+// connects a new window to the running app, a second app root can mount under a
+// new splash. So nothing here remembers that a splash was hidden. A call without
+// a splash is harmless: the native hide does nothing on iOS when none is visible,
+// and on Android it only clears a flag.
 
 // The single in-flight hide attempt, if any. Concurrent callers share it instead
 // of each firing their own hideAsync(). Cleared when the attempt settles, so a
-// LATER (sequential) caller can retry after a rejected attempt — while still
-// deduping the simultaneous burst the readiness owner + error boundary can
-// produce. Distinct from splashHidden: an attempt can be in flight (or have
-// failed) without the splash being confirmed hidden.
+// later caller can retry a rejected attempt or hide the splash of a new root.
 let hideInFlight: Promise<void> | null = null;
 
 /**
- * Dismiss the native splash. Idempotent and error-swallowing:
- * - Once a hideAsync() has RESOLVED, every later call is a no-op (no double-hide
- *   error spam once the splash is genuinely gone).
+ * Dismiss the native splash. Repeatable and error-swallowing:
+ * - Every call hides the splash that is up, also after an earlier success.
  * - Concurrent callers share the single in-flight attempt (one hideAsync fires).
- * - A rejection (already hidden, or no native module on web) is swallowed and
- *   never propagates or blocks startup. Crucially it does NOT latch: if the
- *   splash was still visible when the attempt failed, splashHidden stays false
- *   so the watchdog / a later caller can try again. If it failed because the
- *   splash was already gone, the retry just no-ops harmlessly.
+ * - A rejection is swallowed and never propagates or blocks startup. The
+ *   watchdog or a later caller can try again.
  * Safe to call from the readiness owner and from any fail-safe path.
  */
 export async function hideSplashScreen(): Promise<void> {
-  if (splashHidden) {
-    return;
-  }
   if (hideInFlight) {
-    // An attempt is already running; share it rather than firing a second
-    // hideAsync (which would reject on the native "already hidden" path).
     return hideInFlight;
   }
   hideInFlight = (async () => {
     try {
       await SplashScreen.hideAsync();
-      // Latch ONLY after a confirmed native hide. From here every caller no-ops.
-      splashHidden = true;
     } catch {
-      // hideAsync rejects if the splash is already gone or the native module is
-      // unavailable (e.g. web). The app is already up — swallow it. Deliberately
-      // do NOT latch: leaving splashHidden false lets the watchdog retry in the
-      // (pathological) case the splash is somehow still visible.
+      // The app is already up — swallow it.
     } finally {
-      // Clear so a subsequent sequential caller (the watchdog) can retry after a
-      // rejected attempt. A resolved attempt has already set splashHidden, so the
-      // retry short-circuits to a no-op.
       hideInFlight = null;
     }
   })();
@@ -81,11 +60,11 @@ export async function hideSplashScreen(): Promise<void> {
 export const SPLASH_WATCHDOG_MS = 10_000;
 
 /**
- * Arm the last-resort watchdog. Call once at module scope right after
- * preventAutoHideAsync(). No-op once a hide has genuinely succeeded, because
- * hideSplashScreen() short-circuits on the resolved latch. If an earlier hide
- * attempt REJECTED while the splash was still visible, this still fires and
- * retries — the whole point of latching on resolve rather than on attempt.
+ * Arm the last-resort watchdog. index.ts calls it at module scope right after
+ * preventAutoHideAsync(), which also covers a hang before the first mount. App
+ * calls it on every mount, because a second root can come long after the first
+ * watchdog fired. It always fires, whatever earlier hide attempts did; without a
+ * splash that does nothing.
  */
 export function armSplashWatchdog(): void {
   setTimeout(() => {

@@ -1,5 +1,6 @@
 /**
- * App root layout: the offline banner takes its own space under the navigator.
+ * App root: the offline banner takes its own space under the navigator, and
+ * every mount arms the splash watchdog.
  */
 
 import React from 'react';
@@ -7,6 +8,12 @@ import { StyleSheet } from 'react-native';
 import { render } from '@testing-library/react-native';
 
 import App from '../../App';
+import { armSplashWatchdog } from '@/utils/splashController';
+
+jest.mock('@/utils/splashController', () => ({
+  armSplashWatchdog: jest.fn(),
+  hideSplashScreen: jest.fn(),
+}));
 
 jest.mock('@/navigation/AppNavigator', () => {
   const { View } = require('react-native');
@@ -57,4 +64,15 @@ it('places the offline banner after the flex wrapper around the navigator', asyn
     banner,
     getByTestId('toast'),
   ]);
+});
+
+it('arms the splash watchdog for each app root', async () => {
+  // iOS can mount a second root in the same runtime, under a new splash.
+  const first = await render(<App />);
+  expect(armSplashWatchdog).toHaveBeenCalledTimes(1);
+  await first.rerender(<App />);
+  expect(armSplashWatchdog).toHaveBeenCalledTimes(1);
+
+  await render(<App />);
+  expect(armSplashWatchdog).toHaveBeenCalledTimes(2);
 });
