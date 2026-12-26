@@ -11,10 +11,11 @@
  *   - requestAnimationFrame: present() defers its work to a frame;
  *   - startOpen(): the inner sheet starts animating (modal onAnimate);
  *   - settle(): the open animation lands (modal onChange(index));
- *   - finishClose(): a close animation lands (onChange(-1), then onClose).
+ *   - finishClose(): a close animation lands (onChange(-1), then onClose);
+ *   - finishSilentClose(): a close lands after an interrupted open. The
+ *     library's index never left -1, so only onClose fires.
  *
- * The Host mirrors the app's wrappers: an onChange(-1) calls the parent's
- * onClose, which sets isVisible=false.
+ * The Host is the app's parent: the hook's onClose sets isVisible=false.
  */
 
 import React, {
@@ -129,6 +130,7 @@ let frames: (() => void)[] = [];
 let realRaf: typeof requestAnimationFrame;
 
 beforeEach(() => {
+  jest.useFakeTimers({ doNotFake: ['requestAnimationFrame'] });
   mockSheet.props = null;
   mockSheet.forced = false;
   mockSheet.snaps = 0;
@@ -144,40 +146,64 @@ beforeEach(() => {
 
 afterEach(() => {
   global.requestAnimationFrame = realRaf;
+  jest.useRealTimers();
 });
 
 type Controls = { setVisible: (v: boolean) => void; visible: () => boolean };
 
-const Host = forwardRef<Controls, { guarded: boolean; mirror: boolean }>(
-  function Host({ guarded, mirror }, ref) {
-    const [visible, setVisible] = useState(false);
-    useImperativeHandle(ref, () => ({ setVisible, visible: () => visible }));
-    const sheetRef = useRef<BottomSheetModalType>(null);
-    const sync = useBottomSheetModalVisibility(sheetRef, guarded && visible);
-    // The pre-TASK-432 wrapper, for the negative control.
-    React.useEffect(() => {
-      if (guarded) return;
-      if (visible) sheetRef.current?.present();
-      else sheetRef.current?.dismiss();
-    }, [guarded, visible]);
-    return (
-      <BottomSheetModal
-        ref={sheetRef}
-        snapPoints={['85%']}
-        onDismiss={guarded ? sync.onDismiss : undefined}
-        onChange={(index: number) => {
-          if (guarded) sync.onChange(index);
-          if (mirror && index === -1) setVisible(false);
-        }}
-      />
-    );
-  }
-);
+type HostProps = {
+  guarded: boolean;
+  /** False for a parent that ignores the close. */
+  mirror: boolean;
+  onClose: () => void;
+};
+
+const Host = forwardRef<Controls, HostProps>(function Host(
+  { guarded, mirror, onClose },
+  ref
+) {
+  const [visible, setVisible] = useState(false);
+  useImperativeHandle(ref, () => ({ setVisible, visible: () => visible }));
+  const sheetRef = useRef<BottomSheetModalType>(null);
+  const sync = useBottomSheetModalVisibility(
+    sheetRef,
+    guarded && visible,
+    () => {
+      onClose();
+      if (mirror) setVisible(false);
+    }
+  );
+  // The pre-TASK-432 wrapper, for the negative control.
+  React.useEffect(() => {
+    if (guarded) return;
+    if (visible) sheetRef.current?.present();
+    else sheetRef.current?.dismiss();
+  }, [guarded, visible]);
+  return (
+    <BottomSheetModal
+      ref={sheetRef}
+      snapPoints={['85%']}
+      onDismiss={guarded ? sync.onDismiss : undefined}
+      onChange={guarded ? sync.onChange : undefined}
+    />
+  );
+});
 
 async function setup(guarded = true, mirror = true) {
   const ref = React.createRef<Controls>();
-  await render(<Host ref={ref} guarded={guarded} mirror={mirror} />);
+  const host = (onClose: () => void) => (
+    <Host ref={ref} guarded={guarded} mirror={mirror} onClose={onClose} />
+  );
+  const onClose = jest.fn();
+  const view = await render(host(onClose));
   return {
+    onClose,
+    replaceOnClose: (next: () => void) => view.rerender(host(next)),
+    unmount: () => view.unmount(),
+    wait: (ms: number) =>
+      act(async () => {
+        jest.advanceTimersByTime(ms);
+      }),
     show: (v: boolean) => act(async () => ref.current!.setVisible(v)),
     visible: () => ref.current!.visible(),
     frame: () =>
@@ -199,6 +225,10 @@ async function setup(guarded = true, mirror = true) {
         p.onChange(-1, 0, 0);
         p.onClose();
       }),
+    finishSilentClose: () =>
+      act(async () => {
+        mockSheet.props!.onClose();
+      }),
     /** Open fully: present frame, open animation starts and lands. */
     async open() {
       await this.show(true);
@@ -206,6 +236,12 @@ async function setup(guarded = true, mirror = true) {
       expect(mockSheet.props).not.toBeNull();
       await this.startOpen();
       await this.settle();
+    },
+    /** The open animation is stopped on its last position: no onChange. */
+    async interruptedOpen() {
+      await this.show(true);
+      await this.frame();
+      await this.startOpen();
     },
   };
 }
@@ -320,5 +356,102 @@ describe('useBottomSheetModalVisibility (real BottomSheetModal 5.2.14)', () => {
     expect(s.visible()).toBe(true);
     await s.frame();
     expect(mockSheet.props).not.toBeNull();
+  });
+
+  it('tells the parent exactly once about a normal close', async () => {
+    const s = await setup();
+    await s.open();
+    await s.finishClose();
+    expect(s.onClose).toHaveBeenCalledTimes(1);
+
+    await s.open();
+    await s.finishClose();
+    expect(s.onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it('a close the library performs after an interrupted open stays closed', async () => {
+    const s = await setup();
+    await s.interruptedOpen();
+    await s.finishSilentClose();
+    expect(s.onClose).toHaveBeenCalledTimes(1);
+    expect(s.visible()).toBe(false);
+    await s.frame();
+    expect(mockSheet.props).toBeNull();
+
+    await s.open();
+  });
+
+  it('a hide after an interrupted open closes the sheet once the wait is over', async () => {
+    const s = await setup();
+    await s.interruptedOpen();
+    await s.show(false);
+    await s.wait(499);
+    expect(mockSheet.forceCloses).toBe(0);
+    await s.wait(1);
+    expect(mockSheet.forceCloses).toBe(1);
+    await s.finishSilentClose();
+    await s.frame();
+    expect(mockSheet.props).toBeNull();
+
+    await s.open();
+  });
+
+  it('a held hide is applied when the sheet settles, and not again after the wait', async () => {
+    const s = await setup();
+    await s.interruptedOpen();
+    await s.show(false);
+    await s.wait(300);
+    await s.settle();
+    expect(mockSheet.forceCloses).toBe(1);
+    await s.wait(1000);
+    expect(mockSheet.forceCloses).toBe(1);
+  });
+
+  it('a show during the wait cancels the held hide', async () => {
+    const s = await setup();
+    await s.interruptedOpen();
+    await s.show(false);
+    await s.wait(300);
+    await s.show(true);
+    await s.wait(1000);
+    expect(mockSheet.forceCloses).toBe(0);
+    expect(mockSheet.props).not.toBeNull();
+  });
+
+  it('an unmount during the wait cancels the held hide', async () => {
+    const s = await setup();
+    await s.interruptedOpen();
+    const setTimer = jest.spyOn(global, 'setTimeout');
+    const clearTimer = jest.spyOn(global, 'clearTimeout');
+    await s.show(false);
+    const waits = setTimer.mock.calls.flatMap(([, ms], i) =>
+      ms === 500 ? [setTimer.mock.results[i].value] : []
+    );
+    expect(waits).toHaveLength(1);
+    await s.wait(300);
+    await s.unmount();
+    // Read from the timers: after an unmount the ref is empty, so a late
+    // dismiss() would not show in forceCloses.
+    expect(clearTimer).toHaveBeenCalledWith(waits[0]);
+    s.onClose.mockClear();
+    await s.wait(1000);
+    expect(mockSheet.forceCloses).toBe(0);
+    expect(s.onClose).not.toHaveBeenCalled();
+    setTimer.mockRestore();
+    clearTimer.mockRestore();
+  });
+
+  it('a changed onClose does not restart the wait, and is the one that is told', async () => {
+    const s = await setup();
+    await s.interruptedOpen();
+    await s.show(false);
+    await s.wait(300);
+    const next = jest.fn();
+    await s.replaceOnClose(next);
+    await s.wait(200);
+    expect(mockSheet.forceCloses).toBe(1);
+    await s.finishSilentClose();
+    expect(s.onClose).not.toHaveBeenCalled();
+    expect(next).toHaveBeenCalledTimes(1);
   });
 });

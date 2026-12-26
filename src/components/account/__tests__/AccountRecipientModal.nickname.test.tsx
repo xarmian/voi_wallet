@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { fireEvent, render } from '@testing-library/react-native';
+import { act, fireEvent, render } from '@testing-library/react-native';
 import { makeAddress } from '@/__tests__/fixtures/algorand';
 
 import type { GroupRow } from '@/store/groupsStore';
@@ -66,6 +66,7 @@ beforeEach(() => {
   mockNetwork = 'voi-mainnet';
   useFriendsStore.setState({ isInitialized: true, friends: [mockFriend] });
 });
+let mockDismissSheet = () => {};
 jest.mock('@gorhom/bottom-sheet', () => {
   const { useImperativeHandle } = require('react');
   return {
@@ -73,11 +74,14 @@ jest.mock('@gorhom/bottom-sheet', () => {
       children,
       ref,
       onChange,
+      onDismiss,
     }: {
       children: React.ReactNode;
       ref: React.Ref<unknown>;
       onChange: (index: number) => void;
+      onDismiss: () => void;
     }) {
+      mockDismissSheet = onDismiss;
       useImperativeHandle(ref, () => ({
         present: () => onChange(0),
         dismiss: () => onChange(-1),
@@ -180,4 +184,21 @@ it('says that the friends could not be loaded, not that there are none', async (
   initialize.mockClear();
   await fireEvent.press(view.getByRole('button', { name: 'Retry' }));
   expect(initialize).toHaveBeenCalledTimes(1);
+});
+
+it('starts over after a close that only reports the dismissal', async () => {
+  const onClose = jest.fn();
+  const view = await render(
+    <AccountRecipientModal
+      isVisible
+      onClose={onClose}
+      onAccountSelect={jest.fn()}
+    />
+  );
+  await fireEvent.press(view.getByText('Friends'));
+  await fireEvent.changeText(view.getByPlaceholderText('Search...'), 'mom');
+  await act(async () => mockDismissSheet());
+  expect(onClose).toHaveBeenCalledTimes(1);
+  expect(view.getByPlaceholderText('Search...').props.value).toBe('');
+  expect(view.getByText(mockAccount.label)).toBeTruthy();
 });

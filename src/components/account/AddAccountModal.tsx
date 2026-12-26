@@ -35,19 +35,8 @@ export default function AddAccountModal({
 }: AddAccountModalProps) {
   const bottomSheetRef = useRef<BottomSheetModal>(null);
   // Open/close the bottom sheet based on visibility (guarded, TASK-432)
-  const { onChange: syncSheetVisibility, onDismiss: handleSheetDismiss } =
-    useBottomSheetModalVisibility(bottomSheetRef, isVisible);
-
-  // Handle sheet changes
-  const handleSheetChanges = useCallback(
-    (index: number) => {
-      syncSheetVisibility(index);
-      if (index === -1) {
-        onClose();
-      }
-    },
-    [onClose, syncSheetVisibility]
-  );
+  const { onChange: handleSheetChanges, onDismiss: handleSheetDismiss } =
+    useBottomSheetModalVisibility(bottomSheetRef, isVisible, onClose);
 
   // Render backdrop
   const renderBackdrop = useCallback(
