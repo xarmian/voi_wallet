@@ -346,7 +346,8 @@ export default {
       // Android: 20 MB instead of 6 for everything in AsyncStorage. Past the
       // limit every write in the app fails.
       withAsyncStorageSize,
-      // Android: a link that arrives before the app has loaded still opens.
+      // Android: a link that arrives before the app has loaded still opens, and
+      // an old link does not open again when Android recreates the activity.
       // Throws if MainActivity changes.
       withAndroidEarlyLink,
     ]
