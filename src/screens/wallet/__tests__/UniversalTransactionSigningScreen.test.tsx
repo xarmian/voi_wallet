@@ -1108,6 +1108,28 @@ describe('UniversalTransactionSigningScreen — the button bar', () => {
       label: string
     ) => screen.getByText(label, { includeHiddenElements: true });
 
+    // The end of a touch is lost with the view it began on, and the label
+    // changes while the finger still holds the button.
+    it.each([1, 3.571])(
+      'keeps the label it was touched on when the label changes, at text size %s',
+      async (fontScale) => {
+        const { screen, send, finish } = await renderInApp(
+          fontScale,
+          'Sign with PIN'
+        );
+        const button = screen.getByRole('button', { name: 'Sign with PIN' });
+        const before = [...button.queryAll((node) => node.type === 'Text')];
+        expect(before.length).toBeGreaterThan(0);
+        await send();
+        const during = button.queryAll((node) => node.type === 'Text');
+        expect(during).toHaveLength(before.length);
+        during.forEach((node, index) => expect(node).toBe(before[index]));
+        await finish();
+        const after = button.queryAll((node) => node.type === 'Text');
+        after.forEach((node, index) => expect(node).toBe(before[index]));
+      }
+    );
+
     it('dims both buttons, and only then', async () => {
       const { screen, send, finish } = await renderInApp(1, 'Sign with PIN');
       const dimmed = () =>

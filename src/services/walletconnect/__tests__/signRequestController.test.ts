@@ -36,6 +36,7 @@ import {
   DEFAULT_NETWORK_ID,
   getNetworkConfig,
 } from '@/services/network/config';
+import { beginHold } from '@/utils/holdRelease';
 import {
   SignRequestController,
   NavigationTargetGoneError,
@@ -1359,6 +1360,109 @@ describe('flow lapse before the response', () => {
       expect(h.surface.takeNext).toHaveBeenCalledWith(
         expect.objectContaining({ total: 1 })
       );
+    }
+  );
+});
+
+// Replacing the signing screen under a finger loses the person's next tap.
+describe('a finger still on the hold button', () => {
+  let endHold: () => void;
+  beforeEach(() => {
+    endHold = beginHold();
+  });
+  afterEach(() => {
+    endHold();
+    jest.useRealTimers();
+  });
+
+  it.each([
+    [2, mockRespond],
+    [1, mockApproveV1],
+  ] as const)(
+    'v%s: the answer goes out at once and the screen goes on when the finger is up',
+    async (version, send) => {
+      const h = await handOff(version);
+      const answering = mockCallbacks.onSuccess(signed);
+      await flush();
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send).toHaveBeenCalledWith(
+        'fixture',
+        42,
+        signed.signedTransactions
+      );
+      expect(h.surface.takeNext).not.toHaveBeenCalled();
+      endHold();
+      await answering;
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(h.surface.takeNext).toHaveBeenCalledTimes(1);
+      expect(h.surface.takeNext).toHaveBeenCalledWith({
+        networkId:
+          version === 1 ? NetworkId.ALGORAND_MAINNET : NetworkId.VOI_MAINNET,
+        total: 1,
+        entries: [{ typeLabel: 'Transaction', txId: null }],
+      });
+      expect(h.surface.presentError).not.toHaveBeenCalled();
+    }
+  );
+
+  it('goes on after 5 s when the end of the touch is lost', async () => {
+    const h = await handOff();
+    jest.useFakeTimers();
+    const answering = mockCallbacks.onSuccess(signed);
+    await flush();
+    expect(mockRespond).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(4999);
+    expect(h.surface.takeNext).not.toHaveBeenCalled();
+    await jest.advanceTimersByTimeAsync(1);
+    await answering;
+    expect(h.surface.takeNext).toHaveBeenCalledTimes(1);
+    expect(h.surface.takeNext).toHaveBeenCalledWith(
+      expect.objectContaining({ total: 1 })
+    );
+  });
+
+  it('takes nothing twice when Reject is tapped with another finger meanwhile', async () => {
+    const h = await handOff();
+    const answering = mockCallbacks.onSuccess(signed);
+    await flush();
+    await mockCallbacks.onReject();
+    expect(h.surface.takeNext).not.toHaveBeenCalled();
+    endHold();
+    await answering;
+    expect(h.surface.takeNext).toHaveBeenCalledTimes(1);
+    expect(answers).toEqual([]);
+  });
+
+  it('does not wait when there is no finger down', async () => {
+    const h = await handOff();
+    endHold();
+    const answering = mockCallbacks.onSuccess(signed);
+    await flush();
+    expect(h.surface.takeNext).toHaveBeenCalledTimes(1);
+    await answering;
+  });
+
+  it('does not wait when the answer could not be sent', async () => {
+    const h = await handOff();
+    mockRespond.mockRejectedValue(new Error('relay down'));
+    await mockCallbacks.onSuccess(signed);
+    expect(h.surface.presentError.mock.calls).toEqual([
+      ["Couldn't send to the dApp", expect.any(String)],
+    ]);
+  });
+
+  it.each(['reject', 'expired before the answer'] as const)(
+    'does not wait on %s',
+    async (path) => {
+      const h = await handOff();
+      if (path === 'reject') await mockCallbacks.onReject();
+      else {
+        await coordinator.settle(ref, 'expired');
+        await mockCallbacks.onSuccess(signed);
+      }
+      expect(mockRespond).not.toHaveBeenCalled();
+      expect(h.surface.takeNext).toHaveBeenCalledTimes(1);
+      expect(h.surface.takeNext).toHaveBeenCalledWith(undefined);
     }
   );
 });
