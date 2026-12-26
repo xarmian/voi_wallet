@@ -33,9 +33,15 @@ jest.mock('@/services/secure', () => ({
     changePin: jest.fn(),
   },
 }));
+type WalletAccount = {
+  id: string;
+  label?: string;
+  address: string;
+  type: string;
+};
 const mockWalletState: {
   wallet: {
-    accounts: { id: string; label?: string; address: string }[];
+    accounts: WalletAccount[];
   } | null;
 } = { wallet: null };
 jest.mock('@/store/walletStore', () => ({
@@ -400,20 +406,20 @@ describe('an account key that could not be read', () => {
   /** The wallet holds `accounts` only once the change is under way. */
   function refuseWith(
     operation: 'changePin' | 'setupPin',
-    accounts: { id: string; label?: string; address: string }[]
+    accounts: WalletAccount[] | null
   ): void {
     jest
       .mocked(AccountSecureStorage[operation])
       .mockImplementationOnce(async () => {
-        mockWalletState.wallet = { accounts };
+        mockWalletState.wallet = accounts && { accounts };
         throw new AccountKeyUnreadableError('acct-b');
       });
   }
 
   it('names the account by its current label and does not lock', async () => {
     refuseWith('changePin', [
-      { id: 'acct-a', label: 'Savings', address: ADDRESS },
-      { id: 'acct-b', label: 'Spending', address: ADDRESS },
+      { id: 'acct-a', label: 'Savings', address: ADDRESS, type: 'standard' },
+      { id: 'acct-b', label: 'Spending', address: ADDRESS, type: 'standard' },
     ]);
 
     await changeCredential(false);
@@ -428,7 +434,9 @@ describe('an account key that could not be read', () => {
   it.each([undefined, '', '  '])(
     'falls back to the short address for the label %p',
     async (label) => {
-      refuseWith('changePin', [{ id: 'acct-b', label, address: ADDRESS }]);
+      refuseWith('changePin', [
+        { id: 'acct-b', label, address: ADDRESS, type: 'standard' },
+      ]);
 
       await changeCredential(false);
 
@@ -438,22 +446,53 @@ describe('an account key that could not be read', () => {
     }
   );
 
-  it('falls back to the generic sentence when the account is not in the wallet', async () => {
+  it.each(['ledger', 'watch', 'remote_signer'])(
+    'gives no advice on removing a %s account, which has no key here',
+    async (type) => {
+      refuseWith('changePin', [
+        { id: 'acct-b', label: 'Spending', address: ADDRESS, type },
+      ]);
+
+      await changeCredential(false);
+
+      expect(jest.mocked(Alert.alert).mock.calls).toEqual([
+        [
+          'PIN not changed',
+          '"Spending" couldn\'t be checked, so nothing was changed. Restart the app and try again.',
+        ],
+      ]);
+    }
+  );
+
+  it('blames no account of the wallet for a key that is not in it', async () => {
     refuseWith('changePin', [
-      { id: 'acct-a', label: 'Savings', address: ADDRESS },
+      { id: 'acct-a', label: 'Savings', address: ADDRESS, type: 'standard' },
     ]);
 
     // PIN to passphrase: the title names the current kind.
     await changeCredential(true);
 
     expect(jest.mocked(Alert.alert).mock.calls).toEqual([
-      ['PIN not changed', `${UNNAMED}\n\n${ADVICE}`],
+      [
+        'PIN not changed',
+        "A key on this phone that isn't in your wallet couldn't be read, so nothing was changed. Restart the app and try again.",
+      ],
+    ]);
+  });
+
+  it('gives the generic sentence, with no advice, when no wallet is loaded', async () => {
+    refuseWith('changePin', null);
+
+    await changeCredential(false);
+
+    expect(jest.mocked(Alert.alert).mock.calls).toEqual([
+      ['PIN not changed', UNNAMED],
     ]);
   });
 
   it('titles a passphrase change by the current kind', async () => {
     refuseWith('changePin', [
-      { id: 'acct-b', label: 'Spending', address: ADDRESS },
+      { id: 'acct-b', label: 'Spending', address: ADDRESS, type: 'standard' },
     ]);
     jest
       .mocked(AccountSecureStorage.getCredentialSource)
@@ -479,7 +518,7 @@ describe('an account key that could not be read', () => {
     ['Passphrase not set', 'Enter passphrase', NEW_PASSPHRASE],
   ])('on initial setup says "%s"', async (title, placeholder, entry) => {
     refuseWith('setupPin', [
-      { id: 'acct-b', label: 'Spending', address: ADDRESS },
+      { id: 'acct-b', label: 'Spending', address: ADDRESS, type: 'standard' },
     ]);
     jest
       .mocked(AccountSecureStorage.getCredentialSource)

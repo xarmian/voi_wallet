@@ -29,6 +29,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import {
   AccountKeyUnreadableError,
   PinChangeOutcomeUnknownError,
+  accountTypeHoldsOwnKey,
 } from '@/types/wallet';
 import { useWalletStore } from '@/store/walletStore';
 import { formatAddress } from '@/utils/address';
@@ -48,14 +49,24 @@ function isValidFor(source: SecretSource, value: string): boolean {
 
 const noun = (s: SecretSource) => (s === 'passphrase' ? 'passphrase' : 'PIN');
 
-/** The refusal, naming the account as the wallet lists it now, if it does. */
-function keyUnreadableReason(error: AccountKeyUnreadableError): string {
-  const account = useWalletStore
-    .getState()
-    .wallet?.accounts.find(({ id }) => id === error.accountId);
-  if (!account) return error.message;
+/**
+ * The refusal, naming the account as the wallet lists it now. Only an account
+ * of the wallet whose key is on this phone gets the advice on removing it: for
+ * any other it could cost the person a key that is fine.
+ */
+function keyUnreadableText(error: AccountKeyUnreadableError): string {
+  const outcome =
+    "couldn't be read, so nothing was changed. Restart the app and try again.";
+  const wallet = useWalletStore.getState().wallet;
+  if (!wallet) return error.message;
+  const account = wallet.accounts.find(({ id }) => id === error.accountId);
+  if (!account)
+    return `A key on this phone that isn't in your wallet ${outcome}`;
   const name = account.label?.trim() || formatAddress(account.address);
-  return `The key for "${name}" couldn't be read, so nothing was changed. Restart the app and try again.`;
+  if (!accountTypeHoldsOwnKey(account.type)) {
+    return `"${name}" couldn't be checked, so nothing was changed. Restart the app and try again.`;
+  }
+  return `The key for "${name}" ${outcome}\n\nIf this keeps happening, make sure you have this account's recovery phrase before you remove it. Removing it deletes its key from this phone.`;
 }
 
 export default function ChangePinScreen() {
@@ -304,7 +315,7 @@ export default function ChangePinScreen() {
           const kind = noun(isInitialSetup ? newSource : currentSource);
           showAlertOverLock(
             `${kind === 'PIN' ? 'PIN' : 'Passphrase'} not ${isInitialSetup ? 'set' : 'changed'}`,
-            `${keyUnreadableReason(error)}\n\nIf this keeps happening, make sure you have this account's recovery phrase before you remove it. Removing it deletes its key from this phone.`
+            keyUnreadableText(error)
           );
         } else {
           showAlertOverLock(
