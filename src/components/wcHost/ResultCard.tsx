@@ -20,6 +20,7 @@ import {
   useSecureScreen,
 } from '@/hooks/useSecureScreen';
 import type { QueueResult } from '@/services/walletconnect/requestQueue';
+import { goBackLine } from '@/services/walletconnect/resultCopy';
 import type {
   ReturnOutcome,
   ReturnPlan,
@@ -83,7 +84,7 @@ export default function ResultCard({
     (plan?.kind === 'background' || plan?.kind === 'open');
   const returnLine = failed
     ? returnFailedLine(result.dapp)
-    : plan?.kind === 'hint'
+    : plan?.kind === 'hint' && result.message !== goBackLine(result.dapp)
       ? returnHint(result.dapp)
       : null;
   const onReturnPress = async () => {

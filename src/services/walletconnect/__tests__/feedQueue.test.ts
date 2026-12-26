@@ -4,6 +4,7 @@ import { RequestCoordinator, EXIT_ANSWERS } from '../requestCoordinator';
 import type { CoordinatorTransport, RequestRef } from '../requestCoordinator';
 import { MAX_WAITING, RequestQueue } from '../requestQueue';
 import { feedQueue } from '../feedQueue';
+import { WalletConnectV1Connections } from '../v1/connections';
 
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
@@ -209,4 +210,57 @@ it('a settle that throws while answering busy does not reject the feed', async (
     await admitAndFeed(requestRef(id));
   jest.spyOn(coordinator, 'settle').mockRejectedValueOnce(new Error('boom'));
   await expect(admitAndFeed(requestRef(7000))).resolves.toBe('full');
+});
+
+describe('the last v1 answer to the website of a new arrival', () => {
+  const url = 'https://dapp.example/app';
+  const feed = (ref: RequestRef, forgetAnswers?: jest.Mock) =>
+    feedQueue(
+      { ref, payload: {}, dapp: { url }, firstSeenMs: 0 },
+      { queue, coordinator, forgetAnswers }
+    );
+
+  it.each([
+    ['a v1 request', requestRef(1, 1)],
+    ['a v2 request', requestRef(1)],
+    ['a proposal', proposalRef(1)],
+  ])('is forgotten, as the head and in the queue: %s', async (_name, ref) => {
+    const forgetAnswers = jest.fn();
+    await coordinator.admit(ref);
+    expect(await feed(ref, forgetAnswers)).toBe('head');
+    expect(forgetAnswers.mock.calls).toEqual([[url]]);
+    await coordinator.admit(requestRef(2));
+    expect(await feed(requestRef(2), forgetAnswers)).toBe('queued');
+    expect(forgetAnswers).toHaveBeenCalledTimes(2);
+  });
+
+  it('is forgotten before a full queue answers busy', async () => {
+    await admitAndFeed(requestRef(1000));
+    for (let id = 1; id <= MAX_WAITING; id += 1)
+      await admitAndFeed(requestRef(id));
+    const forgetAnswers = jest.fn(() => expect(answers()).toBe(0));
+    await coordinator.admit(requestRef(5000));
+    const feeding = feed(requestRef(5000), forgetAnswers);
+    expect(forgetAnswers.mock.calls).toEqual([[url]]);
+    expect(await feeding).toBe('full');
+    expect(answers()).toBe(1);
+  });
+
+  it('is kept when the arrival is not new or no longer open', async () => {
+    const forgetAnswers = jest.fn();
+    await admitAndFeed(requestRef(1));
+    expect(await feed(requestRef(1), forgetAnswers)).toBe('duplicate');
+    expect(await feed(requestRef(2), forgetAnswers)).toBe('not-open');
+    expect(forgetAnswers).not.toHaveBeenCalled();
+  });
+
+  it('is forgotten on the connections of the wallet', async () => {
+    const forgetAnswers = jest.spyOn(
+      WalletConnectV1Connections.getInstance(),
+      'forgetAnswers'
+    );
+    await coordinator.admit(requestRef(1));
+    await feed(requestRef(1));
+    expect(forgetAnswers.mock.calls).toEqual([[url]]);
+  });
 });

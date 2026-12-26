@@ -1,5 +1,5 @@
 import { networkByChainId } from '@/services/network/config';
-import { safeDappText } from '@/utils/signingSummary';
+import { safeDappText } from '@/utils/dappText';
 import type { QueueDapp, QueueSnapshot } from './requestQueue';
 import { describeAge } from './requestTiming';
 import type { V1PairingState } from './v1/types';
@@ -10,6 +10,20 @@ export function dappHost(dapp?: QueueDapp): string {
   } catch {
     return 'Unknown website';
   }
+}
+
+const SHORT_NAME_MAX = 24;
+
+/** The dApp's name in a sentence: its name, else its host, cut short. */
+export function shortDappName(dapp?: QueueDapp): string | null {
+  const host = dappHost(dapp);
+  const name =
+    safeDappText(dapp?.name ?? '') ||
+    (host === 'Unknown website' ? '' : safeDappText(host));
+  const chars = Array.from(name);
+  return chars.length > SHORT_NAME_MAX
+    ? `${chars.slice(0, SHORT_NAME_MAX).join('')}…`
+    : name || null;
 }
 
 export interface WaitingSummary {

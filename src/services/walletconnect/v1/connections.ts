@@ -16,6 +16,7 @@ import {
   wipedSince,
   wipeWindowClosed,
 } from '@/services/wipe/gate';
+import { useRemoteSignerStore } from '@/store/remoteSignerStore';
 import { WalletConnectV1Client } from './client';
 import {
   isValidV1LinkTopic,
@@ -74,6 +75,15 @@ const isSameLink = (
   b: WalletConnectV1SessionConfig
 ): boolean => a.topic === b.topic && a.bridge === b.bridge && a.key === b.key;
 
+/** The host of a website, or null when it can't be read. */
+const hostOf = (url: unknown): string | null => {
+  try {
+    return new URL(String(url)).host || null;
+  } catch {
+    return null;
+  }
+};
+
 export class WalletConnectV1Connections extends EventEmitter {
   private static instance: WalletConnectV1Connections | null = null;
   /** Approved connections, and at most one being paired. */
@@ -114,6 +124,10 @@ export class WalletConnectV1Connections extends EventEmitter {
     if (AppState.currentState !== 'active') this.backgroundSince = Date.now();
     AppState.addEventListener('change', this.onAppState);
     connectivity.subscribe(this.onConnectivity);
+    useRemoteSignerStore.subscribe(
+      ({ appMode }) => appMode,
+      () => this.forgetAnswers()
+    );
   }
 
   /**
@@ -394,6 +408,19 @@ export class WalletConnectV1Connections extends EventEmitter {
    */
   holdSocket(topic: string): () => void {
     return this.clients.get(topic)?.holdSocket() ?? (() => {});
+  }
+
+  /**
+   * Send no last answer again to the website `siteUrl`, which has a newer
+   * request, on whatever connection. A website that can't be read, here or
+   * there, may be the same one. Without `siteUrl` it is every connection.
+   */
+  forgetAnswers(siteUrl?: string): void {
+    const host = hostOf(siteUrl);
+    for (const client of this.clients.values()) {
+      const own = hostOf(client.getSessionData()?.peerMeta?.url);
+      if (!host || !own || own === host) client.forgetAnswer();
+    }
   }
 
   /** The app is not in front, and the sockets are closed then. */

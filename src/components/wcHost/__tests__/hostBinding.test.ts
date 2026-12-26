@@ -56,7 +56,7 @@ it.each(['goBack', 'popOrReplace'] as const)(
     expect(h.binding.nav[method]('Main', { screen: 'Home' })).toBe(true);
     // goBack is an exit without approval; popOrReplace is the success path.
     expect(h.queue.getSnapshot().result?.title).toBe(
-      method === 'goBack' ? 'abandoned' : 'Success'
+      method === 'goBack' ? 'abandoned' : 'Approved'
     );
     expect(leave).toHaveBeenCalledTimes(1);
     expect(h.binding.nav[method]('Main')).toBe(false);
@@ -71,13 +71,13 @@ it('DEFECT an approval that completes after the person left corrects the card on
   expect(h.queue.getSnapshot().result?.title).toBe('abandoned');
   expect(h.binding.nav.popOrReplace('Main')).toBe(true);
   expect(h.queue.getSnapshot().result).toMatchObject({
-    title: 'Success',
-    message: 'Successfully connected to dApp',
+    title: 'Approved',
+    message: 'Go back to the site to continue.',
   });
   expect(h.binding.nav.popOrReplace('Main')).toBe(false);
   // A plain exit never turns into an approval.
   expect(h.binding.nav.goBack()).toBe(false);
-  expect(h.queue.getSnapshot().result?.title).toBe('Success');
+  expect(h.queue.getSnapshot().result?.title).toBe('Approved');
 });
 it('DEFECT last coordinator reason is scoped to the session', () => {
   const h = setup();

@@ -18,6 +18,8 @@ import { RequestCoordinator } from '@/services/walletconnect/requestCoordinator'
 import type { ReviewBinding } from '@/services/walletconnect/reviewBinding';
 import type { SigningReviewParams } from '@/services/walletconnect/signRequestController';
 import {
+  arrivedByLink,
+  bindProposalToLink,
   clearLinkMarks,
   noteOsLink,
 } from '@/services/walletconnect/returnToDapp';
@@ -161,7 +163,7 @@ it.each(['proposal', 'request'] as const)(
     expect(mockClearCallbacks).not.toHaveBeenCalled();
     await fireEvent.press(view.getByText('Approve fixture'));
     expect(queue.getSnapshot().result?.title).toBe(
-      kind === 'request' ? 'Transaction signed' : 'Success'
+      kind === 'request' ? 'Transaction signed' : 'Approved'
     );
     expect(mockLeave).toHaveBeenCalledTimes(1);
   }
@@ -727,6 +729,29 @@ describe('return to the dApp', () => {
     expect(view.getByText('Return to Sample dApp to continue.')).toBeTruthy();
     expect(view.queryByText(/Back to/)).toBeNull();
     expect(view.getByText('Done')).toBeTruthy();
+  });
+
+  it('a connected card says once to go back to the dApp', async () => {
+    Platform.OS = 'ios';
+    const ref = {
+      version: 2,
+      kind: 'proposal',
+      topic: 'linkedpairing',
+      id: 1,
+    } as const;
+    noteOsLink(`wc:${ref.topic}@2?relay-protocol=irn&symKey=${'0'.repeat(64)}`);
+    bindProposalToLink(ref);
+    queue.push({
+      ref,
+      payload: {},
+      firstSeenMs: Date.now(),
+      dapp: { name: 'Sample dApp' },
+    });
+    queue.finishApproved(ref);
+    expect(arrivedByLink(ref)).toBe(true);
+    const view = await render(<WalletConnectHost />);
+    expect(view.getByText('Go back to Sample dApp to continue.')).toBeTruthy();
+    expect(view.queryByText(/Return to/)).toBeNull();
   });
 
   it('bidi and control characters are stripped from the name on the button', async () => {

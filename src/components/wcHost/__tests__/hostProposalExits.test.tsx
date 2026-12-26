@@ -259,8 +259,8 @@ it('DEFECT approve finishes the head and ignores Main (behaviour question for pr
   expect(mockApprove).toHaveBeenCalledWith(proposal, [account]);
   expect(settle).not.toHaveBeenCalled();
   expectOnlyTheCard({
-    title: 'Success',
-    message: 'Successfully connected to dApp',
+    title: 'Approved',
+    message: 'Go back to the site to continue.',
   });
 });
 it('DEFECT reject settles declined and finishes once', async () => {
@@ -737,5 +737,5 @@ it('DEFECT back while the decide write is in flight is saved by settle awaiting 
   expect(await settle.mock.results[0].value).toBe('already-settled');
   expect(sendError).not.toHaveBeenCalled();
   expect(mockApprove).toHaveBeenCalledTimes(1);
-  expect(queue.getSnapshot().result).toMatchObject({ title: 'Success' });
+  expect(queue.getSnapshot().result).toMatchObject({ title: 'Approved' });
 });
