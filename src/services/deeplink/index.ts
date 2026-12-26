@@ -49,6 +49,7 @@ import {
   validateApplUri,
 } from '@/utils/arc0090Uri';
 import { canonicalAddress } from '@/utils/canonicalAddress';
+import { closeSheets } from '@/utils/openSheets';
 import {
   notificationService,
   NotificationData,
@@ -825,16 +826,26 @@ export class DeepLinkService {
     }
   }
 
+  /**
+   * True for a wake link. It only brings the wallet forward: its request
+   * arrives over the relay, or waits behind an open sheet. Nothing to pair,
+   * show or refuse.
+   */
+  private wakes(url: string): boolean {
+    if (!wakeLinkSessionTopic(url).wake) return false;
+    closeSheets();
+    return true;
+  }
+
   private async handleWalletConnectUri(url: string): Promise<boolean> {
     try {
-      // A wake link only brings the wallet forward: its request arrives over
-      // the relay. Nothing to pair, show or refuse.
-      if (wakeLinkSessionTopic(url).wake) return true;
+      if (this.wakes(url)) return true;
 
       if (!isWalletConnectUri(url)) {
         showAlert(INVALID_LINK_TITLE, INVALID_LINK_MESSAGE);
         return false;
       }
+      closeSheets();
 
       // Detect WalletConnect version
       const version = detectWalletConnectVersion(url);
@@ -1531,7 +1542,7 @@ export class DeepLinkService {
    */
   private async handleVoiWcUri(url: string): Promise<boolean> {
     try {
-      if (wakeLinkSessionTopic(url).wake) return true;
+      if (this.wakes(url)) return true;
       return await this.handleWalletConnectUri(
         this.parseVoiUri(url).params.uri || ''
       );
@@ -1556,7 +1567,7 @@ export class DeepLinkService {
 
       // Handle /wc path for WalletConnect
       if (urlObj.pathname.startsWith('/wc')) {
-        if (wakeLinkSessionTopic(url).wake) return true;
+        if (this.wakes(url)) return true;
 
         // Extract the WalletConnect URI from query parameters
         // Support both 'uri' and direct WC parameters
@@ -1675,9 +1686,10 @@ export class DeepLinkService {
       }
     }
 
-    // What the person asked for last wins: the card of a v1 pairing would cover
-    // the screen that opens now.
+    // What the person asked for last wins: the card of a v1 pairing, or an open
+    // sheet, would cover the screen that opens now.
     WalletConnectV1Connections.getInstance().cancelPairing();
+    closeSheets();
 
     try {
       const rootState = this.navigationRef.getRootState();

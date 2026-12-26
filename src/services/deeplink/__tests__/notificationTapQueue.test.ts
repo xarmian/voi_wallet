@@ -57,6 +57,7 @@ jest.mock('@/services/wallet', () => ({
 
 import { DeepLinkService } from '../index';
 import { notificationService } from '@/services/notifications';
+import { addOpenSheet } from '@/utils/openSheets';
 
 const flush = async () => {
   for (let i = 0; i < 80; i++) await Promise.resolve();
@@ -141,6 +142,21 @@ describe('notification taps and the review queue', () => {
     await flush();
 
     expect(homeRoutes()).toHaveLength(1);
+  });
+
+  it('a tap that waits for the unlock closes an open sheet only then', async () => {
+    const closeSheet = jest.fn();
+    const sheetClosed = addOpenSheet(closeSheet);
+    service.setUnlockState(false);
+    await tap({ type: 'payment' }, 'n-1');
+    await flush();
+    expect(closeSheet).not.toHaveBeenCalled();
+
+    service.setUnlockState(true);
+    await flush();
+    sheetClosed();
+    expect(homeRoutes()).toHaveLength(1);
+    expect(closeSheet).toHaveBeenCalledTimes(1);
   });
 
   it('with a head on screen the tap routes nowhere', async () => {

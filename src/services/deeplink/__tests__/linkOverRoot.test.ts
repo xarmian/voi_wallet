@@ -52,6 +52,7 @@ jest.mock('@/store/networkStore', () => ({
 
 import { DeepLinkService } from '../index';
 import { RequestQueue } from '@/services/walletconnect/requestQueue';
+import { addOpenSheet } from '@/utils/openSheets';
 
 const PAYEE = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAY5HFKQ';
 const KEYREG = `algorand://${PAYEE}?type=keyreg`;
@@ -215,6 +216,38 @@ describe('links over the root stack', () => {
       expect(alert).not.toHaveBeenCalled();
     }
   );
+
+  describe('with a bottom sheet open', () => {
+    const closeSheet = jest.fn();
+    let sheetClosed: () => void;
+    beforeEach(() => {
+      closeSheet.mockClear();
+      sheetClosed = addOpenSheet(closeSheet);
+    });
+    afterEach(() => sheetClosed());
+
+    it.each([
+      ['keyreg', KEYREG],
+      ['appl', APPL],
+      ['app-query', APP_QUERY],
+      ['payment', PAYMENT],
+      ['legacy send', LEGACY_SEND],
+      ['legacy receive', LEGACY_RECEIVE],
+    ])('a %s link closes it and opens its screen', async (_type, url) => {
+      const nav = open(['Main']);
+      expect(await service.testDeepLink(url)).toBe(true);
+      expect(closeSheet).toHaveBeenCalledTimes(1);
+      expect(
+        nav.dispatch.mock.calls.length + nav.navigate.mock.calls.length
+      ).toBe(1);
+    });
+
+    it('a refused link leaves it open', async () => {
+      const nav = open(['Main', 'KeyregConfirm']);
+      await expectRefused(nav, PAYMENT, REQUEST_OPEN);
+      expect(closeSheet).not.toHaveBeenCalled();
+    });
+  });
 
   it("the link's action keeps Main beneath the screen; back returns to Main", async () => {
     const nav = open(['Main']);

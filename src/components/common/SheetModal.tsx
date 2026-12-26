@@ -13,6 +13,7 @@ import {
   type BottomSheetModalProps,
 } from '@gorhom/bottom-sheet';
 import { isCovered } from '@/utils/lockCover';
+import { addOpenSheet } from '@/utils/openSheets';
 
 let openSheets = 0;
 const listeners = new Set<() => void>();
@@ -41,16 +42,19 @@ function OpenSheet({ children }: PropsWithChildren) {
 }
 
 /**
- * Closes the sheet it is drawn in on Android's Back, and keeps Back from the
- * screen behind until the close has finished.
+ * Closes the sheet it is drawn in for a link (closeSheets) and on Android's
+ * Back, and keeps Back from the screen behind until the close has finished.
  */
-function CloseOnBack() {
+function CloseFromOutside() {
   const { close } = useBottomSheet();
   const onBack = useEffectEvent(() => {
     // Nobody can see the sheet under the lock cover.
     if (!isCovered()) close();
     return true;
   });
+  // Under the lock cover too: the link's screen opens there at the same moment.
+  const onLink = useEffectEvent(() => close());
+  useLayoutEffect(() => addOpenSheet(() => onLink()), []);
   // Registered once: Back asks the newest listener first, so registering again
   // would put a lower sheet ahead of the one above it. A layout effect, so
   // there is a listener whenever isSheetOpen() is true.
@@ -70,7 +74,7 @@ type SheetModalProps = Omit<
 
 /**
  * The library's BottomSheetModal, usable with a screen reader and closed by
- * Android's Back. The library marks a sheet's content as one accessible
+ * Android's Back and by a link. The library marks a sheet's content as one accessible
  * element, which on iOS hides everything inside it.
  */
 export function SheetModal({ ref, children, ...props }: SheetModalProps) {
@@ -82,7 +86,7 @@ export function SheetModal({ ref, children, ...props }: SheetModalProps) {
       containerComponent={OpenSheet}
     >
       {children}
-      <CloseOnBack />
+      <CloseFromOutside />
     </BottomSheetModal>
   );
 }

@@ -73,6 +73,7 @@ jest.mock('@/services/network/config', () => ({
 }));
 
 import { DeepLinkService } from '../index';
+import { addOpenSheet } from '@/utils/openSheets';
 
 const makeNavRef = () => {
   let ready = false;
@@ -111,8 +112,12 @@ describe('wake links', () => {
   let service: DeepLinkService;
   let nav: ReturnType<typeof makeNavRef>;
   let alert: jest.SpyInstance;
+  const closeSheet = jest.fn();
+  let sheetClosed: () => void;
 
   beforeEach(() => {
+    closeSheet.mockClear();
+    sheetClosed = addOpenSheet(closeSheet);
     mockUrlListeners.length = 0;
     mockWcService.pair.mockClear();
     jest.spyOn(console, 'log').mockImplementation(() => {});
@@ -130,6 +135,7 @@ describe('wake links', () => {
   });
 
   afterEach(() => {
+    sheetClosed();
     service.cleanup();
     jest.restoreAllMocks();
   });
@@ -144,6 +150,8 @@ describe('wake links', () => {
     'https://www.getvoi.app/wc?requestId=1&sessionTopic=t',
   ])('%s wakes the app: no alert, no navigation, no pairing', async (url) => {
     expect(await service.testDeepLink(url)).toBe(true);
+    // The request it wakes the wallet for draws behind an open sheet.
+    expect(closeSheet).toHaveBeenCalledTimes(1);
     expect(alert).not.toHaveBeenCalled();
     expect(nav.navigate).not.toHaveBeenCalled();
     expect(nav.dispatch).not.toHaveBeenCalled();
@@ -160,12 +168,14 @@ describe('wake links', () => {
     expect(await service.testDeepLink(url)).toBe(true);
     expect(mockWcService.pair).toHaveBeenCalledTimes(1);
     expect(mockWcService.pair).toHaveBeenCalledWith(PAIRING);
+    expect(closeSheet).toHaveBeenCalledTimes(1);
     expect(alert).not.toHaveBeenCalled();
     expect(nav.navigate).not.toHaveBeenCalled();
   });
 
   it('shows one Invalid Link alert for a voi://wc uri that is not a wc uri', async () => {
     expect(await service.testDeepLink('voi://wc?uri=notwc')).toBe(false);
+    expect(closeSheet).not.toHaveBeenCalled();
     expect(alert).toHaveBeenCalledTimes(1);
     expect(alert).toHaveBeenCalledWith(
       'Invalid Link',
