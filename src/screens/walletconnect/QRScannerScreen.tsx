@@ -35,7 +35,7 @@ export default function QRScannerScreen({ navigation, route }: Props) {
     [navigation, route.key]
   );
   const closedRef = useRef(false);
-  // Any removal of the scanner closes it, including a swipe-down or hardware
+  // Any removal of the scanner closes it, including a swipe back or hardware
   // back that never calls handleClose, so a late result is ignored.
   useEffect(
     () =>
