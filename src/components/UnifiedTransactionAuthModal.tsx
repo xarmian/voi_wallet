@@ -17,6 +17,7 @@ import {
   TouchableOpacity,
   TextInput,
   ActivityIndicator,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -136,6 +137,24 @@ export default function UnifiedTransactionAuthModal({
   const passphraseInputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const passphraseTopRef = useRef(0);
   const passphraseSubmittingRef = useRef(false);
+
+  // With the keyboard up the sheet can be shorter than its content: bring the
+  // field and its button into view. The field wins when both do not fit.
+  const showPassphraseForm = useCallback(() => {
+    if (passphraseInputRef.current?.isFocused()) {
+      scrollRef.current?.scrollTo({
+        y: passphraseTopRef.current,
+        animated: true,
+      });
+    }
+  }, []);
+  // iOS shrinks the sheet along with the keyboard's animation, and a scroll
+  // sent before that ends stops at the old, taller sheet's limit.
+  useEffect(() => {
+    if (!visible || !isPassphrase) return;
+    const opened = Keyboard.addListener('keyboardDidShow', showPassphraseForm);
+    return () => opened.remove();
+  }, [visible, isPassphrase, showPassphraseForm]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- A lock must discard typed digits before the Modal can reopen; this effect only follows the external cover state.
@@ -643,17 +662,6 @@ export default function UnifiedTransactionAuthModal({
     );
   };
 
-  // With the keyboard up the sheet can be shorter than its content: bring the
-  // field and its button into view. The field wins when both do not fit.
-  const showPassphraseForm = () => {
-    if (passphraseInputRef.current?.isFocused()) {
-      scrollRef.current?.scrollTo({
-        y: passphraseTopRef.current,
-        animated: true,
-      });
-    }
-  };
-
   const renderPassphraseInput = () => {
     const blocked =
       authState.isLocked || isVerifying || authState.state !== 'authenticating';
@@ -672,8 +680,13 @@ export default function UnifiedTransactionAuthModal({
           style={styles.passphraseInput}
           value={pin}
           onChangeText={(text) => {
-            // A closing keyboard can still hand over text after a lock cleared it.
-            if (!isCovered()) setPin(text);
+            // A closing keyboard can still hand over text after a lock, a cancel
+            // or a close cleared it.
+            if (
+              !isCovered() &&
+              controller.getState().state === 'authenticating'
+            )
+              setPin(text);
           }}
           placeholder="Enter your passphrase"
           placeholderTextColor={theme.colors.textMuted}

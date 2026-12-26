@@ -7,6 +7,7 @@
  */
 import React from 'react';
 import {
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -368,6 +369,16 @@ describe('clearing the typed passphrase', () => {
     await act(async () => controller.update({ state: 'authenticating' }));
     expect(field(view).props.value).toBe('');
   });
+
+  it('ignores text the closing keyboard hands over after a cancel', async () => {
+    const { view, controller } = await open();
+    await type(view, PASSPHRASE);
+    const { onChangeText } = field(view).props;
+    await fireEvent.press(view.getByText('Cancel'));
+    await act(async () => onChangeText(PASSPHRASE));
+    await act(async () => controller.update({ state: 'authenticating' }));
+    expect(field(view).props.value).toBe('');
+  });
 });
 
 describe('biometrics next to the passphrase', () => {
@@ -464,5 +475,38 @@ describe('with the software keyboard', () => {
     await fireEvent(form, 'layout', layout(150));
     expect(scrollTo).toHaveBeenLastCalledWith({ y: 150, animated: true });
     expect(scrollTo).toHaveBeenCalledTimes(2);
+  });
+
+  it('scrolls again once the keyboard has finished opening', async () => {
+    const remove = jest.fn();
+    let keyboardOpened: (() => void) | undefined;
+    jest.spyOn(Keyboard, 'addListener').mockImplementation(((
+      event: string,
+      handler: () => void
+    ) => {
+      if (event !== 'keyboardDidShow') return { remove: jest.fn() };
+      keyboardOpened = handler;
+      return { remove };
+    }) as never);
+    const scrollTo = jest.spyOn(ScrollView.prototype, 'scrollTo');
+    const isFocused = jest.spyOn(TextInput.prototype, 'isFocused');
+    // Only this sheet's own listener: the avoiding view adds others.
+    jest
+      .spyOn(KeyboardAvoidingView.prototype, 'componentDidMount')
+      .mockImplementation(() => {});
+    const { view, show } = await open();
+    isFocused.mockReturnValue(false);
+    await fireEvent(view.getByTestId('passphrase-form'), 'layout', {
+      nativeEvent: { layout: { x: 0, y: 120, width: 300, height: 200 } },
+    });
+    keyboardOpened!();
+    expect(scrollTo).not.toHaveBeenCalled();
+
+    isFocused.mockReturnValue(true);
+    keyboardOpened!();
+    expect(scrollTo).toHaveBeenLastCalledWith({ y: 120, animated: true });
+
+    await show(false);
+    expect(remove).toHaveBeenCalledTimes(1);
   });
 });
