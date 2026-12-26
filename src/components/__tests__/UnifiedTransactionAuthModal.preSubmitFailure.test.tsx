@@ -28,6 +28,7 @@ jest.mock('@/services/secure/AccountSecureStorage', () => ({
   AccountSecureStorage: {
     hasPin: jest.fn(async () => true),
     isBiometricEnabled: jest.fn(async () => false),
+    getCredentialSource: jest.fn(async () => 'pin'),
     verifyPin: jest.fn(async () => true),
     checkPin: require('@/__tests__/fixtures/checkPinMock').checkPinMock,
     getBiometricSecret: jest.fn(),

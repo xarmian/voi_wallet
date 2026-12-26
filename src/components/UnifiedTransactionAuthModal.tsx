@@ -2,16 +2,26 @@ import { columnStyle } from '@/constants/layout';
 import { PinKeypad, pinStyles } from '@/components/common/PinKeypad';
 import { isCovered } from '@/utils/lockCover';
 import { useCoverPaused } from '@/hooks/useCoverPaused';
-import { useEffect, useState, useCallback, useRef } from 'react';
+import {
+  useEffect,
+  useState,
+  useCallback,
+  useRef,
+  type ComponentRef,
+} from 'react';
 import {
   Modal,
   View,
   Text,
   StyleSheet,
   TouchableOpacity,
+  TextInput,
   ActivityIndicator,
+  KeyboardAvoidingView,
   Platform,
   ScrollView,
+  type StyleProp,
+  type ViewStyle,
 } from 'react-native';
 import { Ionicons } from '@/components/common/Ionicons';
 import WholeWordText from '@/components/common/WholeWordText';
@@ -33,6 +43,8 @@ import {
 import { UnifiedTransactionRequest } from '@/services/transactions/unifiedSigner';
 import { AnimatedQRCode, AnimatedQRScanner } from '@/components/remoteSigner';
 import { RemoteSignerService } from '@/services/remoteSigner';
+import { AccountSecureStorage } from '@/services/secure';
+import type { SecretSource } from '@/services/secure/SessionKeyVault';
 import {
   isRemoteSignerResponse,
   RemoteSignerPayload,
@@ -81,9 +93,49 @@ export default function UnifiedTransactionAuthModal({
   const [authState, setAuthState] = useState<TransactionAuthState_Interface>(
     controller.getState()
   );
+  // The typed PIN digits or passphrase.
   const [pin, setPin] = useState('');
   const [isVerifying, setIsVerifying] = useState(false);
   const [wrongCodeScanned, setWrongCodeScanned] = useState(false);
+  // The stored credential kind decides the input: numeric keypad for a PIN, a
+  // masked text field for a passphrase.
+  const [credentialSource, setCredentialSource] = useState<SecretSource>('pin');
+  const isPassphrase = credentialSource === 'passphrase';
+  const secretNoun = isPassphrase ? 'passphrase' : 'PIN';
+
+  // Callers keep the modal mounted and Settings can change the kind between two
+  // opens, so every open starts from the keypad with nothing typed and reads
+  // the kind again.
+  const [prevVisible, setPrevVisible] = useState(visible);
+  if (visible !== prevVisible) {
+    setPrevVisible(visible);
+    if (visible) {
+      setCredentialSource('pin');
+      setPin('');
+    }
+  }
+  useEffect(() => {
+    if (!visible) return;
+    let current = true;
+    AccountSecureStorage.getCredentialSource()
+      .then((source) => {
+        if (!current || source !== 'passphrase') return;
+        setCredentialSource(source);
+        // Digits typed on the keypad are not the start of a passphrase.
+        setPin('');
+      })
+      .catch(() => {
+        // The keypad stays, as for a PIN wallet.
+      });
+    return () => {
+      current = false;
+    };
+  }, [visible]);
+
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const passphraseInputRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const passphraseTopRef = useRef(0);
+  const passphraseSubmittingRef = useRef(false);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- A lock must discard typed digits before the Modal can reopen; this effect only follows the external cover state.
@@ -263,6 +315,25 @@ export default function UnifiedTransactionAuthModal({
     } finally {
       setIsVerifying(false);
     }
+  };
+
+  // Submits the text exactly as typed, through the same path as the keypad.
+  const handlePassphraseSubmit = () => {
+    if (
+      isCovered() ||
+      authState.isLocked ||
+      authState.state !== 'authenticating' ||
+      isVerifying ||
+      pin.length === 0 ||
+      // The keyboard's submit key and the button can both fire before
+      // isVerifying renders.
+      passphraseSubmittingRef.current
+    )
+      return;
+    passphraseSubmittingRef.current = true;
+    void handlePinSubmit(pin).finally(() => {
+      passphraseSubmittingRef.current = false;
+    });
   };
 
   const handleBiometricAuth = async () => {
@@ -474,6 +545,29 @@ export default function UnifiedTransactionAuthModal({
     );
   };
 
+  const renderBiometricButton = (style: StyleProp<ViewStyle>) => (
+    <TouchableOpacity
+      key="bio"
+      style={style}
+      onPress={handleBiometricAuth}
+      disabled={
+        isVerifying ||
+        authState.isLocked ||
+        authState.state !== 'authenticating'
+      }
+      accessibilityRole="button"
+      accessibilityLabel="Use biometrics"
+    >
+      <Ionicons
+        name="finger-print"
+        size={28}
+        color={
+          authState.isLocked ? theme.colors.textMuted : theme.colors.primaryDark
+        }
+      />
+    </TouchableOpacity>
+  );
+
   const renderKeypad = () => {
     // Use SignerAuthModal-style keypad with integrated biometric button
     const rows = [
@@ -492,30 +586,7 @@ export default function UnifiedTransactionAuthModal({
                 if (!authState.biometricAvailable) {
                   return <View key={key} style={styles.keypadSpace} />;
                 }
-                return (
-                  <TouchableOpacity
-                    key={key}
-                    style={styles.keypadButton}
-                    onPress={handleBiometricAuth}
-                    disabled={
-                      isVerifying ||
-                      authState.isLocked ||
-                      authState.state !== 'authenticating'
-                    }
-                    accessibilityRole="button"
-                    accessibilityLabel="Use biometrics"
-                  >
-                    <Ionicons
-                      name="finger-print"
-                      size={28}
-                      color={
-                        authState.isLocked
-                          ? theme.colors.textMuted
-                          : theme.colors.primaryDark
-                      }
-                    />
-                  </TouchableOpacity>
-                );
+                return renderBiometricButton(styles.keypadButton);
               }
 
               if (key === 'del') {
@@ -571,6 +642,80 @@ export default function UnifiedTransactionAuthModal({
       </PinKeypad>
     );
   };
+
+  // With the keyboard up the sheet can be shorter than its content: bring the
+  // field and its button into view. The field wins when both do not fit.
+  const showPassphraseForm = () => {
+    if (passphraseInputRef.current?.isFocused()) {
+      scrollRef.current?.scrollTo({
+        y: passphraseTopRef.current,
+        animated: true,
+      });
+    }
+  };
+
+  const renderPassphraseInput = () => {
+    const blocked =
+      authState.isLocked || isVerifying || authState.state !== 'authenticating';
+    const submitDisabled = blocked || pin.length === 0;
+    return (
+      <View
+        testID="passphrase-form"
+        style={styles.passphraseContainer}
+        onLayout={({ nativeEvent }) => {
+          passphraseTopRef.current = nativeEvent.layout.y;
+          showPassphraseForm();
+        }}
+      >
+        <TextInput
+          ref={passphraseInputRef}
+          style={styles.passphraseInput}
+          value={pin}
+          onChangeText={(text) => {
+            // A closing keyboard can still hand over text after a lock cleared it.
+            if (!isCovered()) setPin(text);
+          }}
+          placeholder="Enter your passphrase"
+          placeholderTextColor={theme.colors.textMuted}
+          secureTextEntry
+          autoCapitalize="none"
+          autoCorrect={false}
+          editable={!blocked}
+          onFocus={showPassphraseForm}
+          onSubmitEditing={handlePassphraseSubmit}
+          returnKeyType="go"
+          // The sheet's own biometric prompt comes first; a keyboard would
+          // open under it.
+          autoFocus={!(biometricOnOpen && authState.biometricAvailable)}
+        />
+        <View style={styles.passphraseActions}>
+          <TouchableOpacity
+            style={[
+              styles.passphraseSubmit,
+              submitDisabled && styles.passphraseSubmitDisabled,
+            ]}
+            onPress={handlePassphraseSubmit}
+            disabled={submitDisabled}
+            accessibilityRole="button"
+          >
+            <Text style={styles.passphraseSubmitText}>Confirm</Text>
+          </TouchableOpacity>
+          {authState.biometricAvailable &&
+            renderBiometricButton(styles.passphraseBiometric)}
+        </View>
+      </View>
+    );
+  };
+
+  const renderCredentialInput = () =>
+    isPassphrase ? (
+      renderPassphraseInput()
+    ) : (
+      <>
+        {renderPinDots()}
+        {renderKeypad()}
+      </>
+    );
 
   const getLedgerStatusDisplay = (status: LedgerSigningStatus) => {
     // Check if device is actually connected and powered on
@@ -824,8 +969,7 @@ export default function UnifiedTransactionAuthModal({
         // Keep as fallback just in case
         return (
           <>
-            {renderPinDots()}
-            {renderKeypad()}
+            {renderCredentialInput()}
 
             {authState.isLocked && (
               <View style={styles.lockoutContainer}>
@@ -1171,7 +1315,11 @@ export default function UnifiedTransactionAuthModal({
         }
       }}
     >
-      <View style={useBottomSheet ? styles.bottomSheetOverlay : styles.overlay}>
+      <KeyboardAvoidingView
+        style={useBottomSheet ? styles.bottomSheetOverlay : styles.overlay}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        enabled={isPassphrase}
+      >
         <View
           style={useBottomSheet ? styles.bottomSheetContainer : styles.modal}
         >
@@ -1204,6 +1352,8 @@ export default function UnifiedTransactionAuthModal({
               </View>
               {/* Scrolls so very large text on a short window never pushes the sheet's top off screen. */}
               <ScrollView
+                ref={scrollRef}
+                onLayout={showPassphraseForm}
                 style={styles.bottomSheetScroll}
                 contentContainerStyle={styles.bottomSheetContent}
                 keyboardShouldPersistTaps="handled"
@@ -1233,17 +1383,16 @@ export default function UnifiedTransactionAuthModal({
                   </WholeWordText>
                 ) : authState.pinUnreadable ? (
                   <WholeWordText style={styles.bottomSheetError}>
-                    {pinUnreadableText('PIN')}
+                    {pinUnreadableText(secretNoun)}
                   </WholeWordText>
                 ) : authState.pinAttempts > 0 ? (
                   <WholeWordText style={styles.bottomSheetError}>
-                    Incorrect PIN.{' '}
+                    Incorrect {secretNoun}.{' '}
                     {authState.maxPinAttempts - authState.pinAttempts} attempts
                     remaining.
                   </WholeWordText>
                 ) : null}
-                {renderPinDots()}
-                {renderKeypad()}
+                {renderCredentialInput()}
               </ScrollView>
             </>
           ) : (
@@ -1265,6 +1414,7 @@ export default function UnifiedTransactionAuthModal({
                 style={styles.content}
                 contentContainerStyle={styles.contentContainer}
                 showsVerticalScrollIndicator={true}
+                keyboardShouldPersistTaps="handled"
               >
                 {renderContent()}
               </ScrollView>
@@ -1281,7 +1431,7 @@ export default function UnifiedTransactionAuthModal({
             </>
           )}
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -1434,6 +1584,54 @@ const createStyles = (theme: Theme) =>
       flexDirection: 'row',
       gap: 20,
       marginBottom: 12,
+    },
+
+    // Passphrase entry (shared style)
+    passphraseContainer: {
+      width: '100%',
+      maxWidth: 300,
+      alignSelf: 'center',
+      gap: theme.spacing.md,
+    },
+    passphraseInput: {
+      borderWidth: 1,
+      borderColor: theme.colors.border,
+      borderRadius: theme.borderRadius.lg,
+      paddingHorizontal: theme.spacing.lg,
+      paddingVertical: theme.spacing.md,
+      fontSize: 18,
+      color: theme.colors.text,
+      backgroundColor: theme.glassLevels[1].fill,
+    },
+    passphraseActions: {
+      flexDirection: 'row',
+      gap: theme.spacing.md,
+    },
+    passphraseSubmit: {
+      flex: 1,
+      backgroundColor: theme.colors.primary,
+      borderRadius: theme.borderRadius.lg,
+      paddingVertical: theme.spacing.md,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    passphraseSubmitDisabled: {
+      opacity: 0.5,
+    },
+    passphraseSubmitText: {
+      color: theme.colors.buttonText,
+      fontSize: 16,
+      fontWeight: '600',
+    },
+    passphraseBiometric: {
+      minWidth: 56,
+      minHeight: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: theme.borderRadius.lg,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: theme.glassLevels[2].border,
+      backgroundColor: theme.glassLevels[2].fill,
     },
 
     numberTextDisabled: {
