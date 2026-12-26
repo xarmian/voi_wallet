@@ -35,6 +35,8 @@ it('keeps service delete call sites within the reviewed population', () => {
   expect(counts).toEqual({
     'screens/account/AccountImportPreviewScreen.tsx': 1,
     'screens/onboarding/SecuritySetupScreen.tsx': 1,
+    // A watch or airgap record replaced by the account's own key, keyless only.
+    'screens/remoteSigner/ImportFromOnlineWalletScreen.tsx': 1,
     'services/wallet/index.ts': 1,
     'store/walletStore.ts': 1,
   });

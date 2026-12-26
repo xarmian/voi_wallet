@@ -3,6 +3,8 @@ import path from 'path';
 
 const root = path.resolve(__dirname, '../../..');
 const allowedPrivateReads = new Set([
+  // Signs the import confirmation with the key it has just stored, read back.
+  'screens/remoteSigner/ImportFromOnlineWalletScreen.tsx',
   'screens/remoteSigner/SignatureDisplayScreen.tsx',
   'services/secure/keyManager.ts',
   'services/remoteSigner/index.ts',

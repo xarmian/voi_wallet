@@ -12,6 +12,7 @@ import SignatureDisplayScreen from '../SignatureDisplayScreen';
 const mockAccount = {
   id: 'id',
   label: 'Account',
+  type: 'standard',
   address: 'A'.repeat(58),
 } as OwnKeyAccount;
 let mockAnimated = true;
@@ -54,9 +55,14 @@ jest.mock('@/services/remoteSigner', () => ({
 }));
 jest.mock('@/services/network/config', () => ({
   getNetworkConfig: () => ({ genesisHash: '' }),
+  findNetworkConfig: () => ({ kind: 'mainnet' }),
 }));
 jest.mock('@/services/secure', () => ({
-  AccountSecureStorage: { hasPin: async () => true },
+  AccountSecureStorage: {
+    hasPin: async () => true,
+    inspectSecretSlot: async () => ({ state: 'key-matches' }),
+    getPrivateKey: async () => new Uint8Array(),
+  },
 }));
 jest.mock('@/components/UnifiedAuthModal', () => () => null);
 jest.mock('@/services/secure/freshAuth', () => ({
@@ -65,8 +71,11 @@ jest.mock('@/services/secure/freshAuth', () => ({
 }));
 jest.mock('@/services/secure/keyManager', () => ({}));
 jest.mock('@/services/wallet', () => ({
-  MultiAccountWalletService: { getAllAccounts: async () => [mockAccount] },
+  MultiAccountWalletService: {
+    readWalletStrict: async () => ({ accounts: [mockAccount] }),
+  },
 }));
+jest.mock('@/services/transactions', () => ({ TransactionService: {} }));
 jest.mock('@/utils/keyIdentity', () => ({ keyBelongsToAddress: () => true }));
 jest.mock('@/utils/signatureVerification', () => ({}));
 jest.mock('@/utils/arc0300', () => ({

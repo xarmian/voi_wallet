@@ -56,11 +56,13 @@ jest.mock('@/components/remoteSigner/AnimatedQRScanner', () => ({
 }));
 jest.mock('@/services/remoteSigner', () => ({ RemoteSignerService: {} }));
 jest.mock('@/services/wallet', () => ({ MultiAccountWalletService: {} }));
+jest.mock('@/services/transactions', () => ({ TransactionService: {} }));
 jest.mock('@/utils/signatureVerification', () => ({
   verifyAirgapTransferConfirmation: jest.fn(),
 }));
 jest.mock('@/services/network/config', () => ({
   getNetworkConfig: () => ({ name: 'Test', nativeToken: 'VOI' }),
+  findNetworkConfig: () => ({ kind: 'mainnet' }),
 }));
 jest.mock('@/store/networkStore', () => ({
   useCurrentNetwork: () => 'voi-mainnet',
