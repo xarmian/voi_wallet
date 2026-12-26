@@ -12,6 +12,7 @@ jest.mock(
   () => ({
     getNativeProcessSessionId: () => global.__voiProcessSessionId,
     forgetLink: () => {},
+    takeStartLink: () => true,
   }),
   { virtual: true }
 );

@@ -73,7 +73,10 @@ import { tabLinkParams, type LinkTab } from '@/navigation/tabLink';
 import type { NavState } from '@/navigation/networkSwitchNavigation';
 import { createPendingRouteQueue, PendingRouteQueue } from './pendingRoute';
 import { registerWipeReset, wipeEpoch, wipedSince } from '@/services/wipe/gate';
-import { forgetLink } from '../../../modules/voi-process-session';
+import {
+  forgetLink,
+  takeStartLink,
+} from '../../../modules/voi-process-session';
 
 // Log-redaction helpers (TASK-33): deep-link URIs and their parsed contents can
 // embed full addresses, amounts, notes and other PII. These keep debug logs
@@ -514,8 +517,9 @@ export class DeepLinkService {
       // Handle initial URL if app was opened via deep link. Queued until the
       // navigation container is ready (DR-10), not awaited here: init must
       // not block on navigation readiness or on a prompt the handler shows.
+      // iOS returns the link again after a JavaScript restart; it opens once.
       const initialUrl = await Linking.getInitialURL();
-      if (initialUrl) {
+      if (initialUrl && takeStartLink()) {
         console.log(
           'Handling initial deep link:',
           redactSensitiveForLog(initialUrl)
