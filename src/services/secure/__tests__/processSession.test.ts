@@ -1,3 +1,5 @@
+import { Platform } from 'react-native';
+
 const nativeState = globalThis as typeof globalThis & {
   __voiProcessSessionId: unknown;
 };
@@ -53,4 +55,60 @@ test('the service fails closed for invalid native ids', () => {
     nativeState.__voiProcessSessionId = id;
     expect(() => session.getProcessSessionId()).toThrow();
   }
+});
+
+describe('forgetLink', () => {
+  const LINK = 'wc:topic@1?bridge=https%3A%2F%2Fbridge.example&key=secret';
+  const { forgetLink } = jest.requireActual(
+    '../../../../modules/voi-process-session'
+  ) as typeof import('../../../../modules/voi-process-session');
+  const core =
+    require('expo-modules-core') as typeof import('expo-modules-core');
+  const native = { forgetLink: jest.fn() };
+  let lookup: jest.SpyInstance;
+
+  beforeEach(() => {
+    native.forgetLink.mockReset();
+    jest.replaceProperty(Platform, 'OS', 'android');
+    lookup = jest
+      .spyOn(core, 'requireOptionalNativeModule')
+      .mockReturnValue(native);
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  test('passes the link to the native module on Android', () => {
+    forgetLink(LINK);
+    expect(lookup).toHaveBeenCalledWith('VoiProcessSession');
+    expect(native.forgetLink.mock.calls).toEqual([[LINK]]);
+  });
+
+  test.each(['ios', 'web'] as const)('does nothing on %s', (os) => {
+    jest.replaceProperty(Platform, 'OS', os as typeof Platform.OS);
+    forgetLink(LINK);
+    expect(lookup).not.toHaveBeenCalled();
+    expect(native.forgetLink).not.toHaveBeenCalled();
+  });
+
+  test('does nothing without the native module or its function', () => {
+    for (const older of [null, { id: 'native-id' }]) {
+      lookup.mockReturnValue(older);
+      expect(() => forgetLink(LINK)).not.toThrow();
+    }
+    expect(lookup).toHaveBeenCalledTimes(2);
+  });
+
+  test('a native failure is neither thrown nor logged', () => {
+    const logs = (['log', 'info', 'warn', 'error', 'debug'] as const).map(
+      (level) => jest.spyOn(console, level).mockImplementation(() => {})
+    );
+    native.forgetLink.mockImplementation(() => {
+      throw new Error(`failed for ${LINK}`);
+    });
+    expect(() => forgetLink(LINK)).not.toThrow();
+    expect(native.forgetLink).toHaveBeenCalledTimes(1);
+    for (const log of logs) expect(log).not.toHaveBeenCalled();
+  });
 });

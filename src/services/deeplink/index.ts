@@ -73,6 +73,7 @@ import { tabLinkParams, type LinkTab } from '@/navigation/tabLink';
 import type { NavState } from '@/navigation/networkSwitchNavigation';
 import { createPendingRouteQueue, PendingRouteQueue } from './pendingRoute';
 import { registerWipeReset, wipeEpoch, wipedSince } from '@/services/wipe/gate';
+import { forgetLink } from '../../../modules/voi-process-session';
 
 // Log-redaction helpers (TASK-33): deep-link URIs and their parsed contents can
 // embed full addresses, amounts, notes and other PII. These keep debug logs
@@ -339,9 +340,13 @@ export class DeepLinkService {
     // Only links the OS delivers are noted for the return to the dApp; a
     // scanned link (testDeepLink) is not.
     noteOsLink(url);
-    return this.routeQueue.deliver(`url:${url}`, async () => {
+    const delivered = this.routeQueue.deliver(`url:${url}`, async () => {
       await this.handleUrl(url);
     });
+    // The queue has it now. Left in the Android activity, it would run again
+    // after a JavaScript restart.
+    forgetLink(url);
+    return delivered;
   }
 
   /**
