@@ -26,6 +26,9 @@ jest.mock('@/contexts/ThemeContext', () => ({
 }));
 jest.mock('@/hooks/useCoverPaused', () => ({ useCoverPaused: () => false }));
 jest.mock('@/services/auth/transactionAuthController', () => ({}));
+jest.mock('@/services/secure', () => ({
+  AccountSecureStorage: { getCredentialSource: jest.fn(async () => 'pin') },
+}));
 jest.mock('@/services/transactions/unifiedSigner', () => ({}));
 jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
 jest.mock('@/components/remoteSigner', () => ({

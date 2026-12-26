@@ -6,6 +6,9 @@ jest.mock('@/contexts/ThemeContext', () => ({
 }));
 // Types-only at runtime; avoid loading the heavy controller / native ledger deps.
 jest.mock('@/services/auth/transactionAuthController', () => ({}));
+jest.mock('@/services/secure', () => ({
+  AccountSecureStorage: { getCredentialSource: jest.fn(async () => 'pin') },
+}));
 jest.mock('@/services/transactions/unifiedSigner', () => ({}));
 jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }), {
   virtual: true,
