@@ -45,6 +45,18 @@ import {
 
 const A = 'topic-a';
 const LINK_A = linkTo(A, keyOf(1));
+const SIGNED_7 = expect.objectContaining({ id: 7, result: ['signed'] });
+/** What a network change is, for a wallet on Wi-Fi. */
+const CHANGES: [string, () => void][] = [
+  ['another network', () => report('cellular')],
+  [
+    'the same one, after a time without any',
+    () => {
+      report('none', false);
+      report('wifi');
+    },
+  ],
+];
 
 describe('v1 connections and the background', () => {
   let bridge: FakeBridge;
@@ -393,7 +405,6 @@ describe('v1 connections and the background', () => {
     const die = (socket: FakeWebSocket) => {
       socket.send = () => {};
     };
-    const SIGNED_7 = expect.objectContaining({ id: 7, result: ['signed'] });
 
     it('is open in the background until the last hold has ended', async () => {
       await connect();
@@ -476,16 +487,6 @@ describe('v1 connections and the background', () => {
     });
 
     describe('when the network changes in the background', () => {
-      const CHANGES: [string, () => void][] = [
-        ['another network', () => report('cellular')],
-        [
-          'the same one, after a time without any',
-          () => {
-            report('none', false);
-            report('wifi');
-          },
-        ],
-      ];
       /** Connected on Wi-Fi, held, left, and the socket gone with the network. */
       const holdAndLeave = async () => {
         const { dapp } = await connect();
@@ -684,6 +685,128 @@ describe('v1 connections and the background', () => {
     await pass(100);
     expect(wallet.sockets()).toHaveLength(2);
     expect(wallet.openSockets()).toHaveLength(1);
+  });
+
+  describe('an answer after the network has changed in front', () => {
+    const connectOnWifi = async () => {
+      const { dapp } = await connect();
+      report('wifi');
+      return dapp;
+    };
+    const sign = (id: number) =>
+      wallet.connections.approveRequest(A, id, ['signed']);
+    /** Which of the wallet's sockets each message to the dApp went out on. */
+    const sentOn = () =>
+      bridge.log
+        .filter(({ entry }) => entry === 'pub dapp-topic-a')
+        .map(({ from }) => wallet.sockets().indexOf(from));
+
+    describe.each(CHANGES)('to %s', (_name, change) => {
+      it.each([
+        ['signatures', () => sign(7), SIGNED_7],
+        [
+          'a decline',
+          () => wallet.connections.rejectRequest(A, 7, 'Declined'),
+          expect.objectContaining({ id: 7, error: expect.anything() }),
+        ],
+      ])('waits for the new socket: %s', async (_kind, answer, sent) => {
+        const dapp = await connectOnWifi();
+        bridge.holding = true;
+        change();
+        const answering = answer();
+        await flush();
+        expect(wallet.openSockets()).toHaveLength(2);
+        expect(await dapp.received()).toEqual([APPROVAL]);
+        wallet.sockets()[1].open();
+        await answering;
+        await pass(100);
+        expect(await dapp.received()).toEqual([APPROVAL, sent]);
+        expect(sentOn()).toEqual([0, 1]);
+      });
+
+      it('waits for the new socket: the approval of a connection', async () => {
+        const dapp = await wallet.pair(A, keyOf(1), 1);
+        report('wifi');
+        bridge.holding = true;
+        change();
+        const approving = wallet.approve(A, 1);
+        await flush();
+        expect(wallet.openSockets()).toHaveLength(2);
+        expect(await dapp.received()).toEqual([]);
+        wallet.sockets()[1].open();
+        await pass(100);
+        await approving;
+        expect(await dapp.received()).toEqual([APPROVAL]);
+        expect(sentOn()).toEqual([1]);
+        expect(wallet.topics()).toEqual([A]);
+      });
+    });
+
+    it('fails when the new socket can not be opened', async () => {
+      const dapp = await connectOnWifi();
+      bridge.unreachable = true;
+      report('cellular');
+      await expect(sign(7)).rejects.toThrow('WebSocket not connected');
+      expect(await dapp.received()).toEqual([APPROVAL]);
+    });
+
+    it('fails when the new socket is lost while the answer waits for it', async () => {
+      const dapp = await connectOnWifi();
+      bridge.holding = true;
+      report('cellular');
+      const failed = expect(sign(7)).rejects.toThrow('WebSocket not connected');
+      await flush();
+      wallet.sockets()[1].close(1006);
+      await failed;
+      expect(await dapp.received()).toEqual([APPROVAL]);
+    });
+
+    it('goes out at once when the new socket has taken over', async () => {
+      const dapp = await connectOnWifi();
+      report('cellular');
+      await pass(100);
+      bridge.holding = true;
+      await sign(7);
+      expect(await dapp.received()).toEqual([APPROVAL, SIGNED_7]);
+      expect(sentOn()).toEqual([0, 1]);
+      expect(wallet.sockets()).toHaveLength(2);
+    });
+
+    it('waits for the last socket when the network changes again while one opens', async () => {
+      const dapp = await connectOnWifi();
+      bridge.holding = true;
+      report('cellular');
+      const answering = sign(7);
+      await flush();
+      report('wifi');
+      await flush();
+      expect(wallet.sockets()[1].readyState).toBe(FakeWebSocket.CLOSED);
+      expect(await dapp.received()).toEqual([APPROVAL]);
+      wallet.sockets()[2].open();
+      await answering;
+      await pass(100);
+      expect(await dapp.received()).toEqual([APPROVAL, SIGNED_7]);
+      expect(sentOn()).toEqual([0, 2]);
+      expect(wallet.sockets()).toHaveLength(3);
+    });
+
+    it('waits for the newest socket when the network changes again before one took over', async () => {
+      const dapp = await connectOnWifi();
+      bridge.holding = true;
+      report('cellular');
+      wallet.sockets()[1].open();
+      await pass(99);
+      report('wifi');
+      const answering = sign(7);
+      await flush();
+      expect(await dapp.received()).toEqual([APPROVAL]);
+      wallet.sockets()[2].open();
+      await answering;
+      await pass(100);
+      expect(await dapp.received()).toEqual([APPROVAL, SIGNED_7]);
+      expect(sentOn()).toEqual([0, 2]);
+      expect(wallet.openSockets()).toEqual([wallet.sockets()[2]]);
+    });
   });
 
   it('leaves the sockets of the web as they are', async () => {

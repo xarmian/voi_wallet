@@ -32,7 +32,8 @@ export type ReopenReason = 'check' | 'replace' | 'network';
 /**
  * One connection to a bridge. It normally holds one socket. While an open
  * socket is replaced it holds two: the old one stays in use until the new one
- * is open and subscribed. The handlers of any other socket do nothing.
+ * is open and subscribed, but ready() does not count it when it may be dead
+ * (see resume). The handlers of any other socket do nothing.
  */
 export class WalletConnectV1WebSocket {
   /** The socket in use. */
@@ -109,8 +110,9 @@ export class WalletConnectV1WebSocket {
   resume(reason: ReopenReason = 'check'): void {
     this.paused = false;
     if (reason !== 'check') {
-      // A socket that opened in the background may be as dead by now as the
-      // one before it, and the timer of its switch has not run there.
+      // A socket that has opened and not taken over yet may be as dead by now
+      // as the one before it. In the background the timer of its switch may
+      // not run at all.
       if (this.isOpen(this.opening)) {
         this.clearSocketTimers();
         this.switchTo(this.opening);
