@@ -13,6 +13,7 @@ const withImageColorsJvmTarget = require('./plugins/withImageColorsJvmTarget');
 const withExpoUpdatesEmbeddedAssetWins = require('./plugins/withExpoUpdatesEmbeddedAssetWins');
 const withAsyncStorageReadErrorKeepsKey = require('./plugins/withAsyncStorageReadErrorKeepsKey');
 const withAsyncStorageSize = require('./plugins/withAsyncStorageSize');
+const withAndroidEarlyLink = require('./plugins/withAndroidEarlyLink');
 
 // One source of truth for the marketing version (PLAN-375): package.json.
 // runtimeVersion uses the appVersion policy, so changing package.json's
@@ -345,6 +346,10 @@ export default {
       // Android: 20 MB instead of 6 for everything in AsyncStorage. Past the
       // limit every write in the app fails.
       withAsyncStorageSize,
+      // Android: a link that arrives before the app has loaded still opens, and
+      // an old link does not open again when Android recreates the activity.
+      // Throws if MainActivity changes.
+      withAndroidEarlyLink,
     ]
   }
 };
