@@ -9,8 +9,10 @@
  * 3. Display ARC-300 QR code with private key
  * 4. Scan verification response from airgap device
  * 5. Verify signature locally
- * 6. Confirm deletion (explicit user action)
- * 7. Convert account to REMOTE_SIGNER type
+ * 6. Have the airgap device sign a normal request built here, and check that
+ *    its answer is for that request
+ * 7. Confirm deletion (explicit user action)
+ * 8. Convert account to REMOTE_SIGNER type
  */
 
 import { NoticeSurface } from '@/components/common/NoticeSurface';
@@ -41,15 +43,36 @@ import { withFreshAuth } from '@/services/secure/freshAuth';
 import UnifiedAuthModal from '@/components/UnifiedAuthModal';
 import { AnimatedQRCode } from '@/components/remoteSigner/AnimatedQRCode';
 import { AnimatedQRScanner } from '@/components/remoteSigner/AnimatedQRScanner';
+import {
+  AirgapSigningProofView,
+  useAirgapSigningProof,
+} from '@/components/remoteSigner/AirgapSigningProof';
 import { verifyAirgapTransferConfirmation } from '@/utils/signatureVerification';
 import { generateArc0300AccountExportUri } from '@/utils/arc0300';
-import { getNetworkConfig } from '@/services/network/config';
+import { findNetworkConfig, getNetworkConfig } from '@/services/network/config';
 import { useCurrentNetwork } from '@/store/networkStore';
+import { NetworkId } from '@/types/network';
 import { useSecureScreen } from '@/hooks/useSecureScreen';
 import { useFreshAuthPrompt } from '@/hooks/useFreshAuthPrompt';
 
 // QR scan colors stay fixed in both themes.
 const QR_COLORS = { background: 'white' } as const;
+
+const CUSTOM_NETWORK_MESSAGE =
+  "Airgap signing isn't available on custom networks. Switch to another network, then try again. Your key stays on this device.";
+const NOT_PROVEN_MESSAGE =
+  "Your airgap device hasn't signed the test request yet, so your key stays on this device.";
+
+const PROOF_INTRO =
+  "One more check: let's make sure your airgap device can sign for this account. Nothing is sent.";
+const PROOF_STEPS = [
+  'On your airgap device, tap Done',
+  'Tap Scan Signing Request and scan this code within 5 minutes',
+  'Review the request and sign it',
+  'Tap "Scan Signed Response" below',
+];
+const PROOF_NOTE =
+  "If your airgap device says Missing Keys, it didn't save the key. That's OK: your key is still on this device. Start over, or close this screen to cancel.";
 
 type TransferState =
   | 'disclaimer'
@@ -57,6 +80,7 @@ type TransferState =
   | 'displaying_qr'
   | 'scanning_response'
   | 'verifying'
+  | 'checking_signer'
   | 'confirm_deletion'
   | 'converting'
   | 'success'
@@ -69,6 +93,35 @@ interface TransferToAirgapFlowProps {
   onSuccess: (newAccount: RemoteSignerAccountMetadata) => void;
   /** Called when user cancels the flow */
   onCancel: () => void;
+}
+
+/** The signing proof, inside this flow's Modal. Leaving it drops the request. */
+function SignerCheck({
+  address,
+  networkId,
+  onProven,
+  onStartOver,
+  onCancel,
+}: {
+  address: string;
+  networkId: NetworkId;
+  onProven: () => void;
+  onStartOver: () => void;
+  onCancel: () => void;
+}) {
+  const proof = useAirgapSigningProof({ address, networkId, onProven });
+  return (
+    <View style={styles.signerCheck}>
+      <AirgapSigningProofView
+        proof={proof}
+        intro={PROOF_INTRO}
+        steps={PROOF_STEPS}
+        note={PROOF_NOTE}
+        onStartOver={onStartOver}
+        onGiveUp={onCancel}
+      />
+    </View>
+  );
 }
 
 export function TransferToAirgapFlow({
@@ -91,6 +144,8 @@ export function TransferToAirgapFlow({
   const [state, setState] = useState<TransferState>('disclaimer');
   const [error, setError] = useState<string | null>(null);
   const [privateKeyQrData, setPrivateKeyQrData] = useState<string | null>(null);
+  // Set only when the airgap device has answered this run's signing request.
+  // Without it the key is never removed.
   const [verifiedSignerDeviceId, setVerifiedSignerDeviceId] = useState<
     string | null
   >(null);
@@ -102,18 +157,33 @@ export function TransferToAirgapFlow({
   // goes to the background.
   const exportAbortRef = useRef<AbortController | null>(null);
 
+  // Back to the start. The key-bearing URI and the signer's proof belong to one
+  // run: a new run needs a new prompt, a new export and a new proof.
+  const startOver = useCallback(() => {
+    exportAbortRef.current?.abort();
+    setPrivateKeyQrData(null);
+    setVerifiedSignerDeviceId(null);
+    setError(null);
+    setState('disclaimer');
+  }, []);
+
   useEffect(() => {
     if (covered) {
-      exportAbortRef.current?.abort();
       // eslint-disable-next-line react-hooks/set-state-in-effect -- The external lock must discard the key-bearing QR and require fresh authentication, matching the background handler.
-      setPrivateKeyQrData(null);
-      setError(null);
-      setState('disclaimer');
+      startOver();
     }
-  }, [covered]);
+  }, [covered, startOver]);
 
   // Handle disclaimer acceptance
   const handleAcceptDisclaimer = useCallback(async () => {
+    setVerifiedSignerDeviceId(null);
+    // The signer can't prove itself on a custom network (createSigningRequest
+    // refuses one), so say so before the key is read or shown.
+    if (findNetworkConfig(networkId)?.kind === 'custom') {
+      setError(CUSTOM_NETWORK_MESSAGE);
+      setState('error');
+      return;
+    }
     setState('generating');
     exportAbortRef.current?.abort();
     const abort = new AbortController();
@@ -183,7 +253,7 @@ export function TransferToAirgapFlow({
       // lingers in memory after this handler returns.
       privateKey?.fill(0);
     }
-  }, [account]);
+  }, [account, networkId]);
 
   // Handle scanning the verification response
   const handleScanResponse = useCallback(() => {
@@ -227,13 +297,13 @@ export function TransferToAirgapFlow({
           );
         }
 
-        // Verify the confirmation locally before we ever delete the local key.
+        // Verify the confirmation locally. The local key is offered for removal
+        // only after the signing proof that follows.
         // verifyAirgapTransferConfirmation layers wallet-side checks (bounded
         // blob, amount === 0, genesis === active network) on top of the
-        // sig/self-payment/no-rekey/no-msig core. NOTE: this proves the airgap
-        // can sign for this address on this chain — it is NOT a freshness/replay
-        // guard (see the helper's docblock; closing that needs a two-sided
-        // nonce, declined in TASK-146).
+        // sig/self-payment/no-rekey/no-msig core. NOTE: it is NOT a
+        // freshness/replay guard (see the helper's docblock); the signing
+        // proof answers a request built in this run, so it is one.
         const signedTxnBase64 = Buffer.from(signedTxns[0]).toString('base64');
         const netConfig = getNetworkConfig(networkId);
         const verificationResult = verifyAirgapTransferConfirmation(
@@ -250,18 +320,11 @@ export function TransferToAirgapFlow({
           );
         }
 
-        // The private-key QR has served its purpose and the transfer is
-        // verified; drop the key-bearing URI from React state NOW rather than
-        // holding it through confirm_deletion → converting → success.
+        // The private-key QR has served its purpose; drop the key-bearing URI
+        // from React state NOW rather than holding it through the steps after.
         setPrivateKeyQrData(null);
 
-        // Extract signer device info from the response metadata if available
-        // For now, we'll use a generated device ID since the response might not have it
-        const signerDeviceId = `airgap-${Date.now()}`;
-        setVerifiedSignerDeviceId(signerDeviceId);
-
-        // Move to confirmation step
-        setState('confirm_deletion');
+        setState('checking_signer');
       } catch (err) {
         const message =
           err instanceof Error ? err.message : 'Failed to verify signature';
@@ -272,10 +335,19 @@ export function TransferToAirgapFlow({
     [account.address, networkId]
   );
 
+  // The airgap device answered this run's signing request
+  const handleSignerProven = useCallback(() => {
+    // The response carries no device info, so use a generated device ID.
+    setVerifiedSignerDeviceId(`airgap-${Date.now()}`);
+    setState((current) =>
+      current === 'checking_signer' ? 'confirm_deletion' : current
+    );
+  }, []);
+
   // Handle user confirming deletion
   const handleConfirmDeletion = useCallback(async () => {
     if (!verifiedSignerDeviceId) {
-      setError('No verified signer device');
+      setError(NOT_PROVEN_MESSAGE);
       setState('error');
       return;
     }
@@ -311,15 +383,6 @@ export function TransferToAirgapFlow({
     setState('error');
   }, []);
 
-  // Handle retry
-  const handleRetry = useCallback(() => {
-    setError(null);
-    // Drop any key-bearing URI before returning to the disclaimer; a fresh key
-    // is re-generated on re-acceptance.
-    setPrivateKeyQrData(null);
-    setState('disclaimer');
-  }, []);
-
   // Belt-and-suspenders: drop the key-bearing URI from state on unmount so it is
   // never retained past the lifetime of this flow (e.g. if the modal is
   // dismissed while the QR is on screen).
@@ -334,15 +397,10 @@ export function TransferToAirgapFlow({
   // disclaimer: coming back shows no key and a new export needs a new prompt.
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (next) => {
-      if (next === 'background') {
-        exportAbortRef.current?.abort();
-        setPrivateKeyQrData(null);
-        setError(null);
-        setState('disclaimer');
-      }
+      if (next === 'background') startOver();
     });
     return () => subscription?.remove?.();
-  }, []);
+  }, [startOver]);
 
   // Handle back to QR
   const handleBackToQR = useCallback(() => {
@@ -633,6 +691,17 @@ export function TransferToAirgapFlow({
           </View>
         );
 
+      case 'checking_signer':
+        return (
+          <SignerCheck
+            address={account.address}
+            networkId={networkId}
+            onProven={handleSignerProven}
+            onStartOver={startOver}
+            onCancel={onCancel}
+          />
+        );
+
       case 'confirm_deletion':
         return (
           <ScrollView contentContainerStyle={styles.confirmContent}>
@@ -786,7 +855,7 @@ export function TransferToAirgapFlow({
                   styles.retryButton,
                   { backgroundColor: theme.colors.primary },
                 ]}
-                onPress={handleRetry}
+                onPress={startOver}
               >
                 <Ionicons
                   name="refresh"
@@ -1069,6 +1138,11 @@ const styles = StyleSheet.create({
   backButtonText: {
     fontSize: 16,
     fontWeight: '500',
+  },
+
+  signerCheck: {
+    flex: 1,
+    padding: 16,
   },
 
   // Confirmation styles
