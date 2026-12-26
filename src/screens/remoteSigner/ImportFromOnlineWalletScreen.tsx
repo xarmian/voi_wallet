@@ -8,8 +8,8 @@ import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
  * Flow:
  * 1. Show disclaimer about keeping device offline
  * 2. Scan ARC-300 QR code containing private key
- * 3. Import account as STANDARD
- * 4. Build and sign verification transaction
+ * 3. Import account as STANDARD, unless a record here already holds its key
+ * 4. Read the key back from storage and sign a verification transaction with it
  * 5. Display signed response QR for online wallet to scan
  */
 
@@ -49,7 +49,12 @@ import { RemoteSignerService } from '@/services/remoteSigner';
 import { getNetworkConfig } from '@/services/network/config';
 import { useCurrentNetwork } from '@/store/networkStore';
 import { useWalletStore } from '@/store/walletStore';
-import { StandardAccountMetadata, AccountType } from '@/types/wallet';
+import { keyBelongsToAddress } from '@/utils/keyIdentity';
+import {
+  AccountDeletionPreconditionError,
+  AccountMetadata,
+  AccountType,
+} from '@/types/wallet';
 
 // QR scan colors stay fixed in both themes.
 const QR_COLORS = { background: 'white' } as const;
@@ -59,6 +64,19 @@ const QR_COLORS = { background: 'white' } as const;
 // verification QR step.
 const SET_PIN_FIRST_MESSAGE =
   'Set a PIN first. Add or import an account on this device to set one.';
+
+// Each refusal says where the key still is: the online wallet keeps its copy
+// until it has scanned a confirmation from this screen.
+const KEY_INCOMPLETE_MESSAGE =
+  "The key in this code isn't complete, so nothing was changed. The key is still on your online wallet.";
+const COULD_NOT_CHECK_MESSAGE =
+  "This device couldn't check its accounts, so nothing was changed. The key is still on your online wallet. Please try again.";
+const CANT_TAKE_KEY_MESSAGE =
+  "This device already has this account in a way that can't take the key, so nothing was changed. The key is still on your online wallet.";
+const NOT_HERE_YET_MESSAGE =
+  "This account isn't on this device yet. The key is still on your online wallet. Please scan the code again.";
+const NOT_READ_BACK_MESSAGE =
+  "This device couldn't read the key back, so the transfer isn't confirmed. The key is still on your online wallet. Please scan the code again.";
 
 type ImportState =
   | 'disclaimer'
@@ -79,6 +97,140 @@ type ImportedAccountSummary = {
   label?: string;
   address: string;
 };
+
+/** Whether the key stored under `id`, read now and uncached, is `address`'s. */
+async function slotHoldsKey(id: string, address: string): Promise<boolean> {
+  const slot = await AccountSecureStorage.inspectSecretSlot(
+    id,
+    address,
+    'ed25519'
+  );
+  return slot.state === 'key-matches';
+}
+
+/**
+ * What the records at `address` allow: `holder` already has the key, or every
+ * one is in `replaceable`, a keyless record this import may replace. Neither
+ * means the import must refuse. A failed read throws; it is never "no record".
+ */
+async function inspectRecordsAt(address: string): Promise<{
+  holder?: AccountMetadata;
+  replaceable?: AccountMetadata[];
+}> {
+  const wallet = await MultiAccountWalletService.readWalletStrict();
+  const records = (wallet?.accounts ?? []).filter(
+    (acc) => acc.address.toLowerCase() === address.toLowerCase()
+  );
+  for (const record of records) {
+    if (
+      (record.type === AccountType.STANDARD ||
+        record.type === AccountType.REKEYED) &&
+      (await slotHoldsKey(record.id, address))
+    ) {
+      return { holder: record };
+    }
+  }
+  for (const record of records) {
+    if (
+      (record.type !== AccountType.WATCH &&
+        record.type !== AccountType.REMOTE_SIGNER) ||
+      (await AccountSecureStorage.probeSecretPresenceStrict(record.id))
+    ) {
+      return {};
+    }
+  }
+  return { replaceable: records };
+}
+
+/**
+ * Makes sure a record on this device holds the scanned key, and returns it.
+ * The caller has checked that the key belongs to `address`. Everything that
+ * can refuse runs before a record is deleted.
+ */
+async function storeScannedKey(
+  privateKeyHex: string,
+  address: string,
+  name: string | undefined
+): Promise<ImportedAccountSummary & { id: string; isNew: boolean }> {
+  let found: Awaited<ReturnType<typeof inspectRecordsAt>>;
+  try {
+    found = await inspectRecordsAt(address);
+  } catch {
+    throw new Error(COULD_NOT_CHECK_MESSAGE);
+  }
+  const { holder, replaceable } = found;
+  if (holder) {
+    return { id: holder.id, label: holder.label, address, isNew: false };
+  }
+  if (!replaceable) throw new Error(CANT_TAKE_KEY_MESSAGE);
+
+  // TASK-522: checked again right before the key is stored.
+  if (!(await AccountSecureStorage.hasPin())) {
+    throw new Error(SET_PIN_FIRST_MESSAGE);
+  }
+
+  let deleted = false;
+  for (const { id, address: recordAddress, type } of replaceable) {
+    try {
+      await MultiAccountWalletService.deleteAccount(id, {
+        address: recordAddress,
+        type,
+        keyless: true,
+      });
+      deleted = true;
+    } catch (err) {
+      if (deleted) throw new Error(NOT_HERE_YET_MESSAGE);
+      throw new Error(
+        err instanceof AccountDeletionPreconditionError
+          ? CANT_TAKE_KEY_MESSAGE
+          : COULD_NOT_CHECK_MESSAGE
+      );
+    }
+  }
+
+  let account: AccountMetadata;
+  try {
+    account = await MultiAccountWalletService.importStandardAccount({
+      type: AccountType.STANDARD,
+      privateKey: privateKeyHex,
+      label: replaceable.find((record) => record.label)?.label || name,
+    });
+  } catch (err) {
+    throw deleted ? new Error(NOT_HERE_YET_MESSAGE) : err;
+  }
+
+  // The signer's own list shows hidden accounts, so the setting is kept.
+  if (deleted && replaceable.every((record) => record.isHidden)) {
+    try {
+      await MultiAccountWalletService.updateAccountMetadata({
+        id: account.id,
+        isHidden: true,
+      });
+    } catch {
+      // Display only: the key is stored, so the import goes on.
+    }
+  }
+  return { id: account.id, label: account.label, address, isNew: true };
+}
+
+/**
+ * The account's key as this device stored it, for signing the confirmation.
+ * The slot check comes first because getPrivateKey may answer from its cache.
+ * The caller zeroes the key.
+ */
+async function readStoredKey(id: string, address: string): Promise<Uint8Array> {
+  let key: Uint8Array | null = null;
+  try {
+    if (await slotHoldsKey(id, address)) {
+      key = await AccountSecureStorage.getPrivateKey(id);
+      if (keyBelongsToAddress(key, address)) return key;
+    }
+  } catch {
+    // Refused below, like a key that is missing or another account's.
+  }
+  key?.fill(0);
+  throw new Error(NOT_READ_BACK_MESSAGE);
+}
 
 export default function ImportFromOnlineWalletScreen() {
   const tabBar = useTabBarLayout();
@@ -142,9 +294,11 @@ export default function ImportFromOnlineWalletScreen() {
     async (data: string) => {
       setState('importing');
 
-      // Hoisted so the finally block can zero the raw secret key on EVERY
-      // path (success, error, and early throw/abort), not just success.
+      // Hoisted so the finally block can zero both copies of the raw secret key
+      // (the scanned one, and the one read back from storage) on EVERY path
+      // (success, error, and early throw/abort), not just success.
       let privateKeyBytes: Uint8Array | null = null;
+      let storedKey: Uint8Array | null = null;
 
       try {
         // Parse the ARC-300 URI
@@ -178,41 +332,34 @@ export default function ImportFromOnlineWalletScreen() {
         // the SAME expansion the import branch uses (normalizeBase64ToHex):
         // 64-byte secret keys pass through as-is, 32-byte seeds are expanded to
         // the full secret key, and any other length throws a clear error BEFORE
-        // we slice(32)/encodeAddress/signTxn. This keeps the signing path and
-        // the import path behaviorally identical.
+        // we slice(32)/encodeAddress.
         const privateKeyHex = normalizeBase64ToHex(entry.privateKeyBase64);
-        privateKeyBytes = new Uint8Array(Buffer.from(privateKeyHex, 'hex'));
+        const decodedKey = Buffer.from(privateKeyHex, 'hex');
+        privateKeyBytes = new Uint8Array(decodedKey);
+        decodedKey.fill(0);
 
         // Derive the address from the private key (bytes 32..64 are the pubkey)
         const publicKeyBytes = privateKeyBytes.slice(32);
         const address = algosdk.encodeAddress(publicKeyBytes);
 
-        // Check if account already exists by getting all accounts and filtering
-        const allAccounts = await MultiAccountWalletService.getAllAccounts();
-        const existingAccount = allAccounts.find(
-          (acc) => acc.address.toLowerCase() === address.toLowerCase()
-        );
-        let account: StandardAccountMetadata;
-
-        if (existingAccount) {
-          // Account already exists - use it instead of re-importing
-          account = existingAccount as StandardAccountMetadata;
-        } else {
-          // TASK-522: checked again right before the key is stored.
-          if (!(await AccountSecureStorage.hasPin())) {
-            throw new Error(SET_PIN_FIRST_MESSAGE);
-          }
-          // Import the account (reuse the hex normalized above so the import
-          // and signing paths derive from the exact same key material)
-          account = await MultiAccountWalletService.importStandardAccount({
-            type: AccountType.STANDARD,
-            privateKey: privateKeyHex,
-            label: entry.name || undefined,
-          });
-
-          // Refresh wallet state to show the new account
-          await refresh();
+        // Both halves of the key must be this address's before anything here
+        // is changed for it.
+        if (!keyBelongsToAddress(privateKeyBytes, address)) {
+          throw new Error(KEY_INCOMPLETE_MESSAGE);
         }
+
+        const account = await storeScannedKey(
+          privateKeyHex,
+          address,
+          entry.name || undefined
+        );
+
+        // Refresh wallet state to show the new account
+        if (account.isNew) await refresh();
+
+        // Only a key this device can read back may be confirmed, so the
+        // confirmation is signed with that key and never the scanned bytes.
+        storedKey = await readStoredKey(account.id, address);
 
         // Store ONLY a non-secret projection (label + address). The full
         // StandardAccountMetadata carries the 25-word mnemonic, which must
@@ -253,8 +400,7 @@ export default function ImportFromOnlineWalletScreen() {
             ),
           });
 
-        // Sign the transaction directly with the private key we have
-        const signedTxn = verificationTxn.signTxn(privateKeyBytes);
+        const signedTxn = verificationTxn.signTxn(storedKey);
 
         // Create remote signer response
         const requestId = `verify-${Date.now()}`;
@@ -271,10 +417,13 @@ export default function ImportFromOnlineWalletScreen() {
           err instanceof Error ? err.message : 'Failed to import account';
         setError(message);
         setState('error');
+        // The replaced record is gone: don't leave it in the wallet store.
+        if (message === NOT_HERE_YET_MESSAGE) refresh().catch(() => {});
       } finally {
-        // Zero the raw secret key on EVERY path (success, error, early throw)
-        // so it never lingers in memory after this handler returns.
+        // Zero both key copies on EVERY path (success, error, early throw) so
+        // neither lingers in memory after this handler returns.
         privateKeyBytes?.fill(0);
+        storedKey?.fill(0);
       }
     },
     // refresh is a stable walletStore action (same instance handleComplete already

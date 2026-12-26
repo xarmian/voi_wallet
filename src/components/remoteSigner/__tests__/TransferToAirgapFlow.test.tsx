@@ -64,17 +64,26 @@ jest.mock('@/components/remoteSigner/AnimatedQRScanner', () => ({
 }));
 jest.mock('@/services/remoteSigner', () => ({
   RemoteSignerService: {
-    decodePayload: () => ({ ok: true }),
+    decodePayload: () => ({ ok: true, id: 'request' }),
+    createSingleTxnRequest: async () => ({ id: 'request' }),
+    encodePayload: () => 'request',
+    validateResponse: () => ({ valid: true }),
     isResponse: () => true,
     extractSignedTransactions: () => [new Uint8Array(1)],
   },
 }));
 jest.mock('@/services/wallet', () => ({ MultiAccountWalletService: {} }));
+jest.mock('@/services/transactions', () => ({
+  TransactionService: { buildVerificationTransaction: async () => ({}) },
+}));
 jest.mock('@/utils/signatureVerification', () => ({
   verifyAirgapTransferConfirmation: () => ({ valid: true }),
+  verifySignedTransaction: () => ({ valid: true }),
+  verifyRemoteSignerResponse: async () => ({ valid: true }),
 }));
 jest.mock('@/services/network/config', () => ({
   getNetworkConfig: () => ({ name: 'Test', nativeToken: 'VOI' }),
+  findNetworkConfig: () => ({ kind: 'mainnet' }),
 }));
 jest.mock('@/store/networkStore', () => ({
   useCurrentNetwork: () => 'voi-mainnet',
@@ -123,6 +132,14 @@ const renderFlow = async () =>
       onCancel={jest.fn()}
     />
   );
+
+/** Scans the airgap device's answer to the signing request. */
+async function answerSigningRequest(
+  view: Awaited<ReturnType<typeof renderFlow>>
+) {
+  await fireEvent.press(await view.findByText('Scan Signed Response'));
+  await fireEvent.press(view.getByText('scanner'));
+}
 
 describe('TransferToAirgapFlow key export gate', () => {
   it('shows the QR only after the gated read succeeds', async () => {
@@ -195,6 +212,7 @@ describe('TransferToAirgapFlow ink on solid fills', () => {
     await fireEvent.press(view.getByText('I Understand, Continue'));
     await fireEvent.press(await view.findByText('Scan Confirmation QR'));
     await fireEvent.press(view.getByText('scanner'));
+    await answerSigningRequest(view);
     await view.findByText('Remove Key and Complete Transfer');
 
     expect(fill('Remove Key and Complete Transfer')).toBe(error);
@@ -221,6 +239,7 @@ it('paints the key removal warning on a danger surface', async () => {
   await fireEvent.press(view.getByText('I Understand, Continue'));
   await fireEvent.press(await view.findByText('Scan Confirmation QR'));
   await fireEvent.press(view.getByText('scanner'));
+  await answerSigningRequest(view);
   const warning = await view.findByText(/Proceeding will permanently remove/);
   expect(warning.parent!).toHaveStyle({
     backgroundColor: darkTheme.colors.surface,

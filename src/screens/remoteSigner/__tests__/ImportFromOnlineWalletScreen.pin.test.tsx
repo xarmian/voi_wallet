@@ -20,17 +20,19 @@ const mockStoreCalls = {
 jest.mock('@/services/secure', () => ({
   AccountSecureStorage: {
     hasPin: () => mockHasPin(),
+    inspectSecretSlot: async () => ({ state: 'key-matches' }),
+    getPrivateKey: async () => Uint8Array.from(mockAccount.sk),
     ...mockStoreCalls,
   },
 }));
 
 const mockImportStandardAccount = jest.fn();
-const mockGetAllAccounts = jest.fn(async () => []);
+const mockReadWallet = jest.fn(async () => ({ accounts: [] }));
 jest.mock('@/services/wallet', () => ({
   MultiAccountWalletService: {
     importStandardAccount: (...args: unknown[]) =>
       mockImportStandardAccount(...args),
-    getAllAccounts: () => mockGetAllAccounts(),
+    readWalletStrict: () => mockReadWallet(),
   },
 }));
 
@@ -108,6 +110,7 @@ function expectNothingStored() {
 beforeEach(() => {
   mockHasPin.mockReset().mockResolvedValue(true);
   mockImportStandardAccount.mockResolvedValue({
+    id: 'new',
     label: 'Airgap',
     address: mockAccount.addr.toString(),
   });
@@ -123,7 +126,7 @@ describe('ImportFromOnlineWalletScreen — no PIN (TASK-522)', () => {
     expect(await screen.findByText(SET_PIN_FIRST)).toBeTruthy();
     expect(screen.queryByText('Fake scan')).toBeNull();
     expect(mockHasPin).toHaveBeenCalledTimes(1);
-    expect(mockGetAllAccounts).not.toHaveBeenCalled();
+    expect(mockReadWallet).not.toHaveBeenCalled();
     expectNothingStored();
   });
 

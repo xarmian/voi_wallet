@@ -22,8 +22,8 @@ const SECRET_RENDER =
 const NOT_SECRET: Record<string, string> = {
   'components/UnifiedTransactionAuthModal.tsx':
     'QR carries an unsigned transaction signing request, no key',
-  'components/rekey/AirgapVerificationFlow.tsx':
-    'QR carries an unsigned rekey verification request, no key',
+  'components/remoteSigner/AirgapSigningProof.tsx':
+    'QR carries an unsigned verification request, no key',
   'components/common/PublicAddressQR.tsx': 'QR of the public address',
   'components/remoteSigner/AnimatedQRCode.tsx':
     'rendering primitive; every host that feeds it a payload is checked here',
