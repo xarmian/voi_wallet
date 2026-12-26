@@ -19,7 +19,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Ionicons } from '@/components/common/Ionicons';
 
-import { SettingsStackParamList } from '@/navigation/AppNavigator';
+import type { RootStackParamList } from '@/navigation/AppNavigator';
 import {
   WalletConnectService,
   WalletConnectSession,
@@ -37,8 +37,10 @@ import { useWallpaperLabelStyle } from '@/hooks/useWallpaperLabelStyle';
 import { Theme } from '@/constants/themes';
 import { safeDappText, stripDappText } from '@/utils/signingSummary';
 
+// Registered on the root stack and on the Settings stack: only the root's
+// routes can be reached from both.
 type SessionsScreenNavigationProp = NativeStackNavigationProp<
-  SettingsStackParamList,
+  RootStackParamList,
   'WalletConnectSessions'
 >;
 
@@ -233,7 +235,7 @@ export default function SessionsScreen({ navigation }: Props) {
         label="Scan QR Code"
         icon="qr-code"
         variant="primary"
-        onPress={() => navigation.navigate('Home' as never)}
+        onPress={() => navigation.navigate('QRScanner')}
       />
     </GlassSurface>
   );

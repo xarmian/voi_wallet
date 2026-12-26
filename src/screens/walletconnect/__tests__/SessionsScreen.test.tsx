@@ -254,6 +254,29 @@ describe('while the screen is open', () => {
   });
 });
 
+describe('the button to scan a QR code', () => {
+  const button = { name: 'Scan QR Code' };
+
+  it('opens the scanner when nothing is connected', async () => {
+    mockGetActiveSessions.mockReturnValue([]);
+    const navigate = jest.fn();
+    const screen = await render(
+      <SessionsScreen
+        navigation={{ navigate } as unknown as ScreenProps['navigation']}
+      />
+    );
+    await fireEvent.press(await screen.findByRole('button', button));
+    expect(navigate.mock.calls).toEqual([['QRScanner']]);
+  });
+
+  it('is not there next to a connection', async () => {
+    const screen = await renderScreen([
+      sessionWith('one', { name: 'Dapp', url: '', description: '', icons: [] }),
+    ]);
+    expect(screen.queryByRole('button', button)).toBeNull();
+  });
+});
+
 // 'Connections' is 11 characters of at most 0.62 x 20 each, on a line of the
 // window's 390 less the 16 either side: it fits up to 2.62 times its size.
 it.each([
