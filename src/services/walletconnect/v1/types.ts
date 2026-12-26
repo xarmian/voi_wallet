@@ -56,6 +56,9 @@ export type WalletConnectV1SessionUpdate =
       approved: true;
       chainId: number;
       accounts: string[];
+      /** The client id the wallet listens on. */
+      peerId: string;
+      peerMeta: WalletConnectV1PeerMeta;
     }
   | {
       approved: false;

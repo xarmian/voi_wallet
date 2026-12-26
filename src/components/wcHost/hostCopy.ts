@@ -1,7 +1,10 @@
 import type { QueueDapp } from '@/services/walletconnect/requestQueue';
 import type { SignedSummary } from '@/services/walletconnect/signedSummary';
 import type { V1PairingState } from '@/services/walletconnect/v1/types';
-import { dappHost } from '@/services/walletconnect/waitingSummary';
+import {
+  dappHost,
+  shortDappName,
+} from '@/services/walletconnect/waitingSummary';
 import { findNetworkConfig, hasExplorer } from '@/services/network/config';
 import { getTransactionUrl } from '@/utils/blockExplorer';
 import { safeDappText } from '@/utils/signingSummary';
@@ -40,20 +43,9 @@ export function pairingCopy(state: NonNullable<V1PairingState>): {
       };
 }
 
-const RETURN_NAME_MAX = 24;
-
-/** The dApp's name for the return copy: its name, else its host, cut short. */
-function returnName(dapp: QueueDapp | undefined): string {
-  const host = dappHost(dapp);
-  const name =
-    safeDappText(dapp?.name ?? '') ||
-    (host === 'Unknown website' ? '' : safeDappText(host)) ||
-    'the dApp';
-  const chars = Array.from(name);
-  return chars.length > RETURN_NAME_MAX
-    ? `${chars.slice(0, RETURN_NAME_MAX).join('')}…`
-    : name;
-}
+/** The dApp's name for the return copy. */
+const returnName = (dapp: QueueDapp | undefined): string =>
+  shortDappName(dapp) ?? 'the dApp';
 
 /** The button that returns the person to the dApp. */
 export function returnLabel(dapp: QueueDapp | undefined): string {

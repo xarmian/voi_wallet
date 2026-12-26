@@ -73,7 +73,8 @@ export class RequestQueue {
   ) => ResultDescription;
   private readonly describeApproved: (
     kind: 'request' | 'proposal',
-    signed?: SignedSummary
+    signed?: SignedSummary,
+    dapp?: QueueDapp
   ) => ResultDescription;
   private readonly listeners = new Set<() => void>();
   private readonly unsubscribers = new Map<string, () => void>();
@@ -94,7 +95,8 @@ export class RequestQueue {
       ) => ResultDescription;
       describeApproved?: (
         kind: 'request' | 'proposal',
-        signed?: SignedSummary
+        signed?: SignedSummary,
+        dapp?: QueueDapp
       ) => ResultDescription;
     } = {}
   ) {
@@ -202,8 +204,8 @@ export class RequestQueue {
    * and never one that already reads approved.
    */
   amendApproved(ref: RequestRef, signed?: SignedSummary): boolean {
-    const approved = this.describeApproved(ref.kind, signed);
     const current = this.snapshot.result;
+    const approved = this.describeApproved(ref.kind, signed, current?.dapp);
     if (
       current &&
       (current.tone === 'success' ||
@@ -217,7 +219,7 @@ export class RequestQueue {
   /** Finish the head after the person approved it. */
   finishApproved(ref: RequestRef, signed?: SignedSummary): boolean {
     return this.finish(ref, {
-      ...this.describeApproved(ref.kind, signed),
+      ...this.describeApproved(ref.kind, signed, this.snapshot.head?.dapp),
       signed,
     });
   }

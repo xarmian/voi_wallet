@@ -110,6 +110,8 @@ export function installFakeBridge(): {
 /** Subscribes to its own client id only, as the reference client does. */
 export class FakeDapp {
   readonly socket = new FakeWebSocket();
+  /** The website it says it is. */
+  site: string | undefined = 'https://dapp.example';
   private readonly inbox: Promise<string>[] = [];
 
   constructor(
@@ -145,7 +147,7 @@ export class FakeDapp {
           peerMeta: {
             name: 'dApp',
             description: null,
-            url: 'https://dapp.example',
+            url: this.site,
             icons: [],
           },
           chainId,

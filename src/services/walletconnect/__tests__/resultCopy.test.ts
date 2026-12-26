@@ -1,4 +1,31 @@
-import { describeClose } from '../resultCopy';
+import { describeApproved, describeClose } from '../resultCopy';
+
+describe('describeApproved', () => {
+  it.each([
+    ['its name', { name: 'Sample dApp' }, 'Sample dApp'],
+    [
+      'its host, without a name',
+      { url: 'https://sample.example/a' },
+      'sample.example',
+    ],
+    ['a clean name', { name: '\u202ESample\u200F' }, 'Sample'],
+    ['a name cut short', { name: 'A'.repeat(30) }, `${'A'.repeat(24)}…`],
+    ['no name', {}, 'the site'],
+    ['nothing', undefined, 'the site'],
+  ])('sends the person back to a connected site by %s', (_name, dapp, site) => {
+    expect(describeApproved('proposal', undefined, dapp)).toEqual({
+      title: 'Approved',
+      message: `Go back to ${site} to continue.`,
+      tone: 'success',
+    });
+  });
+
+  it('says no more than before of a signed request', () => {
+    expect(
+      describeApproved('request', undefined, { name: 'Sample dApp' })
+    ).toEqual({ title: 'Transaction signed', tone: 'success' });
+  });
+});
 
 describe('describeClose', () => {
   it('names an unsupported network for a proposal refused on its chains', () => {

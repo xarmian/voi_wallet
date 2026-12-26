@@ -1,5 +1,7 @@
 import type { ExitReason } from './requestCoordinator';
+import type { QueueDapp } from './requestQueue';
 import type { SignedSummary } from './signedSummary';
+import { shortDappName } from './waitingSummary';
 
 /** How the result card reads: signed or connected, declined, or ended. */
 export type ResultTone = 'success' | 'declined' | 'ended';
@@ -45,15 +47,21 @@ export function signedTitle(signed?: SignedSummary): string {
   return listed === 1 ? 'Transaction signed' : `${listed} transactions signed`;
 }
 
+/** What the card of a connected site says. */
+export function goBackLine(dapp?: QueueDapp): string {
+  return `Go back to ${shortDappName(dapp) ?? 'the site'} to continue.`;
+}
+
 export function describeApproved(
   kind: ResultKind,
-  signed?: SignedSummary
+  signed?: SignedSummary,
+  dapp?: QueueDapp
 ): ResultDescription {
   return kind === 'request'
     ? { title: signedTitle(signed), tone: 'success' }
     : {
-        title: 'Success',
-        message: 'Successfully connected to dApp',
+        title: 'Approved',
+        message: goBackLine(dapp),
         tone: 'success',
       };
 }

@@ -16,6 +16,8 @@ import {
 
 export type WebSocketMessageHandler = (payload: string) => void;
 export type WebSocketErrorHandler = (error: Error) => void;
+/** `tookMs` is the time from the creation of the socket to its open. */
+export type WebSocketOpenHandler = (tookMs: number) => void;
 
 /**
  * Why a connection is reopened:
@@ -60,7 +62,7 @@ export class WalletConnectV1WebSocket {
   // Event handlers
   private messageHandlers: Map<string, WebSocketMessageHandler> = new Map();
   private errorHandler: WebSocketErrorHandler | null = null;
-  private openHandler: (() => void) | null = null;
+  private openHandler: WebSocketOpenHandler | null = null;
 
   /**
    * Whether the bridge's normal closure (1000) of the socket in use is retried
@@ -203,6 +205,7 @@ export class WalletConnectV1WebSocket {
 
   private openSocket(): void {
     this.clearSocketTimers();
+    const createdAt = Date.now();
     let ws: WebSocket;
     try {
       ws = new WebSocket(this.bridgeUrl);
@@ -247,7 +250,7 @@ export class WalletConnectV1WebSocket {
       }
       this.settleConnect();
       this.settleReady();
-      this.openHandler?.();
+      this.openHandler?.(Date.now() - createdAt);
     };
 
     ws.onmessage = (event) => {
@@ -380,7 +383,7 @@ export class WalletConnectV1WebSocket {
   /**
    * Register the handler called each time a socket has opened
    */
-  onOpen(handler: () => void): void {
+  onOpen(handler: WebSocketOpenHandler): void {
     this.openHandler = handler;
   }
 
@@ -389,6 +392,15 @@ export class WalletConnectV1WebSocket {
    */
   isConnected(): boolean {
     return this.isOpen(this.socket) || this.isOpen(this.opening);
+  }
+
+  /**
+   * Whether the newest socket is open. While one that may be dead is being
+   * replaced, that is the one that takes over.
+   */
+  isNewestOpen(): boolean {
+    const newest = this.opening ?? this.socket;
+    return this.isOpen(newest) && newest !== this.doubted;
   }
 
   /**

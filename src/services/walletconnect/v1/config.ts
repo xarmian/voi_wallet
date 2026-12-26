@@ -178,6 +178,16 @@ export const V1_PAIRING_WAIT_MS = 60_000;
 export const V1_REPLACE_AFTER_BACKGROUND_MS = 30_000;
 
 /**
+ * The last answer is sent once more on the return to the app, this long after
+ * the socket is open (ms): what the bridge kept arrives first, and a newer
+ * request in there cancels it.
+ */
+export const V1_REPEAT_WAIT_MS = 300;
+
+/** How long after it was first sent an answer may be sent once more (ms). */
+export const V1_REPEAT_WITHIN_MS = 5 * 60_000;
+
+/**
  * The topic of a pairing link. It bounds what one entry adds to the key slot,
  * and at 63 characters it can't be a v2 session topic, which is 64 hex digits.
  */

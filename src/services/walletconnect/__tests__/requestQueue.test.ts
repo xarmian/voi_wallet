@@ -541,7 +541,7 @@ describe('result copy defaults (product ruling: by kind and reason)', () => {
   });
   it.each([
     ['request', 'Transaction signed', undefined],
-    ['proposal', 'Success', 'Successfully connected to dApp'],
+    ['proposal', 'Approved', 'Go back to the site to continue.'],
   ] as const)('%s approved reads %s', (kind, title, message) => {
     queue = new RequestQueue({ coordinator });
     const ref = kind === 'request' ? refFor(1) : proposalRef;
@@ -610,6 +610,25 @@ describe('result card data', () => {
     const amended = queue.getSnapshot();
     expect(queue.amendApproved(refFor(1), signed)).toBe(false);
     expect(queue.getSnapshot()).toBe(amended);
+  });
+  it('names the dApp of an approved proposal, also when the card is corrected', () => {
+    const connected = {
+      title: 'Approved',
+      message: 'Go back to Fixture dApp to continue.',
+    };
+    for (const id of [1, 2]) {
+      const ref = refFor(id, 'proposal');
+      coordinator.admit(ref);
+      queue.push({ ...itemFor(ref), dapp: { name: 'Fixture dApp' } });
+      if (id === 1) queue.finishApproved(ref);
+      else {
+        queue.closeHead(ref, 'abandoned');
+        expect(queue.amendApproved(ref)).toBe(true);
+        expect(queue.amendApproved(ref)).toBe(false);
+      }
+      expect(queue.getSnapshot().result).toMatchObject(connected);
+      queue.dismissResult();
+    }
   });
   it('DEFECT amendApproved leaves an approved card alone, even one that reads differently', () => {
     push(refFor(1));
