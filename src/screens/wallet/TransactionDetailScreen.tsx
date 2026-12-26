@@ -28,6 +28,7 @@ import { NFTBackground } from '@/components/common/NFTBackground';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import { useTheme } from '@/contexts/ThemeContext';
+import { truncateAddress } from '@/utils/truncateAddress';
 
 interface TransactionDetailRouteParams {
   transaction: SerializableTransactionInfo;
@@ -92,9 +93,8 @@ export default function TransactionDetailScreen() {
     return date.toLocaleString();
   };
 
-  const formatAddress = (address: string) => {
-    return `${address.slice(0, 6)}...${address.slice(-6)}`;
-  };
+  const shortTransactionId = (id: string) =>
+    `${id.slice(0, 6)}...${id.slice(-6)}`;
 
   const formatFullAddress = (address: string) => {
     return address;
@@ -298,7 +298,7 @@ export default function TransactionDetailScreen() {
                   numberOfLines={1}
                   ellipsizeMode="middle"
                 >
-                  {formatAddress(transaction.id)}
+                  {shortTransactionId(transaction.id)}
                 </Text>
                 <Ionicons
                   name="copy-outline"
@@ -368,7 +368,7 @@ export default function TransactionDetailScreen() {
                     </Text>
                   )}
                   <Text style={styles.addressShort}>
-                    {formatAddress(transaction.from)}
+                    {truncateAddress(transaction.from)}
                   </Text>
                   <Text
                     style={styles.addressFull}
@@ -411,7 +411,7 @@ export default function TransactionDetailScreen() {
                     </Text>
                   )}
                   <Text style={styles.addressShort}>
-                    {formatAddress(transaction.to)}
+                    {truncateAddress(transaction.to)}
                   </Text>
                   <Text
                     style={styles.addressFull}

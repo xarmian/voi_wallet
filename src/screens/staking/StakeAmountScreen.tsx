@@ -33,11 +33,7 @@ import { GlassButton } from '@/components/common/GlassButton';
 import { GlassInput } from '@/components/common/GlassInput';
 import { CapabilityGate } from '@/components/network/CapabilityGate';
 import { RouteNetworkGate } from '@/components/network/NetworkSwitchPrompt';
-import {
-  formatBaseUnits,
-  shortAddress,
-  toSeconds,
-} from '@/components/staking/format';
+import { formatBaseUnits, toSeconds } from '@/components/staking/format';
 import {
   useAssetUnit,
   useGatingEligibility,
@@ -112,6 +108,7 @@ import {
   formatBaseUnitsToAmount,
 } from '@/utils/bigint';
 import { resolveLocale } from '@/utils/formatting';
+import { truncateAddress } from '@/utils/truncateAddress';
 
 type Nav = NativeStackNavigationProp<WalletStackParamList, 'StakeAmount'>;
 type Route = RouteProp<WalletStackParamList, 'StakeAmount'>;
@@ -523,7 +520,9 @@ function StakeAmount() {
         <SummaryRow
           label="Recipient"
           value={`Réti registry, app ${registryAppId}`}
-          note={shortAddress(retiSourceFor(networkId)?.registryAddress ?? '')}
+          note={truncateAddress(
+            retiSourceFor(networkId)?.registryAddress ?? ''
+          )}
         />
         <SummaryRow
           label="Pool"

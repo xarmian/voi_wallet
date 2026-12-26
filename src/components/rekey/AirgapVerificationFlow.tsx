@@ -35,6 +35,7 @@ import {
 import { AnimatedQRCode } from '@/components/remoteSigner/AnimatedQRCode';
 import { AnimatedQRScanner } from '@/components/remoteSigner/AnimatedQRScanner';
 import { verifySignedTransaction } from '@/utils/signatureVerification';
+import { truncateAddress } from '@/utils/truncateAddress';
 
 // A fixed white margin keeps the code scannable in both themes.
 const QR_COLORS = { background: 'white' } as const;
@@ -527,7 +528,7 @@ export function AirgapVerificationFlow({
                 { color: theme.colors.textSecondary },
               ]}
             >
-              {targetAccount.label || targetAccount.address.slice(0, 8) + '...'}
+              {targetAccount.label || truncateAddress(targetAccount.address)}
             </Text>
           </View>
 

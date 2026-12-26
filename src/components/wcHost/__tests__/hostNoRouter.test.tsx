@@ -195,6 +195,7 @@ import { reviewGrant } from '@/services/auth/reviewGrant';
 import * as callbackRegistry from '@/services/navigation/callbackRegistry';
 import { registerNavigationCallbacks } from '@/services/navigation/callbackRegistry';
 import { AppLockSignal } from '@/services/secure/appLockState';
+import { truncateAddress } from '@/utils/truncateAddress';
 import { SessionKeyVault } from '@/services/secure/SessionKeyVault';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 const owner = makeAccount('host-request-details').addr;
@@ -352,7 +353,7 @@ const lockedDetailCases = (valid: boolean, realLock: boolean) => async () => {
     '987654321',
     '424242',
     'PRIVATE_TRANSACTION_NOTE',
-    owner.slice(0, 4) + '...' + owner.slice(-4),
+    truncateAddress(owner),
   ])
     expect(treeText(view)).not.toContain(detail);
 };

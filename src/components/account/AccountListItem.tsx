@@ -43,6 +43,7 @@ import {
   displayOverridesLoaded,
   useRekeyDisplayStatus,
 } from '@/store/rekeyDisplayStatus';
+import { truncateAddress } from '@/utils/truncateAddress';
 
 // TASK-458: rekeyed, custody not yet confirmed by chain state.
 const REKEYED_CHECKING = 'Rekeyed (Checking)';
@@ -125,10 +126,6 @@ export default function AccountListItem({
   // Use provided balance, or fall back to centralized balance
   const displayBalance =
     balance !== undefined ? balance : centralizedBalance?.amount;
-
-  const formatAddress = (address: string) => {
-    return `${address.slice(0, 6)}...${address.slice(-4)}`;
-  };
 
   const formatBalance = (amount: string | number | bigint | undefined) => {
     if (amount === undefined) return null; // Only return null if undefined (not loaded)
@@ -285,7 +282,7 @@ export default function AccountListItem({
   const rowAccessibilityLabel = [
     name,
     typeLabel,
-    formatAddress(account.address),
+    truncateAddress(account.address),
     hideBalance ? '' : balanceText,
     isBalanceUpdating ? 'updating' : '',
     isActive ? 'Active' : '',
@@ -387,7 +384,7 @@ export default function AccountListItem({
             ]}
             {...(enlarged ? FIT_ONE_LINE : { numberOfLines: 1 })}
           >
-            {formatAddress(account.address)}
+            {truncateAddress(account.address)}
           </Text>
         </View>
 

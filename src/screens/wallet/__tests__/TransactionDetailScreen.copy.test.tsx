@@ -102,3 +102,10 @@ describe('TransactionDetailScreen copy buttons (TASK-400)', () => {
     expect(mockAlertShow).toHaveBeenCalledWith('Copied!', message);
   });
 });
+
+it('shortens addresses the way the other screens do, and keeps the ID short', async () => {
+  const view = await render(<TransactionDetailScreen />);
+  expect(view.getByText('FROMAD...AAAA')).toBeTruthy();
+  expect(view.getByText('TOADDR...BBBB')).toBeTruthy();
+  expect(view.getByText('TXIDTX...IDTXID')).toBeTruthy();
+});

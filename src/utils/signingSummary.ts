@@ -1,6 +1,7 @@
 import { AssetParams } from '@/types/wallet';
 import { formatBaseUnitsToAmount } from './bigint';
 import { safeDappText, stripDappText } from './dappText';
+import { truncateAddress } from './truncateAddress';
 
 export { safeDappText, stripDappText };
 
@@ -25,7 +26,7 @@ export function signingSummary(
     } else {
       amount = `${formatBaseUnitsToAmount(txn.amount, 6)} ${currency ?? '(unknown currency)'}`;
     }
-    return `Send ${amount} to ${txn.to.slice(0, 4)}…${txn.to.slice(-4)}`;
+    return `Send ${amount} to ${truncateAddress(txn.to)}`;
   }
   const count = `Sign ${transactions.length} transaction${transactions.length === 1 ? '' : 's'}`;
   if (dapp === undefined) return count;

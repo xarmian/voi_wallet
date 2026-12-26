@@ -5,7 +5,7 @@ import { safeDappText, signingSummary, stripDappText } from '../signingSummary';
 it('formats payments and uint64 amounts exactly', () => {
   expect(
     signingSummary([{ amount: 12500000n, to: 'ABCDEFGH1234WXYZ' }], 'VOI', {})
-  ).toBe('Send 12.5 VOI to ABCD…WXYZ');
+  ).toBe('Send 12.5 VOI to ABCDEF...WXYZ');
   expect(
     signingSummary(
       [{ amount: 18446744073709551615n, to: 'ABCDWXYZ' }],
@@ -50,9 +50,9 @@ it('keeps the requester when one is given, with the dApp fallback', () => {
 });
 it('a single send reads the same with or without a requester', () => {
   const send = [{ amount: 1_000_000n, to: 'ABCDEFGH1234WXYZ' }];
-  expect(signingSummary(send, 'ALGO', {})).toBe('Send 1 ALGO to ABCD…WXYZ');
+  expect(signingSummary(send, 'ALGO', {})).toBe('Send 1 ALGO to ABCDEF...WXYZ');
   expect(signingSummary(send, 'ALGO', {}, 'example.org')).toBe(
-    'Send 1 ALGO to ABCD…WXYZ'
+    'Send 1 ALGO to ABCDEF...WXYZ'
   );
 });
 it('strips every bidi control from dApp text, including LRM/RLM/ALM', () => {

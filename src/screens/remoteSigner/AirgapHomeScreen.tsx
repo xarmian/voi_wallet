@@ -53,6 +53,7 @@ import { AccountMetadata, AccountType } from '@/types/wallet';
 import { useMotion } from '@/hooks/useMotion';
 import { useOwnKeyAccounts } from '@/hooks/useOwnKeyAccounts';
 import { filterAirgapSignableAccounts } from '@/services/wallet/ownKeyCustody';
+import { truncateAddress } from '@/utils/truncateAddress';
 
 // AirgapHomeScreen is the AirgapHome route of the Airgap stack, and can also
 // navigate up to the parent tab navigator (e.g. the Settings tab).
@@ -172,11 +173,6 @@ export default function AirgapHomeScreen() {
     [navigation]
   );
 
-  // Format address for display
-  const formatAddress = (address: string) => {
-    return `${address.slice(0, 6)}...${address.slice(-4)}`;
-  };
-
   // Get account type label
   const getAccountTypeLabel = (type: AccountType) => {
     switch (type) {
@@ -210,7 +206,7 @@ export default function AirgapHomeScreen() {
                 )}
               </View>
               <Text style={styles.accountAddress}>
-                {formatAddress(item.address)}
+                {truncateAddress(item.address)}
               </Text>
             </View>
           </View>

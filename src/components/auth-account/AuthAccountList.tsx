@@ -14,6 +14,7 @@ import { NetworkAuthAccount } from '@/types/wallet';
 import { Theme } from '@/constants/themes';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import NetworkTokenChip from '@/components/NetworkTokenChip';
+import { truncateAddress } from '@/utils/truncateAddress';
 
 interface AuthAccountListProps {
   accounts: NetworkAuthAccount[];
@@ -45,10 +46,6 @@ const AuthAccountList: React.FC<AuthAccountListProps> = ({
     return normalizedBalance.toFixed(3);
   };
 
-  const formatAddress = (address: string) => {
-    return `${address.slice(0, 6)}...${address.slice(-4)}`;
-  };
-
   if (!isLoading && accounts.length === 0) {
     return (
       <GlassSurface level={2} style={styles.emptyContainer}>
@@ -72,13 +69,13 @@ const AuthAccountList: React.FC<AuthAccountListProps> = ({
     // reach the nested checkbox. Name the row from what it shows and expose
     // the checkbox as a custom action.
     const rowAccessibilityLabel = [
-      formatAddress(item.address),
+      truncateAddress(item.address),
       item.networkName,
       `${formatBalance(item.balance)} ${unit}`,
       item.assetCount !== undefined && item.assetCount > 0
         ? `${item.assetCount} asset${item.assetCount === 1 ? '' : 's'}`
         : '',
-      `Rekeyed to ${formatAddress(item.authAddress)}`,
+      `Rekeyed to ${truncateAddress(item.authAddress)}`,
     ]
       .filter(Boolean)
       .join(', ');
@@ -112,7 +109,7 @@ const AuthAccountList: React.FC<AuthAccountListProps> = ({
             }}
             accessibilityRole="checkbox"
             accessibilityState={{ checked: isSelected }}
-            accessibilityLabel={`Select account ${formatAddress(item.address)}`}
+            accessibilityLabel={`Select account ${truncateAddress(item.address)}`}
           >
             {isSelected ? (
               <Ionicons name="checkmark" size={14} color={colors.buttonText} />
@@ -122,7 +119,7 @@ const AuthAccountList: React.FC<AuthAccountListProps> = ({
           <View style={styles.accountInfo}>
             <View style={styles.accountHeader}>
               <Text style={styles.accountAddress}>
-                {formatAddress(item.address)}
+                {truncateAddress(item.address)}
               </Text>
               <NetworkTokenChip networkId={item.networkId} size="small" />
             </View>
@@ -140,7 +137,7 @@ const AuthAccountList: React.FC<AuthAccountListProps> = ({
             </View>
 
             <Text style={styles.authInfo}>
-              Rekeyed to: {formatAddress(item.authAddress)}
+              Rekeyed to: {truncateAddress(item.authAddress)}
             </Text>
           </View>
         </View>

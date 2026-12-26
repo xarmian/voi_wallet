@@ -39,6 +39,7 @@ import {
   isProposalUnofferable,
   wakeLinkSessionTopic,
 } from '../utils';
+import { formatAddress } from '@/utils/address';
 import { ALGORAND_METHODS, WALLETCONNECT_HANDLED_METHODS } from '../config';
 import { VOI_CHAIN_DATA, ALGORAND_MAINNET_CHAIN_DATA } from './chainFixtures';
 import { WalletConnectSession, SessionProposal } from '../types';
@@ -723,20 +724,15 @@ describe('formatSessionExpiry', () => {
 // ===========================================================================
 
 describe('truncateAddress', () => {
-  it('truncates a long address with a default of 4 chars each side', () => {
+  it('shows the first 6 and last 4, the same form as formatAddress', () => {
     const out = truncateAddress(ADDR_A);
-    expect(out).toBe(`${ADDR_A.slice(0, 4)}...${ADDR_A.slice(-4)}`);
-    expect(out).toContain('...');
+    expect(out).toBe(`${ADDR_A.slice(0, 6)}...${ADDR_A.slice(-4)}`);
+    expect(out).toBe(formatAddress(ADDR_A));
   });
 
-  it('honors a custom char count', () => {
-    const out = truncateAddress(ADDR_A, 6);
-    expect(out).toBe(`${ADDR_A.slice(0, 6)}...${ADDR_A.slice(-6)}`);
-  });
-
-  it('returns short strings unchanged when length <= chars*2', () => {
-    expect(truncateAddress('ABCDEFGH')).toBe('ABCDEFGH'); // 8 == 4*2
-    expect(truncateAddress('ABCD', 4)).toBe('ABCD');
+  it('returns a string unchanged when nothing would be left out', () => {
+    expect(truncateAddress('ABCDEFGHIJ')).toBe('ABCDEFGHIJ');
+    expect(truncateAddress('ABCDEFGHIJK')).toBe('ABCDEF...HIJK');
   });
 
   it('returns an empty string for an empty address', () => {
