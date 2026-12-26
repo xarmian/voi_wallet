@@ -148,6 +148,73 @@ describe('notificationService cold-start response (TASK-381)', () => {
     expect(mockResponseSubscription.remove).toHaveBeenCalledTimes(1);
   });
 
+  describe('a tap taken by the listener', () => {
+    // expo-notifications also keeps it as the last response until it is
+    // cleared, and initialize() runs again in the same process.
+    let held: unknown = null;
+    beforeEach(() => {
+      held = null;
+      mockGetLastResponse.mockReset();
+      mockGetLastResponse.mockImplementation(async () => held);
+      mockClearLastResponse.mockReset();
+      mockClearLastResponse.mockImplementation(() => {
+        held = null;
+      });
+    });
+    afterEach(() => {
+      mockGetLastResponse.mockReset();
+      mockGetLastResponse.mockImplementation(async () => null);
+      mockClearLastResponse.mockReset();
+    });
+
+    const tapWhileRunning = (id: string) => {
+      held = response(id, { type: 'message' });
+      mockResponseListener!(held);
+    };
+
+    it('is not delivered again by the next initialize', async () => {
+      const service = loadService();
+      const handler = jest.fn();
+      service.setNotificationTapHandler(handler);
+      await service.initialize();
+      tapWhileRunning('notif-20');
+      expect(handler).toHaveBeenCalledTimes(1);
+
+      await service.initialize();
+      expect(handler).toHaveBeenCalledTimes(1);
+      service.cleanup();
+    });
+
+    it('is delivered even when the native clear fails', async () => {
+      mockClearLastResponse.mockImplementation(() => {
+        throw new Error('native clear failed');
+      });
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      const service = loadService();
+      const handler = jest.fn();
+      service.setNotificationTapHandler(handler);
+      await service.initialize();
+      tapWhileRunning('notif-21');
+      expect(handler).toHaveBeenCalledWith({ type: 'message' }, 'notif-21');
+      expect(warn).toHaveBeenCalledTimes(1);
+      service.cleanup();
+    });
+
+    it('a tap that arrives while no listener is there waits for the next initialize', async () => {
+      const service = loadService();
+      const handler = jest.fn();
+      service.setNotificationTapHandler(handler);
+      await service.initialize();
+      service.cleanup();
+      held = response('notif-22', { type: 'message' });
+
+      await service.initialize();
+      expect(handler).toHaveBeenCalledTimes(1);
+      expect(handler).toHaveBeenCalledWith({ type: 'message' }, 'notif-22');
+      service.cleanup();
+    });
+  });
+
   it('without Supabase it neither reads the last response nor delivers anything', async () => {
     mockSupabaseConfigured = false;
     mockGetLastResponse.mockResolvedValueOnce(

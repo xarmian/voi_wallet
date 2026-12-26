@@ -1335,6 +1335,15 @@ class NotificationService {
     // Handle notification taps
     this.responseListener =
       Notifications.addNotificationResponseReceivedListener((response) => {
+        // The native side also keeps this tap as the last response, and
+        // initialize() reads that one: it runs again when Android recreates the
+        // activity or notifications are turned on. Taken here, it is done.
+        try {
+          Notifications.clearLastNotificationResponse();
+        } catch {
+          console.warn('[Notifications] Could not clear the last response');
+        }
+
         const data = response.notification.request.content
           .data as unknown as NotificationData;
         const notificationId = response.notification.request.identifier;
