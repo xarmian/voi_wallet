@@ -93,8 +93,8 @@ describe('Android permissions (TASK-553)', () => {
   });
 
   it('bumps the build number on both platforms', () => {
-    expect(appConfig.expo.android.versionCode).toBe(36);
-    expect(appConfig.expo.ios.buildNumber).toBe('36');
+    expect(appConfig.expo.android.versionCode).toBe(37);
+    expect(appConfig.expo.ios.buildNumber).toBe('37');
   });
 });
 
