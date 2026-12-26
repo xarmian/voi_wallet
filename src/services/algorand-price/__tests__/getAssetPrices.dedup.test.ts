@@ -24,7 +24,7 @@ type Deferred = {
   reject: (error: unknown) => void;
 };
 
-/** Asset ids the service asked for, in call order. */
+/** Asset ids the service asked Pera for, in call order. */
 function requestedIds(url: string): number[] {
   const match = /asset_ids=([^&]*)/.exec(url);
   return decodeURIComponent(match![1])
@@ -32,15 +32,7 @@ function requestedIds(url: string): number[] {
     .map((id) => Number(id));
 }
 
-function okResponse(ids: number[], priceFor: (id: number) => number) {
-  const body = ids.map((id) => ({
-    network_id: 0,
-    asset_id: id,
-    denominating_asset_id: 31566704,
-    price: priceFor(id),
-    confidence: 1,
-    total_lockup: 0,
-  }));
+function jsonResponse(body: unknown) {
   return {
     ok: true,
     status: 200,
@@ -51,11 +43,34 @@ function okResponse(ids: number[], priceFor: (id: number) => number) {
   };
 }
 
+/** Pera's answer. Like the real one, it silently drops everything past 100. */
+function okResponse(ids: number[], priceFor: (id: number) => number) {
+  return jsonResponse({
+    next: null,
+    results: ids
+      .slice(0, 100)
+      .map((id) => ({ asset_id: id, usd_value: priceFor(id).toFixed(12) })),
+  });
+}
+
+/** Tinyman's answer: one map of every asset it lists, ALGO under "0". */
+function tinymanResponse(prices: Record<number, number>) {
+  return jsonResponse(
+    Object.fromEntries(
+      Object.entries(prices).map(([id, price]) => [id, { price }])
+    )
+  );
+}
+
+const ALGO_PRICE = 0.25;
+
 // Drain microtasks so in-flight promises reach the pending fetch.
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe('AlgorandPriceService.getAssetPrices dedup + per-entry TTL (TASK-189)', () => {
-  let fetchMock: jest.Mock;
+  let peraMock: jest.Mock;
+  let tinymanMock: jest.Mock;
+  let defiLlamaMock: jest.Mock;
   let fetchedBatches: number[][];
   let nowMs: number;
 
@@ -65,8 +80,18 @@ describe('AlgorandPriceService.getAssetPrices dedup + per-entry TTL (TASK-189)',
     jest.spyOn(console, 'warn').mockImplementation(() => {});
 
     fetchedBatches = [];
-    fetchMock = jest.fn();
-    (global as unknown as { fetch: unknown }).fetch = fetchMock;
+    peraMock = jest.fn();
+    tinymanMock = jest
+      .fn()
+      .mockImplementation(async () => tinymanResponse({ 0: ALGO_PRICE }));
+    defiLlamaMock = jest.fn().mockRejectedValue(new Error('not expected'));
+    (global as unknown as { fetch: unknown }).fetch = (url: string) => {
+      const { hostname } = new URL(url);
+      if (hostname === 'mainnet.api.perawallet.app') return peraMock(url);
+      if (hostname === 'mainnet.analytics.tinyman.org') return tinymanMock(url);
+      if (hostname === 'coins.llama.fi') return defiLlamaMock(url);
+      throw new Error(`Unexpected request: ${url}`);
+    };
 
     AlgorandPriceService.clearCache();
     // Keep the retry ladder and abort timer short so failure cases don't sleep.
@@ -82,18 +107,23 @@ describe('AlgorandPriceService.getAssetPrices dedup + per-entry TTL (TASK-189)',
     jest.restoreAllMocks();
   });
 
-  /** Every requested id is priced as `id * 10`, recording the batch. */
+  /** Pera prices every requested id as `id * 10`, recording the batch. */
   function respondWithTenTimesId() {
-    fetchMock.mockImplementation(async (url: string) => {
+    peraMock.mockImplementation(async (url: string) => {
       const ids = requestedIds(url);
       fetchedBatches.push(ids);
       return okResponse(ids, (id) => id * 10);
     });
   }
 
+  function networkDown() {
+    for (const mock of [peraMock, tinymanMock, defiLlamaMock])
+      mock.mockRejectedValue(new Error('network down'));
+  }
+
   it('issues ONE request for N concurrent callers past the TTL and resolves them all with the same prices', async () => {
     let deferred!: Deferred;
-    fetchMock.mockImplementation(
+    peraMock.mockImplementation(
       (url: string) =>
         new Promise((resolve, reject) => {
           fetchedBatches.push(requestedIds(url));
@@ -111,15 +141,16 @@ describe('AlgorandPriceService.getAssetPrices dedup + per-entry TTL (TASK-189)',
 
     await flush();
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(peraMock).toHaveBeenCalledTimes(1);
 
-    deferred.resolve(okResponse([0, 7], (id) => id * 10));
+    deferred.resolve(okResponse([7], (id) => id * 10));
     const results = await Promise.all(calls);
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(peraMock).toHaveBeenCalledTimes(1);
+    expect(tinymanMock).toHaveBeenCalledTimes(1);
     for (const result of results) {
       expect(Array.from(result.entries()).sort()).toEqual([
-        [0, 0],
+        [0, ALGO_PRICE],
         [7, 70],
       ]);
     }
@@ -128,7 +159,7 @@ describe('AlgorandPriceService.getAssetPrices dedup + per-entry TTL (TASK-189)',
   it('gives concurrent [1,2] and [3,4] callers their OWN complete set (per-asset in-flight keys)', async () => {
     const deferreds: Deferred[] = [];
     const batches: number[][] = [];
-    fetchMock.mockImplementation(
+    peraMock.mockImplementation(
       (url: string) =>
         new Promise((resolve, reject) => {
           batches.push(requestedIds(url));
@@ -141,9 +172,11 @@ describe('AlgorandPriceService.getAssetPrices dedup + per-entry TTL (TASK-189)',
 
     await flush();
 
-    // Two distinct outbound requests — the second caller shares no asset with
-    // the first, so it must not join (and inherit) the first request's map.
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    // Two distinct Pera requests — the second caller shares no asset with the
+    // first, so it must not join (and inherit) the first request's map.
+    // Tinyman's map lists every asset, so both callers share one request.
+    expect(peraMock).toHaveBeenCalledTimes(2);
+    expect(tinymanMock).toHaveBeenCalledTimes(1);
     expect(batches[0]).toEqual(expect.arrayContaining([1, 2]));
     expect(batches[1]).toEqual(expect.arrayContaining([3, 4]));
     expect(batches[1]).not.toEqual(expect.arrayContaining([1]));
@@ -167,7 +200,7 @@ describe('AlgorandPriceService.getAssetPrices dedup + per-entry TTL (TASK-189)',
   it('joins an in-flight request for an overlapping asset instead of refetching it', async () => {
     const deferreds: Deferred[] = [];
     const batches: number[][] = [];
-    fetchMock.mockImplementation(
+    peraMock.mockImplementation(
       (url: string) =>
         new Promise((resolve, reject) => {
           batches.push(requestedIds(url));
@@ -199,19 +232,19 @@ describe('AlgorandPriceService.getAssetPrices dedup + per-entry TTL (TASK-189)',
   });
 
   it('does not wedge the in-flight slots when the fetch fails (finally cleanup)', async () => {
-    fetchMock.mockRejectedValue(new Error('network down'));
+    networkDown();
 
     // Failures are absorbed: no cache to fall back on, so the map is empty.
     await expect(AlgorandPriceService.getAssetPrices([9])).resolves.toEqual(
       new Map()
     );
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(peraMock).toHaveBeenCalledTimes(1);
 
     // The slots were released, so the next caller starts a fresh request.
     respondWithTenTimesId();
     const result = await AlgorandPriceService.getAssetPrices([9]);
     expect(result.get(9)).toBe(90);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(peraMock).toHaveBeenCalledTimes(2);
   });
 
   describe('an account with more assets than one request may carry', () => {
@@ -223,18 +256,16 @@ describe('AlgorandPriceService.getAssetPrices dedup + per-entry TTL (TASK-189)',
       const prices = await AlgorandPriceService.getAssetPrices(ids);
 
       expect(fetchedBatches.map((batch) => batch.length)).toEqual([
-        100, 100, 50,
+        100, 100, 49,
       ]);
-      expect(fetchedBatches.flat().sort((a, b) => a - b)).toEqual(
-        [...ids].sort((a, b) => a - b)
-      );
+      expect(fetchedBatches.flat()).toEqual(ids.filter((id) => id !== 0));
       expect(prices.size).toBe(250);
       expect(prices.get(249)).toBe(2490);
     });
 
     it('loses only the failed batch, and asks for just that one again', async () => {
       let refuse = true;
-      fetchMock.mockImplementation(async (url: string) => {
+      peraMock.mockImplementation(async (url: string) => {
         const batch = requestedIds(url);
         fetchedBatches.push(batch);
         if (refuse && batch.includes(150))
@@ -245,7 +276,7 @@ describe('AlgorandPriceService.getAssetPrices dedup + per-entry TTL (TASK-189)',
       const first = await AlgorandPriceService.getAssetPrices(ids);
       expect(first.size).toBe(150);
       expect(first.has(150)).toBe(false);
-      expect(first.get(0)).toBe(1);
+      expect(first.get(0)).toBe(ALGO_PRICE);
       expect(first.get(249)).toBe(2491);
 
       refuse = false;
@@ -283,10 +314,10 @@ describe('AlgorandPriceService.getAssetPrices dedup + per-entry TTL (TASK-189)',
     // out at all (the old whole-map replacement would have forced a refetch).
     const a2 = await AlgorandPriceService.getAssetPrices([0, 1]);
     expect(Array.from(a2.entries()).sort()).toEqual([
-      [0, 0],
+      [0, ALGO_PRICE],
       [1, 10],
     ]);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(peraMock).toHaveBeenCalledTimes(2);
   });
 
   it('refetches an entry older than cacheDuration even when other entries were just refreshed', async () => {
@@ -302,12 +333,12 @@ describe('AlgorandPriceService.getAssetPrices dedup + per-entry TTL (TASK-189)',
     // whole map under a global timestamp).
     nowMs += cacheDuration + 1;
     await AlgorandPriceService.getAssetPrices([2]);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(peraMock).toHaveBeenCalledTimes(2);
 
     // Asset 2 is fresh; asset 1 is expired and must go back out.
     const result = await AlgorandPriceService.getAssetPrices([1, 2]);
 
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(peraMock).toHaveBeenCalledTimes(3);
     expect(fetchedBatches[2]).toEqual(expect.arrayContaining([1]));
     expect(fetchedBatches[2]).not.toEqual(expect.arrayContaining([2]));
     expect(Array.from(result.entries()).sort()).toEqual([
@@ -322,20 +353,20 @@ describe('AlgorandPriceService.getAssetPrices dedup + per-entry TTL (TASK-189)',
 
     // Entry 3 expires…
     nowMs += AlgorandPriceService.getConfig().cacheDuration + 1;
-    fetchMock.mockRejectedValue(new Error('network down'));
+    networkDown();
 
     // …and the refetch fails. The expired entry was never deleted, so the
     // stale-fallback path can still price the asset instead of dropping it.
     const result = await AlgorandPriceService.getAssetPrices([3]);
 
     expect(result.get(3)).toBe(30);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(peraMock).toHaveBeenCalledTimes(2);
   });
 
   it('abandons in-flight requests on clearCache so they cannot repopulate the cache', async () => {
     let deferred!: Deferred;
     const batches: number[][] = [];
-    fetchMock.mockImplementation(
+    peraMock.mockImplementation(
       (url: string) =>
         new Promise((resolve, reject) => {
           batches.push(requestedIds(url));
@@ -356,19 +387,61 @@ describe('AlgorandPriceService.getAssetPrices dedup + per-entry TTL (TASK-189)',
     // the abandoned request nor reads its write-back.
     respondWithTenTimesId();
     await AlgorandPriceService.getAssetPrices([8]);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(peraMock).toHaveBeenCalledTimes(2);
   });
 
   it('keeps getAlgoPrice reading asset 0 from the per-entry cache', async () => {
-    respondWithTenTimesId();
-    fetchMock.mockImplementationOnce(async (url: string) => {
-      const ids = requestedIds(url);
-      fetchedBatches.push(ids);
-      return okResponse(ids, () => 1.25);
-    });
+    tinymanMock.mockImplementation(async () => tinymanResponse({ 0: 1.25 }));
 
     await expect(AlgorandPriceService.getAlgoPrice()).resolves.toBe(1.25);
-    expect(fetchedBatches[0]).toEqual([0]);
+    expect(peraMock).not.toHaveBeenCalled();
     expect(AlgorandPriceService.formatUsdValue(2_000_000)).toBe('$2.50');
+  });
+
+  it('prices ALGO and the assets Tinyman lists while Pera is down', async () => {
+    peraMock.mockRejectedValue(new Error('network down'));
+    tinymanMock.mockImplementation(async () =>
+      tinymanResponse({ 0: ALGO_PRICE, 7: 1.5 })
+    );
+
+    const prices = await AlgorandPriceService.getAssetPrices([0, 7, 8]);
+
+    // Asset 8 is on neither list, so it stays without a price.
+    expect(prices).toEqual(
+      new Map([
+        [0, ALGO_PRICE],
+        [7, 1.5],
+      ])
+    );
+  });
+
+  it('prices ALGO from DefiLlama and assets from Pera while Tinyman is down', async () => {
+    respondWithTenTimesId();
+    tinymanMock.mockRejectedValue(new Error('network down'));
+    defiLlamaMock.mockImplementation(async () =>
+      jsonResponse({ coins: { 'coingecko:algorand': { price: 0.5 } } })
+    );
+
+    const prices = await AlgorandPriceService.getAssetPrices([0, 7]);
+
+    expect(prices).toEqual(
+      new Map([
+        [0, 0.5],
+        [7, 70],
+      ])
+    );
+    expect(defiLlamaMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks Pera for 150 assets in batches of 100 and 50, without ALGO', async () => {
+    respondWithTenTimesId();
+    const assets = Array.from({ length: 150 }, (_, i) => i + 1);
+
+    const prices = await AlgorandPriceService.getAssetPrices([0, ...assets]);
+
+    expect(fetchedBatches).toEqual([assets.slice(0, 100), assets.slice(100)]);
+    expect(prices).toEqual(
+      new Map([[0, ALGO_PRICE], ...assets.map((id) => [id, id * 10] as const)])
+    );
   });
 });

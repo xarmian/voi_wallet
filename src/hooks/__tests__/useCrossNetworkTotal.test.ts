@@ -638,7 +638,7 @@ describe('kept between launches', () => {
 describe('fiatValueOfBalance', () => {
   const cfg = {
     nativeDecimals: 6,
-    capabilities: { pricing: { provider: 'vestige' as const, apiUrl: '' } },
+    capabilities: { pricing: { provider: 'pera' as const, apiUrl: '' } },
   };
 
   it('converts BigInt amounts explicitly, above 2^53 too', () => {

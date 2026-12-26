@@ -2,14 +2,12 @@ import { NETWORK_REGISTRY } from '@/services/network/config';
 import { shouldSkipForOffline } from '@/services/network/offline';
 import { fetchBuffered, BufferedResponse } from '@/utils/fetchBuffered';
 
-export interface VestigePriceData {
-  network_id: number;
-  asset_id: number;
-  denominating_asset_id: number;
-  price: number;
-  confidence: number;
-  total_lockup: number;
-}
+/** One small map of about 130 assets, ALGO included. */
+const TINYMAN_PRICES_URL =
+  'https://mainnet.analytics.tinyman.org/api/v1/current-asset-prices/';
+
+const DEFILLAMA_ALGO_ID = 'coingecko:algorand';
+const DEFILLAMA_ALGO_URL = `https://coins.llama.fi/prices/current/${DEFILLAMA_ALGO_ID}`;
 
 export interface AlgorandPriceConfig {
   baseUrl: string;
@@ -51,11 +49,14 @@ interface CachedAssetPrice {
   timestamp: number;
 }
 
+/** The usable prices one source gave, or null when it could not answer. */
+type SourcePrices = ReadonlyMap<number, number> | null;
+
 /**
- * Outcome of one outbound price request, shared by every caller that joined it.
- * `failed` distinguishes "the request blew up" (→ callers fall back to their
- * retained, expired cache entries) from "the request succeeded but the API did
- * not price this asset" (→ omitted, as before).
+ * Outcome of one price request, shared by every caller that joined it. An asset
+ * no source prices is in `prices` as 0. When a source it needed did not answer
+ * it is missing instead and `failed` is set, so callers fall back to their
+ * retained, expired cache entries.
  */
 interface PriceFetchOutcome {
   prices: Map<number, number>;
@@ -69,8 +70,30 @@ interface PriceFetchOutcome {
  */
 const MAX_CACHED_ASSETS = 1000;
 
-/** The most ids the price API takes: one more and it refuses them all (406). */
+/** Pera answers for the first 100 ids and silently drops the rest. */
 const MAX_IDS_PER_REQUEST = 100;
+
+const OFFLINE_OUTCOME: Promise<PriceFetchOutcome> = Promise.resolve({
+  prices: new Map(),
+  failed: true,
+});
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Adds a price to the map if it is a finite number above 0. */
+function addUsablePrice(
+  prices: Map<number, number>,
+  assetId: number,
+  value: unknown
+): void {
+  // Pera sends its prices as strings.
+  const price = typeof value === 'string' ? Number(value) : value;
+  if (typeof price === 'number' && Number.isFinite(price) && price > 0) {
+    prices.set(assetId, price);
+  }
+}
 
 export class AlgorandPriceService {
   private static instance: AlgorandPriceService;
@@ -87,17 +110,19 @@ export class AlgorandPriceService {
    * `finally` cleanup so a failed fetch never wedges the slots.
    */
   private inFlightByAsset = new Map<number, Promise<PriceFetchOutcome>>();
+  /** Tinyman's map lists every asset, so concurrent loads share one request. */
+  private tinymanInFlight: Promise<SourcePrices> | null = null;
   /** Bumped by clearCache() so a fetch started before it cannot write back. */
   private cacheGeneration = 0;
 
   private constructor() {
     this.config = {
       baseUrl: NETWORK_REGISTRY.find(
-        (cfg) => cfg.capabilities.pricing?.provider === 'vestige'
+        (cfg) => cfg.capabilities.pricing?.provider === 'pera'
       )!.capabilities.pricing!.apiUrl,
-      timeout: 10000,
-      retryAttempts: 3,
-      retryDelay: 1000,
+      timeout: 4000,
+      retryAttempts: 2,
+      retryDelay: 500,
       cacheDuration: 5 * 60 * 1000, // 5 minutes
     };
   }
@@ -126,7 +151,7 @@ export class AlgorandPriceService {
 
     // Partition the request: fresh cache hits are answered immediately, ids
     // already being fetched are joined, and only the genuine remainder goes
-    // out, in batches the API accepts.
+    // out, in batches Pera accepts.
     const joined = new Map<number, Promise<PriceFetchOutcome>>();
     const toFetch = new Set<number>();
 
@@ -150,7 +175,12 @@ export class AlgorandPriceService {
       return results;
     }
 
-    if (toFetch.size > 0) {
+    if (toFetch.size > 0 && shouldSkipForOffline('algorand-price')) {
+      // TASK-191: offline → skip the ladders instead of burning every attempt
+      // and its backoff. The outcome is the one an exhausted ladder gives, so
+      // every caller applies the retained stale-price fallback.
+      for (const id of toFetch) joined.set(id, OFFLINE_OUTCOME);
+    } else if (toFetch.size > 0) {
       // ALGO (asset ID 0) rides along with any outbound request, as before —
       // but only when a request is going out anyway, and only if it is not
       // already fresh or in flight.
@@ -158,27 +188,47 @@ export class AlgorandPriceService {
         toFetch.add(0);
       }
 
-      const fetchIds = Array.from(toFetch);
-      for (let i = 0; i < fetchIds.length; i += MAX_IDS_PER_REQUEST) {
-        const batch = fetchIds.slice(i, i + MAX_IDS_PER_REQUEST);
-        const request = this.fetchAndCachePrices(batch);
-
-        for (const id of batch) {
+      const tinyman = this.getTinymanPrices();
+      const start = (ids: number[], request: Promise<PriceFetchOutcome>) => {
+        for (const id of ids) {
           this.inFlightByAsset.set(id, request);
           joined.set(id, request);
         }
 
         // Release every slot this request claimed once it settles — a failed
         // fetch must not wedge them. Identity-checked so a later request for
-        // the same id is never cleared by an earlier one. `fetchAndCachePrices`
-        // absorbs its own errors, so this chain can never reject.
+        // the same id is never cleared by an earlier one.
+        // `fetchAndCachePrices` never rejects, so neither does this chain.
         void request.finally(() => {
-          for (const id of batch) {
+          for (const id of ids) {
             if (this.inFlightByAsset.get(id) === request) {
               this.inFlightByAsset.delete(id);
             }
           }
         });
+      };
+
+      // Pera does not know ALGO.
+      if (toFetch.delete(0)) {
+        start(
+          [0],
+          this.fetchAndCachePrices([0], tinyman, () =>
+            this.fetchDefiLlamaPrices()
+          )
+        );
+      }
+
+      const assetIds = Array.from(toFetch);
+      for (let i = 0; i < assetIds.length; i += MAX_IDS_PER_REQUEST) {
+        const batch = assetIds.slice(i, i + MAX_IDS_PER_REQUEST);
+        start(
+          batch,
+          this.fetchAndCachePrices(
+            batch,
+            this.fetchPeraPrices(batch),
+            () => tinyman
+          )
+        );
       }
     }
 
@@ -205,9 +255,8 @@ export class AlgorandPriceService {
         continue;
       }
 
-      // Stale fallback: the request failed, so serve the retained (expired)
-      // entry rather than dropping the asset from the portfolio. An asset the
-      // API simply did not price on a SUCCESSFUL response stays omitted.
+      // Stale fallback: a source failed, so serve the retained (expired) entry
+      // rather than dropping the asset from the portfolio.
       if (outcome?.failed) {
         const stale = this.cachedPrices.get(id);
         if (stale) {
@@ -220,102 +269,120 @@ export class AlgorandPriceService {
   }
 
   /**
-   * Runs one outbound price request and writes each returned price into the
-   * cache with its OWN timestamp. Never rejects: failures are reported via
-   * `failed` so every joined caller can apply its own stale fallback.
+   * Prices the ids from `primary`, asks `fallback` only if one of them is still
+   * without a price, and writes each result into the cache with its OWN
+   * timestamp. Never rejects: failures are reported via `failed` so every
+   * joined caller can apply its own stale fallback.
    */
   private async fetchAndCachePrices(
-    assetIds: number[]
+    assetIds: number[],
+    primary: Promise<SourcePrices>,
+    fallback: () => Promise<SourcePrices>
   ): Promise<PriceFetchOutcome> {
     const generation = this.cacheGeneration;
 
-    try {
-      const priceData = await this.fetchAssetPricesFromAPI(assetIds);
-
-      const prices = new Map<number, number>();
-      const timestamp = Date.now();
-      priceData.forEach((asset) => {
-        prices.set(asset.asset_id, asset.price);
-        // A clearCache() during the fetch bumps the generation; the callers
-        // that asked for these prices still get them, but they must not
-        // repopulate the cache that was just dropped.
-        if (this.cacheGeneration === generation) {
-          this.cachedPrices.set(asset.asset_id, {
-            price: asset.price,
-            timestamp,
-          });
-        }
-      });
-      this.evictOldestBeyondLimit();
-
-      return { prices, failed: false };
-    } catch (error) {
-      console.warn('Failed to fetch asset prices:', error);
-      return { prices: new Map(), failed: true };
+    const answers = [await primary];
+    if (assetIds.some((id) => !answers[0]?.has(id))) {
+      answers.push(await fallback());
     }
+    const failed = answers.includes(null);
+
+    const prices = new Map<number, number>();
+    const timestamp = Date.now();
+    for (const id of assetIds) {
+      const price = answers.find((answer) => answer?.has(id))?.get(id);
+      if (price === undefined && failed) continue;
+      // With every source answered, 0 records that the asset has no price, so
+      // it is not asked for again until the entry expires.
+      prices.set(id, price ?? 0);
+      // A clearCache() during the fetch bumps the generation; the callers
+      // that asked for these prices still get them, but they must not
+      // repopulate the cache that was just dropped.
+      if (this.cacheGeneration === generation) {
+        this.cachedPrices.set(id, { price: price ?? 0, timestamp });
+      }
+    }
+    this.evictOldestBeyondLimit();
+
+    return { prices, failed };
   }
 
-  private async fetchAssetPricesFromAPI(
-    assetIds: number[]
-  ): Promise<VestigePriceData[]> {
-    const url = new URL(`${this.config.baseUrl}/assets/price`);
+  private fetchPeraPrices(assetIds: number[]): Promise<SourcePrices> {
+    const url = `${this.config.baseUrl}/assets/?asset_ids=${assetIds.join(',')}`;
+    return this.fetchPrices('Pera', url, (body) => {
+      if (!isObject(body) || !Array.isArray(body.results)) return null;
+      const prices = new Map<number, number>();
+      for (const asset of body.results) {
+        addUsablePrice(prices, asset?.asset_id, asset?.usd_value);
+      }
+      return prices;
+    });
+  }
 
-    // USDC asset ID on Algorand mainnet
-    const USDC_ASSET_ID = 31566704;
+  private getTinymanPrices(): Promise<SourcePrices> {
+    if (this.tinymanInFlight) return this.tinymanInFlight;
 
-    url.searchParams.append('asset_ids', assetIds.join(','));
-    url.searchParams.append('network_id', '0'); // Algorand mainnet
-    url.searchParams.append('denominating_asset_id', USDC_ASSET_ID.toString());
+    const request = this.fetchPrices('Tinyman', TINYMAN_PRICES_URL, (body) => {
+      if (!isObject(body)) return null;
+      const prices = new Map<number, number>();
+      for (const [id, asset] of Object.entries(body)) {
+        if (isObject(asset)) addUsablePrice(prices, Number(id), asset.price);
+      }
+      return prices;
+    });
+    this.tinymanInFlight = request;
+    void request.finally(() => {
+      if (this.tinymanInFlight === request) this.tinymanInFlight = null;
+    });
+    return request;
+  }
 
+  private fetchDefiLlamaPrices(): Promise<SourcePrices> {
+    return this.fetchPrices(
+      'DefiLlama',
+      DEFILLAMA_ALGO_URL,
+      (body) => {
+        if (!isObject(body) || !isObject(body.coins)) return null;
+        const prices = new Map<number, number>();
+        const algo = body.coins[DEFILLAMA_ALGO_ID];
+        if (isObject(algo)) addUsablePrice(prices, 0, algo.price);
+        return prices;
+      },
+      1
+    );
+  }
+
+  /** Asks one source. Never rejects: any failure is logged and gives null. */
+  private async fetchPrices(
+    source: string,
+    url: string,
+    parse: (body: unknown) => SourcePrices,
+    attempts = this.config.retryAttempts
+  ): Promise<SourcePrices> {
     try {
-      const response = await this.fetchWithRetry(url.toString());
-
+      const response = await this.fetchWithRetry(url, attempts);
       if (!response.ok) {
         throw new AlgorandPriceError(
           `Failed to fetch asset prices: ${response.statusText}`,
           response.status
         );
       }
-
-      const data: VestigePriceData[] = await response.json();
-
-      if (!Array.isArray(data)) {
-        throw new AlgorandPriceError(
-          'Invalid response format from Vestige Labs API'
-        );
-      }
-
-      return data;
+      const prices = parse(await response.json());
+      if (!prices) throw new AlgorandPriceError('Invalid response format');
+      return prices;
     } catch (error) {
-      if (error instanceof AlgorandPriceError) {
-        throw error;
-      }
-
-      throw new AlgorandPriceError(
-        `Network error: ${error instanceof Error ? error.message : 'Unknown error'}`,
-        undefined,
-        'NETWORK_ERROR',
-        error
-      );
+      console.warn(`Failed to fetch asset prices from ${source}:`, error);
+      return null;
     }
   }
 
-  private async fetchWithRetry(url: string): Promise<BufferedResponse> {
-    // TASK-191: offline → skip the ladder instead of burning every attempt and
-    // its backoff. Same error shape the exhausted ladder throws, so the outcome
-    // is still `failed: true` and every joined caller applies the retained
-    // stale-price fallback exactly as it does after a real failure.
-    if (shouldSkipForOffline('algorand-price')) {
-      throw new AlgorandPriceError(
-        'Offline: skipped request without attempting the network',
-        undefined,
-        'NETWORK_ERROR'
-      );
-    }
-
+  private async fetchWithRetry(
+    url: string,
+    attempts: number
+  ): Promise<BufferedResponse> {
     let lastError: Error;
 
-    for (let attempt = 1; attempt <= this.config.retryAttempts; attempt++) {
+    for (let attempt = 1; attempt <= attempts; attempt++) {
       try {
         // TASK-440 #9: the deadline covers the body read too.
         return await fetchBuffered(
@@ -332,7 +399,7 @@ export class AlgorandPriceService {
         lastError =
           error instanceof Error ? error : new Error('Unknown fetch error');
 
-        if (attempt < this.config.retryAttempts) {
+        if (attempt < attempts) {
           console.warn(
             `Algorand price API attempt ${attempt} failed, retrying in ${this.config.retryDelay}ms:`,
             lastError.message
@@ -346,7 +413,7 @@ export class AlgorandPriceService {
     // returned, not thrown), so there is no status — but the code and the
     // originating error must survive for the error-mapper.
     throw new AlgorandPriceError(
-      `All ${this.config.retryAttempts} attempts failed. Last error: ${lastError!.message}`,
+      `All ${attempts} attempts failed. Last error: ${lastError!.message}`,
       undefined,
       'NETWORK_ERROR',
       lastError!
@@ -398,6 +465,7 @@ export class AlgorandPriceService {
     // that predates the clear, and that request must not repopulate the cache.
     this.cacheGeneration++;
     this.inFlightByAsset.clear();
+    this.tinymanInFlight = null;
   }
 
   formatUsdValue(algoAmount: number | bigint, pricePerAlgo?: number): string {
