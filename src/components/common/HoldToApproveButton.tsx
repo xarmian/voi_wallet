@@ -20,6 +20,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useTheme } from '@/contexts/ThemeContext';
 import { motionTiming, useMotion } from '@/hooks/useMotion';
+import { beginHold } from '@/utils/holdRelease';
 import { Ionicons } from './Ionicons';
 
 interface HoldToApproveButtonProps {
@@ -59,6 +60,8 @@ export function HoldToApproveButton({
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pressing = useRef(false);
   const touchPending = useRef(false);
+  const endTouch = useRef<(() => void) | undefined>(undefined);
+  const fingers = useRef(new Set<number>());
   const confirm = useRef(onConfirm);
 
   // Keep the latest handler without restarting a hold on the same request.
@@ -67,6 +70,14 @@ export function HoldToApproveButton({
   }, [onConfirm]);
 
   useLayoutEffect(() => () => clearTimeout(hintTimer.current), []);
+
+  useLayoutEffect(
+    () => () => {
+      endTouch.current?.();
+      endTouch.current = undefined;
+    },
+    []
+  );
 
   useLayoutEffect(() => {
     return () => {
@@ -136,6 +147,30 @@ export function HoldToApproveButton({
     return activate();
   };
 
+  // Follows the fingers themselves: press-out also fires when a finger slides
+  // off the button while it is still down. Only the ones that went down on the
+  // button count: iOS never tells it about the end of another one.
+  const touchStart = ({ nativeEvent }: GestureResponderEvent) => {
+    nativeEvent.changedTouches?.forEach(({ identifier }) =>
+      fingers.current.add(identifier)
+    );
+    // The new one first, so that a wait does not end between the two.
+    const end = beginHold();
+    endTouch.current?.();
+    endTouch.current = end;
+  };
+
+  const touchEnd = ({ nativeEvent }: GestureResponderEvent) => {
+    const { touches, changedTouches } = nativeEvent;
+    changedTouches?.forEach(({ identifier }) =>
+      fingers.current.delete(identifier)
+    );
+    if (!changedTouches || !touches?.length) fingers.current.clear();
+    if (fingers.current.size > 0) return;
+    endTouch.current?.();
+    endTouch.current = undefined;
+  };
+
   return (
     <Pressable
       testID={testID}
@@ -149,6 +184,9 @@ export function HoldToApproveButton({
         if (nativeEvent.actionName === 'activate') return activate();
       }}
       disabled={disabled}
+      onTouchStart={web ? undefined : touchStart}
+      onTouchEnd={web ? undefined : touchEnd}
+      onTouchCancel={web ? undefined : touchEnd}
       onPressIn={web ? undefined : start}
       onPressOut={web ? undefined : pressOut}
       onPress={web ? activate : press}

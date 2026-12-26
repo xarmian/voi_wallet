@@ -2077,6 +2077,7 @@ export function TransactionReview({
     !walletConnect && SUBMITTING_LABEL.length > signWithLabel.length
       ? SUBMITTING_LABEL
       : signWithLabel;
+  const shortLabelShown = signLabel !== longestSignLabel;
   // Every label stops growing at the same size, from the longest word of any
   // label this review can show, so the text keeps its size when it changes.
   const signLabelMultiplier = enlarged
@@ -2263,15 +2264,20 @@ export function TransactionReview({
               holdKey={walletConnect?.requestKey ?? transactions}
               disabled={signDisabled}
             >
-              {enlarged && signLabel !== longestSignLabel ? (
+              {enlarged ? (
                 // The longest label keeps its place while another one shows:
                 // otherwise, when an unlocked review lapses or a signed group
                 // is being sent, the bar could reflow and put Sign where
-                // Reject was.
+                // Reject was. Both texts stay mounted: the end of a touch is
+                // lost with the view it began on, and the label can change
+                // while the finger still holds the button.
                 <>
                   <Text
-                    aria-hidden
-                    style={[styles.approveButtonText, styles.hiddenLabel]}
+                    aria-hidden={shortLabelShown || undefined}
+                    style={[
+                      styles.approveButtonText,
+                      shortLabelShown && styles.hiddenLabel,
+                    ]}
                     maxFontSizeMultiplier={signLabelMultiplier}
                   >
                     {longestSignLabel}
@@ -2281,7 +2287,7 @@ export function TransactionReview({
                       style={styles.approveButtonText}
                       maxFontSizeMultiplier={signLabelMultiplier}
                     >
-                      {signLabel}
+                      {shortLabelShown ? signLabel : ''}
                     </Text>
                   </View>
                 </>

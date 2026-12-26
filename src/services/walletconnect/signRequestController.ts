@@ -1,5 +1,6 @@
 import { SIGNED_THEN_LAPSED_BATCH_MESSAGE } from '@/services/auth/transactionAuthController';
 import { redactError } from '@/utils/logRedaction';
+import { holdReleased } from '@/utils/holdRelease';
 import { flowLapsedSince } from '@/services/auth/flowLapse';
 import {
   RequestCoordinator,
@@ -567,6 +568,9 @@ export class SignRequestController {
           reviewed: result.reviewed,
           networkId: this.binding!.networkId,
         });
+        // The answer is out. Leave the screen only once the finger is off the
+        // hold button, or the person's next tap would be lost.
+        await holdReleased();
         await this.advanceAfterEnd(summary);
       } catch (error) {
         if (!responseSent) {
