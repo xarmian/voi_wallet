@@ -133,6 +133,8 @@ interface AirgapSigningProofOptions {
   networkId: NetworkId;
   /** Called once an answer passes every check */
   onProven?: () => void;
+  /** Builds the request on turning true, drops it on turning false */
+  enabled?: boolean;
 }
 
 /**
@@ -146,16 +148,18 @@ export function useAirgapSigningProof({
   address,
   networkId,
   onProven,
+  enabled = true,
 }: AirgapSigningProofOptions) {
   const [state, setState] = useState<ProofState>('building');
   const [error, setError] = useState<string | null>(null);
   const [requestPayload, setRequestPayload] = useState<string | null>(null);
-  const [signingRequest, setSigningRequest] =
-    useState<RemoteSignerRequest | null>(null);
+  // The request an answer must be for. A ref, so that a scanner opened for an
+  // earlier request can't bring that one back.
+  const signingRequest = useRef<RemoteSignerRequest | null>(null);
   // Each attempt builds its own request, with a new id.
   const [attempt, setAttempt] = useState(0);
-  // The answer check that may still report. A new request or an unmount moves
-  // it on, so a check that finishes later is dropped.
+  // The answer check that may still report. A new request, a pause or an
+  // unmount moves it on, so a check that finishes later is dropped.
   const currentCheck = useRef(0);
 
   useEffect(() => {
@@ -165,8 +169,8 @@ export function useAirgapSigningProof({
       try {
         setState('building');
         setError(null);
-        setSigningRequest(null);
         setRequestPayload(null);
+        if (!enabled) return;
 
         // Build a zero-amount self-payment transaction
         const verificationTxn =
@@ -188,7 +192,7 @@ export function useAirgapSigningProof({
         // Encode the request as JSON for QR display
         const payload = RemoteSignerService.encodePayload(request);
 
-        setSigningRequest(request);
+        signingRequest.current = request;
         setRequestPayload(payload);
         setState('displaying_qr');
       } catch (err) {
@@ -207,8 +211,9 @@ export function useAirgapSigningProof({
     return () => {
       cancelled = true;
       currentCheck.current += 1;
+      signingRequest.current = null;
     };
-  }, [address, networkId, attempt]);
+  }, [address, networkId, attempt, enabled]);
 
   const startScan = useCallback(() => {
     setState('scanning_response');
@@ -220,7 +225,7 @@ export function useAirgapSigningProof({
       setState('verifying');
 
       try {
-        await assertAnswers(data, signingRequest, address);
+        await assertAnswers(data, signingRequest.current, address);
         if (check !== currentCheck.current) return;
         setState('success');
         onProven?.();
@@ -232,7 +237,7 @@ export function useAirgapSigningProof({
         setState('error');
       }
     },
-    [signingRequest, address, onProven]
+    [address, onProven]
   );
 
   const fail = useCallback((errorMessage: string) => {
@@ -251,6 +256,17 @@ export function useAirgapSigningProof({
     setError(null);
   }, []);
 
+  // Back to the code from the scanner or a check, which is dropped. The request
+  // stays, so its answer can be scanned again.
+  const pause = useCallback(() => {
+    currentCheck.current += 1;
+    setState((current) =>
+      current === 'scanning_response' || current === 'verifying'
+        ? 'displaying_qr'
+        : current
+    );
+  }, []);
+
   return {
     state,
     error,
@@ -260,6 +276,7 @@ export function useAirgapSigningProof({
     fail,
     retry,
     backToCode,
+    pause,
   };
 }
 

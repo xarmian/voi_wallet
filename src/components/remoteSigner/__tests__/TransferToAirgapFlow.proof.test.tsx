@@ -11,7 +11,7 @@ import React from 'react';
 import algosdk from 'algosdk';
 import { Buffer } from 'buffer';
 import { AppState, AppStateStatus } from 'react-native';
-import { act, fireEvent, render } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 
 let mockSk = new Uint8Array(64);
 const mockReveal = jest.fn(async () => Uint8Array.from(mockSk));
@@ -113,6 +113,8 @@ let address: string;
 const onSuccess = jest.fn();
 const onCancel = jest.fn();
 const listeners = new Set<(state: AppStateStatus) => void>();
+/** How often a request was built: each one asks the node for its parameters. */
+let builds = 0;
 
 const selfPayment = (firstValid: number, of = address) =>
   algosdk.makePaymentTxnWithSuggestedParamsFromObject({
@@ -138,9 +140,9 @@ const answer = (request: RemoteSignerRequest) =>
   respond(request.id, requested(request).signTxn(account.sk));
 
 type View = Awaited<ReturnType<typeof render>>;
-const element = () => (
+const element = (of = { id: 'acc-1', address }) => (
   <TransferToAirgapFlow
-    account={{ id: 'acc-1', address, label: 'Main' } as never}
+    account={{ ...of, label: 'Main' } as never}
     onSuccess={onSuccess}
     onCancel={onCancel}
   />
@@ -174,8 +176,27 @@ function expectKeyStays(view: View) {
 const background = () =>
   act(async () => [...listeners].forEach((listener) => listener('background')));
 
+const cover = () => act(async () => setCovered(true));
+const uncover = () => act(async () => setCovered(false));
+/** Opens the scanner, and scans an answer whose check ends with `finish`. */
+async function startSlowCheck(view: View, data: string) {
+  let finish!: (result: { valid: boolean }) => void;
+  jest
+    .spyOn(signatureVerification, 'verifyRemoteSignerResponse')
+    .mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+  await fireEvent.press(view.getByText('Scan Signed Response'));
+  await act(async () => void mockScan(data));
+  expect(view.getByText('Verifying signature...')).toBeTruthy();
+  return () => act(async () => finish({ valid: true }));
+}
+function expectNoKeyCode(view: View) {
+  expect(view.queryByTestId('qr')).toBeNull();
+  expect(JSON.stringify(view.toJSON()) ?? '').not.toContain('privatekey');
+}
+
 beforeEach(() => {
   resetCoverForTests();
+  builds = 0;
   mockNetwork = NET;
   account = algosdk.generateAccount();
   address = account.addr.toString();
@@ -192,7 +213,10 @@ beforeEach(() => {
   Object.assign(NetworkService.getInstance(NET), {
     algodClient: {
       getTransactionParams: () => ({
-        do: async () => suggestedParams(round++),
+        do: async () => {
+          builds += 1;
+          return suggestedParams(round++);
+        },
       }),
     },
   });
@@ -297,34 +321,248 @@ it.each(['Try Again', 'Get a New Code'])(
   }
 );
 
-it.each<[string, (view: View) => Promise<unknown>]>([
-  ['the background', () => background()],
+it('Start Over returns to the start and needs a new prompt and proof', async () => {
+  const view = await render(element());
+  const first = await confirmTransfer(view);
+  await fireEvent.press(view.getByText('Start Over'));
+  expect(view.getByText(CONTINUE)).toBeTruthy();
+  expect(view.queryByTestId('qr')).toBeNull();
+  expect(mockReveal).toHaveBeenCalledTimes(1);
+
+  const second = await confirmTransfer(view);
+  expect(mockReveal).toHaveBeenCalledTimes(2);
+  expect(second.id).not.toBe(first.id);
+  await scanAnswer(view, answer(first));
+  expect(view.getByText(WRONG_ANSWER)).toBeTruthy();
+  expectKeyStays(view);
+});
+
+const interruptions: [string, () => Promise<void>][] = [
+  ['the background', background],
   [
     'a lock',
     async () => {
-      await act(async () => setCovered(true));
-      await act(async () => setCovered(false));
+      await cover();
+      await uncover();
     },
   ],
-  ['Start Over', (view) => fireEvent.press(view.getByText('Start Over'))],
+  [
+    'the background and a lock on return',
+    async () => {
+      await background();
+      await cover();
+      await uncover();
+    },
+  ],
+];
+
+describe.each(interruptions)('%s during the proof', (_name, interrupt) => {
+  it.each(['code', 'scanner'])(
+    'keeps the request with the %s open, and its answer counts',
+    async (open) => {
+      const view = await render(element());
+      const request = await confirmTransfer(view);
+      if (open === 'scanner') {
+        await fireEvent.press(view.getByText('Scan Signed Response'));
+      }
+      await interrupt();
+      expect(await shownRequest(view)).toEqual(request);
+      expectKeyStays(view);
+
+      await scanAnswer(view, answer(request));
+      await fireEvent.press(view.getByText(REMOVE));
+      expect(await view.findByText('Transfer Complete')).toBeTruthy();
+      expect(mockConvert).toHaveBeenCalledTimes(1);
+      expect(mockReveal).toHaveBeenCalledTimes(1);
+      expect(builds).toBe(1);
+    }
+  );
+
+  it('keeps a refusal on screen', async () => {
+    const view = await render(element());
+    await confirmTransfer(view);
+    await scanAnswer(view, confirmation());
+    await interrupt();
+    expect(view.getByText(WRONG_ANSWER)).toBeTruthy();
+    expect(view.getByText('Try Again')).toBeTruthy();
+    expectKeyStays(view);
+  });
+});
+
+it.each(['code', 'scanner'])(
+  'a cover hides the proof with the %s open',
+  async (open) => {
+    const view = await render(element());
+    await confirmTransfer(view);
+    if (open === 'scanner') {
+      await fireEvent.press(view.getByText('Scan Signed Response'));
+    }
+    await cover();
+    expect(view.toJSON()).toBeNull();
+  }
+);
+
+it.each<[string, (finish: () => Promise<void>) => Promise<void>]>([
+  [
+    'covered',
+    async (finish) => {
+      await cover();
+      await finish();
+      await uncover();
+    },
+  ],
+  [
+    'in the background',
+    async (finish) => {
+      await background();
+      await finish();
+    },
+  ],
+  [
+    'in the background, before a lock on return',
+    async (finish) => {
+      await background();
+      await finish();
+      await cover();
+      await uncover();
+    },
+  ],
 ])(
-  '%s during the proof returns to the start and needs a new prompt and proof',
+  'a check that finishes %s is dropped, and the answer can be scanned again',
   async (_name, interrupt) => {
     const view = await render(element());
-    const first = await confirmTransfer(view);
-    await interrupt(view);
-    expect(view.getByText(CONTINUE)).toBeTruthy();
-    expect(view.queryByTestId('qr')).toBeNull();
-    expect(mockReveal).toHaveBeenCalledTimes(1);
+    const request = await confirmTransfer(view);
+    await interrupt(await startSlowCheck(view, answer(request)));
+    expect(await shownRequest(view)).toEqual(request);
+    expectKeyStays(view);
+    await scanAnswer(view, answer(request));
+    expect(view.getByText(REMOVE)).toBeTruthy();
+  }
+);
 
+describe.each(interruptions)('%s in another step', (_name, interrupt) => {
+  it('stops an export that is still at its prompt', async () => {
+    let release!: (key: Uint8Array<ArrayBuffer>) => void;
+    mockReveal.mockReturnValueOnce(
+      new Promise((resolve) => (release = resolve))
+    );
+    const view = await render(element());
+    await Promise.all([
+      fireEvent.press(view.getByText(CONTINUE)),
+      (async () => {
+        await waitFor(() => expect(mockReveal).toHaveBeenCalledTimes(1));
+        await interrupt();
+        await act(async () => release(Uint8Array.from(mockSk)));
+      })(),
+    ]);
+    expect(view.getByText(CONTINUE)).toBeTruthy();
+    expectNoKeyCode(view);
+  });
+
+  it.each<[string, (view: View) => Promise<unknown>]>([
+    ['the key code', async () => {}],
+    [
+      'the confirmation scanner',
+      (view) => fireEvent.press(view.getByText('Scan Confirmation QR')),
+    ],
+    [
+      'a refused confirmation',
+      async (view) => {
+        await fireEvent.press(view.getByText('Scan Confirmation QR'));
+        await scan('not an answer');
+      },
+    ],
+  ])('returns to the start from %s', async (_step, enter) => {
+    const view = await render(element());
+    await fireEvent.press(view.getByText(CONTINUE));
+    await view.findByText('Scan Confirmation QR');
+    expect(JSON.stringify(view.toJSON())).toContain('privatekey');
+    await enter(view);
+    await interrupt();
+    expect(view.getByText(CONTINUE)).toBeTruthy();
+    expectNoKeyCode(view);
+    expect(builds).toBe(0);
+  });
+
+  it('returns to the start from the removal of the key', async () => {
+    const view = await render(element());
+    await scanAnswer(view, answer(await confirmTransfer(view)));
+    expect(view.getByText(REMOVE)).toBeTruthy();
+    await interrupt();
+    expect(view.getByText(CONTINUE)).toBeTruthy();
+    expectKeyStays(view);
+  });
+});
+
+describe.each<[string, (view: View) => Promise<void>]>([
+  [
+    'network',
+    (view) => {
+      mockNetwork = NetworkId.ALGORAND_MAINNET;
+      return view.rerender(element());
+    },
+  ],
+  [
+    'account',
+    (view) => {
+      const other = algosdk.generateAccount().addr.toString();
+      return view.rerender(element({ id: 'acc-2', address: other }));
+    },
+  ],
+])('another %s', (_name, change) => {
+  it('drops the request, and its answer no longer counts', async () => {
+    const view = await render(element());
+    const first = await confirmTransfer(view);
+    await fireEvent.press(view.getByText('Scan Signed Response'));
+    const earlierScan = mockScan;
+    await change(view);
+    expect(view.getByText(CONTINUE)).toBeTruthy();
+    await act(async () => void (await earlierScan(answer(first))));
+    expect(view.getByText(CONTINUE)).toBeTruthy();
+
+    mockNetwork = NET;
+    await view.rerender(element());
     const second = await confirmTransfer(view);
-    expect(mockReveal).toHaveBeenCalledTimes(2);
     expect(second.id).not.toBe(first.id);
     await scanAnswer(view, answer(first));
     expect(view.getByText(WRONG_ANSWER)).toBeTruthy();
     expectKeyStays(view);
-  }
-);
+  });
+
+  it('drops the proof', async () => {
+    const view = await render(element());
+    await scanAnswer(view, answer(await confirmTransfer(view)));
+    expect(view.getByText(REMOVE)).toBeTruthy();
+    await change(view);
+    expect(view.getByText(CONTINUE)).toBeTruthy();
+    expectKeyStays(view);
+  });
+});
+
+it('an answer that reaches the scanner of an earlier run is refused', async () => {
+  const view = await render(element());
+  const first = await confirmTransfer(view);
+  await fireEvent.press(view.getByText('Scan Signed Response'));
+  const earlierScan = mockScan;
+  await fireEvent.press(view.getByText('Back to QR Code'));
+  await fireEvent.press(view.getByText('Start Over'));
+  await confirmTransfer(view);
+  await act(async () => void (await earlierScan(answer(first))));
+  expect(view.getByText(WRONG_ANSWER)).toBeTruthy();
+  expectKeyStays(view);
+});
+
+it('builds one request, on entering the proof', async () => {
+  const view = await render(element());
+  await fireEvent.press(view.getByText(CONTINUE));
+  await fireEvent.press(await view.findByText('Scan Confirmation QR'));
+  expect(builds).toBe(0);
+  await scan(confirmation());
+  const request = await shownRequest(view);
+  await view.rerender(element());
+  expect(await shownRequest(view)).toEqual(request);
+  expect(builds).toBe(1);
+});
 
 it('a proof from an earlier run does not carry over', async () => {
   const view = await render(element());
@@ -333,22 +571,6 @@ it('a proof from an earlier run does not carry over', async () => {
   await background();
   expect(view.getByText(CONTINUE)).toBeTruthy();
   await confirmTransfer(view);
-  expectKeyStays(view);
-});
-
-it('drops a check that finishes after the app went to the background', async () => {
-  let finish!: (result: { valid: boolean }) => void;
-  jest
-    .spyOn(signatureVerification, 'verifyRemoteSignerResponse')
-    .mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
-  const view = await render(element());
-  const request = await confirmTransfer(view);
-  await fireEvent.press(view.getByText('Scan Signed Response'));
-  await act(async () => void mockScan(answer(request)));
-  expect(view.getByText('Verifying signature...')).toBeTruthy();
-  await background();
-  await act(async () => finish({ valid: true }));
-  expect(view.getByText(CONTINUE)).toBeTruthy();
   expectKeyStays(view);
 });
 

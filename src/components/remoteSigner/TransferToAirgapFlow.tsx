@@ -51,7 +51,6 @@ import { verifyAirgapTransferConfirmation } from '@/utils/signatureVerification'
 import { generateArc0300AccountExportUri } from '@/utils/arc0300';
 import { findNetworkConfig, getNetworkConfig } from '@/services/network/config';
 import { useCurrentNetwork } from '@/store/networkStore';
-import { NetworkId } from '@/types/network';
 import { useSecureScreen } from '@/hooks/useSecureScreen';
 import { useFreshAuthPrompt } from '@/hooks/useFreshAuthPrompt';
 
@@ -95,35 +94,6 @@ interface TransferToAirgapFlowProps {
   onCancel: () => void;
 }
 
-/** The signing proof, inside this flow's Modal. Leaving it drops the request. */
-function SignerCheck({
-  address,
-  networkId,
-  onProven,
-  onStartOver,
-  onCancel,
-}: {
-  address: string;
-  networkId: NetworkId;
-  onProven: () => void;
-  onStartOver: () => void;
-  onCancel: () => void;
-}) {
-  const proof = useAirgapSigningProof({ address, networkId, onProven });
-  return (
-    <View style={styles.signerCheck}>
-      <AirgapSigningProofView
-        proof={proof}
-        intro={PROOF_INTRO}
-        steps={PROOF_STEPS}
-        note={PROOF_NOTE}
-        onStartOver={onStartOver}
-        onGiveUp={onCancel}
-      />
-    </View>
-  );
-}
-
 export function TransferToAirgapFlow({
   account,
   onSuccess,
@@ -157,22 +127,56 @@ export function TransferToAirgapFlow({
   // goes to the background.
   const exportAbortRef = useRef<AbortController | null>(null);
 
-  // Back to the start. The key-bearing URI and the signer's proof belong to one
-  // run: a new run needs a new prompt, a new export and a new proof.
-  const startOver = useCallback(() => {
+  // The airgap device answered this run's signing request
+  const handleSignerProven = useCallback(() => {
+    // The response carries no device info, so use a generated device ID.
+    setVerifiedSignerDeviceId(`airgap-${Date.now()}`);
+    setState((current) =>
+      current === 'checking_signer' ? 'confirm_deletion' : current
+    );
+  }, []);
+
+  // Held outside the Modal, which unmounts what is in it on a cover. Leaving
+  // the step drops the request.
+  const proof = useAirgapSigningProof({
+    address: account.address,
+    networkId,
+    onProven: handleSignerProven,
+    enabled: state === 'checking_signer',
+  });
+  const { pause: pauseProof } = proof;
+
+  // The key-bearing URI and the signer's proof belong to one run: a new run
+  // needs a new prompt, a new export and a new proof.
+  const dropSecrets = useCallback(() => {
     exportAbortRef.current?.abort();
     setPrivateKeyQrData(null);
     setVerifiedSignerDeviceId(null);
     setError(null);
-    setState('disclaimer');
   }, []);
+
+  const startOver = useCallback(() => {
+    dropSecrets();
+    setState('disclaimer');
+  }, [dropSecrets]);
+
+  // The background and a lock return to the start, except while the airgap
+  // device signs: that takes longer than this device stays awake, no key is on
+  // screen, and its answer is only good for the same request.
+  const interrupt = useCallback(() => {
+    dropSecrets();
+    pauseProof();
+    setState((current) =>
+      current === 'checking_signer' ? current : 'disclaimer'
+    );
+  }, [dropSecrets, pauseProof]);
 
   useEffect(() => {
     if (covered) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- The external lock must discard the key-bearing QR and require fresh authentication, matching the background handler.
-      startOver();
+      interrupt();
     }
-  }, [covered, startOver]);
+  }, [covered, interrupt]);
 
   // Handle disclaimer acceptance
   const handleAcceptDisclaimer = useCallback(async () => {
@@ -335,15 +339,6 @@ export function TransferToAirgapFlow({
     [account.address, networkId]
   );
 
-  // The airgap device answered this run's signing request
-  const handleSignerProven = useCallback(() => {
-    // The response carries no device info, so use a generated device ID.
-    setVerifiedSignerDeviceId(`airgap-${Date.now()}`);
-    setState((current) =>
-      current === 'checking_signer' ? 'confirm_deletion' : current
-    );
-  }, []);
-
   // Handle user confirming deletion
   const handleConfirmDeletion = useCallback(async () => {
     if (!verifiedSignerDeviceId) {
@@ -383,24 +378,22 @@ export function TransferToAirgapFlow({
     setState('error');
   }, []);
 
-  // Belt-and-suspenders: drop the key-bearing URI from state on unmount so it is
-  // never retained past the lifetime of this flow (e.g. if the modal is
-  // dismissed while the QR is on screen).
-  useEffect(() => {
-    return () => {
-      exportAbortRef.current?.abort();
-      setPrivateKeyQrData(null);
-    };
-  }, []);
+  // A run is for one account on one network. On unmount this also drops the
+  // key-bearing URI, so it is never retained past the lifetime of this flow
+  // (e.g. if the modal is dismissed while the QR is on screen).
+  useEffect(
+    () => startOver,
+    [account.id, account.address, networkId, startOver]
+  );
 
-  // Going to the background drops the key-bearing QR and returns to the
-  // disclaimer: coming back shows no key and a new export needs a new prompt.
+  // Going to the background drops the key-bearing QR: coming back shows no key
+  // and a new export needs a new prompt.
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (next) => {
-      if (next === 'background') startOver();
+      if (next === 'background') interrupt();
     });
     return () => subscription?.remove?.();
-  }, [startOver]);
+  }, [interrupt]);
 
   // Handle back to QR
   const handleBackToQR = useCallback(() => {
@@ -693,13 +686,16 @@ export function TransferToAirgapFlow({
 
       case 'checking_signer':
         return (
-          <SignerCheck
-            address={account.address}
-            networkId={networkId}
-            onProven={handleSignerProven}
-            onStartOver={startOver}
-            onCancel={onCancel}
-          />
+          <View style={styles.signerCheck}>
+            <AirgapSigningProofView
+              proof={proof}
+              intro={PROOF_INTRO}
+              steps={PROOF_STEPS}
+              note={PROOF_NOTE}
+              onStartOver={startOver}
+              onGiveUp={onCancel}
+            />
+          </View>
         );
 
       case 'confirm_deletion':
