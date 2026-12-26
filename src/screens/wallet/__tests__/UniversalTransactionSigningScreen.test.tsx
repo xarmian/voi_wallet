@@ -514,6 +514,129 @@ describe('UniversalTransactionSigningScreen — asset display', () => {
       expect(screen.getByText('1.5 ALGO')).toBeTruthy();
     });
   });
+
+  /** Hold the lookup of one asset until the returned function answers it. */
+  const holdLookup = (heldId: number) => {
+    let release!: (params: AssetParamsStub | null) => void;
+    const held = new Promise<AssetParamsStub | null>((resolve) => {
+      release = resolve;
+    });
+    mockGetCachedAssetParams.mockImplementation(
+      async (networkId: string, assetId: number) =>
+        assetId === heldId
+          ? held
+          : (mockAssetParams[networkId]?.[String(assetId)] ?? null)
+    );
+    return release;
+  };
+
+  it('shows each amount as its own lookup answers, without holding back Sign', async () => {
+    const owner = makeAccount('display-one-slow').addr;
+    mockAccounts = [walletAccount('Main', owner)];
+    mockRoutes[owner] = { kind: 'software', signingAddress: owner };
+    mockAssetParams[VOI] = { '777': { decimals: 2, unitName: 'CENT' } };
+    const release = holdLookup(888);
+
+    const screen = await renderScreen({
+      networkId: VOI,
+      entries: [
+        { txn: b64(axfer(VOI, owner, 888n, 5_000_000n)) },
+        { txn: b64(axfer(VOI, owner, 777n, 12_345n)) },
+      ],
+      approved: [owner],
+      reviewedAccount: { address: owner, label: 'Main' },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('123.45 CENT')).toBeTruthy();
+      expect(
+        screen.getByRole('button', { name: /^Sign(?: with .+)?$/ })
+      ).toBeEnabled();
+    });
+    expect(screen.getByText('5000000 base units of ASA #888')).toBeTruthy();
+    expect(screen.queryByText('…')).toBeNull();
+
+    await act(async () => release({ decimals: 6, unitName: 'SLOW' }));
+
+    expect(screen.getByText('5 SLOW')).toBeTruthy();
+    expect(screen.queryByText(/base units of ASA/)).toBeNull();
+    expect(screen.getByText('123.45 CENT')).toBeTruthy();
+  });
+
+  it.each([
+    ['an ordinary amount', 5_000_000n, '5 VOI'],
+    [
+      'an amount above MAX_SAFE_INTEGER',
+      18446744073709551615n,
+      '18446744073709.551615 VOI',
+    ],
+  ])(
+    'shows %s in exact base units while its lookup never answers',
+    async (_label, amount, asNetworkCurrency) => {
+      const owner = makeAccount('display-never-answers').addr;
+      mockAccounts = [walletAccount('Main', owner)];
+      mockRoutes[owner] = { kind: 'software', signingAddress: owner };
+      holdLookup(888);
+
+      const screen = await renderScreen({
+        networkId: VOI,
+        entries: [{ txn: b64(axfer(VOI, owner, 888n, amount)) }],
+        approved: [owner],
+        reviewedAccount: { address: owner, label: 'Main' },
+      });
+
+      await waitFor(() => {
+        expect(
+          screen.getByText(`${amount.toString()} base units of ASA #888`)
+        ).toBeTruthy();
+      });
+      expect(mockGetCachedAssetParams).toHaveBeenCalledWith(VOI, 888);
+      expect(screen.queryByText('…')).toBeNull();
+      expect(screen.queryByText(asNetworkCurrency)).toBeNull();
+    }
+  );
+
+  it('ignores a late answer for the network the review has left', async () => {
+    const owner = makeAccount('display-left-network').addr;
+    mockAccounts = [walletAccount('Main', owner)];
+    mockRoutes[owner] = { kind: 'software', signingAddress: owner };
+    let releaseVoi!: (params: AssetParamsStub | null) => void;
+    const heldVoi = new Promise<AssetParamsStub | null>((resolve) => {
+      releaseVoi = resolve;
+    });
+    mockGetCachedAssetParams.mockImplementation(async (networkId: string) =>
+      networkId === VOI ? heldVoi : { decimals: 6, unitName: 'NEW' }
+    );
+    const reviewOn = (networkId: NetworkId) => (
+      <UniversalTransactionSigningScreen
+        navigation={navigationStub}
+        route={
+          {
+            params: {
+              transactions: [b64(axfer(networkId, owner, 888n, 5_000_000n))],
+              account: walletAccount('Main', owner),
+              networkId,
+              chainId: chainIdOf(networkId),
+            },
+          } as never
+        }
+      />
+    );
+
+    const screen = await render(reviewOn(VOI));
+    await waitFor(() => {
+      expect(mockGetCachedAssetParams).toHaveBeenCalledWith(VOI, 888);
+    });
+    await screen.rerender(reviewOn(ALGO));
+    await waitFor(() => {
+      expect(screen.getByText('5 NEW')).toBeTruthy();
+    });
+
+    await act(async () => releaseVoi({ decimals: 2, unitName: 'STALE' }));
+
+    expect(screen.getByText('5 NEW')).toBeTruthy();
+    expect(screen.queryByText(/STALE/)).toBeNull();
+  });
 });
 
 describe('UniversalTransactionSigningScreen — signer list', () => {
