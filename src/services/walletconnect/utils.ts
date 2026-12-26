@@ -554,16 +554,7 @@ export function formatSessionExpiry(expiry: number): string {
   }
 }
 
-export function truncateAddress(address: string, chars = 4): string {
-  if (!address) {
-    return '';
-  }
-
-  if (address.length <= chars * 2) {
-    return address;
-  }
-  return `${address.slice(0, chars)}...${address.slice(-chars)}`;
-}
+export { truncateAddress } from '@/utils/truncateAddress';
 
 /** Longest redirect.native kept from a dApp's metadata. */
 export const MAX_REDIRECT_NATIVE_LENGTH = 512;

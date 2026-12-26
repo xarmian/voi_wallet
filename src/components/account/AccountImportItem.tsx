@@ -8,6 +8,7 @@ import AccountAvatar from '@/components/account/AccountAvatar';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useTheme } from '@/contexts/ThemeContext';
 import { Theme } from '@/constants/themes';
+import { truncateAddress } from '@/utils/truncateAddress';
 
 interface AccountImportItemProps {
   account: ScannedAccount;
@@ -30,11 +31,6 @@ export default function AccountImportItem({
   const handleNameChange = (newName: string) => {
     setName(newName);
     onNameChange(account.id, newName);
-  };
-
-  const formatAddress = (address: string) => {
-    if (!address) return 'Invalid Address';
-    return `${address.slice(0, 6)}...${address.slice(-6)}`;
   };
 
   const getStatusColor = () => {
@@ -89,7 +85,7 @@ export default function AccountImportItem({
               <Text
                 style={[styles.address, !canBeSelected && styles.disabledText]}
               >
-                {formatAddress(account.address)}
+                {truncateAddress(account.address) || 'Invalid Address'}
               </Text>
               <View
                 style={[

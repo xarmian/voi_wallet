@@ -14,8 +14,8 @@
  * Redact an Algorand address for logs: keep a short recognisable prefix, drop
  * the rest.
  *
- * Deliberately NOT `truncateAddress` from `services/walletconnect/utils`, which
- * renders first-4 AND last-4 for DISPLAY. Emitting the tail into a log leaks
+ * Deliberately NOT `truncateAddress` from `utils/truncateAddress`, which renders
+ * first-6 AND last-4 for DISPLAY. Emitting the tail into a log leaks
  * more than a log needs, and a prefix alone is enough to correlate entries. The
  * two copies of this redactor had disagreed on exactly this point; the
  * conservative form wins.

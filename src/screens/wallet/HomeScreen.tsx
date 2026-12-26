@@ -119,6 +119,7 @@ import {
   useCrossNetworkTotal,
 } from '@/hooks/useCrossNetworkTotal';
 import { useCrossNetworkTotalStore } from '@/store/crossNetworkTotalStore';
+import { truncateAddress } from '@/utils/truncateAddress';
 
 // Rows are at least 64 high: these fill a tall phone below the shortest header.
 const INITIAL_ROWS = 10;
@@ -1068,10 +1069,6 @@ export default function HomeScreen() {
     }
   };
 
-  const formatAddress = (address: string) => {
-    return `${address.slice(0, 6)}...${address.slice(-6)}`;
-  };
-
   const totalUsdValue = React.useMemo(
     () =>
       accountBalance
@@ -1376,7 +1373,7 @@ export default function HomeScreen() {
                             </Text>
                           ) : (
                             <Text style={styles.address}>
-                              {formatAddress(activeAccount?.address || '')}
+                              {truncateAddress(activeAccount?.address || '')}
                             </Text>
                           )}
                           <Text style={styles.fullAddress}>

@@ -8,6 +8,7 @@ import { UNKNOWN_AMOUNT_TEXT } from '@/utils/unresolvedAssets';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { normalizeAssetImageUrl } from '@/utils/assetImages';
+import { truncateAddress } from '@/utils/truncateAddress';
 
 interface ClaimableTokenItemProps {
   item: ClaimableItem;
@@ -37,14 +38,6 @@ function formatTokenAmount(amount: bigint, decimals: number): string {
   return `${wholePart.toLocaleString()}.${displayFractional}`;
 }
 
-/**
- * Abbreviates an address for display (first 6 + last 4 chars)
- */
-function abbreviateAddress(address: string): string {
-  if (address.length <= 12) return address;
-  return `${address.slice(0, 6)}...${address.slice(-4)}`;
-}
-
 export default function ClaimableTokenItem({
   item,
   onPress,
@@ -61,7 +54,7 @@ export default function ClaimableTokenItem({
   const claimUnavailable =
     item.ownerBalanceUnknown ||
     (amountUnknown && item.ownerBalance >= item.amount);
-  const ownerDisplay = item.ownerEnvoiName || abbreviateAddress(item.owner);
+  const ownerDisplay = item.ownerEnvoiName || truncateAddress(item.owner);
 
   const renderTokenImage = () => {
     const normalizedImageUrl = normalizeAssetImageUrl(item.tokenImageUrl);

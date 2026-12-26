@@ -35,7 +35,6 @@ import {
   formatBaseUnits,
   formatBps,
   formatCommission,
-  shortAddress,
   toSeconds,
 } from '@/components/staking/format';
 import {
@@ -81,6 +80,7 @@ import {
 } from '@/store/stakingStore';
 import { useActiveAccount } from '@/store/walletStore';
 import { resolveLocale } from '@/utils/formatting';
+import { truncateAddress } from '@/utils/truncateAddress';
 
 type Nav = NativeStackNavigationProp<WalletStackParamList, 'ValidatorDetail'>;
 type Route = RouteProp<WalletStackParamList, 'ValidatorDetail'>;
@@ -216,7 +216,7 @@ function requirementText(
 ): string {
   switch (requirement.type) {
     case 'assetsCreatedBy':
-      return `Hold at least ${formatBaseUnits(requirement.minBalance, 0, 0, locale)} base units of an asset created by ${shortAddress(requirement.creator)}`;
+      return `Hold at least ${formatBaseUnits(requirement.minBalance, 0, 0, locale)} base units of an asset created by ${truncateAddress(requirement.creator)}`;
     case 'assetIds':
       return `Hold at least ${formatBaseUnits(requirement.minBalance, 0, 0, locale)} base units of asset ${requirement.assetIds.map(String).join(', ')}`;
     case 'nfdCreatorAddresses':
@@ -375,14 +375,14 @@ function Details({
         />
         <Row
           label="Paid to"
-          value={shortAddress(c.validatorCommissionAddress)}
+          value={truncateAddress(c.validatorCommissionAddress)}
         />
         <Row
           label="Owner"
-          value={shortAddress(c.owner)}
+          value={truncateAddress(c.owner)}
           note="Run independently, not by Voi Wallet."
         />
-        <Row label="Manager" value={shortAddress(c.manager)} />
+        <Row label="Manager" value={truncateAddress(c.manager)} />
       </Section>
 
       <Section title="Stake">
