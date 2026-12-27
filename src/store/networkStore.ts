@@ -134,10 +134,6 @@ interface NetworkStoreState extends NetworkState {
    * Never rejects: a failure is logged and the store stays where it was.
    */
   applySavedNetwork: () => Promise<void>;
-
-  // Computed properties
-  currentNetworkConfig: NetworkConfiguration;
-  isCurrentNetworkHealthy: boolean;
 }
 
 /**
@@ -304,16 +300,6 @@ export const useNetworkStore = create<NetworkStoreState>()(
       allNetworks().map((cfg) => [cfg.id, { ...DEFAULT_STATUS }])
     ) as Record<NetworkId, NetworkStatus>,
     isSwitching: false,
-
-    // Computed properties
-    get currentNetworkConfig() {
-      return get().networks[get().currentNetwork];
-    },
-
-    get isCurrentNetworkHealthy() {
-      const status = get().status[get().currentNetwork];
-      return status.isConnected && status.indexerHealth;
-    },
 
     // Actions
     async initializeNetwork() {
@@ -503,7 +489,10 @@ export const useAvailableNetworks = () =>
 export const useSelectableNetworks = () =>
   useNetworkStore((state) => state.selectableNetworks);
 export const useIsCurrentNetworkHealthy = () =>
-  useNetworkStore((state) => state.isCurrentNetworkHealthy);
+  useNetworkStore((state) => {
+    const status = state.status[state.currentNetwork];
+    return Boolean(status?.isConnected && status.indexerHealth);
+  });
 
 // Network feature helpers
 export const useNetworkFeature = (feature: keyof NetworkFeatures) =>
