@@ -73,6 +73,7 @@ jest.mock('@/services/wallet/crossStoreReconcile', () => ({
 export const mockAuthSetupPin = jest.fn();
 export const mockUnlock = jest.fn();
 export const mockRecheckAuthState = jest.fn();
+export const mockNoteBiometricsStored = jest.fn();
 // Latest Complete-Setup handler, so a test can fire two taps in ONE tick.
 export const mockCompleteOnPress: { current: null | (() => unknown) } = {
   current: null,
@@ -81,6 +82,7 @@ jest.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({
     setupPin: mockAuthSetupPin,
     unlock: mockUnlock,
+    noteBiometricsStored: mockNoteBiometricsStored,
     recheckAuthState: mockRecheckAuthState,
   }),
 }));
@@ -311,6 +313,7 @@ beforeEach(() => {
   mockAuthSetupPin.mockResolvedValue(undefined);
   mockUnlock.mockReset().mockResolvedValue(true);
   mockRecheckAuthState.mockReset().mockResolvedValue(undefined);
+  mockNoteBiometricsStored.mockReset();
   mockImportStandardAccount.mockResolvedValue({ address: 'FAKEADDRESS' });
   mockStoreImportAccount.mockResolvedValue({
     id: 'added-account-id',

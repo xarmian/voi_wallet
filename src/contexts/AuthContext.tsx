@@ -127,6 +127,11 @@ export interface AuthContextType {
   updateActivity: () => void;
   setupPin: (secret: string, source?: SecretSource) => Promise<void>;
   enableBiometrics: (enabled: boolean, secret?: string) => Promise<void>;
+  /**
+   * Security setup stores the biometric secret and preference itself. This only
+   * tells the running session what it stored: no prompt and no storage access.
+   */
+  noteBiometricsStored: (enabled: boolean) => void;
   recheckAuthState: () => Promise<void>;
   updateTimeoutSetting: () => Promise<void>;
   /**
@@ -1616,6 +1621,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }));
   };
 
+  const noteBiometricsStored = (enabled: boolean) => {
+    setAuthState((prev) => ({ ...prev, biometricEnabled: enabled }));
+  };
+
   const recheckAuthState = async () => {
     await checkInitialAuthState();
   };
@@ -1640,6 +1649,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     updateActivity,
     setupPin,
     enableBiometrics,
+    noteBiometricsStored,
     recheckAuthState,
     updateTimeoutSetting,
     consumeUnlockRefusal,
