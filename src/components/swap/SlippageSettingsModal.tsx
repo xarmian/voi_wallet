@@ -24,10 +24,12 @@ import { Ionicons } from '@/components/common/Ionicons';
 import { Theme } from '../../constants/themes';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
+import { sanitizeAmountInput } from '@/utils/bigint';
 
 const SLIPPAGE_STORAGE_KEY = '@voi_wallet_slippage_tolerance';
 const PRESET_SLIPPAGES = [0.5, 1, 2, 3];
 const DEFAULT_SLIPPAGE = 1.0;
+const MAX_SLIPPAGE = 50;
 
 interface SlippageSettingsModalProps {
   visible: boolean;
@@ -69,9 +71,7 @@ export const SlippageSettingsModal: React.FC<SlippageSettingsModalProps> = ({
     setSelectedSlippage(currentSlippage);
     const isPreset = PRESET_SLIPPAGES.includes(currentSlippage);
     setIsCustom(!isPreset);
-    if (!isPreset) {
-      setCustomSlippage(currentSlippage.toString());
-    }
+    setCustomSlippage(isPreset ? '' : currentSlippage.toString());
   } else if (slippageKey === null && prevSlippageKey !== null) {
     setPrevSlippageKey(null);
   }
@@ -101,47 +101,48 @@ export const SlippageSettingsModal: React.FC<SlippageSettingsModalProps> = ({
   };
 
   const handleCustomSlippageChange = (text: string) => {
-    // Allow only numbers and decimal point
-    const cleaned = text.replace(/[^0-9.]/g, '');
-
-    // Prevent multiple decimal points
-    const parts = cleaned.split('.');
-    const formatted =
-      parts.length > 2 ? `${parts[0]}.${parts.slice(1).join('')}` : cleaned;
-
-    setCustomSlippage(formatted);
+    const sanitized = sanitizeAmountInput(text);
+    if (sanitized === null) return;
+    setCustomSlippage(sanitized);
     setIsCustom(true);
-
-    const value = parseFloat(formatted);
-    if (!isNaN(value) && value > 0 && value <= 50) {
-      setSelectedSlippage(value);
-    }
   };
 
+  const percentage = isCustom ? Number(customSlippage) : selectedSlippage;
+  const slippageToSave =
+    Number.isFinite(percentage) && percentage > 0 && percentage <= MAX_SLIPPAGE
+      ? percentage
+      : null;
+
   const handleSave = async () => {
+    if (slippageToSave === null) return;
     try {
       await AsyncStorage.setItem(
         SLIPPAGE_STORAGE_KEY,
-        selectedSlippage.toString()
+        slippageToSave.toString()
       );
-      onSave(selectedSlippage);
+      onSave(slippageToSave);
       onClose();
     } catch (error) {
       console.error('Error saving slippage preference:', error);
-      onSave(selectedSlippage);
+      onSave(slippageToSave);
       onClose();
     }
   };
 
   const getWarningMessage = (): string | null => {
-    if (selectedSlippage < 0.1) {
+    if (isCustom && percentage > MAX_SLIPPAGE) {
+      return `Slippage tolerance can be at most ${MAX_SLIPPAGE}%`;
+    }
+    if (slippageToSave === null) return null;
+    if (slippageToSave < 0.1) {
       return 'Your transaction may fail due to low slippage tolerance';
     }
-    if (selectedSlippage > 5) {
+    if (slippageToSave > 5) {
       return 'High slippage tolerance may result in unfavorable rates';
     }
     return null;
   };
+  const warningMessage = getWarningMessage();
 
   const translateY = slideAnim.interpolate({
     inputRange: [0, 1],
@@ -238,16 +239,14 @@ export const SlippageSettingsModal: React.FC<SlippageSettingsModalProps> = ({
                 </View>
 
                 {/* Warning Message */}
-                {getWarningMessage() && (
+                {warningMessage && (
                   <NoticeSurface tone="warning" style={styles.warningContainer}>
                     <Ionicons
                       name="warning"
                       size={16}
                       color={themeColors.warning}
                     />
-                    <Text style={styles.warningText}>
-                      {getWarningMessage()}
-                    </Text>
+                    <Text style={styles.warningText}>{warningMessage}</Text>
                   </NoticeSurface>
                 )}
 
@@ -257,14 +256,10 @@ export const SlippageSettingsModal: React.FC<SlippageSettingsModalProps> = ({
                   variant="primary"
                   size="lg"
                   onPress={handleSave}
-                  disabled={selectedSlippage <= 0 || selectedSlippage > 50}
-                  style={
-                    (selectedSlippage <= 0 || selectedSlippage > 50) &&
-                    styles.saveButtonDisabled
-                  }
+                  disabled={slippageToSave === null}
+                  style={slippageToSave === null && styles.saveButtonDisabled}
                   labelStyle={
-                    (selectedSlippage <= 0 || selectedSlippage > 50) &&
-                    styles.saveButtonTextDisabled
+                    slippageToSave === null && styles.saveButtonTextDisabled
                   }
                 />
               </ScrollView>
@@ -281,7 +276,7 @@ export const getStoredSlippage = async (): Promise<number> => {
     const stored = await AsyncStorage.getItem(SLIPPAGE_STORAGE_KEY);
     if (stored) {
       const value = parseFloat(stored);
-      if (!isNaN(value) && value > 0 && value <= 50) {
+      if (!isNaN(value) && value > 0 && value <= MAX_SLIPPAGE) {
         return value;
       }
     }
