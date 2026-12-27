@@ -1988,6 +1988,7 @@ it.each(['new', 'pin', 'passphrase'] as const)(
         secureTextEntry: true,
         autoCorrect: false,
         autoCapitalize: 'none' as const,
+        textContentType: kind === 'new' ? ('oneTimeCode' as const) : undefined,
       };
       if (kind !== 'passphrase')
         expectPrivacyProps(screen.getByPlaceholderText('Enter PIN').props, pin);
