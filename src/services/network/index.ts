@@ -6,6 +6,7 @@ import {
   isVerifiedTier,
 } from '@/services/assetMetadata/pera';
 import { getActiveNetworkId } from './activeNetwork';
+import { assetTransfers } from './assetTransfers';
 import { withTimeout } from '@/utils/withTimeout';
 import { fetchBuffered, type BufferedResponse } from '@/utils/fetchBuffered';
 import { getRekeyStatusEpoch } from '@/services/wallet/rekeyStatusInvalidation';
@@ -63,6 +64,20 @@ import {
 export { toAssetSearchResult } from './assetSearchResult';
 export { NetworkIdentityError } from '@/types/network';
 export type { AssetSearchResult } from './assetSearchResult';
+
+type HistoryCursor = { indexer?: string; arc200?: number };
+
+function decodeHistoryCursor(token?: string): HistoryCursor {
+  return token ? JSON.parse(token) : { indexer: '', arc200: 0 };
+}
+
+function encodeHistoryCursor({
+  indexer,
+  arc200,
+}: HistoryCursor): string | undefined {
+  if (!indexer && arc200 === undefined) return undefined;
+  return JSON.stringify({ indexer: indexer || undefined, arc200 });
+}
 
 // A first balance load waits at most this long for Pera's verified list; badges
 // then come from each asset's own Pera lookup.
@@ -1185,33 +1200,10 @@ export class NetworkService {
           indexerQuery.do(),
           'payment transaction history'
         );
-        const transactions: TransactionInfo[] = [];
-
-        if (algodResponse.transactions) {
-          for (const txn of algodResponse.transactions) {
-            const timestamp = txn.roundTime ? txn.roundTime * 1000 : Date.now();
-            const amount = txn.paymentTransaction?.amount ?? 0;
-            const recipient = txn.paymentTransaction?.receiver ?? txn.sender;
-
-            transactions.push({
-              id: txn.id ?? '',
-              from: txn.sender,
-              to: recipient,
-              amount: amount,
-              fee: txn.fee ?? 0,
-              timestamp,
-              type: 'payment',
-              note:
-                txn.note instanceof Uint8Array
-                  ? new TextDecoder().decode(txn.note)
-                  : undefined,
-              confirmedRound: txn.confirmedRound,
-            });
-          }
-        }
-
         return {
-          transactions,
+          transactions: (algodResponse.transactions ?? []).flatMap((txn) =>
+            assetTransfers(txn, address, assetId)
+          ),
           nextToken: algodResponse.nextToken,
           hasMore: !!algodResponse.nextToken,
         };
@@ -1232,49 +1224,10 @@ export class NetworkService {
           indexerQuery.do(),
           'asset transaction history'
         );
-        const transactions: TransactionInfo[] = [];
-
-        if (algodResponse.transactions) {
-          for (const txn of algodResponse.transactions) {
-            // Only process asset transfer transactions
-            if (txn.txType !== 'axfer') {
-              continue;
-            }
-
-            const timestamp = txn.roundTime ? txn.roundTime * 1000 : Date.now();
-            const txnAssetId = txn.assetTransferTransaction?.assetId
-              ? Number(txn.assetTransferTransaction.assetId)
-              : undefined;
-
-            // Double-check the asset ID matches (indexer filter should handle this)
-            if (txnAssetId !== assetId) {
-              continue;
-            }
-
-            const amount = txn.assetTransferTransaction?.amount ?? 0;
-            const recipient =
-              txn.assetTransferTransaction?.receiver ?? txn.sender;
-
-            transactions.push({
-              id: txn.id ?? '',
-              from: txn.sender,
-              to: recipient,
-              amount: amount,
-              fee: txn.fee ?? 0,
-              timestamp,
-              type: 'asset-transfer',
-              assetId: txnAssetId,
-              note:
-                txn.note instanceof Uint8Array
-                  ? new TextDecoder().decode(txn.note)
-                  : undefined,
-              confirmedRound: txn.confirmedRound,
-            });
-          }
-        }
-
         return {
-          transactions,
+          transactions: (algodResponse.transactions ?? []).flatMap((txn) =>
+            assetTransfers(txn, address, assetId)
+          ),
           nextToken: algodResponse.nextToken,
           hasMore: !!algodResponse.nextToken,
         };
@@ -1684,35 +1637,35 @@ export class NetworkService {
         return undefined;
       };
 
-      // Build indexer query with pagination
-      let indexerQuery = this.indexerClient
-        .lookupAccountTransactions(address)
-        .limit(limit);
-
-      if (nextToken) {
-        indexerQuery = indexerQuery.nextToken(nextToken);
+      const { indexer, arc200 } = decodeHistoryCursor(nextToken);
+      let indexerRequest;
+      if (indexer !== undefined) {
+        let query = this.indexerClient
+          .lookupAccountTransactions(address)
+          .limit(limit);
+        if (indexer) query = query.nextToken(indexer);
+        indexerRequest = this.withTimeout(
+          query.do(),
+          'all transaction history'
+        );
       }
 
-      // Fetch indexer transactions and ARC-200 transfers in parallel
-      const promises: [Promise<any>, Promise<any>] = [
-        this.withTimeout(indexerQuery.do(), 'all transaction history'),
-        // Only fetch ARC-200 transfers if Mimir service is available
-        this.mimirService
-          ? this.mimirService.getArc200Transfers(
+      const [algodResponse, arc200Response] = await Promise.all([
+        indexerRequest,
+        arc200 !== undefined
+          ? this.mimirService?.getArc200Transfers(
               address,
               undefined,
-              undefined,
+              arc200,
               limit
             )
-          : Promise.resolve({ transfers: [], hasMore: false }),
-      ];
-
-      const [algodResponse, arc200Response] = await Promise.all(promises);
+          : undefined,
+      ]);
 
       const allTransactions: TransactionInfo[] = [];
 
       // Process Algorand transactions (native payments, ASA transfers, app calls, etc.)
-      if (algodResponse.transactions) {
+      if (algodResponse?.transactions) {
         for (const txn of algodResponse.transactions) {
           const timestamp = txn.roundTime ? txn.roundTime * 1000 : Date.now();
           let type: TransactionInfo['type'] = 'payment';
@@ -1746,7 +1699,7 @@ export class NetworkService {
           // For application calls, use application ID instead of receiver address
           let applicationId: number | undefined;
           if (txn.txType === 'appl' && txn.applicationTransaction) {
-            applicationId = txn.applicationTransaction.applicationId;
+            applicationId = Number(txn.applicationTransaction.applicationId);
             receiver = applicationId ? `App ${applicationId}` : 'App Call';
           }
 
@@ -1774,7 +1727,7 @@ export class NetworkService {
       }
 
       // Process ARC-200 transfers
-      for (const transfer of arc200Response.transfers) {
+      for (const transfer of arc200Response?.transfers ?? []) {
         allTransactions.push({
           id: transfer.transactionId,
           from: transfer.sender,
@@ -1799,7 +1752,13 @@ export class NetworkService {
       // Return transactions with pagination info
       return {
         transactions: sortedTransactions,
-        nextToken: algodResponse.nextToken || undefined,
+        nextToken: encodeHistoryCursor({
+          indexer: algodResponse?.nextToken,
+          arc200:
+            arc200 !== undefined && arc200Response?.hasMore
+              ? arc200 + arc200Response.transfers.length
+              : undefined,
+        }),
       };
     } catch (error) {
       console.error(

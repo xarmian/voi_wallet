@@ -325,7 +325,8 @@ export default function TransactionDetailScreen() {
             <View style={[styles.detailRow, styles.detailRowLast]}>
               <Text style={styles.detailLabel}>Fee</Text>
               <Text style={styles.detailValue}>
-                {formatBalance(transaction.fee)} VOI
+                {formatBalance(transaction.fee)}{' '}
+                {currentNetworkConfig.nativeToken}
               </Text>
             </View>
 

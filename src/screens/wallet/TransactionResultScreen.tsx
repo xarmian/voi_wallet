@@ -18,7 +18,11 @@ import UniversalHeader from '@/components/common/UniversalHeader';
 import { WalletStackParamList } from '@/navigation/AppNavigator';
 import { copyToClipboard } from '@/utils/clipboard';
 import { getTransactionUrl } from '@/utils/blockExplorer';
-import { DEFAULT_NETWORK_ID, hasExplorer } from '@/services/network/config';
+import {
+  DEFAULT_NETWORK_ID,
+  getNetworkConfig,
+  hasExplorer,
+} from '@/services/network/config';
 import { hapticNotify } from '@/utils/haptics';
 import { NetworkId } from '@/types/network';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
@@ -59,7 +63,7 @@ interface TransactionResultParams {
   pendingMessage?: string;
   errorMessage?: string;
   homeRoute?: string; // Route to navigate back to (e.g., 'HomeMain' or 'NFTMain')
-  networkId?: string;
+  networkId?: NetworkId;
 }
 
 export default function TransactionResultScreen() {
@@ -67,6 +71,7 @@ export default function TransactionResultScreen() {
   const route = useRoute<TransactionResultScreenRouteProp>();
   const navigation = useNavigation<TransactionResultScreenNavigationProp>();
   const params = route.params as TransactionResultParams;
+  const networkId = params.networkId ?? DEFAULT_NETWORK_ID;
   const styles = useThemedStyles(createStyles);
   const { scrollY, onScroll } = useHeaderFrost();
   const { theme } = useTheme();
@@ -81,10 +86,7 @@ export default function TransactionResultScreen() {
   const handleViewInExplorer = async () => {
     if (!params.transactionId) return;
 
-    const url = getTransactionUrl(
-      params.transactionId,
-      params.networkId as NetworkId | undefined
-    );
+    const url = getTransactionUrl(params.transactionId, params.networkId);
     try {
       await Linking.openURL(url);
     } catch (error) {
@@ -252,7 +254,8 @@ export default function TransactionResultScreen() {
                 <Text
                   style={[styles.detailValue, { color: theme.colors.text }]}
                 >
-                  {formatVoiBalance(params.fee)} VOI
+                  {formatVoiBalance(params.fee)}{' '}
+                  {getNetworkConfig(networkId).nativeToken}
                 </Text>
               </View>
             )}
@@ -291,10 +294,7 @@ export default function TransactionResultScreen() {
 
             {params.isSuccess &&
               params.transactionId &&
-              hasExplorer(
-                (params.networkId as NetworkId | undefined) ??
-                  DEFAULT_NETWORK_ID
-              ) && (
+              hasExplorer(networkId) && (
                 <GlassButton
                   variant="ghost"
                   style={styles.explorer}

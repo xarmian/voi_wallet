@@ -361,6 +361,7 @@ interface WalletState {
     isArc200?: boolean
   ) => Promise<void>;
   loadAllTransactions: (accountId: string) => Promise<void>;
+  preloadAllTransactions: (accountId: string) => Promise<void>;
   loadMoreTransactions: (accountId: string) => Promise<void>;
   refreshAllBalances: (options?: { force?: boolean }) => Promise<void>;
 
@@ -1800,6 +1801,12 @@ export const useWalletStore = create<WalletState>()(
         ALL_TRANSACTIONS_SCOPE,
         fetchAllTransactions
       ),
+
+    preloadAllTransactions: async (accountId) => {
+      const account = get().accountStates[accountId];
+      if (account?.transactionLists[ALL_TRANSACTIONS_SCOPE]) return;
+      await get().loadAllTransactions(accountId);
+    },
 
     loadMoreTransactions: (accountId) =>
       loadNextTransactionPage(
