@@ -760,7 +760,8 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
       width: 80,
       marginBottom: 8,
-      borderRadius: theme.borderRadius.md,
+      // The row's own radius: a smaller one shows behind the row's corners.
+      borderRadius: theme.borderRadius.xl,
     },
     swipeActionText: {
       fontSize: 12,
