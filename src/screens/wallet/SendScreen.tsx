@@ -174,16 +174,21 @@ function nftAsset(nft: NFTToken) {
 /**
  * Validates `transfer` and prices the fee its confirmation shows, which the
  * form's estimate can't be: it may still be running, or be for an earlier state
- * of the form. Throws when a valid transfer can't be priced.
+ * of the form. `onPriced` gets the fee even when the transfer is refused, maybe
+ * after this returns. Throws when a valid transfer can't be priced.
  */
 async function validateAndPrice(
   transfer: Parameters<typeof TransactionService.validateTransaction>[0],
-  account: WalletAccount
+  account: WalletAccount,
+  onPriced?: (fee: number) => void
 ): Promise<{ errors: string[]; fee?: number }> {
   // Runs alongside validation. Its failure is kept as a value, so it is handled
   // even when validation ends first.
   const pricing = TransactionService.estimateTransactionCost(transfer).then(
-    (cost) => ({ fee: cost.fee }),
+    (cost) => {
+      onPriced?.(cost.fee);
+      return { fee: cost.fee };
+    },
     (error: unknown) => ({ error })
   );
   const errors = await TransactionService.validateTransaction(
@@ -1374,6 +1379,14 @@ function SendForm() {
           : 'asa';
       const contractId = assetOption.contractId;
 
+      // The fee may have changed since the estimate, and Max must reserve the
+      // current one. A newer estimate, or a form that was left, keeps its own.
+      const pressedFeeSeq = feeEstimateSeq.current;
+      const updateEstimate = (currentFee: number) => {
+        if (isLeft() || feeEstimateSeq.current !== pressedFeeSeq) return;
+        feeEstimateSeq.current += 1;
+        setEstimatedFee(currentFee);
+      };
       const { errors: validationErrors, fee } = await validateAndPrice(
         {
           from: activeAccount.address,
@@ -1385,7 +1398,8 @@ function SendForm() {
           contractId,
           networkId: effectiveNetworkId,
         },
-        activeAccount as unknown as WalletAccount
+        activeAccount as unknown as WalletAccount,
+        updateEstimate
       );
 
       if (isLeft()) return;
