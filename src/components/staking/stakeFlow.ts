@@ -16,7 +16,6 @@ import {
 } from '@/services/reti/rules';
 import type { NfdCheckStatus } from './hooks';
 import type { SigningRoute } from '@/services/secure/keyManager';
-import { AccountType } from '@/types/wallet';
 
 /** A stake block, or an NFD segment requirement not checked yet. */
 export type StakeButtonBlock = StakeBlock | 'gatingUnchecked';
@@ -146,21 +145,11 @@ const AIRGAP_STAKING_COPY =
 
 /**
  * Why this account can't sign a staking group here, or null when it can.
- * Software, post-quantum and Ledger signers sign these groups. An air-gapped
- * (remote) account signs only through QR codes, which this flow doesn't
- * offer, so every one is refused before anything is built, rekeyed or not,
- * and so is any account rekeyed to one; nor can an air-gapped signer make a
- * post-quantum signature.
+ * Software, post-quantum and Ledger signers sign these groups.
+ * This flow doesn't offer QR signing.
  */
-export function signerBlockReason(
-  accountType: AccountType | string | undefined,
-  route: SigningRoute
-): string | null {
+export function signerBlockReason(route: SigningRoute): string | null {
   if (route.kind === 'unavailable') return route.reason;
   if (route.kind === 'remote-signer') return AIRGAP_STAKING_COPY;
-  if (accountType !== AccountType.REMOTE_SIGNER) return null;
-  if (route.kind === 'falcon')
-    return "The airgap signer can't make a post-quantum signature.";
-  // The signer refuses an air-gapped sender whatever key it is rekeyed to.
-  return AIRGAP_STAKING_COPY;
+  return null;
 }

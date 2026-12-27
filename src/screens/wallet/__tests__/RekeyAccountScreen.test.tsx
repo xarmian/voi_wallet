@@ -235,15 +235,17 @@ jest.mock('@/components/rekey/AirgapVerificationFlow', () => {
   return {
     __esModule: true,
     default: ({
+      targetAccount,
       onVerificationSuccess,
     }: {
+      targetAccount: { address: string };
       onVerificationSuccess: () => void;
     }) => (
       <Pressable
         testID="airgap-verify-ok"
         onPress={() => onVerificationSuccess()}
       >
-        <Text>verified</Text>
+        <Text>{targetAccount.address}</Text>
       </Pressable>
     ),
   };
@@ -886,6 +888,60 @@ describe('RekeyAccountScreen — rekey metadata waits for confirmation (TASK-452
     }
   }
 
+  it('requires proof for the airgap source before removing a rekey even after verifying another signer', async () => {
+    const source = { ...mockSourceAccount, type: AccountType.REMOTE_SIGNER };
+    mockWalletState.wallet = { accounts: [source, mockTargetAccount, signer] };
+    mockRekeyInfo = { isRekeyed: true, authAddress: mockTargetAccount.address };
+    const screen = await render(<RekeyAccountScreen />);
+    await settle();
+
+    await fireEvent.press(screen.getByText('Rekey to Airgap Signer'));
+    await settle();
+    await fireEvent.press(screen.getByText('Verify Airgap Signer'));
+    const proof = () => screen.getByTestId('airgap-verify-ok');
+    expect(proof()).toHaveTextContent(signer.address);
+    await fireEvent.press(proof());
+    expect(
+      screen.getByText('Device verified! You can now proceed with the rekey.')
+    ).toBeTruthy();
+
+    await fireEvent.press(screen.getByText('Remove Rekey (Return to Self)'));
+    await settle();
+    const verify = screen.getByText('Verify Airgap Signer');
+    expect(verify).toBeEnabled();
+    expect(
+      screen.getByText(
+        'This returns signing authority to your airgap signer device. First verify that it can still sign for this account.'
+      )
+    ).toBeTruthy();
+    await fireEvent.press(verify);
+    expect(proof()).toHaveTextContent(source.address);
+    expect(Alert.alert).not.toHaveBeenCalled();
+    await fireEvent.press(proof());
+    expect(
+      screen.getByText(
+        'Device verified! After you remove the rekey, transactions are signed with your airgap signer device via QR codes.'
+      )
+    ).toBeTruthy();
+    expect(Alert.alert).not.toHaveBeenCalled();
+
+    await fireEvent.press(screen.getAllByText('Remove Rekey').at(-1)!);
+    expect(Alert.alert).toHaveBeenCalledWith(
+      'Confirm Reverse Rekey',
+      expect.stringContaining(
+        'Future transactions must be signed with your airgap signer device via QR codes.'
+      ),
+      expect.any(Array)
+    );
+    expect(mockAuthProps.visible).toBe(false);
+    await pressAlertButton('Remove Rekey');
+    expect(screen.getByTestId('auth-modal-open')).toBeTruthy();
+    expect(mockLastRequest).toMatchObject({
+      type: 'rekey_reverse',
+      rekeyParams: { fromAddress: source.address },
+    });
+  });
+
   it('a confirmed airgap rekey writes the custody metadata', async () => {
     const screen = await render(<RekeyAccountScreen />);
     await settle();
@@ -973,6 +1029,20 @@ describe('RekeyAccountScreen — Ledger rekey metadata waits for confirmation (T
     expect(
       jest.mocked(MultiAccountWalletService.updateAccountMetadata)
     ).toHaveBeenCalledWith(expect.objectContaining({ id: 'src' }));
+  });
+
+  it('a confirmed Ledger rekey preserves an airgap source rekeyed to a local key', async () => {
+    const source = { ...mockSourceAccount, type: AccountType.REMOTE_SIGNER };
+    mockWalletState.wallet = { accounts: [source, mockTargetAccount, ledger] };
+    mockRekeyInfo = { isRekeyed: true, authAddress: mockTargetAccount.address };
+    const screen = await render(<RekeyAccountScreen />);
+    await settle();
+    await ledgerRekeyThrough(screen, 'auth-complete-confirmed');
+
+    expect(mockRekeyToLedger).not.toHaveBeenCalled();
+    expect(
+      jest.mocked(MultiAccountWalletService.updateAccountMetadata)
+    ).not.toHaveBeenCalled();
   });
 
   it('a submitted but unconfirmed Ledger rekey writes nothing', async () => {

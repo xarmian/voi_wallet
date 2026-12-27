@@ -30,7 +30,6 @@ export function useSignerCheck(
   account: AccountMetadata | null | undefined
 ): SignerCheck {
   const address = account?.address;
-  const type = account?.type;
   const key = `${networkId}:${address ?? ''}`;
   const [state, setState] = useState<{
     key: string;
@@ -45,7 +44,7 @@ export function useSignerCheck(
         if (live)
           setState({
             key,
-            reason: signerBlockReason(type, route),
+            reason: signerBlockReason(route),
             postQuantum: route.kind === 'falcon',
           });
       })
@@ -60,7 +59,7 @@ export function useSignerCheck(
     return () => {
       live = false;
     };
-  }, [key, address, networkId, type]);
+  }, [key, address, networkId]);
   if (!address)
     return {
       checked: true,

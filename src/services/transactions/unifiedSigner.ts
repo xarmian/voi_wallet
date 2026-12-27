@@ -1396,21 +1396,12 @@ export class UnifiedTransactionSigner {
       throw new Error('Transaction type is required');
     }
 
-    // Check for REMOTE_SIGNER accounts - these cannot be signed directly
-    if (request.account.type === AccountType.REMOTE_SIGNER) {
-      throw new RemoteSignerRequiredError({
-        accountAddress: request.account.address,
-        message:
-          'This account uses remote signing via QR codes. ' +
-          'Please use the remote signer flow instead of direct signing.',
-      });
-    }
-
-    // TASK-425: a persisted WATCH account can still sign when it is rekeyed
-    // on chain to a key we hold, so ask the signer's own route resolution for
-    // the network this request signs on, instead of refusing by type. A WATCH
-    // that isn't rekeyed, or whose auth key we don't hold, still stops here.
-    if (request.account.type === AccountType.WATCH) {
+    // Watch and airgap accounts can be rekeyed to a key we hold on the
+    // request's network. Use that network's signing route for both.
+    if (
+      request.account.type === AccountType.WATCH ||
+      request.account.type === AccountType.REMOTE_SIGNER
+    ) {
       const route = await SecureKeyManager.resolveSigningRoute(
         request.account.address,
         this.signingNetworkId(request)
@@ -1422,7 +1413,8 @@ export class UnifiedTransactionSigner {
         throw new RemoteSignerRequiredError({
           accountAddress: request.account.address,
           message:
-            'An airgap signer signs for this account. Use QR-based signing instead.',
+            'This account uses remote signing via QR codes. ' +
+            'Please use the remote signer flow instead of direct signing.',
         });
       }
     }

@@ -33,10 +33,7 @@ export async function requiresMbr(
     const account = accounts.find((a) => a.address === sender);
     const signer = accounts.find((a) => a.address === info.signingAddress);
     if (!account || !signer) return true;
-    return (
-      checkRemoteSigningRequired(account).needsRemoteSigning ||
-      checkRemoteSigningRequired(signer).needsRemoteSigning
-    );
+    return checkRemoteSigningRequired(signer).needsRemoteSigning;
   } catch {
     return true;
   }

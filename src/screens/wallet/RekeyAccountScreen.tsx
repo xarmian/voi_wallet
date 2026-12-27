@@ -165,12 +165,10 @@ export default function RekeyAccountScreen() {
   } | null>(null);
   // Airgap verification state
   const [showVerificationFlow, setShowVerificationFlow] = useState(false);
-  // A verification holds for the network it was made on: a network change
-  // means verifying again before the airgap rekey.
-  const [airgapVerifiedFor, setAirgapVerifiedFor] = useState<NetworkId | null>(
-    null
-  );
-  const airgapVerified = airgapVerifiedFor === networkId;
+  const [airgapVerifiedFor, setAirgapVerifiedFor] = useState<{
+    networkId: NetworkId;
+    address: string;
+  } | null>(null);
 
   // Use the unified auth controller
   const authController = useTransactionAuthController();
@@ -379,6 +377,18 @@ export default function RekeyAccountScreen() {
   const isLedgerFlow = rekeyFlow === 'ledger';
   const isAirgapFlow = rekeyFlow === 'airgap';
   const isPostQuantumFlow = rekeyFlow === 'postquantum';
+  const reversingToAirgap =
+    isReverseFlow && sourceAccount?.type === AccountType.REMOTE_SIGNER;
+  const verificationTarget = reversingToAirgap
+    ? sourceAccount
+    : isAirgapFlow
+      ? selectedAirgapAccount
+      : null;
+  const airgapVerified =
+    airgapVerifiedFor?.networkId === networkId &&
+    airgapVerifiedFor.address === verificationTarget?.address;
+  const needsAirgapVerification =
+    (isAirgapFlow || reversingToAirgap) && !airgapVerified;
   // The upgrade has no target to pick: it makes its own.
   const hasTargetSelection =
     rekeyFlow === 'standard'
@@ -397,18 +407,17 @@ export default function RekeyAccountScreen() {
     (rekeyFlow === 'reverse' && !canReverseRekey) ||
     validationErrors.length > 0 ||
     isValidating;
-  // Show "Verify Airgap Signer" when not yet verified, otherwise "Rekey to Airgap Signer"
-  const proceedLabel = isReverseFlow
-    ? 'Remove Rekey'
-    : isLedgerFlow
-      ? 'Rekey to Ledger'
-      : isAirgapFlow
-        ? airgapVerified
+  const proceedLabel = needsAirgapVerification
+    ? 'Verify Airgap Signer'
+    : isReverseFlow
+      ? 'Remove Rekey'
+      : isLedgerFlow
+        ? 'Rekey to Ledger'
+        : isAirgapFlow
           ? 'Rekey to Airgap Signer'
-          : 'Verify Airgap Signer'
-        : isPostQuantumFlow
-          ? 'Upgrade Account'
-          : 'Rekey Account';
+          : isPostQuantumFlow
+            ? 'Upgrade Account'
+            : 'Rekey Account';
 
   useEffect(() => {
     return () => {
@@ -624,9 +633,16 @@ export default function RekeyAccountScreen() {
         );
         return;
       }
+      if (needsAirgapVerification) {
+        setShowVerificationFlow(true);
+        return;
+      }
+      const signingNotice = reversingToAirgap
+        ? 'Future transactions must be signed with your airgap signer device via QR codes.'
+        : 'You will regain full control of this account.';
       Alert.alert(
         'Confirm Reverse Rekey',
-        `Are you sure you want to remove the rekey from this account?\n\nThis will return signing authority back to:\n${formatAddress(sourceAccount.address)}\n\nYou will regain full control of this account.`,
+        `Are you sure you want to remove the rekey from this account?\n\nThis will return signing authority back to:\n${formatAddress(sourceAccount.address)}\n\n${signingNotice}`,
         [
           { text: 'Cancel', style: 'cancel' },
           {
@@ -671,8 +687,7 @@ export default function RekeyAccountScreen() {
       return;
     }
 
-    // For airgap flow, if not verified, show verification flow instead of proceeding
-    if (rekeyFlow === 'airgap' && !airgapVerified) {
+    if (needsAirgapVerification) {
       setShowVerificationFlow(true);
       return;
     }
@@ -1015,14 +1030,18 @@ export default function RekeyAccountScreen() {
         // submitted-but-unconfirmed one may never land, and signing authority
         // comes from chain state anyway (getSigningInfo reads the auth address),
         // so a rekey that lands later still signs through its new controller.
-        const rekeyConfirmed = result.confirmed !== false;
+        // Keep the airgap record for QR signing on other networks. Each
+        // network's signing authority comes from the chain.
+        const shouldUpdateMetadata =
+          result.confirmed !== false &&
+          sourceAccount &&
+          sourceAccount.type !== AccountType.REMOTE_SIGNER;
 
         // Apply Ledger metadata update if needed
         if (
-          rekeyConfirmed &&
+          shouldUpdateMetadata &&
           rekeyFlow === 'ledger' &&
-          selectedLedgerAccount &&
-          sourceAccount
+          selectedLedgerAccount
         ) {
           try {
             await applyLedgerMetadataUpdate(
@@ -1039,10 +1058,9 @@ export default function RekeyAccountScreen() {
 
         // Apply Airgap metadata update if needed
         if (
-          rekeyConfirmed &&
+          shouldUpdateMetadata &&
           rekeyFlow === 'airgap' &&
-          selectedAirgapAccount &&
-          sourceAccount
+          selectedAirgapAccount
         ) {
           try {
             await applyAirgapMetadataUpdate(
@@ -1882,9 +1900,11 @@ export default function RekeyAccountScreen() {
                     { color: theme.colors.info },
                   ]}
                 >
-                  This will remove the current rekey and return full signing
-                  authority back to the account itself. You will regain complete
-                  control without needing another account to sign transactions.
+                  {reversingToAirgap
+                    ? airgapVerified
+                      ? 'Device verified! After you remove the rekey, transactions are signed with your airgap signer device via QR codes.'
+                      : 'This returns signing authority to your airgap signer device. First verify that it can still sign for this account.'
+                    : 'This will remove the current rekey and return full signing authority back to the account itself. You will regain complete control without needing another account to sign transactions.'}
                 </Text>
               </View>
             </GlassSurface>
@@ -2056,12 +2076,16 @@ export default function RekeyAccountScreen() {
         />
 
         {/* Airgap Verification Flow Modal */}
-        {showVerificationFlow && selectedAirgapAccount && (
+        {showVerificationFlow && verificationTarget && (
           <AirgapVerificationFlow
-            targetAccount={selectedAirgapAccount}
+            key={`${networkId}:${verificationTarget.address}`}
+            targetAccount={verificationTarget}
             networkId={networkId}
             onVerificationSuccess={() => {
-              setAirgapVerifiedFor(networkId);
+              setAirgapVerifiedFor({
+                networkId,
+                address: verificationTarget.address,
+              });
               setShowVerificationFlow(false);
               // Don't auto-proceed - let user see the updated state and click proceed button
               // This allows them to see any validation errors first
