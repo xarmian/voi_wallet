@@ -103,18 +103,21 @@ export default function UnifiedAuthModal({
   const [credentialSource, setCredentialSource] = useState<SecretSource>('pin');
   const isPassphrase = credentialSource === 'passphrase';
   const secretNoun = isPassphrase ? 'passphrase' : 'PIN';
+  const [biometricAuthenticated, setBiometricAuthenticated] = useState(false);
   const { locked, msLeft, attemptsRemaining, refresh } = usePinThrottle(
     visible && !covered
   );
+  // Only next to PIN or passphrase entry, not while the accepted request runs.
   const attemptsText =
     !locked &&
+    !isProcessing &&
+    !biometricAuthenticated &&
     attemptsRemaining !== null &&
     attemptsRemaining < SECURITY_CONFIG.PIN_ATTEMPT_LIMIT
       ? attemptsLeftText(attemptsRemaining)
       : null;
   const [isAuthenticating, setIsAuthenticating] = useState(false);
   const [biometricAttempted, setBiometricAttempted] = useState(false);
-  const [biometricAuthenticated, setBiometricAuthenticated] = useState(false);
   // Bumped every time the modal closes, and when a biometric success is handed
   // on without a Confirm step. A biometric result that resolves after
   // the modal was closed (an aborted prompt, then a new one) is stale and must
@@ -325,6 +328,7 @@ export default function UnifiedAuthModal({
       if (check === 'verified') {
         setPin('');
         setIsAuthenticating(false);
+        void refresh();
         onSuccess(enteredPin);
       } else if (check === 'unreadable') {
         setPin('');
