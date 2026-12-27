@@ -36,6 +36,23 @@ export function safeDappText(value: unknown): string {
   return stripDappText(value).slice(0, 60);
 }
 
+const UNKNOWN_WEBSITE = 'Unknown website';
+const HOST_MAX = 60;
+
+// The hostname of the URL a dApp names. React Native's URL parser accepts
+// nearly any text as a host, so one with characters no web address has reads
+// as unknown. A long one keeps its end, the part that says whose site it is.
+export function dappHost(dapp?: { url?: string }): string {
+  let host: string;
+  try {
+    host = stripDappText(new URL(dapp?.url ?? '').hostname);
+  } catch {
+    return UNKNOWN_WEBSITE;
+  }
+  if (!/^[a-z0-9._:[\]-]+$/i.test(host)) return UNKNOWN_WEBSITE;
+  return host.length > HOST_MAX ? `…${host.slice(1 - HOST_MAX)}` : host;
+}
+
 // Curly quotes mark the wallet's own private labels on screen, so text that
 // others choose shows straight quotes instead.
 export function plainQuotes(text: string) {
