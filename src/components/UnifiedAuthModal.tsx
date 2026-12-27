@@ -2,7 +2,13 @@ import { GlassSurface } from '@/components/common/GlassSurface';
 import { PinKeypad, pinStyles } from '@/components/common/PinKeypad';
 import { useCoverPaused } from '@/hooks/useCoverPaused';
 import { isCovered } from '@/utils/lockCover';
-import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import React, {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import {
   Alert,
   Modal,
@@ -162,23 +168,29 @@ export default function UnifiedAuthModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- biometric auto-prompt on open; fires on the visible/biometric/attempted/covered gates, promptBiometric is read at that commit and must not re-fire on its own identity.
   }, [visible, shouldUseBiometrics, biometricAttempted, covered]);
 
-  // Read the stored credential kind once on mount so the correct input renders.
-  useEffect(() => {
-    let cancelled = false;
-    AccountSecureStorage.getCredentialSource()
-      .then((source) => {
-        if (!cancelled && source) {
-          setCredentialSource(source);
-        }
-      })
-      .catch(() => {
-        // Keep the default ('pin') — the keypad still works for a PIN wallet, and
-        // a passphrase wallet's verifyPin rejects a wrong-format entry safely.
-      });
+  // Settings can switch between a PIN and a passphrase while this prompt
+  // stays mounted. Check on every open without resetting the input while we wait.
+  const applyCredentialSource = useEffectEvent((source: SecretSource) => {
+    if (source !== credentialSource) {
+      setCredentialSource(source);
+      setPin('');
+    }
+  });
+  useLayoutEffect(() => {
+    let canceled = false;
+    async function readCredentialSource() {
+      try {
+        const source = await AccountSecureStorage.getCredentialSource();
+        if (!canceled && source) applyCredentialSource(source);
+      } catch {
+        // Keep the last known kind and retry on the next open.
+      }
+    }
+    void readCredentialSource();
     return () => {
-      cancelled = true;
+      canceled = true;
     };
-  }, []);
+  }, [visible]);
 
   const getLedgerStatusMessage = (
     status: LedgerStatus
