@@ -1092,6 +1092,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
 
                 {isPassphrase ? (
                   <>
+                    {/* Only oneTimeCode keeps iOS from covering the keyboard with its strong password sheet. */}
                     <GlassInput
                       label={`Create passphrase (min ${PASSPHRASE_MIN} chars)`}
                       placeholder="Enter passphrase"
@@ -1099,6 +1100,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
                       onChangeText={setPin}
                       autoCapitalize="none"
                       autoCorrect={false}
+                      textContentType="oneTimeCode"
                       secureTextEntry
                       leftIcon="key-outline"
                     />
@@ -1113,6 +1115,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
                       onChangeText={setConfirmPin}
                       autoCapitalize="none"
                       autoCorrect={false}
+                      textContentType="oneTimeCode"
                       secureTextEntry
                       leftIcon="key-outline"
                     />
