@@ -407,7 +407,9 @@ export default function EnvoiProfileCard({
             onPress={copyAddressToClipboard}
             style={styles.addressContainer}
           >
-            <Text style={styles.profileAddress} selectable={showFullAddress}>
+            {/* Not selectable: the system Copy menu would skip the key check
+                that copying one of this wallet's addresses can need. */}
+            <Text style={styles.profileAddress}>
               {showFullAddress ? address : formatAddress(address)}
             </Text>
             <Ionicons

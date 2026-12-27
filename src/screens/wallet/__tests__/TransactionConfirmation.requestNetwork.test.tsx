@@ -149,7 +149,7 @@ it.each([
   [ALGO, 'alice.algo', darkTheme],
   [VOI, 'alice.voi', lightTheme],
 ] as const)(
-  'shows the entire selectable recipient address with a name on %s',
+  'shows the entire recipient address, copied only by its button, with a name on %s',
   async (networkId, name, theme) => {
     mockTheme = theme;
     mockParams.networkId = networkId;
@@ -170,7 +170,7 @@ it.each([
       color: theme.colors.textSecondary,
       flexShrink: 1,
     });
-    expect(address.props.selectable).toBe(true);
+    expect(address.props.selectable).toBeFalsy();
     expect(address.props.numberOfLines).toBeUndefined();
     expect(view.getByText('Confirm & Send')).toBeEnabled();
   }
@@ -181,7 +181,7 @@ it('keeps the full address for a resolved name when reverse lookup finds no prof
   mockParams.recipientName = 'alice.algo';
   const view = await render(<TransactionConfirmationScreen />);
   expect(view.getByText('alice.algo')).toBeTruthy();
-  expect(view.getByText(mockParams.recipient).props.selectable).toBe(true);
+  expect(view.getByText(mockParams.recipient)).toBeTruthy();
 });
 
 it('drops a name lookup whose network changed before it answered', async () => {
