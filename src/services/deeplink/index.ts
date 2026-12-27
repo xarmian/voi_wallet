@@ -39,7 +39,6 @@ import {
   getArc0090UriType,
   resolveNetworkFromAuthority,
   isLegacyVoiUri,
-  splitQuery,
   Arc0090PaymentUri,
   Arc0090KeyregUri,
   Arc0090ApplUri,
@@ -49,6 +48,7 @@ import {
   validateKeyregUri,
   validateApplUri,
 } from '@/utils/arc0090Uri';
+import { splitQuery } from '@/utils/uriQuery';
 import { canonicalAddress } from '@/utils/canonicalAddress';
 import { closeSheets } from '@/utils/openSheets';
 import {

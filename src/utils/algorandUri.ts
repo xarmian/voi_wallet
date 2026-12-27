@@ -1,5 +1,5 @@
-import { hasValidPaymentAsset, splitQuery } from '@/utils/arc0090Uri';
 import { canonicalAddress } from '@/utils/canonicalAddress';
+import { hasValidPaymentAsset, splitQuery } from '@/utils/uriQuery';
 
 export interface AlgorandUriParams {
   address?: string;
