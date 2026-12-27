@@ -1,6 +1,7 @@
 import { messagingNetworkId } from '@/services/messaging/messagingNetwork';
 import {
   matchesNickname,
+  matchingFriends,
   verifiedEnvoiName,
   safeNetworkName,
 } from '@/utils/friendLabel';
@@ -38,16 +39,7 @@ function localResults(
     const friend = friends.find((f) => f.address === address);
     return [friend ? friendOption(friend) : { address, isFriend: false }];
   }
-  const term = query.toLowerCase();
-  return friends
-    .filter(
-      (f) =>
-        f.nickname?.toLowerCase().includes(term) ||
-        f.envoiName?.toLowerCase().includes(term) ||
-        f.address.toLowerCase().includes(term)
-    )
-    .slice(0, 5)
-    .map(friendOption);
+  return matchingFriends(friends, query).map(friendOption);
 }
 
 async function searchNames(
