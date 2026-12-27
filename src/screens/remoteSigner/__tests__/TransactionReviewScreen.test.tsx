@@ -582,30 +582,49 @@ describe('a transaction for a network the signer does not know', () => {
   });
 });
 
+it('calls a request an atomic group only when it is one complete group', async () => {
+  const pay = (amount: number) =>
+    algosdk.makePaymentTxnWithSuggestedParamsFromObject({
+      sender: manager,
+      receiver: reserve,
+      amount,
+      suggestedParams: PARAMS,
+    });
+  const requestFor = (txns: algosdk.Transaction[]) => ({
+    txns: txns.map((txn) => ({ b: b64(txn) })),
+  });
+
+  mockRequest = requestFor([pay(1), pay(2)]);
+  const view = await render(<TransactionReviewScreen />);
+  expect(view.getByText('2 transactions in this request')).toBeVisible();
+  expect(view.queryByText(/^Atomic Group/)).toBeNull();
+
+  const group = algosdk.assignGroupID([pay(1), pay(2), pay(3)]);
+  mockRequest = requestFor(group.slice(0, 2));
+  await view.rerender(<TransactionReviewScreen />);
+  expect(view.getByText('2 transactions in this request')).toBeVisible();
+  expect(view.queryByText(/^Atomic Group/)).toBeNull();
+
+  mockRequest = requestFor(algosdk.assignGroupID([pay(1), pay(2)]));
+  await view.rerender(<TransactionReviewScreen />);
+  expect(view.getByText('Atomic Group: 2 transactions')).toBeVisible();
+});
+
 it('keeps the glass review of a grouped payment and app call complete through rejection and signing', async () => {
-  mockRequest = {
-    txns: [
-      {
-        b: b64(
-          algosdk.makePaymentTxnWithSuggestedParamsFromObject({
-            sender: manager,
-            receiver: reserve,
-            amount: 12345678n,
-            suggestedParams: PARAMS,
-          })
-        ),
-      },
-      {
-        b: b64(
-          algosdk.makeApplicationNoOpTxnFromObject({
-            sender: manager,
-            appIndex: 123456789n,
-            suggestedParams: PARAMS,
-          })
-        ),
-      },
-    ],
-  };
+  const group = algosdk.assignGroupID([
+    algosdk.makePaymentTxnWithSuggestedParamsFromObject({
+      sender: manager,
+      receiver: reserve,
+      amount: 12345678n,
+      suggestedParams: PARAMS,
+    }),
+    algosdk.makeApplicationNoOpTxnFromObject({
+      sender: manager,
+      appIndex: 123456789n,
+      suggestedParams: PARAMS,
+    }),
+  ]);
+  mockRequest = { txns: group.map((txn) => ({ b: b64(txn) })) };
   const screen = await render(<TransactionReviewScreen />);
   for (const text of [
     'Atomic Group: 2 transactions',
