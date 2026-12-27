@@ -1335,7 +1335,7 @@ describe('cover start gate (TASK-518 U3d-9)', () => {
       if (gate === false)
         expect(controller.getState()).toMatchObject({
           state: 'authenticating',
-          pinAttempts: 0,
+          pinRefused: false,
           error: null,
         });
     }
@@ -1482,7 +1482,7 @@ describe('choke-point cover gate (U3d-10)', () => {
       expect(mockSignTransaction).toHaveBeenCalledTimes(cover ? 0 : 1);
       expect(controller.getState()).toMatchObject({
         state: cover ? 'authenticating' : 'signing',
-        pinAttempts: 0,
+        pinRefused: false,
         error: null,
       });
       if (cover) {
@@ -1600,7 +1600,7 @@ describe('a PIN check that could not read the stored PIN', () => {
   });
   afterEach(() => check.mockRestore());
 
-  it('is not an attempt: 5 of them lock nothing, and a wrong PIN then counts from the first', async () => {
+  it('stays distinct from a refusal across repeated checks and new flows', async () => {
     const controller = new TransactionAuthController();
     await initFlow(controller);
     const seen: boolean[] = [];
@@ -1609,8 +1609,7 @@ describe('a PIN check that could not read the stored PIN', () => {
       expect(await controller.authenticateWithPin('123456')).toBe(false);
       expect(controller.getState()).toMatchObject({
         pinUnreadable: true,
-        pinAttempts: 0,
-        isLocked: false,
+        pinRefused: false,
         state: 'authenticating',
         error: null,
       });
@@ -1624,24 +1623,23 @@ describe('a PIN check that could not read the stored PIN', () => {
     expect(await controller.authenticateWithPin('000000')).toBe(false);
     expect(controller.getState()).toMatchObject({
       pinUnreadable: false,
-      pinAttempts: 1,
-      isLocked: false,
-      error: new Error('Incorrect PIN. 4 attempts remaining.'),
+      pinRefused: true,
+      error: new Error('Incorrect PIN. Try again.'),
     });
 
-    // An earlier wrong PIN stays counted.
+    // An unreadable check clears the previous refusal.
     check.mockResolvedValue('unreadable');
     await controller.authenticateWithPin('123456');
     expect(controller.getState()).toMatchObject({
       pinUnreadable: true,
-      pinAttempts: 1,
+      pinRefused: false,
     });
 
     // A new flow starts clean.
     await initFlow(controller);
     expect(controller.getState()).toMatchObject({
       pinUnreadable: false,
-      pinAttempts: 0,
+      pinRefused: false,
     });
     expect(mockSignTransaction).not.toHaveBeenCalled();
   });
@@ -1716,7 +1714,7 @@ describe('PIN verification belongs to its request (U3d-10)', () => {
     }
   );
   it.each([true, false])(
-    'DEFECT: a wrong PIN result after cancel (cancelled=true) changes no controller state; the live twin (cancelled=false) counts and locks out. Proves the controller counter only: the wallet-wide throttle lives in verifyPin and is not exercised with this mock',
+    'a wrong PIN is reported only for the live request (canceled=%s)',
     async (cancelled) => {
       jest.useFakeTimers();
       try {
@@ -1726,7 +1724,6 @@ describe('PIN verification belongs to its request (U3d-10)', () => {
           reviewGrantKey: undefined,
           pin: undefined,
         });
-        (controller as any).currentState.pinAttempts = 4;
         let finish!: (valid: boolean) => void;
         mockASS.verifyPin.mockImplementationOnce(
           () =>
@@ -1752,16 +1749,8 @@ describe('PIN verification belongs to its request (U3d-10)', () => {
           expect(jest.getTimerCount()).toBe(timers);
           expect((controller as any).currentRequest).toBeNull();
         } else {
-          expect(controller.getState()).toMatchObject({
-            pinAttempts: 5,
-            isLocked: true,
-          });
-          expect(jest.getTimerCount()).toBe(timers + 1);
-          await jest.advanceTimersByTimeAsync(30000);
-          expect(controller.getState()).toMatchObject({
-            pinAttempts: 0,
-            isLocked: false,
-          });
+          expect(controller.getState().pinRefused).toBe(true);
+          expect(jest.getTimerCount()).toBe(timers);
         }
         expect(mockSignTransaction).not.toHaveBeenCalled();
         unsubscribe();

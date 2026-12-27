@@ -52,6 +52,8 @@ import {
 } from '@/types/remoteSigner';
 import { hapticNotify } from '@/utils/haptics';
 import { redactError } from '@/utils/logRedaction';
+import { usePinThrottle } from '@/hooks/usePinThrottle';
+import { pinLockedText, pinRefusedText } from '@/utils/pinThrottleText';
 import { pinUnreadableText } from '@/utils/pinUnreadable';
 import {
   PENDING_TRANSACTION_ALERT,
@@ -94,6 +96,15 @@ export default function UnifiedTransactionAuthModal({
   const [authState, setAuthState] = useState<TransactionAuthState_Interface>(
     controller.getState()
   );
+  // Use bottom sheet style for standard PIN/biometric auth, centered modal for other flows
+  const useBottomSheet =
+    authState.state === 'authenticating' &&
+    !authState.isLedgerFlow &&
+    !authState.isRemoteSignerFlow;
+  const { locked, msLeft, attemptsRemaining, refresh } = usePinThrottle(
+    visible && !covered && useBottomSheet
+  );
+
   // The typed PIN digits or passphrase.
   const [pin, setPin] = useState('');
   const [isVerifying, setIsVerifying] = useState(false);
@@ -296,11 +307,7 @@ export default function UnifiedTransactionAuthModal({
   }, [authState.state, authState.result, onComplete]);
 
   const handleNumberPress = (number: string) => {
-    if (
-      authState.isLocked ||
-      pin.length >= 6 ||
-      authState.state !== 'authenticating'
-    )
+    if (locked || pin.length >= 6 || authState.state !== 'authenticating')
       return;
 
     const newPin = pin + number;
@@ -312,7 +319,7 @@ export default function UnifiedTransactionAuthModal({
   };
 
   const handleBackspace = () => {
-    if (authState.isLocked || authState.state !== 'authenticating') return;
+    if (locked || authState.state !== 'authenticating') return;
     setPin(pin.slice(0, -1));
   };
 
@@ -323,10 +330,11 @@ export default function UnifiedTransactionAuthModal({
       // A right PIN can still come back to PIN entry with an error, when the
       // signer could not use it to read the key. Six typed digits would block a
       // new one.
-      const { state, error } = controller.getState();
+      const { state, error, pinRefused } = controller.getState();
       if (!success || (state === 'authenticating' && error)) {
         setPin('');
         hapticNotify('error');
+        if (pinRefused) await refresh();
       }
     } catch (error) {
       console.error('PIN authentication error:', redactError(error));
@@ -340,7 +348,7 @@ export default function UnifiedTransactionAuthModal({
   const handlePassphraseSubmit = () => {
     if (
       isCovered() ||
-      authState.isLocked ||
+      locked ||
       authState.state !== 'authenticating' ||
       isVerifying ||
       pin.length === 0 ||
@@ -569,20 +577,14 @@ export default function UnifiedTransactionAuthModal({
       key="bio"
       style={style}
       onPress={handleBiometricAuth}
-      disabled={
-        isVerifying ||
-        authState.isLocked ||
-        authState.state !== 'authenticating'
-      }
+      disabled={isVerifying || authState.state !== 'authenticating'}
       accessibilityRole="button"
       accessibilityLabel="Use biometrics"
     >
       <Ionicons
         name="finger-print"
         size={28}
-        color={
-          authState.isLocked ? theme.colors.textMuted : theme.colors.primaryDark
-        }
+        color={theme.colors.primaryDark}
       />
     </TouchableOpacity>
   );
@@ -614,9 +616,7 @@ export default function UnifiedTransactionAuthModal({
                     key={key}
                     style={styles.keypadButton}
                     onPress={handleBackspace}
-                    disabled={
-                      authState.isLocked || authState.state !== 'authenticating'
-                    }
+                    disabled={locked || authState.state !== 'authenticating'}
                     accessibilityRole="button"
                     accessibilityLabel="Delete last digit"
                   >
@@ -624,9 +624,7 @@ export default function UnifiedTransactionAuthModal({
                       name="backspace-outline"
                       size={24}
                       color={
-                        authState.isLocked
-                          ? theme.colors.textMuted
-                          : theme.colors.text
+                        locked ? theme.colors.textMuted : theme.colors.text
                       }
                     />
                   </TouchableOpacity>
@@ -638,14 +636,12 @@ export default function UnifiedTransactionAuthModal({
                   key={key}
                   style={styles.keypadButton}
                   onPress={() => handleNumberPress(key)}
-                  disabled={
-                    authState.isLocked || authState.state !== 'authenticating'
-                  }
+                  disabled={locked || authState.state !== 'authenticating'}
                 >
                   <Text
                     style={[
                       styles.keypadButtonText,
-                      authState.isLocked && styles.numberTextDisabled,
+                      locked && styles.numberTextDisabled,
                     ]}
                     maxFontSizeMultiplier={
                       KEYPAD_DIGIT_MAX_FONT_SIZE_MULTIPLIER
@@ -664,7 +660,7 @@ export default function UnifiedTransactionAuthModal({
 
   const renderPassphraseInput = () => {
     const blocked =
-      authState.isLocked || isVerifying || authState.state !== 'authenticating';
+      locked || isVerifying || authState.state !== 'authenticating';
     const submitDisabled = blocked || pin.length === 0;
     return (
       <View
@@ -980,20 +976,7 @@ export default function UnifiedTransactionAuthModal({
 
         // Standard PIN/biometric now uses bottom sheet, so this shouldn't be reached
         // Keep as fallback just in case
-        return (
-          <>
-            {renderCredentialInput()}
-
-            {authState.isLocked && (
-              <View style={styles.lockoutContainer}>
-                <Text style={styles.lockoutText}>
-                  Authentication temporarily locked due to too many failed
-                  attempts
-                </Text>
-              </View>
-            )}
-          </>
-        );
+        return renderCredentialInput();
 
       case 'signing':
         // Remote signer uses the same content rendering for signing state
@@ -1302,12 +1285,6 @@ export default function UnifiedTransactionAuthModal({
     );
   };
 
-  // Use bottom sheet style for standard PIN/biometric auth, centered modal for other flows
-  const useBottomSheet =
-    authState.state === 'authenticating' &&
-    !authState.isLedgerFlow &&
-    !authState.isRemoteSignerFlow;
-
   return (
     <Modal
       visible={visible && !covered}
@@ -1390,19 +1367,17 @@ export default function UnifiedTransactionAuthModal({
                     style={styles.verifying}
                   />
                 )}
-                {authState.isLocked ? (
+                {locked ? (
                   <WholeWordText style={styles.bottomSheetError}>
-                    Too many attempts. Try again in 30 seconds.
+                    {pinLockedText(secretNoun, msLeft)}
                   </WholeWordText>
                 ) : authState.pinUnreadable ? (
                   <WholeWordText style={styles.bottomSheetError}>
                     {pinUnreadableText(secretNoun)}
                   </WholeWordText>
-                ) : authState.pinAttempts > 0 ? (
+                ) : authState.pinRefused && !isVerifying ? (
                   <WholeWordText style={styles.bottomSheetError}>
-                    Incorrect {secretNoun}.{' '}
-                    {authState.maxPinAttempts - authState.pinAttempts} attempts
-                    remaining.
+                    {pinRefusedText(secretNoun, attemptsRemaining)}
                   </WholeWordText>
                 ) : null}
                 {renderCredentialInput()}
@@ -1433,14 +1408,6 @@ export default function UnifiedTransactionAuthModal({
               </ScrollView>
 
               {renderButtons()}
-
-              {authState.pinAttempts > 0 &&
-                authState.state === 'authenticating' && (
-                  <Text style={styles.attemptsText}>
-                    Failed attempts: {authState.pinAttempts}/
-                    {authState.maxPinAttempts}
-                  </Text>
-                )}
             </>
           )}
         </View>
@@ -1767,18 +1734,6 @@ const createStyles = (theme: Theme) =>
       lineHeight: 20,
     },
 
-    // Lockout
-    lockoutContainer: {
-      marginBottom: theme.spacing.lg,
-      paddingHorizontal: theme.spacing.sm,
-    },
-    lockoutText: {
-      fontSize: 12,
-      color: theme.colors.error,
-      textAlign: 'center',
-      lineHeight: 16,
-    },
-
     // Buttons
     buttonContainer: {
       marginTop: theme.spacing.lg,
@@ -1818,14 +1773,6 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.buttonText,
       fontSize: 16,
       fontWeight: '600',
-    },
-
-    // Attempts
-    attemptsText: {
-      fontSize: 12,
-      color: theme.colors.error,
-      textAlign: 'center',
-      marginTop: theme.spacing.sm,
     },
 
     // Remote signer styles

@@ -27,6 +27,10 @@ jest.mock('@/services/secure/keyManager', () => ({
 jest.mock('@/services/secure', () => ({
   AccountSecureStorage: {
     getCredentialSource: jest.fn(async () => 'pin'),
+    getPinThrottleState: jest.fn(async () => ({
+      lockedUntil: null,
+      attemptsRemaining: 5,
+    })),
     verifyPin: jest.fn(),
     checkPin: require('@/__tests__/fixtures/checkPinMock').checkPinMock,
   },
@@ -185,6 +189,10 @@ it('reads the key once, after a correct PIN, and shows the QR', async () => {
 it('reads nothing after a wrong PIN and keeps the prompt open', async () => {
   verifyPin.mockResolvedValue(false);
   const view = await openPrompt();
+  jest.mocked(AccountSecureStorage.getPinThrottleState).mockResolvedValueOnce({
+    lockedUntil: null,
+    attemptsRemaining: 4,
+  });
   await enterPin(view);
   expect(Alert.alert).toHaveBeenCalledWith(
     'Incorrect PIN',
