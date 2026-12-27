@@ -8,6 +8,7 @@ import React, {
   useState,
   useMemo,
   useEffect,
+  useLayoutEffect,
   useRef,
   useSyncExternalStore,
 } from 'react';
@@ -437,7 +438,10 @@ export function ConnectReview({
       setAccounts(signableAccounts);
       // Keep any edits, including ones made while the checks were running.
       if (!selectionEdited.current) {
-        setChosenAccountIds(new Set(signableAccounts.map(({ id }) => id)));
+        const eligibleIds = signableAccounts.map(({ id }) => id);
+        setChosenAccountIds(
+          (previous) => new Set([...previous, ...eligibleIds])
+        );
       }
     } catch (error) {
       if (current !== generation.current) return;
@@ -460,9 +464,9 @@ export function ConnectReview({
     }
   };
 
-  // The post-quantum warning's Continue runs the latest handleApprove, so
-  // every check reruns on the current state.
-  const handleApproveRef = useRef<() => Promise<void>>(async () => {});
+  const continueApprovalRef = useRef<
+    (shown: Map<string, Set<string>>) => Promise<void>
+  >(async () => {});
   /**
    * Read after an await, when this render's values may be stale: the
    * proposal closed (the app went to the background, or it was decided), or
@@ -504,6 +508,14 @@ export function ConnectReview({
       // The read awaited: show nothing if the proposal closed or the app
       // locked meanwhile.
       if (closedOrLocked()) return false;
+      // Accounts can reload behind the warning. Continue must only share
+      // the accounts and networks shown when Connect was tapped.
+      const shown = new Map(
+        selectedEligibility.map(({ account, eligibleChains }) => [
+          account.id,
+          new Set(eligibleChains),
+        ])
+      );
       Alert.alert(
         POST_QUANTUM_DAPP_WARNING_TITLE,
         POST_QUANTUM_DAPP_WARNING_BODY,
@@ -515,7 +527,7 @@ export function ConnectReview({
               if (decidedRef.current) return;
               void (async () => {
                 await acknowledgePostQuantumDappWarning();
-                await handleApproveRef.current();
+                await continueApprovalRef.current(shown);
               })();
             },
           },
@@ -632,8 +644,19 @@ export function ConnectReview({
     }
   };
 
-  useEffect(() => {
-    handleApproveRef.current = handleApprove;
+  useLayoutEffect(() => {
+    continueApprovalRef.current = async (shown) => {
+      const unchanged =
+        shown.size === selectedEligibility.length &&
+        selectedEligibility.every(({ account, eligibleChains }) => {
+          const chains = shown.get(account.id);
+          return (
+            chains?.size === eligibleChains.length &&
+            eligibleChains.every((chain) => chains.has(chain))
+          );
+        });
+      if (unchanged) await handleApprove();
+    };
   });
 
   const handleReject = async () => {
@@ -813,10 +836,14 @@ export function ConnectReview({
     selectionNotice = 'Please select at least one account to connect';
   } else if (!probing && missingChains.length > 0) {
     const networks = missingChains.map(chainLabel).join(', ');
-    const checkFailed = eligibility.some(({ errorChains }) =>
-      errorChains.some((chain) => missingChains.includes(chain))
-    );
-    selectionNotice = checkFailed
+    const retryCanHelp = missingChains.some((chain) => {
+      const hasEligibleAccount = eligibility.some(({ eligibleChains }) =>
+        eligibleChains.includes(chain)
+      );
+      const candidates = hasEligibleAccount ? selectedEligibility : eligibility;
+      return candidates.some(({ errorChains }) => errorChains.includes(chain));
+    });
+    selectionNotice = retryCanHelp
       ? `This dApp requires ${networks}, and that check didn't finish. Tap Retry before you connect.`
       : `This dApp requires ${networks}, and none of the selected accounts can sign there.`;
   }
