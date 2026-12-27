@@ -2142,22 +2142,6 @@ export function TransactionReview({
             contentContainerStyle={styles.scrollContent}
             showsVerticalScrollIndicator={false}
           >
-            {walletConnect && (
-              <GlassSurface level={2} style={styles.networkContainer}>
-                <Text style={styles.sectionTitle}>Requested by</Text>
-                <Text style={styles.networkName}>
-                  {safeDappText(walletConnect.dapp?.name) || 'Unknown dApp'}
-                </Text>
-                <Text style={styles.networkCurrency}>{requesterHost}</Text>
-                {/* The unverified notice (v1) below says the same itself. */}
-                {verdict.kind !== 'verified' &&
-                  verdict.kind !== 'unverified' && (
-                    <Text style={styles.requesterDisclaimer}>
-                      The name and address are what the site says about itself.
-                    </Text>
-                  )}
-              </GlassSurface>
-            )}
             {!!verifiedDomain && (
               <NoticeSurface tone="success" style={styles.verifiedRow}>
                 <Ionicons
@@ -2180,6 +2164,22 @@ export function TransactionReview({
                   setScamAcknowledgedKey(scamAcknowledged ? null : requestKey)
                 }
               />
+            )}
+            {walletConnect && (
+              <GlassSurface level={2} style={styles.networkContainer}>
+                <Text style={styles.sectionTitle}>Requested by</Text>
+                <Text style={styles.networkName}>
+                  {safeDappText(walletConnect.dapp?.name) || 'Unknown dApp'}
+                </Text>
+                <Text style={styles.networkCurrency}>{requesterHost}</Text>
+                {/* The unverified notice (v1) above says the same itself. */}
+                {verdict.kind !== 'verified' &&
+                  verdict.kind !== 'unverified' && (
+                    <Text style={styles.requesterDisclaimer}>
+                      The name and address are what the site says about itself.
+                    </Text>
+                  )}
+              </GlassSurface>
             )}
             {walletConnect?.ref && (
               <RequestAgeLabel requestRef={walletConnect.ref} />
