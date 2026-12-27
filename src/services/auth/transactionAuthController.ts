@@ -447,7 +447,6 @@ export class TransactionAuthController {
         ledgerStatus: 'ready',
         ledgerError: null,
       });
-      this.releaseFlowDiscovery();
       await this.maybeStartSigningIfReady();
     } catch (error) {
       if (generation !== this.cancelledFlowGeneration) return;
