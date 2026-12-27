@@ -268,6 +268,7 @@ describe('algorandUri', () => {
           buildUri('voi', VALID_ADDRESS, { asset: bad })
         );
         expect(parsed!.params.asset).toBeUndefined();
+        expect(parsed!.isValid).toBe(false);
       }
     });
   });

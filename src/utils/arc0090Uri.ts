@@ -8,6 +8,7 @@ import {
 import { canonicalAddress } from '@/utils/canonicalAddress';
 import { NetworkId } from '@/types/network';
 import { redactAddress } from '@/utils/logRedaction';
+import { hasValidPaymentAsset, splitQuery } from '@/utils/uriQuery';
 
 // =============================================================================
 // Types
@@ -184,7 +185,7 @@ export function getArc0090UriType(uri: string): Arc0090UriType | null {
     }
 
     // Check query params for transaction types
-    const [, queryString] = remainder.split('?');
+    const [, queryString] = splitQuery(remainder);
     if (queryString) {
       const params = new URLSearchParams(queryString);
       const type = params.get('type');
@@ -325,7 +326,7 @@ function parsePaymentUri(uri: string): Arc0090PaymentUri | null {
   const { scheme, network, remainder, fragment } = parseSchemeAndAuthority(uri);
 
   // Split address and query params
-  const [addressPart, queryString] = remainder.split('?');
+  const [addressPart, queryString] = splitQuery(remainder);
 
   // Parse query parameters
   const params: Arc0090PaymentUri['params'] = {};
@@ -342,12 +343,12 @@ function parsePaymentUri(uri: string): Arc0090PaymentUri | null {
       }
     }
 
+    if (!hasValidPaymentAsset(searchParams)) {
+      console.warn('Invalid asset ID in payment URI');
+      return null;
+    }
     if (searchParams.has('asset')) {
-      const asset = searchParams.get('asset')!;
-      // Validate asset ID is a non-negative integer
-      if (/^\d+$/.test(asset)) {
-        params.asset = asset;
-      }
+      params.asset = searchParams.get('asset')!;
     }
 
     if (searchParams.has('label')) {
@@ -395,7 +396,7 @@ function parseKeyregUri(uri: string): Arc0090KeyregUri | null {
   const { scheme, network, remainder, fragment } = parseSchemeAndAuthority(uri);
 
   // Split address and query params
-  const [addressPart, queryString] = remainder.split('?');
+  const [addressPart, queryString] = splitQuery(remainder);
 
   const address = canonicalAddress(addressPart);
   if (!address) {
@@ -487,7 +488,7 @@ function parseApplUri(uri: string): Arc0090ApplUri | null {
   const { scheme, network, remainder, fragment } = parseSchemeAndAuthority(uri);
 
   // Split address and query params
-  const [addressPart, queryString] = remainder.split('?');
+  const [addressPart, queryString] = splitQuery(remainder);
 
   const address = addressPart ? canonicalAddress(addressPart) : ZERO_ADDRESS;
   if (!address) {
@@ -578,7 +579,7 @@ function parseAppQueryUri(uri: string): Arc0090AppQueryUri | null {
   }
 
   const pathAfterApp = remainder.slice(4);
-  const [appIdStr, queryString] = pathAfterApp.split('?');
+  const [appIdStr, queryString] = splitQuery(pathAfterApp);
 
   // Validate app ID
   if (!/^\d+$/.test(appIdStr)) {
@@ -639,7 +640,7 @@ function parseAssetQueryUri(uri: string): Arc0090AssetQueryUri | null {
   }
 
   const pathAfterAsset = remainder.slice(6);
-  const [assetIdStr, queryString] = pathAfterAsset.split('?');
+  const [assetIdStr, queryString] = splitQuery(pathAfterAsset);
 
   // Validate asset ID
   if (!/^\d+$/.test(assetIdStr)) {
