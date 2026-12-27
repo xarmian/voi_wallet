@@ -20,7 +20,7 @@ export interface AnimatedQRConfig {
   maxFragmentLength?: number;
   /** Frames per second for animation (default: 4) */
   fps?: number;
-  /** Minimum number of frames to generate (default: calculated from data size) */
+  /** Minimum number of frames to generate for multipart codes */
   minFragments?: number;
 }
 
@@ -88,36 +88,25 @@ export class AnimatedQRService {
     const dataBytes = encoder.encode(data);
     const originalSize = dataBytes.length;
 
-    // Check if we need animated QR
-    if (originalSize <= REMOTE_SIGNER_CONSTANTS.SINGLE_QR_MAX_BYTES) {
-      // Single QR is sufficient - return as single UR frame
-      // Use UR.fromBuffer which properly CBOR-encodes the data
-      const ur = UR.fromBuffer(Buffer.from(dataBytes));
-      const singleEncoder = new UREncoder(ur, maxFragmentLength, 0, 1);
+    const ur = UR.fromBuffer(Buffer.from(dataBytes));
+    const urEncoder = new UREncoder(ur, maxFragmentLength, 0, 10);
+
+    // Count parts after CBOR encoding so a static code never omits a part.
+    const { fragmentsLength } = urEncoder;
+    if (fragmentsLength === 1) {
       return {
         isAnimated: false,
         frameCount: 1,
-        frames: [singleEncoder.nextPart().toUpperCase()],
+        frames: [urEncoder.nextPart().toUpperCase()],
         fps,
         originalSize,
       };
     }
 
-    // Create UR from data - use fromBuffer to properly CBOR-encode
-    const ur = UR.fromBuffer(Buffer.from(dataBytes));
-
-    // Create fountain encoder
-    // UREncoder(ur, maxFragmentLength, firstSeqNum, minFragmentLength)
-    // minFragmentLength must be > 0, use 10 as a reasonable minimum
-    const urEncoder = new UREncoder(ur, maxFragmentLength, 0, 10);
-
-    // Calculate how many frames we need
-    // Fountain codes are rateless, but we want enough redundancy
-    const baseFragments = Math.ceil(originalSize / maxFragmentLength);
     // Add 50% redundancy for reliability
     const targetFrames = Math.max(
       config?.minFragments ?? 0,
-      Math.ceil(baseFragments * 1.5)
+      Math.ceil(fragmentsLength * 1.5)
     );
 
     // Generate frames
