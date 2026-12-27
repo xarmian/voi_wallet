@@ -52,11 +52,6 @@ describe('NetworkService off-balance-path calls are bounded (TASK-448)', () => {
   type Outcome = { rejects: string } | { resolves: unknown };
   const rows: [string, (s: NetworkService) => Promise<unknown>, Outcome][] = [
     [
-      'getTransactionHistory',
-      (s) => s.getTransactionHistory(ADDRESS),
-      { rejects: 'transaction history timed out' },
-    ],
-    [
       'getAssetTransactionHistory (payments)',
       (s) => s.getAssetTransactionHistory(ADDRESS, 0),
       { rejects: 'payment transaction history timed out' },

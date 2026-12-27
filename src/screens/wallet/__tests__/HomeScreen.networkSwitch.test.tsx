@@ -427,7 +427,7 @@ import HomeScreen from '../HomeScreen';
 // The store's own loader, for the tests that let a load run.
 const loadAccountBalance = useWalletStore.getState().loadAccountBalance;
 const mockLoadAccountBalance = jest.fn(async () => {});
-const mockLoadAccountTransactions = jest.fn(async () => {});
+const mockLoadAllTransactions = jest.fn(async () => {});
 const account = {
   id: 'acc-1',
   address: 'A'.repeat(58),
@@ -470,14 +470,10 @@ beforeEach(() => {
         isLoading: false,
         lastError: null,
         balanceError: null,
-        transactionsError: null,
-        recentTransactions: [],
-        recentTransactionsScope: null,
+        transactionLists: {},
         isBalanceLoading: false,
         isBackgroundRefreshing: false,
         balanceLastUpdated: 1,
-        isTransactionsLoading: false,
-        transactionsLoadScope: null,
         envoiName: null,
         isEnvoiLoading: false,
         balanceNetworkId: VOI as NetworkId,
@@ -499,7 +495,7 @@ beforeEach(() => {
       },
     } as never,
     loadAccountBalance: mockLoadAccountBalance,
-    loadAccountTransactions: mockLoadAccountTransactions,
+    loadAllTransactions: mockLoadAllTransactions,
     loadEnvoiName: jest.fn(async () => {}),
   });
 });
@@ -510,7 +506,7 @@ it('reloads the balance and history when the network changes', async () => {
   await flush();
   expect(mockLoadAccountBalance).toHaveBeenCalledWith('acc-1');
   mockLoadAccountBalance.mockClear();
-  mockLoadAccountTransactions.mockClear();
+  mockLoadAllTransactions.mockClear();
 
   await act(async () => {
     useNetworkStore.setState({ currentNetwork: ALGO as NetworkId });
@@ -518,7 +514,7 @@ it('reloads the balance and history when the network changes', async () => {
   await flush();
 
   expect(mockLoadAccountBalance).toHaveBeenCalledWith('acc-1');
-  expect(mockLoadAccountTransactions).toHaveBeenCalledWith('acc-1');
+  expect(mockLoadAllTransactions).toHaveBeenCalledWith('acc-1');
 });
 
 it('lists the active network’s assets, with no combined view', async () => {

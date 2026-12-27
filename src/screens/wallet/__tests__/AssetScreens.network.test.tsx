@@ -34,6 +34,13 @@ jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({ navigate: mockNavigate, goBack: jest.fn() }),
 }));
 jest.mock('@/store/walletStore', () => ({
+  EMPTY_TRANSACTION_LIST: {
+    transactions: [],
+    isLoading: false,
+    error: null,
+    hasMore: false,
+    isLoadingMore: false,
+  },
   assetTransactionsScope: (id: number) => `${id}_asa`,
   useWalletStore: (selector: (state: unknown) => unknown) =>
     selector({
@@ -155,7 +162,7 @@ beforeEach(() => {
   mockSwapEnabled = false;
   mockIsSwapAvailable.mockReturnValue(false);
   mockBalanceView = { balance: mockBalance };
-  mockState = { recentTransactions: [], isTransactionsLoading: false };
+  mockState = { transactionLists: {} };
   mockGetAccount.mockResolvedValue(mockAccounts[0]);
 });
 
@@ -348,18 +355,24 @@ describe('history amounts', () => {
       balance: { ...mockBalance, assets, tokensUnavailable: !assets.length },
     };
     mockState = {
-      isTransactionsLoading: false,
-      recentTransactionsScope: '7_asa',
-      recentTransactions: [
-        {
-          id: 'TX',
-          type: 'asset-transfer',
-          from: 'OTHER',
-          to: 'ADDR',
-          amount: 1500000n,
-          timestamp: 1,
+      transactionLists: {
+        '7_asa': {
+          isLoading: false,
+          error: null,
+          hasMore: false,
+          isLoadingMore: false,
+          transactions: [
+            {
+              id: 'TX',
+              type: 'asset-transfer',
+              from: 'OTHER',
+              to: 'ADDR',
+              amount: 1500000n,
+              timestamp: 1,
+            },
+          ],
         },
-      ],
+      },
     };
     const screen = await render(<AssetDetailScreen />);
     await act(async () => {});

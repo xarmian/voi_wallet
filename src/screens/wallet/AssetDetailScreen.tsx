@@ -32,6 +32,7 @@ import { AccountBalance, TransactionInfo, AssetBalance } from '@/types/wallet';
 import { useAuth } from '@/contexts/AuthContext';
 import {
   assetTransactionsScope,
+  EMPTY_TRANSACTION_LIST,
   useWalletStore,
   useAccountState,
   useAccountBalance,
@@ -97,8 +98,6 @@ interface AssetDetailRouteParams {
   networkId?: string;
 }
 
-// Stable empty reference so a scope mismatch does not churn list identity.
-const EMPTY_TRANSACTIONS: TransactionInfo[] = [];
 /** Shown for a held token without a usable price, as in the asset list. */
 const NO_PRICE = '--';
 
@@ -136,7 +135,6 @@ function AssetDetailContent() {
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [optingOut, setOptingOut] = useState(false);
   const [isSwappable, setIsSwappable] = useState(false);
-  const loadMoreInFlightRef = React.useRef(false);
   const route = useRoute();
   const navigation = useNavigation<NativeStackNavigationProp<any>>();
   const isSwapEnabled = useIsSwapEnabled();
@@ -146,10 +144,6 @@ function AssetDetailContent() {
   const currentNetwork = useCurrentNetwork();
 
   const { updateActivity } = useAuth();
-  // NOTE: `loadAllTransactions` / `loadMoreTransactions` used to be selected
-  // here too. They were left behind by the FlatList conversion (TASK-39) and
-  // were never called — dead store subscriptions that re-rendered the screen
-  // for nothing. This screen paginates via `loadMoreAssetTransactions`.
   const loadAssetTransactions = useWalletStore(
     (state) => state.loadAssetTransactions
   );
@@ -164,14 +158,7 @@ function AssetDetailContent() {
   const allAccounts = useAccounts();
   const currentAccount = allAccounts.find((acc) => acc.id === accountId);
 
-  // Distinguishes "this screen has not fetched yet" from "this asset has no
-  // activity". The scope gate below starts the list empty, and the store only
-  // flips `isTransactionsLoading` after an await, so without this the
-  // definitive empty state would flash before the fetch even registers.
-  //
-  // Stored as the resource that was attempted rather than a boolean, and
-  // compared during render: resetting a boolean from an effect would leave one
-  // frame in which a newly-selected asset still looked "already loaded".
+  // Suppress the empty state until this asset's first load settles.
   const [attemptedLoadKey, setAttemptedLoadKey] = useState<string | null>(null);
 
   // Check if the token is swappable on the active network's swap provider
@@ -421,19 +408,6 @@ function AssetDetailContent() {
   const usdValue =
     assetId === 0 ? calculateNativeUsdValue() : calculateAssetUsdValue();
 
-  const getFilteredTransactions = (scope: string) => {
-    // Transactions from the wallet store. The store keeps ONE array
-    // shared with the account-wide history, so only read it while it actually
-    // holds THIS asset's transactions — otherwise Home's account-wide history
-    // would render here as if it were the asset's, and a failed asset fetch
-    // would look like a partially-successful one (TASK-40).
-    // Transactions are already filtered by the NetworkService at the API level
-    // when the scope matches, so no client-side filtering is needed.
-    return accountState.recentTransactionsScope === scope
-      ? accountState.recentTransactions || []
-      : EMPTY_TRANSACTIONS;
-  };
-
   // Tokens arrived since the balance on screen was read, so load it again.
   const showAssetNotEmpty = () => {
     void loadAccountBalance(accountId, true);
@@ -581,49 +555,35 @@ function AssetDetailContent() {
     : asset?.imageUrl;
   if (failedUrl && failedUrl !== imageUrl) setFailedUrl(undefined);
   const assetKey = assetTransactionsScope(assetId, isArc200);
-  const pagination = accountState.assetTransactionsPagination?.[assetKey];
-
-  const filteredTransactions = getFilteredTransactions(assetKey);
+  const {
+    transactions: assetTransactions,
+    isLoading,
+    error: transactionError,
+    hasMore,
+    isLoadingMore,
+  } = accountState.transactionLists?.[assetKey] ?? EMPTY_TRANSACTION_LIST;
   const counterpartyAddresses = React.useMemo(
     () =>
-      filteredTransactions.map((tx) =>
+      assetTransactions.map((tx) =>
         tx.from === currentAccount?.address ? tx.to : tx.from
       ),
-    [filteredTransactions, currentAccount?.address]
+    [assetTransactions, currentAccount?.address]
   );
   const names = useAddressNames(counterpartyAddresses);
 
-  const isLoadingTransactions =
-    !hasAttemptedLoad || accountState.isTransactionsLoading;
+  const isLoadingTransactions = !hasAttemptedLoad || isLoading;
 
   const handleLoadMore = React.useCallback(() => {
-    // The store only flips `isLoadingMore` after an await, so guard on an
-    // in-flight ref as well — otherwise two `onEndReached` events fired in the
-    // same tick would both pass the store-side check and double-fetch a page.
-    if (loadMoreInFlightRef.current) {
-      return;
-    }
-
-    if (!pagination || !pagination.hasMore || pagination.isLoadingMore) {
-      return;
-    }
-
-    loadMoreInFlightRef.current = true;
-    void loadMoreAssetTransactions(accountId, assetId, isArc200).finally(() => {
-      loadMoreInFlightRef.current = false;
-    });
-  }, [assetId, accountId, pagination, isArc200, loadMoreAssetTransactions]);
-
-  // The store error, only when it belongs to THIS asset — the account-wide
-  // history loader writes into the same field, and rendering its failure here
-  // would blame the wrong list (TASK-40).
-  const transactionsError =
-    accountState.transactionsError?.scope === assetKey
-      ? accountState.transactionsError.message
-      : null;
-
-  // "Try again" on a failed page loads that page again.
-  const retryMoreTransactions = handleLoadMore;
+    if (!hasMore || isLoadingMore) return;
+    void loadMoreAssetTransactions(accountId, assetId, isArc200);
+  }, [
+    assetId,
+    accountId,
+    hasMore,
+    isLoadingMore,
+    isArc200,
+    loadMoreAssetTransactions,
+  ]);
 
   // Index-suffixed for the same reason as TransactionHistoryScreen: indexer
   // payloads can repeat an id, and duplicate keys drop rows from a FlatList.
@@ -965,47 +925,36 @@ function AssetDetailContent() {
     </>
   );
 
-  // All assets now use assetTransactionsPagination (including native VOI).
-  // Memoized: an unstable component identity makes VirtualizedList remount the
-  // footer/empty subtree on every render.
   const renderListFooter = React.useCallback(() => {
-    // A failed next page used to end pagination silently.
-    if (transactionsError && filteredTransactions.length > 0) {
+    if (transactionError && assetTransactions.length > 0) {
       return (
         <ErrorStateView
           variant="inline"
-          error={transactionsError}
+          error={transactionError.message}
           fallbackMessage="Couldn't load more transactions."
-          onRetry={retryMoreTransactions}
+          onRetry={transactionError.page ? handleLoadMore : loadTransactions}
           style={styles.transactionsFooterError}
           testID="asset-transactions-footer-error"
         />
       );
     }
 
-    return (
-      <ListFooterSpinner
-        visible={!!pagination?.hasMore && !!pagination?.isLoadingMore}
-      />
-    );
+    return <ListFooterSpinner visible={hasMore && isLoadingMore} />;
   }, [
-    pagination?.hasMore,
-    pagination?.isLoadingMore,
-    transactionsError,
-    filteredTransactions.length,
-    retryMoreTransactions,
+    hasMore,
+    isLoadingMore,
+    transactionError,
+    assetTransactions.length,
+    handleLoadMore,
+    loadTransactions,
     styles.transactionsFooterError,
   ]);
 
-  // Never render the "no transactions yet" empty state for a FAILED fetch —
-  // it is indistinguishable from an asset with no activity (TASK-40 / U-03) —
-  // and never for an IN-FLIGHT one either, now that the list is scope-gated and
-  // starts empty until this asset's own transactions land.
   const renderListEmpty = React.useCallback(() => {
-    if (transactionsError) {
+    if (transactionError) {
       return (
         <ErrorStateView
-          error={transactionsError}
+          error={transactionError.message}
           fallbackMessage="Couldn't load transactions for this asset."
           onRetry={loadTransactions}
           style={styles.emptyTransactions}
@@ -1044,7 +993,7 @@ function AssetDetailContent() {
       />
     );
   }, [
-    transactionsError,
+    transactionError,
     tokenUnavailable,
     isLoadingTransactions,
     loadAccountBalance,
@@ -1071,7 +1020,7 @@ function AssetDetailContent() {
             scrollY.set(event.nativeEvent.contentOffset.y);
           }}
           scrollEventThrottle={16}
-          data={filteredTransactions}
+          data={assetTransactions}
           renderItem={renderTransactionItem}
           keyExtractor={keyExtractor}
           contentContainerStyle={tabBar.content(styles.content)}

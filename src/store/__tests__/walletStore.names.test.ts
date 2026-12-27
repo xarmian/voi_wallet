@@ -91,15 +91,11 @@ function setupWallet(avatar?: typeof savedAvatar) {
         isLoading: false,
         lastError: null,
         balanceError: null,
-        transactionsError: null,
-        recentTransactions: [],
-        recentTransactionsScope: null,
+        transactionLists: {},
         isBalanceLoading: false,
         isBackgroundRefreshing: false,
         balanceLastUpdated: 0,
         balanceRefreshStartedAt: 0,
-        isTransactionsLoading: false,
-        transactionsLoadScope: null,
         envoiName: undefined,
         isEnvoiLoading: false,
       },
@@ -267,7 +263,7 @@ describe.each(['single', 'batch'])('%s lookup', (mode) => {
     await act(async () => store().loadEnvoiName('acc-3'));
     expect(store().accountStates['acc-3']).toMatchObject({
       envoiNameFailed: true,
-      recentTransactions: [],
+      transactionLists: {},
     });
     jest.mocked(console.error).mockRestore();
   });

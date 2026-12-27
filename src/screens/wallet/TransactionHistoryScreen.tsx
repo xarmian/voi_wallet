@@ -1,13 +1,7 @@
 import { useAddressNames } from '@/hooks/useAddressNames';
 import { useContentWidth } from '@/hooks/useContentWidth';
 import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
-import React, {
-  useState,
-  useEffect,
-  useCallback,
-  useRef,
-  useMemo,
-} from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
@@ -26,6 +20,7 @@ import { TransactionInfo } from '@/types/wallet';
 import { useAuth } from '@/contexts/AuthContext';
 import {
   ALL_TRANSACTIONS_SCOPE,
+  EMPTY_TRANSACTION_LIST,
   useActiveAccount,
   useAccountState,
   useWalletStore,
@@ -44,24 +39,13 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { useCurrentNetwork } from '@/store/networkStore';
 import { redactError } from '@/utils/logRedaction';
 
-// Stable empty reference so a scope mismatch does not churn list identity.
-const EMPTY_TRANSACTIONS: TransactionInfo[] = [];
-
 export default function TransactionHistoryScreen() {
   const tabBar = useTabBarLayout();
   const [refreshing, setRefreshing] = useState(false);
-  // Distinguishes "this screen has not fetched yet" from "the account has no
-  // transactions". Needed because the scope gate below starts the list empty
-  // and the store only flips `isTransactionsLoading` after an await, leaving a
-  // window in which the definitive empty state would otherwise be shown.
-  //
-  // Stored as the account that was attempted rather than a boolean, and
-  // compared during render, so switching accounts cannot leave a frame in
-  // which the new account looks "already loaded".
+  // Suppress the empty state until this account's first load settles.
   const [attemptedAccountId, setAttemptedAccountId] = useState<string | null>(
     null
   );
-  const loadMoreInFlightRef = useRef(false);
   const navigation = useNavigation<NativeStackNavigationProp<any>>();
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
@@ -93,16 +77,14 @@ export default function TransactionHistoryScreen() {
     (state) => state.assetMetadataCache
   );
 
-  // Read the shared `recentTransactions` array only while it holds the
-  // ACCOUNT-WIDE history — AssetDetailScreen loads a single asset's history
-  // into the same array, and rendering that here would be the wrong list.
-  const allTransactions = useMemo(
-    () =>
-      accountState.recentTransactionsScope === ALL_TRANSACTIONS_SCOPE
-        ? accountState.recentTransactions || []
-        : EMPTY_TRANSACTIONS,
-    [accountState.recentTransactionsScope, accountState.recentTransactions]
-  );
+  const {
+    transactions: allTransactions,
+    isLoading,
+    error: transactionError,
+    hasMore,
+    isLoadingMore,
+  } = accountState.transactionLists?.[ALL_TRANSACTIONS_SCOPE] ??
+  EMPTY_TRANSACTION_LIST;
   const counterpartyAddresses = useMemo(
     () =>
       allTransactions
@@ -111,15 +93,6 @@ export default function TransactionHistoryScreen() {
     [allTransactions, activeAccount?.address]
   );
   const names = useAddressNames(counterpartyAddresses);
-
-  // Not the shared `lastError` (every other loader clears it) and not any
-  // transaction error either — only an ACCOUNT-WIDE one. AssetDetailScreen
-  // writes asset-scoped failures into the same field, and rendering those here
-  // would blame the wrong list (TASK-40).
-  const transactionsError =
-    accountState.transactionsError?.scope === ALL_TRANSACTIONS_SCOPE
-      ? accountState.transactionsError.message
-      : null;
 
   // Reload transactions when the active account changes. Keyed on
   // activeAccount?.id — the content-stable slice that scopes the history.
@@ -189,31 +162,13 @@ export default function TransactionHistoryScreen() {
   };
 
   const handleLoadMore = useCallback(async () => {
-    // The store only flips `isLoadingMore` after an await, so guard on an
-    // in-flight ref as well — otherwise two `onEndReached` events fired in the
-    // same tick would both pass the store-side check and double-fetch a page.
-    if (
-      loadMoreInFlightRef.current ||
-      !activeAccount ||
-      !accountState.transactionsPagination?.hasMore ||
-      accountState.transactionsPagination?.isLoadingMore
-    ) {
-      return;
-    }
-
-    loadMoreInFlightRef.current = true;
+    if (!activeAccount || !hasMore || isLoadingMore) return;
     try {
       await loadMoreTransactions(activeAccount.id);
     } catch (error) {
       console.error('Failed to load more transactions:', redactError(error));
-    } finally {
-      loadMoreInFlightRef.current = false;
     }
-  }, [
-    activeAccount,
-    accountState.transactionsPagination,
-    loadMoreTransactions,
-  ]);
+  }, [activeAccount, hasMore, isLoadingMore, loadMoreTransactions]);
 
   const handleTransactionPress = useCallback(
     (transaction: TransactionInfo) => {
@@ -315,14 +270,13 @@ export default function TransactionHistoryScreen() {
   );
 
   const renderFooter = useCallback(() => {
-    // A page that failed to load used to just stop pagination silently.
-    if (transactionsError && allTransactions.length > 0) {
+    if (transactionError && allTransactions.length > 0) {
       return (
         <ErrorStateView
           variant="inline"
-          error={transactionsError}
+          error={transactionError.message}
           fallbackMessage="Couldn't load more transactions."
-          onRetry={handleLoadMore}
+          onRetry={transactionError.page ? handleLoadMore : loadTransactions}
           style={styles.footerError}
           testID="transactions-footer-error"
         />
@@ -331,27 +285,24 @@ export default function TransactionHistoryScreen() {
 
     return (
       <ListFooterSpinner
-        visible={!!accountState.transactionsPagination?.isLoadingMore}
+        visible={isLoadingMore}
         text="Loading more transactions..."
       />
     );
   }, [
-    accountState.transactionsPagination?.isLoadingMore,
-    transactionsError,
+    isLoadingMore,
+    transactionError,
     allTransactions.length,
     handleLoadMore,
+    loadTransactions,
     styles.footerError,
   ]);
 
-  // The core audit finding (U-03): a FAILED fetch used to fall through to the
-  // "No Transactions" empty state, which is indistinguishable from a genuinely
-  // empty account and reads as lost history. An error must look like an error
-  // and must offer a retry.
   const renderEmptyState = useCallback(() => {
-    if (transactionsError) {
+    if (transactionError) {
       return (
         <ErrorStateView
-          error={transactionsError}
+          error={transactionError.message}
           fallbackMessage="Couldn't load your transaction history."
           onRetry={loadTransactions}
           style={styles.emptyContainer}
@@ -360,10 +311,7 @@ export default function TransactionHistoryScreen() {
       );
     }
 
-    if (
-      attemptedAccountId !== activeAccount?.id ||
-      accountState.isTransactionsLoading
-    ) {
+    if (attemptedAccountId !== activeAccount?.id || isLoading) {
       return (
         <ListFooterSpinner
           text="Loading transactions..."
@@ -382,10 +330,10 @@ export default function TransactionHistoryScreen() {
       />
     );
   }, [
-    transactionsError,
+    transactionError,
     attemptedAccountId,
     activeAccount?.id,
-    accountState.isTransactionsLoading,
+    isLoading,
     loadTransactions,
     styles.emptyContainer,
     styles.emptyIcon.color,
@@ -443,7 +391,7 @@ export default function TransactionHistoryScreen() {
           <View style={styles.headerSpacer} />
         </GlassSurface>
 
-        {accountState.isTransactionsLoading && allTransactions.length === 0 ? (
+        {isLoading && allTransactions.length === 0 ? (
           <View style={[styles.loadingContainer, tabBar.aboveBar]}>
             <GlassSurface level={2} style={styles.stateCard}>
               <ActivityIndicator
