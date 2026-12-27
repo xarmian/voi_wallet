@@ -461,6 +461,77 @@ const signingInfo = (canSign: boolean) => ({
   scheme: 'ed25519' as const,
 });
 
+it('blocks Connect until Retry confirms the required network for the selected accounts', async () => {
+  const decide = jest.spyOn(coordinator, 'decide');
+  jest
+    .mocked(MultiAccountWalletService.getAllAccounts)
+    .mockResolvedValue([rekeyed, standard]);
+  jest.mocked(Keys.getSigningInfo).mockImplementation(async (_, network) => {
+    if (network === 'voi-mainnet') throw new Error('offline');
+    return signingInfo(true);
+  });
+  const screen = await render(view({ proposal }));
+  await screen.findByText('Retry');
+  expect(screen.getAllByText('Only on Algorand Mainnet')).toHaveLength(2);
+  expect(screen.getByRole('button', { name: 'Connect' })).toBeDisabled();
+  const notice =
+    "This dApp requires Voi Network, and that check didn't finish. Tap Retry before you connect.";
+  expect(screen.getByText(notice)).toBeTruthy();
+  await pressApprove(screen);
+  expect(decide).not.toHaveBeenCalled();
+  expect(mockApprove).not.toHaveBeenCalled();
+  expect(mockDirectReject).not.toHaveBeenCalled();
+  expect(answers).toEqual([]);
+
+  jest.mocked(Keys.getSigningInfo).mockResolvedValue(signingInfo(true));
+  await fireEvent.press(screen.getByText('Retry'));
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Connect' })).toBeEnabled()
+  );
+  expect(screen.queryByText(notice)).toBeNull();
+  await pressApprove(screen);
+  const both = [VOI_CHAIN_DATA.chainId, ALGORAND_MAINNET_CHAIN_DATA.chainId];
+  expect(mockApprove).toHaveBeenCalledWith(proposal, [rekeyed, standard], {
+    [rekeyed.id]: both,
+    [standard.id]: both,
+  });
+});
+
+it('restores a chosen account after it disappears for one Retry', async () => {
+  const third = { ...standard, id: 'third', address: 'THIRD', label: 'Third' };
+  jest
+    .mocked(MultiAccountWalletService.getAllAccounts)
+    .mockResolvedValue([rekeyed, standard, third]);
+  jest
+    .mocked(Keys.getSigningInfo)
+    .mockImplementation(async (address, network) => {
+      if (address === third.address && network === 'algorand-mainnet')
+        throw new Error('offline');
+      return signingInfo(true);
+    });
+  const screen = await render(view({ proposal }));
+  await screen.findByText('Retry');
+  await fireEvent.press(screen.getByText('Third'));
+  expect(screen.getByText('Third')).not.toBeChecked();
+  expect(screen.getByText('Rekeyed')).toBeChecked();
+  expect(screen.getByText('Standard')).toBeChecked();
+
+  jest.mocked(Keys.getSigningInfo).mockImplementation(async (address) => {
+    if (address === rekeyed.address) throw new Error('offline');
+    return signingInfo(true);
+  });
+  await fireEvent.press(screen.getByText('Retry'));
+  await waitFor(() => expect(screen.queryByText('Rekeyed')).toBeNull());
+  expect(screen.getByText('Standard')).toBeChecked();
+  expect(screen.getByText('Third')).not.toBeChecked();
+
+  jest.mocked(Keys.getSigningInfo).mockResolvedValue(signingInfo(true));
+  await fireEvent.press(screen.getByText('Retry'));
+  expect(await screen.findByText('Rekeyed')).toBeChecked();
+  expect(screen.getByText('Standard')).toBeChecked();
+  expect(screen.getByText('Third')).not.toBeChecked();
+});
+
 it('keeps only the chosen account selected when Retry recovers a third account', async () => {
   const third = { ...standard, id: 'third', address: 'THIRD', label: 'Third' };
   jest
