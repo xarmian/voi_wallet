@@ -39,6 +39,7 @@ import {
   getArc0090UriType,
   resolveNetworkFromAuthority,
   isLegacyVoiUri,
+  splitQuery,
   Arc0090PaymentUri,
   Arc0090KeyregUri,
   Arc0090ApplUri,
@@ -1480,8 +1481,9 @@ export class DeepLinkService {
         case 'send': {
           // This format pays native VOI only: a link that names a token must
           // not turn into a VOI payment.
-          const { asset, assetId } = parsed.params;
-          if ([asset, assetId].some((id) => id !== undefined && id !== '0')) {
+          const query = new URLSearchParams(splitQuery(url)[1] ?? '');
+          const assets = [...query.getAll('asset'), ...query.getAll('assetId')];
+          if (assets.some((id) => id !== '0')) {
             showAlert(INVALID_LINK_TITLE, INVALID_LINK_MESSAGE);
             return false;
           }
@@ -1616,7 +1618,7 @@ export class DeepLinkService {
   } {
     // Voi URI format: voi://action?param1=value1&param2=value2
     const withoutProtocol = url.replace(/^voi:\/\//i, '');
-    const [action, paramsString] = withoutProtocol.split('?');
+    const [action, paramsString] = splitQuery(withoutProtocol);
 
     const params: Record<string, string> = {};
     if (paramsString) {

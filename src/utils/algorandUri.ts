@@ -1,4 +1,4 @@
-import { hasValidPaymentAsset } from '@/utils/arc0090Uri';
+import { hasValidPaymentAsset, splitQuery } from '@/utils/arc0090Uri';
 import { canonicalAddress } from '@/utils/canonicalAddress';
 
 export interface AlgorandUriParams {
@@ -56,7 +56,7 @@ export function parseAlgorandUri(uri: string): ParsedAlgorandUri | null {
     }
 
     // Split address and parameters
-    const [addressPart, paramsPart] = withoutScheme.split('?');
+    const [addressPart, paramsPart] = splitQuery(withoutScheme);
 
     // Address is optional in the URI (for asset opt-in)
     const address = addressPart || '';

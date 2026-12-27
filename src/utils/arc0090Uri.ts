@@ -153,6 +153,17 @@ const PARTICIPATION_PARAMS = [
 // =============================================================================
 
 /**
+ * Splits at the first '?' only: a query may hold more of them, and what follows
+ * must not be lost.
+ */
+export function splitQuery(uri: string): [string, string | undefined] {
+  const start = uri.indexOf('?');
+  return start === -1
+    ? [uri, undefined]
+    : [uri.slice(0, start), uri.slice(start + 1)];
+}
+
+/**
  * Checks if a URI follows the ARC-0090 format
  * Supports algorand://, voi://, and perawallet:// schemes
  */
@@ -184,7 +195,7 @@ export function getArc0090UriType(uri: string): Arc0090UriType | null {
     }
 
     // Check query params for transaction types
-    const [, queryString] = remainder.split('?');
+    const [, queryString] = splitQuery(remainder);
     if (queryString) {
       const params = new URLSearchParams(queryString);
       const type = params.get('type');
@@ -318,15 +329,18 @@ function parseSchemeAndAuthority(uri: string): {
 }
 
 /**
- * False when a payment link names an asset that can't be read exactly. Dropping
- * it instead would turn the request into a payment in the native currency.
+ * False when a payment link names an asset that can't be read exactly, or more
+ * than one. Dropping it instead would turn the request into a payment in the
+ * native currency.
  */
 export function hasValidPaymentAsset(params: URLSearchParams): boolean {
-  return params
-    .getAll('asset')
-    .every(
+  const assets = params.getAll('asset');
+  return (
+    assets.length <= 1 &&
+    assets.every(
       (value) => /^\d+$/.test(value) && Number.isSafeInteger(Number(value))
-    );
+    )
+  );
 }
 
 /**
@@ -337,7 +351,7 @@ function parsePaymentUri(uri: string): Arc0090PaymentUri | null {
   const { scheme, network, remainder, fragment } = parseSchemeAndAuthority(uri);
 
   // Split address and query params
-  const [addressPart, queryString] = remainder.split('?');
+  const [addressPart, queryString] = splitQuery(remainder);
 
   // Parse query parameters
   const params: Arc0090PaymentUri['params'] = {};
@@ -407,7 +421,7 @@ function parseKeyregUri(uri: string): Arc0090KeyregUri | null {
   const { scheme, network, remainder, fragment } = parseSchemeAndAuthority(uri);
 
   // Split address and query params
-  const [addressPart, queryString] = remainder.split('?');
+  const [addressPart, queryString] = splitQuery(remainder);
 
   const address = canonicalAddress(addressPart);
   if (!address) {
@@ -499,7 +513,7 @@ function parseApplUri(uri: string): Arc0090ApplUri | null {
   const { scheme, network, remainder, fragment } = parseSchemeAndAuthority(uri);
 
   // Split address and query params
-  const [addressPart, queryString] = remainder.split('?');
+  const [addressPart, queryString] = splitQuery(remainder);
 
   const address = addressPart ? canonicalAddress(addressPart) : ZERO_ADDRESS;
   if (!address) {
@@ -590,7 +604,7 @@ function parseAppQueryUri(uri: string): Arc0090AppQueryUri | null {
   }
 
   const pathAfterApp = remainder.slice(4);
-  const [appIdStr, queryString] = pathAfterApp.split('?');
+  const [appIdStr, queryString] = splitQuery(pathAfterApp);
 
   // Validate app ID
   if (!/^\d+$/.test(appIdStr)) {
@@ -651,7 +665,7 @@ function parseAssetQueryUri(uri: string): Arc0090AssetQueryUri | null {
   }
 
   const pathAfterAsset = remainder.slice(6);
-  const [assetIdStr, queryString] = pathAfterAsset.split('?');
+  const [assetIdStr, queryString] = splitQuery(pathAfterAsset);
 
   // Validate asset ID
   if (!/^\d+$/.test(assetIdStr)) {

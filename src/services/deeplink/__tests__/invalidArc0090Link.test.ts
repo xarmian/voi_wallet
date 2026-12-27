@@ -146,10 +146,15 @@ describe('invalid ARC-0090 links', () => {
     ['malformed asset', `${payment}&asset=31566704x`],
     ['empty asset', `${payment}&asset=`],
     ['negative asset', `${payment}&asset=-1`],
+    ['two assets', `${payment}&asset=0&asset=31566704`],
     ['unsafe asset ID', `${payment}&asset=9007199254740993`],
     [
       'legacy token payment',
       `voi://send?to=${address}&amount=1000000&asset=302190`,
+    ],
+    [
+      'legacy token payment after a question mark',
+      `voi://send?to=${address}&amount=1000000&note=ok?&asset=302190`,
     ],
   ])(
     'shows one Invalid Link alert for %s without navigating',
@@ -172,6 +177,12 @@ describe('invalid ARC-0090 links', () => {
     const send = nav.navigate.mock.calls[0][1].params.state.routes[1];
     expect(send.name).toBe('Send');
     expect(send.params).not.toHaveProperty('asset');
+  });
+
+  it('reads the asset after a question mark in the note', async () => {
+    await service.testDeepLink(`${payment}&note=Paid?&asset=31566704`);
+    const send = nav.navigate.mock.calls[0][1].params.state.routes[1];
+    expect(send.params).toMatchObject({ note: 'Paid?', asset: '31566704' });
   });
 
   it('navigates for a valid payment without an Invalid Link alert', async () => {
