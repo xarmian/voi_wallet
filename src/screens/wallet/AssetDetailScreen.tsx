@@ -918,7 +918,6 @@ function AssetDetailContent() {
               navigation.navigate('Swap', {
                 assetName,
                 assetId,
-                accountId,
                 networkId: currentNetwork,
               })
             }

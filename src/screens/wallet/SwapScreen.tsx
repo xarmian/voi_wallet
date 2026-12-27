@@ -92,7 +92,6 @@ import {
 interface SwapScreenRouteParams {
   assetName?: string;
   assetId?: number;
-  accountId: string;
   networkId?: NetworkId;
 }
 
@@ -148,7 +147,6 @@ function SwapForm() {
   const selectedNetwork = useCurrentNetwork();
 
   const activeAccount = useActiveAccount();
-  const accountId = routeParams?.accountId || activeAccount?.id;
   // Swaps sign with activeAccount on selectedNetwork. A post-quantum signer
   // can't swap in this version (the aggregator sets the group's fees), so
   // nothing is quoted or built for it; 'loading' holds the quote back too.
@@ -156,10 +154,6 @@ function SwapForm() {
     activeAccount?.address,
     selectedNetwork
   );
-
-  // Get accounts for address lookup
-  const accounts = useWalletStore((state) => state.wallet?.accounts);
-  const currentAccount = accounts?.find((acc) => acc.id === accountId);
 
   // Balance on the network being swapped on, fetched from that network itself.
   // The wallet store balance follows the app's current network, so it must not
@@ -169,7 +163,7 @@ function SwapForm() {
     error: balanceErrorForSelectedNetwork,
     retry: retryBalanceLoad,
     refresh: refreshSelectedNetworkBalance,
-  } = useSwapNetworkBalance(currentAccount?.address, selectedNetwork);
+  } = useSwapNetworkBalance(activeAccount?.address, selectedNetwork);
 
   // Token selection state
   const [inputToken, setInputToken] = useState<SwapToken | null>(null);
@@ -312,8 +306,15 @@ function SwapForm() {
       setQuoteError(null);
       setQuoteLoading(false);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the quote inputs (inputToken, outputToken, inputAmount, slippage) and the post-quantum gate; fetchQuote is a plain render-scope function invoked inside the trailing debounce setTimeout and guarded by quoteRequestIdRef, so it is read at fire time. Listing it (new identity every render) would restart the 400ms debounce on every render, so it is omitted on purpose.
-  }, [inputToken, outputToken, inputAmount, slippage, postQuantumSigner]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Track quote inputs including activeAccount?.address and the signer check. Adding fetchQuote would restart the debounce on every render.
+  }, [
+    inputToken,
+    outputToken,
+    inputAmount,
+    slippage,
+    activeAccount?.address,
+    postQuantumSigner,
+  ]);
 
   const fetchQuote = async (requestId: number) => {
     // Bail if a newer input change or manual refresh already superseded this
@@ -479,12 +480,7 @@ function SwapForm() {
     setIsAccountModalVisible(false);
   };
 
-  const handleAccountSelect = (selectedAccountId: string) => {
-    // Update route params with the new accountId
-    navigation.setParams({
-      ...(routeParams || {}),
-      accountId: selectedAccountId,
-    } as SwapScreenRouteParams);
+  const handleAccountSelect = () => {
     setIsAccountModalVisible(false);
   };
 
@@ -612,8 +608,8 @@ function SwapForm() {
       }
       delayedRefreshTimeout.current = setTimeout(() => {
         const store = useWalletStore.getState();
-        if (accountId) {
-          store.loadAccountBalance(accountId, true);
+        if (activeAccount) {
+          store.loadAccountBalance(activeAccount.id, true);
         }
         store.refreshAllBalances({ force: true });
         // The screen's own balance is fetched per network, so the store refresh
@@ -623,7 +619,7 @@ function SwapForm() {
       }, 5000);
 
       const resolveAssetDetailParams = () => {
-        if (!accountId) {
+        if (!activeAccount) {
           return null;
         }
 
@@ -649,7 +645,7 @@ function SwapForm() {
             inputToken?.symbol ||
             'Asset',
           assetId: Number(resolvedAssetId),
-          accountId,
+          accountId: activeAccount.id,
           networkId: routeParams?.networkId,
         };
       };
@@ -862,7 +858,7 @@ function SwapForm() {
     return null;
   };
 
-  if (!activeAccount || !accountId) {
+  if (!activeAccount) {
     return (
       <NFTBackground>
         <SafeAreaView
@@ -1152,7 +1148,7 @@ function SwapForm() {
         {/* Modals */}
         <TokenSelector
           visible={showInputTokenSelector}
-          accountId={accountId!}
+          accountId={activeAccount.id}
           networkId={selectedNetwork}
           selectedTokenId={inputToken?.id}
           excludeTokenId={outputToken?.id}
@@ -1163,7 +1159,7 @@ function SwapForm() {
 
         <TokenSelector
           visible={showOutputTokenSelector}
-          accountId={accountId!}
+          accountId={activeAccount.id}
           networkId={selectedNetwork}
           selectedTokenId={outputToken?.id}
           excludeTokenId={inputToken?.id}

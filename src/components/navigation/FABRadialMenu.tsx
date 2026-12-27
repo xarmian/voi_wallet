@@ -39,12 +39,10 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { FIT_ONE_LINE, useEnlargedText } from '@/hooks/useEnlargedText';
 import { springConfigs } from '@/utils/animations';
 import { GlassCard } from '@/components/common/GlassCard';
-import { useActiveAccount } from '@/store/walletStore';
 import { useGroupUnreadCount, useGroupInvites } from '@/store/groupsStore';
 import { useTotalUnreadCount } from '@/store/messagesStore';
 import { useCurrentNetworkConfig } from '@/store/networkStore';
 import { visibleFabItems, type FabItemId } from '@/navigation/tabVisibility';
-import { buildStackScreenParams } from './fabMenuParams';
 import {
   FAB_MENU_LABEL_SIZE,
   FAB_SIZE,
@@ -231,7 +229,6 @@ export const FABRadialMenu: React.FC = () => {
   const insets = useSafeAreaInsets();
   const bottomOffset = fabBottomOffset(insets.bottom);
   const navigation = useNavigation<any>();
-  const activeAccount = useActiveAccount();
   const messages = useTotalUnreadCount() + useGroupUnreadCount();
   const invites = useGroupInvites('known').length;
   const unreadCount = messages + invites;
@@ -315,20 +312,12 @@ export const FABRadialMenu: React.FC = () => {
     (item: MenuItem) => {
       const navigateToScreen = () => {
         if (item.stackScreen) {
-          // Navigate to nested stack screen. The ID-vs-address distinction that
-          // broke Swap (TASK-313) lives in buildStackScreenParams, where it is
-          // unit-tested — see the comment there.
-          const params = buildStackScreenParams(
-            item.stackScreen,
-            activeAccount
-          );
-
           // Use Main -> Tab -> Stack screen navigation path
           navigation.navigate('Main', {
             screen: item.screen,
             params: {
               screen: item.stackScreen,
-              params,
+              params: {},
               initial: false, // Prevents showing initial route first
             },
           });
@@ -344,7 +333,7 @@ export const FABRadialMenu: React.FC = () => {
       // Close menu and navigate after animation completes
       closeMenu(navigateToScreen);
     },
-    [navigation, activeAccount, closeMenu]
+    [navigation, closeMenu]
   );
 
   // The backdrop is still there while the menu closes, and the second tap of a
