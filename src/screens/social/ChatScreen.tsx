@@ -165,7 +165,7 @@ function Chat() {
   const fetchThreadMessages = useMessagesStore((s) => s.fetchThreadMessages);
   const markThreadAsRead = useMessagesStore((s) => s.markThreadAsRead);
   const sendMessage = useMessagesStore((s) => s.sendMessage);
-  const isInitialized = useMessagesStore((s) => s.isInitialized);
+  const startPolling = useMessagesStore((s) => s.startPolling);
   const friends = useNetworkFriends(messagingNetworkId());
 
   // Get friend info
@@ -200,8 +200,10 @@ function Chat() {
   const startRun = useCallback(() => {
     endRunRef.current();
     let cancelled = false;
+    let stopPolling: (() => void) | undefined;
     endRunRef.current = () => {
       cancelled = true;
+      stopPolling?.();
     };
     const loadFee = async (address: string) => {
       setAccountFee({ address, fee: 'checking' });
@@ -233,10 +235,9 @@ function Chat() {
     if (!address) return;
     void loadFee(address);
     if (!canUseMessaging) return;
-    if (isInitialized) {
-      fetchThreadMessages(address, friendAddress);
-      markThreadAsRead(friendAddress, address);
-    }
+    fetchThreadMessages(address, friendAddress);
+    markThreadAsRead(friendAddress, address);
+    stopPolling = startPolling(address);
     setKeyChecks({ chat, ...NOT_CHECKED });
     void check('sender', checkSender(address));
     void check('recipient', checkRecipient(friendAddress));
@@ -245,9 +246,9 @@ function Chat() {
     canUseMessaging,
     chat,
     friendAddress,
-    isInitialized,
     fetchThreadMessages,
     markThreadAsRead,
+    startPolling,
   ]);
   useFocusEffect(
     useCallback(() => {
@@ -552,6 +553,7 @@ function Chat() {
 
         {/* Message Input - disabled unless the account can use messaging and both chat keys allow it */}
         <MessageInput
+          key={chat}
           onSend={handleSend}
           isSending={isSending}
           fee={messageFee}

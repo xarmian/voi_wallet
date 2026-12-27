@@ -203,7 +203,6 @@ beforeEach(async () => {
   await activate('ME');
   await store().clearCache();
   await AsyncStorage.clear();
-  useMessagesStore.setState({ isInitialized: true });
 });
 afterEach(() => {
   store().stopPolling();

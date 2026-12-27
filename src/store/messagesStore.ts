@@ -92,7 +92,7 @@ function useVisibleThreads(): Record<string, MessageThread> {
   return owner !== null && owner === active ? threads : NO_THREADS;
 }
 
-const POLLING_INTERVAL_MS = 30000; // 30 seconds (used when chat is open)
+const POLLING_INTERVAL_MS = 30000; // 30 seconds while the inbox or a direct chat is on screen
 
 // Page size for conversation fetches. A first sync pulls the newest window of
 // this many messages, then drains from the oldest; later ones drain every page
@@ -294,7 +294,6 @@ interface MessagesState {
   threads: Record<string, MessageThread>;
   currentUserAddress: string | null; // Track which account these threads belong to
   isLoading: boolean;
-  isInitialized: boolean;
   isKeyRegistered: boolean | null; // Whether keyCheckedAddress has registered its messaging key; null: not known
   keyCheckedAddress: string | null; // The account isKeyRegistered is for, which may not be currentUserAddress
   lastError: string | null; // Why the last load failed, until one succeeds
@@ -322,7 +321,6 @@ interface MessagesState {
   getSortedThreads: () => MessageThread[];
 
   // Actions
-  initialize: () => Promise<void>;
   addMessage: (message: Message) => void;
   sendMessage: (request: SendMessageRequest, retryId?: string) => Promise<void>;
   markThreadAsRead: (
@@ -359,7 +357,7 @@ interface MessagesState {
   ) => Promise<void>;
 
   // Polling
-  startPolling: (userAddress: string, intervalMs?: number) => void;
+  startPolling: (userAddress: string, intervalMs?: number) => () => void;
   stopPolling: () => void;
 
   // Utilities
@@ -373,7 +371,6 @@ export const useMessagesStore = create<MessagesState>()(
     threads: {},
     currentUserAddress: null,
     isLoading: false,
-    isInitialized: false,
     isKeyRegistered: null,
     keyCheckedAddress: null,
     lastError: null,
@@ -414,14 +411,6 @@ export const useMessagesStore = create<MessagesState>()(
             showHiddenThreads || !hiddenThreads.has(thread.friendAddress)
         )
         .sort((a, b) => b.lastMessageTimestamp - a.lastMessageTimestamp);
-    },
-
-    /**
-     * Initialize the store from AsyncStorage
-     */
-    initialize: async () => {
-      // Just mark as initialized - actual data is loaded per-account in fetchAllThreads
-      set({ isInitialized: true });
     },
 
     /**
@@ -1127,6 +1116,13 @@ export const useMessagesStore = create<MessagesState>()(
       }, intervalMs);
 
       set({ pollingInterval: interval });
+
+      // A new screen can start polling before the one underneath gets its
+      // blur event, so each screen may stop only its own interval.
+      return () => {
+        clearInterval(interval);
+        if (get().pollingInterval === interval) set({ pollingInterval: null });
+      };
     },
 
     /**
@@ -1165,7 +1161,6 @@ export const useMessagesStore = create<MessagesState>()(
       set({
         threads: {},
         currentUserAddress: null,
-        isInitialized: false,
         isKeyRegistered: null,
         keyCheckedAddress: null,
         lastError: null,
@@ -1198,7 +1193,6 @@ function resetMessages() {
     threads: {},
     currentUserAddress: null,
     isLoading: false,
-    isInitialized: false,
     isKeyRegistered: null,
     keyCheckedAddress: null,
     lastError: null,

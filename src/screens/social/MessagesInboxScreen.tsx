@@ -133,13 +133,10 @@ function MessagesInbox() {
     address: string;
     status: OwnChatKeyStatus;
   }>();
-  const initialize = useMessagesStore((s) => s.initialize);
-  const isInitialized = useMessagesStore((s) => s.isInitialized);
   const isKeyRegistered = useMessagesStore((s) => s.isKeyRegistered);
   const checkKeyRegistration = useMessagesStore((s) => s.checkKeyRegistration);
   const fetchAllThreads = useMessagesStore((s) => s.fetchAllThreads);
   const startPolling = useMessagesStore((s) => s.startPolling);
-  const stopPolling = useMessagesStore((s) => s.stopPolling);
   const hideThread = useMessagesStore((s) => s.hideThread);
   const unhideThread = useMessagesStore((s) => s.unhideThread);
   const toggleShowHiddenThreads = useMessagesStore(
@@ -156,13 +153,6 @@ function MessagesInbox() {
   const friendsInitialize = useFriendsStore((state) => state.initialize);
   const friendsIsInitialized = useFriendsStore((state) => state.isInitialized);
 
-  // Initialize messages store on mount
-  useEffect(() => {
-    if (!isInitialized) {
-      initialize();
-    }
-  }, [isInitialized, initialize]);
-
   // Initialize friends store if needed
   useEffect(() => {
     if (!friendsIsInitialized) {
@@ -176,10 +166,10 @@ function MessagesInbox() {
   const startRun = useCallback(() => {
     endRunRef.current();
     let cancelled = false;
+    let stopPolling: (() => void) | undefined;
     endRunRef.current = () => {
       cancelled = true;
-      // Stop polling when screen loses focus
-      stopPolling();
+      stopPolling?.();
     };
     // What the card says about the account's own key. Nothing waits for it.
     const loadOwnKey = async (address: string) => {
@@ -192,7 +182,7 @@ function MessagesInbox() {
       }
     };
     const initializeMessaging = async () => {
-      if (address && isInitialized) {
+      if (address) {
         if (!canUseMessaging) {
           setIsCheckingRegistration(false);
           return;
@@ -226,7 +216,7 @@ function MessagesInbox() {
         if (registered) {
           fetchAllThreads(address);
           // Use polling for updates (push notifications trigger refresh when app is open)
-          startPolling(address);
+          stopPolling = startPolling(address);
         }
       }
     };
@@ -234,12 +224,10 @@ function MessagesInbox() {
     initializeMessaging();
   }, [
     address,
-    isInitialized,
     canUseMessaging,
     checkKeyRegistration,
     fetchAllThreads,
     startPolling,
-    stopPolling,
   ]);
   useFocusEffect(
     useCallback(() => {

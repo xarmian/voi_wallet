@@ -22,7 +22,6 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 let mockMe = 'ME';
 const mockMessages: Message[] = [];
 const mockStore = {
-  isInitialized: true,
   failedLoads: {},
   get currentUserAddress() {
     return mockMe;
@@ -32,6 +31,7 @@ const mockStore = {
   },
   fetchThreadMessages: jest.fn(),
   markThreadAsRead: jest.fn(),
+  startPolling: jest.fn(() => jest.fn()),
   sendMessage: async () => {
     const message = { id: 'sent', status: 'pending' } as Message;
     mockMessages.push(message);
@@ -93,7 +93,7 @@ jest.mock('@react-navigation/native', () => ({
   useFocusEffect: (callback: () => void) =>
     require('react').useEffect(
       () => (mockFocused ? callback() : undefined),
-      [callback]
+      [callback, mockFocused]
     ),
 }));
 jest.mock('@/contexts/ThemeContext', () => ({
@@ -254,6 +254,30 @@ it('what was found for one account says nothing about the next', async () => {
   mockMe = 'OTHER';
   await view.rerender(<ChatScreen />);
   expect(canSend(view)).toBe(false);
+});
+
+it('polls for the active account until the chat loses focus', async () => {
+  const stop = jest.fn();
+  mockStore.startPolling.mockReturnValueOnce(stop);
+  const view = await render(<ChatScreen />);
+  expect(mockStore.startPolling).toHaveBeenCalledWith('ME');
+  expect(stop).not.toHaveBeenCalled();
+
+  mockFocused = false;
+  await view.rerender(<ChatScreen />);
+  expect(stop).toHaveBeenCalledTimes(1);
+  expect(mockStore.startPolling).toHaveBeenCalledTimes(1);
+});
+
+it('clears the draft when the active account changes', async () => {
+  const view = await render(<ChatScreen />);
+  const input = () => view.getByPlaceholderText('Type a message...');
+  await fireEvent.changeText(input(), 'unsent');
+  expect(input().props.value).toBe('unsent');
+
+  mockMe = 'OTHER';
+  await view.rerender(<ChatScreen />);
+  expect(input().props.value).toBe('');
 });
 
 it('loads the messages, and sends none, while both checks hang', async () => {

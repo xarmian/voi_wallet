@@ -311,7 +311,7 @@ beforeEach(async () => {
   await AsyncStorage.setItem('@messages/ME', threadOf('cached hello'));
   await AsyncStorage.setItem('@messages/OTHER', threadOf('other hello'));
   await saveSync(['K']);
-  useMessagesStore.setState({ isInitialized: true, lastError: null });
+  useMessagesStore.setState({ lastError: null });
 });
 afterEach(async () => {
   store().stopPolling();
