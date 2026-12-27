@@ -12,6 +12,7 @@ const VOI = 'voi-mainnet';
 const ALGO = 'algorand-mainnet';
 const recipient = makeAddress(2);
 const mockReplace = jest.fn();
+const mockDispatch = jest.fn();
 const mockParams = {
   networkId: VOI,
   recipient,
@@ -47,7 +48,8 @@ jest.mock('@/store/groupsStore', () => {
 });
 jest.mock('@react-navigation/native', () => ({
   useRoute: () => ({ params: mockParams }),
-  useNavigation: () => ({ replace: mockReplace }),
+  useNavigation: () => ({ replace: mockReplace, dispatch: mockDispatch }),
+  CommonActions: { reset: (state: unknown) => ({ type: 'RESET', state }) },
 }));
 jest.mock('@/store/networkStore', () => ({
   useCurrentNetwork: () => 'voi-mainnet',
@@ -193,13 +195,11 @@ it('uses the group name for authorization and the transaction result', async () 
   await fireEvent.press(
     view.getByText('Authenticate to send 1 VOI to Trip fund')
   );
-  expect(mockReplace).toHaveBeenCalledWith(
-    'TransactionResult',
-    expect.objectContaining({
-      recipient,
-      recipientName: 'Trip fund',
-    })
-  );
+  const reset = mockDispatch.mock.calls[0][0]({ routes: [] });
+  expect(reset.state.routes[reset.state.index]).toMatchObject({
+    name: 'TransactionResult',
+    params: { recipient, recipientName: 'Trip fund' },
+  });
 });
 
 it('warns on another network without labeling the recipient as a group', async () => {

@@ -10,6 +10,7 @@ const VOI = 'voi-mainnet';
 const ALGO = 'algorand-mainnet';
 
 const mockReplace = jest.fn();
+const mockDispatch = jest.fn();
 const mockGoBack = jest.fn();
 const mockAuth = jest.fn();
 const mockReview = jest.fn();
@@ -28,7 +29,12 @@ const params = {
 let mockParams: Record<string, unknown> = params;
 jest.mock('@react-navigation/native', () => ({
   useRoute: () => ({ params: mockParams }),
-  useNavigation: () => ({ replace: mockReplace, goBack: mockGoBack }),
+  useNavigation: () => ({
+    replace: mockReplace,
+    goBack: mockGoBack,
+    dispatch: mockDispatch,
+  }),
+  CommonActions: { reset: (state: unknown) => ({ type: 'RESET', state }) },
 }));
 jest.mock('@/store/networkStore', () => ({
   useCurrentNetwork: () => mockParams.networkId,
@@ -159,10 +165,11 @@ it.each([
 it('returns to the NFT tab after an ASA NFT send', async () => {
   const auth = await confirm();
   await act(async () => auth.onComplete(true, { transactionId: 'txn' }));
-  expect(mockReplace).toHaveBeenCalledWith(
-    'TransactionResult',
-    expect.objectContaining({ homeRoute: 'NFTMain' })
-  );
+  const reset = mockDispatch.mock.calls[0][0]({ routes: [] });
+  expect(reset.state.routes[reset.state.index]).toMatchObject({
+    name: 'TransactionResult',
+    params: { homeRoute: 'NFTMain' },
+  });
 });
 it('an ARC-72 send still signs an arc72_transfer', async () => {
   // Confirm is held until the group of an ARC-72 send is built.

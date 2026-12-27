@@ -11,7 +11,12 @@ import { ErrorStateView } from '@/components/common/ErrorStateView';
 import React, { useState, useEffect, useCallback } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRoute, useNavigation, RouteProp } from '@react-navigation/native';
+import {
+  CommonActions,
+  useRoute,
+  useNavigation,
+  RouteProp,
+} from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Arc200TransactionService } from '@/services/transactions/arc200';
 import { Arc72TransactionService } from '@/services/transactions/arc72';
@@ -295,6 +300,19 @@ export default function TransactionConfirmationScreen() {
     navigation.goBack();
   };
 
+  // Back shouldn't reopen the form for a payment that may have gone through.
+  const showReceipt = (params: WalletStackParamList['TransactionResult']) => {
+    navigation.dispatch((state) => {
+      const home: { name: string; key?: string } = state.routes.find(
+        (route) => route.name === homeRoute
+      ) ?? { name: homeRoute };
+      return CommonActions.reset({
+        index: 1,
+        routes: [home, { name: 'TransactionResult', params }],
+      });
+    });
+  };
+
   const handleAuthComplete = async (success: boolean, result?: any) => {
     setShowAuthModal(false);
     setCurrentRequest(null);
@@ -325,7 +343,6 @@ export default function TransactionConfirmationScreen() {
       : toUnsettledTransactionAlert(result?.error);
 
     if (success && result?.transactionId) {
-      // Replace this screen with result to keep stack cleaner.
       // Built as an intermediate object so the extra display fields carried for
       // the result screen (assetType/contractId/tokenId/homeRoute, which the
       // registered route type omits) are structurally assignable rather than
@@ -349,7 +366,7 @@ export default function TransactionConfirmationScreen() {
         homeRoute,
         networkId: selectedNetworkId,
       };
-      navigation.replace('TransactionResult', successParams);
+      showReceipt(successParams);
     } else if (unsettled) {
       // It may already have been sent: the result screen's pending state, not
       // its failure state, so nothing invites a resend (TASK-447).
@@ -372,7 +389,7 @@ export default function TransactionConfirmationScreen() {
         homeRoute,
         networkId: selectedNetworkId,
       };
-      navigation.replace('TransactionResult', pendingParams);
+      showReceipt(pendingParams);
     } else {
       // Replace this screen with error result
       // The modal reports failure as { error } (TASK-453): map that error, so a

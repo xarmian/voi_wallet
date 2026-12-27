@@ -831,7 +831,9 @@ describe('send failure callback outcome', () => {
     ['maybe submitted', () => new TransactionMaybeSubmittedError(), undefined],
   ])('shows a %s send as pending, not failed', async (_l, make, txId) => {
     const error = make();
-    const [route, params] = await confirmThenFail(error);
+    await confirmThenFail(error);
+    const reset = mockDispatch.mock.calls[0][0]({ routes: [] });
+    const { name: route, params } = reset.state.routes[reset.state.index];
     const expected = toErrorAlert(error);
     expect(route).toBe('TransactionResult');
     expect(params).toEqual(
