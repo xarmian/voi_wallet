@@ -60,7 +60,6 @@ const LONG = 'x'.repeat(3000);
 const state = {
   state: 'authenticating',
   error: null,
-  isLocked: false,
   isLedgerFlow: false,
   ledgerStatus: 'idle',
   ledgerError: null,

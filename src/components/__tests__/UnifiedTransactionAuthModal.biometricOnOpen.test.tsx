@@ -38,9 +38,7 @@ async function open({
     requiresBiometric: false,
     isLedgerFlow: false,
     isRemoteSignerFlow: false,
-    pinAttempts: 0,
-    maxPinAttempts: 5,
-    isLocked: false,
+    pinRefused: false,
     ledgerStatus: 'idle',
   };
   let state = idle;
@@ -125,7 +123,7 @@ it('keeps PIN entry active without retrying when the controller invalidates biom
   expect(view.getByLabelText('Use biometrics')).toBeEnabled();
   await update({ biometricAvailable: false, requiresBiometric: false });
   expect(view.queryByLabelText('Use biometrics')).toBeNull();
-  await update({ state: 'authenticating', pinAttempts: 1 });
+  await update({ state: 'authenticating', pinRefused: true });
   expect(authenticate).toHaveBeenCalledTimes(1);
   expect(view.getByText('5')).toBeEnabled();
 });
