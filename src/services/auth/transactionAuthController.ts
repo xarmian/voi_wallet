@@ -921,6 +921,7 @@ export class TransactionAuthController {
               return null;
             })();
       let isDeviceReady = false;
+      let readinessError: unknown;
 
       if (connectedDevice && connectedDevice.connected) {
         // Device appears connected, but verify it's actually responsive
@@ -932,11 +933,12 @@ export class TransactionAuthController {
           });
           isDeviceReady = true;
         } catch (verifyError) {
+          // A connection event may have started signing during verification.
+          if (this.hasStartedSigning || this.isSigningInProgress) return;
           if (__DEV__) {
             console.log('Device connected but not responsive:', verifyError);
           }
-          // Device is connected but not ready (likely off or wrong app)
-          isDeviceReady = false;
+          readinessError = verifyError;
         }
       }
 
@@ -973,8 +975,10 @@ export class TransactionAuthController {
             ledgerStatus: 'connecting',
           });
 
-          if (!targetDevice.connected) {
+          const needsConnection = !targetDevice.connected;
+          if (needsConnection || readinessError !== undefined) {
             try {
+              if (!needsConnection) throw readinessError;
               await ledgerTransportService.connect(targetDevice.id, {
                 transportType: targetDevice.type,
                 signal,
@@ -1063,7 +1067,7 @@ export class TransactionAuthController {
                 });
                 return;
               }
-              if (lower.includes('cancel')) {
+              if (needsConnection && lower.includes('cancel')) {
                 // Do not enter error state on cancel; revert to authenticating so retry works
                 this.updateState({
                   state: 'authenticating',

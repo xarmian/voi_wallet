@@ -341,6 +341,75 @@ it('discoveryHoldLandingAfterReadyIsReleasedAtOnce', async () => {
   }
 });
 
+describe('Ledger already connected when signing starts', () => {
+  it.each([
+    [
+      'Device locked',
+      'device_locked',
+      'Please unlock your Ledger device and try again',
+    ],
+    [
+      'Algorand app is not open',
+      'app_required',
+      'Please open the Algorand app on your Ledger device',
+    ],
+  ])('recovers from %s without reconnecting', async (message, status, text) => {
+    (ledgerAlgorandService.verifyApp as jest.Mock).mockRejectedValueOnce(
+      new Error(message)
+    );
+    // Keep the signer from advancing the status to waiting_confirmation.
+    signer.mockResolvedValueOnce(undefined);
+    const controller = new TransactionAuthController();
+    await controller.initializeSigningFlow(request());
+
+    expect(controller.getState()).toMatchObject({
+      ledgerDevice: DEVICE,
+      ledgerStatus: status,
+      ledgerError: text,
+    });
+    expect(transport.connect).not.toHaveBeenCalled();
+    expect(ledgerAlgorandService.verifyApp).toHaveBeenCalledTimes(1);
+
+    jest.advanceTimersToNextTimer();
+    await flush();
+
+    expect(ledgerAlgorandService.verifyApp).toHaveBeenCalledTimes(2);
+    expect(controller.getState()).toMatchObject({
+      ledgerStatus: 'ready',
+      ledgerError: null,
+    });
+    expect(transport.connect).not.toHaveBeenCalled();
+    controller.cleanup();
+  });
+
+  it('stays idle without scheduling recovery if canceled during the first check', async () => {
+    let rejectCheck!: (error: Error) => void;
+    (ledgerAlgorandService.verifyApp as jest.Mock).mockReturnValueOnce(
+      new Promise<void>((_, reject) => {
+        rejectCheck = reject;
+      })
+    );
+    const controller = new TransactionAuthController();
+    const flow = controller.initializeSigningFlow(request());
+    await flush();
+    expect(ledgerAlgorandService.verifyApp).toHaveBeenCalledTimes(1);
+
+    controller.cancel({ byUser: true });
+    controller.resetAfterDismiss();
+    rejectCheck(new Error('Device locked'));
+    await flow;
+
+    expect(controller.getState()).toMatchObject({
+      state: 'idle',
+      ledgerStatus: 'idle',
+      ledgerError: null,
+    });
+    expect(jest.getTimerCount()).toBe(0);
+    expect(signer).not.toHaveBeenCalled();
+    controller.cleanup();
+  });
+});
+
 // The device is known but not connected, so initializeLedgerFlow reaches its
 // connect() call. A user cancel while that connect is pending ends the flow: the
 // connect's 'Connection cancelled' rejection must not reconnect the device or
