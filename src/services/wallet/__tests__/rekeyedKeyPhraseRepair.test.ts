@@ -121,6 +121,7 @@ import {
 } from '@/types/wallet';
 import { redactError } from '@/utils/logRedaction';
 import { useRestoreNoticeStore } from '@/store/restoreNoticeStore';
+import { CHAIN_NETWORKS } from '../accountState';
 import { MultiAccountWalletService as Service } from '../index';
 import { importResolvedPhrase } from '../postQuantumRestore';
 import type { PhraseResolution } from '../phraseResolve';
@@ -212,7 +213,12 @@ function importPhrase(p: Phrase, backupVerified = false) {
     mnemonic: p.mnemonic,
     backupVerified,
     resolution: {
-      standard: { address: p.address, byNetwork: {} },
+      standard: {
+        address: p.address,
+        byNetwork: Object.fromEntries(
+          CHAIN_NETWORKS.map((n) => [n, { status: 'state' }])
+        ),
+      },
       postQuantum: null,
       postQuantumUnavailable: false,
       discoveryFailed: false,

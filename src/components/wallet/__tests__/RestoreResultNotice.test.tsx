@@ -19,6 +19,14 @@ jest.mock('@/components/common/GlassCard', () => ({
 jest.mock('@/store/walletStore', () => ({
   useWalletStore: { getState: () => ({ refresh: jest.fn(async () => {}) }) },
 }));
+let mockCurrentNetwork = 'voi-mainnet';
+jest.mock('@/store/networkStore', () => ({
+  useCurrentNetwork: () => mockCurrentNetwork,
+}));
+const mockSwitch = jest.fn(async (_id: string) => {});
+jest.mock('@/services/network/switchByPerson', () => ({
+  switchNetworkByPerson: (id: string) => mockSwitch(id),
+}));
 const mockAddRekeyed = jest.fn();
 const mockAddLegacy = jest.fn();
 const mockAddHit = jest.fn();
@@ -125,6 +133,45 @@ describe('the title', () => {
     const view = await render(<RestoreResultNotice />);
     expect(view.getByText(title)).toBeTruthy();
   });
+});
+
+it('names the network with the activity of an account that has none here, and switches on a tap', async () => {
+  const { VOI_MAINNET, ALGORAND_MAINNET } = NetworkId;
+  const notice = useRestoreNoticeStore.getState().notice!;
+  useRestoreNoticeStore.getState().publish({
+    ...notice,
+    activity: [
+      {
+        account: { kind: 'standard', address: 'A_ADDRESS' },
+        found: [ALGORAND_MAINNET],
+        none: [VOI_MAINNET],
+      },
+      {
+        account: { kind: 'post-quantum', address: 'F_ADDRESS' },
+        found: [VOI_MAINNET],
+        none: [ALGORAND_MAINNET],
+      },
+    ],
+  });
+  const view = await render(<RestoreResultNotice />);
+  expect(
+    view.getByText(
+      'Activity on Algorand, none on Voi Network: standard account A_ADDRESS.'
+    )
+  ).toBeTruthy();
+  expect(mockSwitch).not.toHaveBeenCalled();
+  await fireEvent.press(view.getByLabelText('Switch to Algorand'));
+  expect(mockSwitch.mock.calls).toEqual([[ALGORAND_MAINNET]]);
+
+  mockCurrentNetwork = ALGORAND_MAINNET;
+  await view.rerender(<RestoreResultNotice />);
+  expect(view.queryByText(/standard account A_ADDRESS/)).toBeNull();
+  expect(
+    view.getByText(
+      'Activity on Voi Network, none on Algorand: post-quantum account F_ADDRESS.'
+    )
+  ).toBeTruthy();
+  mockCurrentNetwork = VOI_MAINNET;
 });
 
 describe('a key restored', () => {

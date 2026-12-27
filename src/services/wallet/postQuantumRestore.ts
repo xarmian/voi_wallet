@@ -23,12 +23,18 @@ import {
   useRestoreNoticeStore,
   type LegacyOffer,
   type OfferState,
+  type RestoredActivity,
   type RestoreNotice,
   type RestoreNoticeAccount,
 } from '@/store/restoreNoticeStore';
 import { redactError } from '@/utils/logRedaction';
+import { CHAIN_NETWORKS } from './accountState';
 import { addNonCanonicalWatchAccount } from './nonCanonicalWatch';
-import type { PhraseImportPlan, PhraseResolution } from './phraseResolve';
+import type {
+  LookupStatus,
+  PhraseImportPlan,
+  PhraseResolution,
+} from './phraseResolve';
 import { RekeyedKeyRepairError } from './rekeyedKeyRepairError';
 import {
   cancelBackgroundSaltScans,
@@ -120,6 +126,28 @@ function legacyOffer(resolution?: PhraseResolution): LegacyOffer | null {
     controlsCount: legacy.controls.length,
     added: false,
   };
+}
+
+/** The phrase check's facts for each account this import put in the wallet. */
+function restoredActivity(
+  restored: RestoreNoticeAccount[],
+  resolution?: PhraseResolution
+): RestoredActivity[] {
+  // Without post-quantum support the check reads no network at all.
+  if (!resolution || resolution.postQuantumUnavailable) return [];
+  const { standard, postQuantum, discoveryFailed } = resolution;
+  return restored.flatMap((account) => {
+    const check = account.kind === 'standard' ? standard : postQuantum;
+    if (check?.address !== account.address) return [];
+    const on = (status: LookupStatus) =>
+      CHAIN_NETWORKS.filter((n) => check.byNetwork[n].status === status);
+    // Accounts rekeyed to the post-quantum account count as its activity, so
+    // a failed search for them leaves "none" unknown on every network.
+    const noneUnknown = account.kind === 'post-quantum' && discoveryFailed;
+    return [
+      { account, found: on('state'), none: noneUnknown ? [] : on('no-state') },
+    ];
+  });
 }
 
 const reason = (error: unknown) =>
@@ -270,6 +298,7 @@ export async function importResolvedPhrase(
     source: 'phrase',
     ...result,
     postQuantumUnavailable: resolution?.postQuantumUnavailable ?? false,
+    activity: restoredActivity([...added, ...keyRestored], resolution),
     // Offered once the account they're rekeyed to is in the wallet, so the
     // import can sign for them.
     rekeyedOffers: postQuantumInWallet
