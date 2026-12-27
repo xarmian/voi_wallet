@@ -71,15 +71,25 @@ import { probeOwnKey } from '@/services/wallet/ownKeyCustody';
 import { recordRekeyObservation } from './rekeyDisplayStatus';
 import { getRekeyStatusEpoch } from '@/services/wallet/rekeyStatusInvalidation';
 
-/**
- * A transaction-load failure, tagged with the resource it belongs to:
- * `'all'` for the account-wide history, or `${assetId}_asa|arc200` for a
- * single asset's history (the same key used by `assetTransactionsPagination`).
- */
-export interface TransactionsError {
-  scope: string;
-  message: string;
+export interface TransactionList {
+  transactions: TransactionInfo[];
+  /** A load of the first page is running. */
+  isLoading: boolean;
+  /** Why the last request failed; `page` when it was a further page. */
+  error: { message: string; page: boolean } | null;
+  nextToken?: string;
+  hasMore: boolean;
+  isLoadingMore: boolean;
 }
+
+export const EMPTY_TRANSACTION_LIST: Readonly<TransactionList> = Object.freeze({
+  transactions: [],
+  isLoading: false,
+  error: null,
+  hasMore: false,
+  isLoadingMore: false,
+});
+Object.freeze(EMPTY_TRANSACTION_LIST.transactions);
 
 /** Account-wide transaction history, as opposed to a single asset's. */
 export const ALL_TRANSACTIONS_SCOPE = 'all';
@@ -89,69 +99,12 @@ export const assetTransactionsScope = (
   isArc200: boolean
 ): string => `${assetId}_${isArc200 ? 'arc200' : 'asa'}`;
 
-/**
- * Monotonic per-account request counter for transaction loads.
- *
- * `recentTransactions` is a single array shared by the account-wide and
- * per-asset loaders, so two loads of DIFFERENT scopes can be in flight at once
- * (they must be — deduping them away means a screen never fetches at all).
- * Whichever response landed last used to win, which could leave the newest
- * requested view showing another scope's result. Every load takes a token and
- * applies its result only while that token is still the newest, so a stale
- * response can never overwrite a fresher one.
- *
- * This mirrors the generation counter already used for network health probes
- * in `services/network`.
- */
+// A refresh supersedes pending pages only for the same account and scope.
 const transactionsRequestSeq = new Map<string, number>();
 
-const nextTransactionsRequest = (accountId: string): number => {
-  const next = (transactionsRequestSeq.get(accountId) ?? 0) + 1;
-  transactionsRequestSeq.set(accountId, next);
-  return next;
-};
-
-const isLatestTransactionsRequest = (
-  accountId: string,
-  token: number
-): boolean => transactionsRequestSeq.get(accountId) === token;
-
-/**
- * Full transaction loads that hold the account's newest token but have not yet
- * raised `isTransactionsLoading` (they resolve the account first). A load-more
- * started in that gap would take a newer token and discard the full load.
- */
-const pendingFullTransactionsLoads = new Map<string, number>();
-
-const beginFullTransactionsRequest = (accountId: string): number => {
-  const token = nextTransactionsRequest(accountId);
-  pendingFullTransactionsLoads.set(accountId, token);
-  return token;
-};
-
-const endPendingFullTransactionsLoad = (accountId: string, token: number) => {
-  if (pendingFullTransactionsLoads.get(accountId) === token)
-    pendingFullTransactionsLoads.delete(accountId);
-};
-
-/**
- * A full load owns the shared list: raised flag, or still resolving the account
- * with the newest token.
- */
-const isFullTransactionsLoadActive = (
-  accountId: string,
-  isTransactionsLoading: boolean
-): boolean => {
-  if (isTransactionsLoading) return true;
-  const pending = pendingFullTransactionsLoads.get(accountId);
-  return (
-    pending !== undefined && isLatestTransactionsRequest(accountId, pending)
-  );
-};
-
-/** Move every per-account request token on, so no in-flight load can commit. */
+/** Invalidate all outstanding requests. */
 const supersedeAll = (seq: Map<string, number>) => {
-  for (const [accountId, token] of seq) seq.set(accountId, token + 1);
+  for (const [key, token] of seq) seq.set(key, token + 1);
 };
 
 /**
@@ -262,50 +215,16 @@ const settleStaleBalanceRequest = (
 const balanceErrorMessage = (error: unknown): string =>
   (error instanceof Error && error.message) || 'Failed to load balance';
 
-const toTransactionsError = (
-  error: unknown,
-  scope: string,
-  fallback: string
-): TransactionsError => ({
-  scope,
-  message: error instanceof Error ? error.message : fallback,
-});
-
 // Account-specific state for UI
 interface AccountUIState {
   isLoading: boolean;
-  /**
-   * Most recent failure for this account, whatever the operation. Kept as the
-   * coarse "something went wrong here" signal.
-   */
   lastError: string | null;
-  /**
-   * Operation-scoped failures (TASK-40 / U-03). `lastError` alone cannot drive
-   * a per-surface error state: every loader clears it on start, so a balance
-   * refresh would erase a transaction-load failure and the transaction list
-   * would silently fall back to its "No Transactions" empty state — exactly the
-   * indistinguishable-from-empty defect being fixed. Each surface therefore
-   * reads its own field.
-   */
   balanceError: string | null;
-  /**
-   * Scoped so an asset-history failure is not rendered as an account-history
-   * failure (and vice versa) — both loaders write into the SAME
-   * `recentTransactions` array, so an unscoped field leaks across screens.
-   */
-  transactionsError: TransactionsError | null;
   balance?: AccountBalance;
   /** Network that produced balance; committed and cleared with it. */
   balanceNetworkId?: NetworkId;
-  recentTransactions: TransactionInfo[];
-  /**
-   * Which resource `recentTransactions` currently holds — `'all'` or an asset
-   * scope. The account-wide and per-asset loaders share ONE array, so without
-   * this tag AssetDetailScreen renders the account-wide history as the asset's
-   * own (and a failed asset fetch looks like a partial success). Consumers read
-   * the array only when the tag matches what they are showing.
-   */
-  recentTransactionsScope: string | null;
+  /** One list per resource: ALL_TRANSACTIONS_SCOPE or an asset scope. */
+  transactionLists: Record<string, TransactionList>;
   /** A load is running and there is no balance to show meanwhile. */
   isBalanceLoading: boolean;
   /** A load is running over the balance in `balance`. */
@@ -313,34 +232,11 @@ interface AccountUIState {
   balanceLastUpdated: number;
   /** When the load that last raised one of the two flags above began. */
   balanceRefreshStartedAt: number;
-  isTransactionsLoading: boolean;
-  /**
-   * Which resource the in-flight transaction load is fetching. The skip guard
-   * dedupes IDENTICAL requests; skipping a request for a DIFFERENT resource
-   * would silently never fetch it, leaving that screen showing another scope's
-   * (filtered-out) rows as an empty list forever.
-   */
-  transactionsLoadScope: string | null;
   /** undefined: not looked up. null: looked up, and there is none. */
   envoiName?: NameInfo | null;
   /** The last name lookup failed, so a missing name says nothing. */
   envoiNameFailed?: boolean;
   isEnvoiLoading: boolean;
-  // Pagination state for transactions
-  transactionsPagination?: {
-    nextToken?: string;
-    hasMore: boolean;
-    isLoadingMore: boolean;
-  };
-  // Pagination state for asset-specific transactions
-  assetTransactionsPagination?: Record<
-    string,
-    {
-      nextToken?: string;
-      hasMore: boolean;
-      isLoadingMore: boolean;
-    }
-  >;
 }
 
 // Main wallet store state
@@ -454,7 +350,6 @@ interface WalletState {
     accountId: string,
     forceRefresh?: boolean
   ) => Promise<void>;
-  loadAccountTransactions: (accountId: string) => Promise<void>;
   loadAssetTransactions: (
     accountId: string,
     assetId: number,
@@ -513,63 +408,170 @@ const createInitialAccountState = (): AccountUIState => ({
   isLoading: false,
   lastError: null,
   balanceError: null,
-  transactionsError: null,
-  recentTransactions: [],
-  recentTransactionsScope: null,
+  transactionLists: {},
   isBalanceLoading: false,
   isBackgroundRefreshing: false,
   balanceLastUpdated: 0,
   balanceRefreshStartedAt: 0,
-  isTransactionsLoading: false,
-  transactionsLoadScope: null,
   isEnvoiLoading: false,
-  transactionsPagination: {
-    hasMore: true,
-    isLoadingMore: false,
-  },
 });
 
-function mergeTransactionPage(
-  latest: AccountUIState,
-  scope: string,
-  page: {
-    transactions: TransactionInfo[];
-    nextToken?: string;
-    hasMore: boolean;
-  }
-): AccountUIState | undefined {
-  const all = scope === ALL_TRANSACTIONS_SCOPE;
-  const current = all
-    ? latest.transactionsPagination
-    : latest.assetTransactionsPagination?.[scope];
+type FetchTransactionPage = (
+  address: string,
+  nextToken?: string
+) => Promise<Pick<TransactionList, 'transactions' | 'nextToken' | 'hasMore'>>;
 
-  let pagination;
-  let recentTransactions = latest.recentTransactions;
-  if (latest.recentTransactionsScope !== scope) {
-    // The page no longer belongs to the visible list. Only stop its spinner.
-    if (!current?.isLoadingMore) return;
-    pagination = { ...current, isLoadingMore: false };
-  } else {
-    recentTransactions = sortTransactionsNewestFirst(
-      dedupeTransactions([...recentTransactions, ...page.transactions])
+const fetchAllTransactions: FetchTransactionPage = async (
+  address,
+  nextToken
+) => {
+  const result = await NetworkService.getInstance().getAllTransactionHistory(
+    address,
+    50,
+    nextToken
+  );
+  return { ...result, hasMore: !!result.nextToken };
+};
+
+const fetchAssetTransactions =
+  (assetId: number, isArc200: boolean): FetchTransactionPage =>
+  (address, nextToken) =>
+    NetworkService.getInstance().getAssetTransactionHistory(
+      address,
+      assetId,
+      isArc200,
+      30,
+      nextToken
     );
-    pagination = {
-      nextToken: page.nextToken,
-      hasMore: page.hasMore,
-      isLoadingMore: false,
-    };
-  }
 
-  return all
-    ? { ...latest, recentTransactions, transactionsPagination: pagination }
-    : {
-        ...latest,
-        recentTransactions,
-        assetTransactionsPagination: {
-          ...latest.assetTransactionsPagination,
-          [scope]: pagination,
+function beginTransactionRequest(
+  accountId: string,
+  scope: string,
+  page: 'first' | 'next'
+) {
+  const key = `${accountId}:${scope}`;
+  const token = (transactionsRequestSeq.get(key) ?? 0) + 1;
+  transactionsRequestSeq.set(key, token);
+  const isCurrent = () => transactionsRequestSeq.get(key) === token;
+
+  function update(
+    change: (list: TransactionList) => TransactionList,
+    initialize = false
+  ) {
+    useWalletStore.setState((state) => {
+      const account = state.accountStates[accountId];
+      const list = account?.transactionLists[scope];
+      if (!isCurrent() || (!list && !initialize)) return state;
+      return {
+        accountStates: {
+          ...state.accountStates,
+          [accountId]: {
+            ...(account ?? createInitialAccountState()),
+            transactionLists: {
+              ...account?.transactionLists,
+              [scope]: change(list ?? EMPTY_TRANSACTION_LIST),
+            },
+          },
         },
       };
+    });
+  }
+
+  update(
+    (list) => ({
+      ...list,
+      isLoading: page === 'first',
+      isLoadingMore: page === 'next',
+      error: null,
+    }),
+    page === 'first'
+  );
+
+  return { isCurrent, update };
+}
+
+async function loadFirstTransactionPage(
+  accountId: string,
+  scope: string,
+  fetchPage: FetchTransactionPage
+): Promise<void> {
+  if (wipedSince(wipeEpoch())) return;
+  const list =
+    useWalletStore.getState().accountStates[accountId]?.transactionLists[scope];
+  if (list?.isLoading) return;
+
+  const request = beginTransactionRequest(accountId, scope, 'first');
+  try {
+    const account = await MultiAccountWalletService.getAccount(accountId);
+    if (!request.isCurrent()) return;
+    const { transactions, nextToken, hasMore } = await fetchPage(
+      account.address
+    );
+    request.update((current) => ({
+      ...current,
+      transactions: dedupeTransactions(transactions),
+      nextToken,
+      hasMore,
+      isLoading: false,
+    }));
+  } catch (error) {
+    const fallback =
+      scope === ALL_TRANSACTIONS_SCOPE
+        ? 'Failed to load all transactions'
+        : 'Failed to load asset transactions';
+    request.update((current) => ({
+      ...current,
+      isLoading: false,
+      error: {
+        message: error instanceof Error ? error.message : fallback,
+        page: false,
+      },
+    }));
+  }
+}
+
+async function loadNextTransactionPage(
+  accountId: string,
+  scope: string,
+  fetchPage: FetchTransactionPage
+): Promise<void> {
+  if (wipedSince(wipeEpoch())) return;
+  const list =
+    useWalletStore.getState().accountStates[accountId]?.transactionLists[scope];
+  if (!list?.hasMore || list.isLoading || list.isLoadingMore) return;
+
+  const request = beginTransactionRequest(accountId, scope, 'next');
+  try {
+    const account = await MultiAccountWalletService.getAccount(accountId);
+    if (!request.isCurrent()) return;
+    const { transactions, nextToken, hasMore } = await fetchPage(
+      account.address,
+      list.nextToken
+    );
+    request.update((current) => ({
+      ...current,
+      transactions: sortTransactionsNewestFirst(
+        dedupeTransactions([...current.transactions, ...transactions])
+      ),
+      nextToken,
+      hasMore,
+      isLoadingMore: false,
+    }));
+  } catch (error) {
+    const fallback =
+      scope === ALL_TRANSACTIONS_SCOPE
+        ? 'Failed to load more transactions'
+        : 'Failed to load more asset transactions';
+    request.update((current) => ({
+      ...current,
+      isLoadingMore: false,
+      error: {
+        message: error instanceof Error ? error.message : fallback,
+        page: true,
+      },
+    }));
+    console.error(`${fallback}:`, redactError(error));
+  }
 }
 
 // Helper functions for persistent balance cache
@@ -918,19 +920,22 @@ export const useWalletStore = create<WalletState>()(
 
           if (wipedSince(epoch)) return;
           set((state) => {
-            // A balance already in memory stays when it is at least as new as
-            // the persisted one. A restore can put another address under the
-            // same id, so the address must match too.
-            for (const { id, address } of hydrate ? wallet.accounts : []) {
+            for (const { id, address } of wallet.accounts) {
               const known = state.accountStates[id];
+              // A restore can put another address under the same id.
+              const isSameAccount = state.wallet?.accounts.some(
+                (account) => account.id === id && account.address === address
+              );
+              if (!known || !isSameAccount) continue;
+              // Loaded transactions stay, and a running load can still commit.
+              accountStates[id].transactionLists = known.transactionLists;
+              // A balance already in memory stays when it is at least as new
+              // as the persisted one.
               if (
-                known?.balance &&
+                hydrate &&
+                known.balance &&
                 known.balanceNetworkId === currentNetwork &&
-                known.balanceLastUpdated >=
-                  accountStates[id].balanceLastUpdated &&
-                state.wallet?.accounts.some(
-                  (account) => account.id === id && account.address === address
-                )
+                known.balanceLastUpdated >= accountStates[id].balanceLastUpdated
               ) {
                 accountStates[id] = {
                   ...accountStates[id],
@@ -1789,559 +1794,33 @@ export const useWalletStore = create<WalletState>()(
       }
     },
 
-    loadAccountTransactions: async (accountId: string) => {
-      // TASK-492: none starts during a wipe (the account is the previous wallet's).
-      if (wipedSince(wipeEpoch())) return;
-      // 0 = not yet issued, so a failure before the request was taken out
-      // (e.g. account resolution) still reports against the current view.
-      let requestToken = 0;
-      try {
-        const { accountStates } = get();
-        const accountState =
-          accountStates[accountId] || createInitialAccountState();
+    loadAllTransactions: (accountId) =>
+      loadFirstTransactionPage(
+        accountId,
+        ALL_TRANSACTIONS_SCOPE,
+        fetchAllTransactions
+      ),
 
-        console.log(`Loading transactions for account: ${accountId}`);
+    loadMoreTransactions: (accountId) =>
+      loadNextTransactionPage(
+        accountId,
+        ALL_TRANSACTIONS_SCOPE,
+        fetchAllTransactions
+      ),
 
-        // Skip only a duplicate of the SAME scope — see transactionsLoadScope.
-        if (
-          accountState.isTransactionsLoading &&
-          accountState.transactionsLoadScope === ALL_TRANSACTIONS_SCOPE
-        ) {
-          console.log(
-            `Transactions already loading for account: ${accountId}, skipping`
-          );
-          return;
-        }
+    loadAssetTransactions: (accountId, assetId, isArc200 = false) =>
+      loadFirstTransactionPage(
+        accountId,
+        assetTransactionsScope(assetId, isArc200),
+        fetchAssetTransactions(assetId, isArc200)
+      ),
 
-        requestToken = beginFullTransactionsRequest(accountId);
-
-        // Resolve account fresh from service (repairs missing addresses if needed)
-        const account = await MultiAccountWalletService.getAccount(accountId);
-
-        // Freshness must be re-checked BEFORE any write: a newer scope may have
-        // completed during the await above, and re-raising the loading flag from
-        // this stale snapshot would strand the UI in a spinner (this request's
-        // own response is dropped by the guard further down).
-        if (!isLatestTransactionsRequest(accountId, requestToken)) return;
-        // Its loading flag is raised just below, with no await in between.
-        endPendingFullTransactionsLoad(accountId, requestToken);
-        const currentState = get().accountStates[accountId] ?? accountState;
-
-        set({
-          accountStates: {
-            ...get().accountStates,
-            [accountId]: {
-              ...currentState,
-              isTransactionsLoading: true,
-              transactionsLoadScope: ALL_TRANSACTIONS_SCOPE,
-              lastError: null,
-              transactionsError: null,
-            },
-          },
-        });
-
-        const networkService = NetworkService.getInstance();
-        const transactions = await networkService.getTransactionHistory(
-          account.address
-        );
-        const dedupedTransactions = dedupeTransactions(transactions);
-
-        if (!isLatestTransactionsRequest(accountId, requestToken)) return;
-
-        set({
-          accountStates: {
-            ...get().accountStates,
-            [accountId]: {
-              ...get().accountStates[accountId],
-              recentTransactions: dedupedTransactions,
-              recentTransactionsScope: ALL_TRANSACTIONS_SCOPE,
-              isTransactionsLoading: false,
-              transactionsPagination: { hasMore: true, isLoadingMore: false },
-            },
-          },
-        });
-      } catch (error) {
-        // A failure before the flag was raised must not keep blocking pages.
-        endPendingFullTransactionsLoad(accountId, requestToken);
-        // A superseded request must not blame the view that replaced it.
-        if (
-          requestToken &&
-          !isLatestTransactionsRequest(accountId, requestToken)
-        ) {
-          return;
-        }
-        const { accountStates } = get();
-        set({
-          accountStates: {
-            ...accountStates,
-            [accountId]: {
-              ...accountStates[accountId],
-              lastError:
-                error instanceof Error
-                  ? error.message
-                  : 'Failed to load transactions',
-              transactionsError: toTransactionsError(
-                error,
-                ALL_TRANSACTIONS_SCOPE,
-                'Failed to load transactions'
-              ),
-              isTransactionsLoading: false,
-            },
-          },
-        });
-      }
-    },
-
-    loadAssetTransactions: async (
-      accountId: string,
-      assetId: number,
-      isArc200: boolean = false
-    ) => {
-      // TASK-492: none starts during a wipe (the account is the previous wallet's).
-      if (wipedSince(wipeEpoch())) return;
-      // 0 = not yet issued, so a failure before the request was taken out
-      // (e.g. account resolution) still reports against the current view.
-      let requestToken = 0;
-      try {
-        const { accountStates } = get();
-        const accountState =
-          accountStates[accountId] || createInitialAccountState();
-
-        console.log(
-          `Loading asset transactions for account: ${accountId}, assetId: ${assetId}, isArc200: ${isArc200}`
-        );
-
-        // Skip only a duplicate of the SAME scope — see transactionsLoadScope.
-        if (
-          accountState.isTransactionsLoading &&
-          accountState.transactionsLoadScope ===
-            assetTransactionsScope(assetId, isArc200)
-        ) {
-          console.log(
-            `Transactions already loading for account: ${accountId}, skipping`
-          );
-          return;
-        }
-
-        requestToken = beginFullTransactionsRequest(accountId);
-
-        // Resolve account fresh from service
-        const account = await MultiAccountWalletService.getAccount(accountId);
-
-        // Freshness must be re-checked BEFORE any write: a newer scope may have
-        // completed during the await above, and re-raising the loading flag from
-        // this stale snapshot would strand the UI in a spinner (this request's
-        // own response is dropped by the guard further down).
-        if (!isLatestTransactionsRequest(accountId, requestToken)) return;
-        // Its loading flag is raised just below, with no await in between.
-        endPendingFullTransactionsLoad(accountId, requestToken);
-        const currentState = get().accountStates[accountId] ?? accountState;
-
-        set({
-          accountStates: {
-            ...get().accountStates,
-            [accountId]: {
-              ...currentState,
-              isTransactionsLoading: true,
-              transactionsLoadScope: assetTransactionsScope(assetId, isArc200),
-              lastError: null,
-              transactionsError: null,
-            },
-          },
-        });
-
-        const networkService = NetworkService.getInstance();
-        const limit = 30; // Initial page size
-        const result = await networkService.getAssetTransactionHistory(
-          account.address,
-          assetId,
-          isArc200,
-          limit
-        );
-
-        // Create asset key for pagination tracking
-        const assetKey = assetTransactionsScope(assetId, isArc200);
-
-        // Deduplicate transactions by ID (in case API returns duplicates)
-        const uniqueTransactions = dedupeTransactions(result.transactions);
-
-        if (!isLatestTransactionsRequest(accountId, requestToken)) return;
-
-        set({
-          accountStates: {
-            ...get().accountStates,
-            [accountId]: {
-              ...get().accountStates[accountId],
-              recentTransactions: uniqueTransactions,
-              recentTransactionsScope: assetKey,
-              isTransactionsLoading: false,
-              assetTransactionsPagination: {
-                ...get().accountStates[accountId]?.assetTransactionsPagination,
-                [assetKey]: {
-                  nextToken: result.nextToken,
-                  hasMore: result.hasMore,
-                  isLoadingMore: false,
-                },
-              },
-            },
-          },
-        });
-      } catch (error) {
-        // A failure before the flag was raised must not keep blocking pages.
-        endPendingFullTransactionsLoad(accountId, requestToken);
-        // A superseded request must not blame the view that replaced it.
-        if (
-          requestToken &&
-          !isLatestTransactionsRequest(accountId, requestToken)
-        ) {
-          return;
-        }
-        const { accountStates } = get();
-        set({
-          accountStates: {
-            ...accountStates,
-            [accountId]: {
-              ...accountStates[accountId],
-              lastError:
-                error instanceof Error
-                  ? error.message
-                  : 'Failed to load asset transactions',
-              transactionsError: toTransactionsError(
-                error,
-                assetTransactionsScope(assetId, isArc200),
-                'Failed to load asset transactions'
-              ),
-              isTransactionsLoading: false,
-            },
-          },
-        });
-      }
-    },
-
-    loadMoreAssetTransactions: async (
-      accountId: string,
-      assetId: number,
-      isArc200: boolean = false
-    ) => {
-      // TASK-492: none starts during a wipe (the account is the previous wallet's).
-      if (wipedSince(wipeEpoch())) return;
-      // 0 = not yet issued; see nextTransactionsRequest.
-      let requestToken = 0;
-      try {
-        const { accountStates } = get();
-        const accountState =
-          accountStates[accountId] || createInitialAccountState();
-
-        const assetKey = assetTransactionsScope(assetId, isArc200);
-        const pagination = accountState.assetTransactionsPagination?.[assetKey];
-
-        // A page must never supersede a full load of the shared list.
-        if (
-          isFullTransactionsLoadActive(
-            accountId,
-            accountState.isTransactionsLoading
-          ) ||
-          !pagination?.hasMore ||
-          pagination.isLoadingMore
-        ) {
-          return;
-        }
-
-        // This appends into the shared array, so it takes a request token too:
-        // a page that lands after the view has switched scope must be dropped
-        // rather than mixed into the new scope's list.
-        requestToken = nextTransactionsRequest(accountId);
-
-        // Resolve account fresh from service
-        const account = await MultiAccountWalletService.getAccount(accountId);
-
-        if (!isLatestTransactionsRequest(accountId, requestToken)) return;
-
-        // Set loading more state
-        set({
-          accountStates: {
-            ...get().accountStates,
-            [accountId]: {
-              ...(get().accountStates[accountId] ?? accountState),
-              transactionsError: null,
-              assetTransactionsPagination: {
-                ...accountState.assetTransactionsPagination,
-                [assetKey]: {
-                  ...pagination,
-                  isLoadingMore: true,
-                },
-              },
-            },
-          },
-        });
-
-        const networkService = NetworkService.getInstance();
-        const limit = 30;
-        const result = await networkService.getAssetTransactionHistory(
-          account.address,
-          assetId,
-          isArc200,
-          limit,
-          pagination.nextToken
-        );
-
-        if (!isLatestTransactionsRequest(accountId, requestToken)) return;
-        const latest = get().accountStates[accountId];
-        if (!latest) return;
-        const updated = mergeTransactionPage(latest, assetKey, result);
-        if (!updated) return;
-
-        set({
-          accountStates: { ...get().accountStates, [accountId]: updated },
-        });
-      } catch (error) {
-        const { accountStates } = get();
-        const assetKey = assetTransactionsScope(assetId, isArc200);
-        set({
-          accountStates: {
-            ...accountStates,
-            [accountId]: {
-              ...accountStates[accountId],
-              // See loadMoreTransactions: a failed page is surfaced as a
-              // retryable footer instead of silently ending pagination — but
-              // only while this is still the request the view is waiting on.
-              ...(isLatestTransactionsRequest(accountId, requestToken)
-                ? {
-                    transactionsError: toTransactionsError(
-                      error,
-                      assetKey,
-                      'Failed to load more asset transactions'
-                    ),
-                  }
-                : {}),
-              assetTransactionsPagination: {
-                ...accountStates[accountId]?.assetTransactionsPagination,
-                [assetKey]: {
-                  ...accountStates[accountId]?.assetTransactionsPagination?.[
-                    assetKey
-                  ],
-                  hasMore:
-                    accountStates[accountId]?.assetTransactionsPagination?.[
-                      assetKey
-                    ]?.hasMore ?? false,
-                  isLoadingMore: false,
-                },
-              },
-            },
-          },
-        });
-        console.error(
-          'Failed to load more asset transactions:',
-          redactError(error)
-        );
-      }
-    },
-
-    loadAllTransactions: async (accountId: string) => {
-      // TASK-492: none starts during a wipe (the account is the previous wallet's).
-      if (wipedSince(wipeEpoch())) return;
-      // 0 = not yet issued, so a failure before the request was taken out
-      // (e.g. account resolution) still reports against the current view.
-      let requestToken = 0;
-      try {
-        const { accountStates } = get();
-        const accountState =
-          accountStates[accountId] || createInitialAccountState();
-
-        console.log(`Loading all transactions for account: ${accountId}`);
-
-        // Skip only a duplicate of the SAME scope — see transactionsLoadScope.
-        if (
-          accountState.isTransactionsLoading &&
-          accountState.transactionsLoadScope === ALL_TRANSACTIONS_SCOPE
-        ) {
-          console.log(
-            `Transactions already loading for account: ${accountId}, skipping`
-          );
-          return;
-        }
-
-        requestToken = beginFullTransactionsRequest(accountId);
-
-        // Resolve account fresh from service
-        const account = await MultiAccountWalletService.getAccount(accountId);
-
-        // Freshness must be re-checked BEFORE any write: a newer scope may have
-        // completed during the await above, and re-raising the loading flag from
-        // this stale snapshot would strand the UI in a spinner (this request's
-        // own response is dropped by the guard further down).
-        if (!isLatestTransactionsRequest(accountId, requestToken)) return;
-        // Its loading flag is raised just below, with no await in between.
-        endPendingFullTransactionsLoad(accountId, requestToken);
-        const currentState = get().accountStates[accountId] ?? accountState;
-
-        set({
-          accountStates: {
-            ...get().accountStates,
-            [accountId]: {
-              ...currentState,
-              isTransactionsLoading: true,
-              transactionsLoadScope: ALL_TRANSACTIONS_SCOPE,
-              lastError: null,
-              transactionsError: null,
-            },
-          },
-        });
-
-        const networkService = NetworkService.getInstance();
-        const result = await networkService.getAllTransactionHistory(
-          account.address,
-          50
-        );
-
-        const uniqueTransactions = dedupeTransactions(result.transactions);
-
-        if (!isLatestTransactionsRequest(accountId, requestToken)) return;
-
-        set({
-          accountStates: {
-            ...get().accountStates,
-            [accountId]: {
-              ...get().accountStates[accountId],
-              recentTransactions: uniqueTransactions,
-              recentTransactionsScope: ALL_TRANSACTIONS_SCOPE,
-              isTransactionsLoading: false,
-              transactionsPagination: {
-                nextToken: result.nextToken,
-                hasMore: !!result.nextToken,
-                isLoadingMore: false,
-              },
-            },
-          },
-        });
-      } catch (error) {
-        // A failure before the flag was raised must not keep blocking pages.
-        endPendingFullTransactionsLoad(accountId, requestToken);
-        // A superseded request must not blame the view that replaced it.
-        if (
-          requestToken &&
-          !isLatestTransactionsRequest(accountId, requestToken)
-        ) {
-          return;
-        }
-        const { accountStates } = get();
-        set({
-          accountStates: {
-            ...accountStates,
-            [accountId]: {
-              ...accountStates[accountId],
-              lastError:
-                error instanceof Error
-                  ? error.message
-                  : 'Failed to load all transactions',
-              transactionsError: toTransactionsError(
-                error,
-                ALL_TRANSACTIONS_SCOPE,
-                'Failed to load all transactions'
-              ),
-              isTransactionsLoading: false,
-            },
-          },
-        });
-      }
-    },
-
-    loadMoreTransactions: async (accountId: string) => {
-      // TASK-492: none starts during a wipe (the account is the previous wallet's).
-      if (wipedSince(wipeEpoch())) return;
-      // 0 = not yet issued; see nextTransactionsRequest.
-      let requestToken = 0;
-      try {
-        const { accountStates } = get();
-        const accountState =
-          accountStates[accountId] || createInitialAccountState();
-
-        // A page must never supersede a full load of the shared list.
-        if (
-          isFullTransactionsLoadActive(
-            accountId,
-            accountState.isTransactionsLoading
-          ) ||
-          !accountState.transactionsPagination?.hasMore ||
-          accountState.transactionsPagination?.isLoadingMore
-        ) {
-          return;
-        }
-
-        // See loadMoreAssetTransactions: appends into the shared array, so a
-        // page landing after a scope switch must be dropped.
-        requestToken = nextTransactionsRequest(accountId);
-
-        // Resolve account fresh from service
-        const account = await MultiAccountWalletService.getAccount(accountId);
-
-        if (!isLatestTransactionsRequest(accountId, requestToken)) return;
-
-        // Set loading more state
-        set({
-          accountStates: {
-            ...get().accountStates,
-            [accountId]: {
-              ...(get().accountStates[accountId] ?? accountState),
-              transactionsError: null,
-              transactionsPagination: {
-                ...accountState.transactionsPagination,
-                isLoadingMore: true,
-              },
-            },
-          },
-        });
-
-        const networkService = NetworkService.getInstance();
-        const result = await networkService.getAllTransactionHistory(
-          account.address,
-          50,
-          accountState.transactionsPagination?.nextToken
-        );
-
-        if (!isLatestTransactionsRequest(accountId, requestToken)) return;
-        const latest = get().accountStates[accountId];
-        if (!latest) return;
-        const updated = mergeTransactionPage(latest, ALL_TRANSACTIONS_SCOPE, {
-          ...result,
-          hasMore: !!result.nextToken,
-        });
-        if (!updated) return;
-
-        set({
-          accountStates: { ...get().accountStates, [accountId]: updated },
-        });
-      } catch (error) {
-        const { accountStates } = get();
-        set({
-          accountStates: {
-            ...accountStates,
-            [accountId]: {
-              ...accountStates[accountId],
-              // Surfaced as a retryable list footer rather than a whole-screen
-              // error: the already-loaded page is still valid, only the next
-              // page failed. Previously this was console-only, so pagination
-              // just silently stopped. Only blame the current view.
-              ...(isLatestTransactionsRequest(accountId, requestToken)
-                ? {
-                    transactionsError: toTransactionsError(
-                      error,
-                      ALL_TRANSACTIONS_SCOPE,
-                      'Failed to load more transactions'
-                    ),
-                  }
-                : {}),
-              transactionsPagination: {
-                hasMore: true,
-                ...accountStates[accountId]?.transactionsPagination,
-                isLoadingMore: false,
-              },
-            },
-          },
-        });
-        console.error('Failed to load more transactions:', redactError(error));
-      }
-    },
+    loadMoreAssetTransactions: (accountId, assetId, isArc200 = false) =>
+      loadNextTransactionPage(
+        accountId,
+        assetTransactionsScope(assetId, isArc200),
+        fetchAssetTransactions(assetId, isArc200)
+      ),
 
     /**
      * Honor each account's 30-second cache and join loads already in flight.
@@ -2941,20 +2420,25 @@ export const useWalletStore = create<WalletState>()(
     clearError: () => set({ lastError: null }),
 
     clearAccountError: (accountId: string) => {
-      const { accountStates } = get();
-      if (accountStates[accountId]) {
-        set({
+      set((state) => {
+        const account = state.accountStates[accountId];
+        if (!account) return state;
+        const transactionLists = { ...account.transactionLists };
+        for (const [scope, list] of Object.entries(transactionLists)) {
+          if (list.error) transactionLists[scope] = { ...list, error: null };
+        }
+        return {
           accountStates: {
-            ...accountStates,
+            ...state.accountStates,
             [accountId]: {
-              ...accountStates[accountId],
+              ...account,
               lastError: null,
               balanceError: null,
-              transactionsError: null,
+              transactionLists,
             },
           },
-        });
-      }
+        };
+      });
     },
 
     // Cache management
@@ -3029,13 +2513,7 @@ export const useWalletStore = create<WalletState>()(
               envoiName: undefined,
               envoiNameFailed: false,
               isEnvoiLoading: false,
-              recentTransactions: [],
-              recentTransactionsScope: null,
-              transactionsPagination: { hasMore: true, isLoadingMore: false },
-              assetTransactionsPagination: undefined,
-              transactionsError: null,
-              isTransactionsLoading: false,
-              transactionsLoadScope: null,
+              transactionLists: {},
             };
           });
           set({ accountStates: updatedStates });
@@ -3112,21 +2590,9 @@ const EMPTY_REKEYED_ACCOUNTS: RekeyedAccountMetadata[] = [];
 const EMPTY_SIGNABLE_ACCOUNTS: (
   StandardAccountMetadata | LedgerAccountMetadata
 )[] = [];
-const EMPTY_ACCOUNT_UI_STATE: Readonly<AccountUIState> = Object.freeze({
-  isLoading: false,
-  lastError: null,
-  balanceError: null,
-  transactionsError: null,
-  recentTransactions: [],
-  recentTransactionsScope: null,
-  isBalanceLoading: false,
-  isBackgroundRefreshing: false,
-  balanceLastUpdated: 0,
-  balanceRefreshStartedAt: 0,
-  isTransactionsLoading: false,
-  transactionsLoadScope: null,
-  isEnvoiLoading: false,
-});
+const EMPTY_ACCOUNT_UI_STATE: Readonly<AccountUIState> = Object.freeze(
+  createInitialAccountState()
+);
 
 // Cache filtered account lists by wallet object identity to keep references stable
 let lastWalletForDerived: Wallet | null | undefined = undefined;

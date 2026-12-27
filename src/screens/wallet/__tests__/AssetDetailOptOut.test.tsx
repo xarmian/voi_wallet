@@ -49,14 +49,20 @@ jest.mock('@/store/walletStore', () => {
     refreshAllBalances: () => mockAsync(),
   };
   return {
+    EMPTY_TRANSACTION_LIST: {
+      transactions: [],
+      isLoading: false,
+      error: null,
+      hasMore: false,
+      isLoadingMore: false,
+    },
     assetTransactionsScope: (id: number) => `${id}_asa`,
     useWalletStore: Object.assign(
       (selector: (s: unknown) => unknown) => selector(state),
       { getState: () => state }
     ),
     useAccountState: () => ({
-      recentTransactions: [],
-      isTransactionsLoading: false,
+      transactionLists: {},
     }),
     useAccountBalance: () => mockBalanceView,
     useAccounts: () => mockAccounts,

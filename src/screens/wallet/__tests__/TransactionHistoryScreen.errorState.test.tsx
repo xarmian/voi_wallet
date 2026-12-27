@@ -36,6 +36,13 @@ let mockActiveAccountId = 'acct-1';
 
 jest.mock('@/store/walletStore', () => ({
   ALL_TRANSACTIONS_SCOPE: 'all',
+  EMPTY_TRANSACTION_LIST: {
+    transactions: [],
+    isLoading: false,
+    error: null,
+    hasMore: false,
+    isLoadingMore: false,
+  },
   useActiveAccount: () => ({ id: mockActiveAccountId, address: 'ADDR1' }),
   useAccountState: () => mockAccountState,
   useWalletStore: (selector: (s: any) => unknown) =>
@@ -102,19 +109,19 @@ jest.mock('@/components/transaction/TransactionListItem', () => {
   };
 });
 
-const baseState = {
+const emptyList = {
+  transactions: [],
   isLoading: false,
-  lastError: null,
-  balanceError: null,
-  transactionsError: null,
-  recentTransactions: [],
-  recentTransactionsScope: 'all',
-  isBalanceLoading: false,
-  isBackgroundRefreshing: false,
-  balanceLastUpdated: 0,
-  isTransactionsLoading: false,
-  isEnvoiLoading: false,
-  transactionsPagination: { hasMore: false, isLoadingMore: false },
+  error: null,
+  hasMore: false,
+  isLoadingMore: false,
+};
+const baseState = {
+  transactionLists: { all: emptyList },
+};
+const failedList = {
+  ...emptyList,
+  error: { message: 'Network request failed', page: false },
 };
 
 beforeEach(() => {
@@ -155,8 +162,6 @@ describe('TransactionHistoryScreen error surfacing', () => {
   });
 
   it('shows a loading state, not the empty state, before the first fetch settles', async () => {
-    // The store only flips `isTransactionsLoading` after an await, so the
-    // definitive "No Transactions" copy must not be reachable in the meantime.
     // RNTL 14's async render flushes resolved promises, so hold the fetch open.
     const release = holdNextFetch();
     const { queryByText, getByText } = await render(
@@ -189,8 +194,7 @@ describe('TransactionHistoryScreen error surfacing', () => {
 
   it('shows an error state instead of "No Transactions" when the fetch failed', async () => {
     mockAccountState = {
-      ...baseState,
-      transactionsError: { scope: 'all', message: 'Network request failed' },
+      transactionLists: { all: failedList },
     };
 
     const { queryByText, getByTestId } = await render(
@@ -205,8 +209,7 @@ describe('TransactionHistoryScreen error surfacing', () => {
 
   it('offers a retry that re-runs the load', async () => {
     mockAccountState = {
-      ...baseState,
-      transactionsError: { scope: 'all', message: 'Network request failed' },
+      transactionLists: { all: failedList },
     };
 
     const { getByTestId } = await render(<TransactionHistoryScreen />);
@@ -220,11 +223,14 @@ describe('TransactionHistoryScreen error surfacing', () => {
   });
 
   it('ignores an asset-scoped error and still shows the genuine empty state', async () => {
-    // AssetDetailScreen writes into the same field; blaming this list for its
-    // failure would be wrong, and hiding a real empty state behind it worse.
     mockAccountState = {
-      ...baseState,
-      transactionsError: { scope: '42_asa', message: 'asset fetch failed' },
+      transactionLists: {
+        ...baseState.transactionLists,
+        '42_asa': {
+          ...emptyList,
+          error: { message: 'asset fetch failed', page: false },
+        },
+      },
     };
 
     const { getByText, queryByTestId } = await render(
@@ -237,13 +243,10 @@ describe('TransactionHistoryScreen error surfacing', () => {
   });
 
   it('ignores rows the store is currently holding for a different resource', async () => {
-    // AssetDetailScreen loads a single asset's history into the SAME array.
-    // Rendering those rows here would present another list's transactions as
-    // this account's full history.
     mockAccountState = {
-      ...baseState,
-      recentTransactions: [{ id: 'a' }, { id: 'b' }],
-      recentTransactionsScope: '42_asa',
+      transactionLists: {
+        '42_asa': { ...emptyList, transactions: [{ id: 'a' }, { id: 'b' }] },
+      },
     };
 
     const { queryByText, getByText } = await render(
@@ -257,10 +260,14 @@ describe('TransactionHistoryScreen error surfacing', () => {
 
   it('keeps loaded rows and surfaces a footer error when a later page fails', async () => {
     mockAccountState = {
-      ...baseState,
-      recentTransactions: [{ id: 'a' }, { id: 'b' }],
-      transactionsError: { scope: 'all', message: 'Network request failed' },
-      transactionsPagination: { hasMore: true, isLoadingMore: false },
+      transactionLists: {
+        all: {
+          ...emptyList,
+          transactions: [{ id: 'a' }, { id: 'b' }],
+          error: { message: 'Network request failed', page: true },
+          hasMore: true,
+        },
+      },
     };
 
     const { getByText, getByTestId, queryByTestId } = await render(
@@ -297,12 +304,13 @@ it.each([1, 3.1])(
 );
 
 it('keeps loading, retry and empty history copy, with the glass header on empty', async () => {
-  mockAccountState = { ...baseState, isTransactionsLoading: true };
+  mockAccountState = {
+    transactionLists: { all: { ...emptyList, isLoading: true } },
+  };
   const view = await render(<TransactionHistoryScreen />);
   expect(view.getByText('Loading transactions...')).toBeTruthy();
   mockAccountState = {
-    ...baseState,
-    transactionsError: { scope: 'all', message: 'Network request failed' },
+    transactionLists: { all: failedList },
   };
   await view.rerender(<TransactionHistoryScreen />);
   expect(view.getByText("Couldn't reach the network.")).toBeTruthy();
@@ -327,7 +335,9 @@ it('keeps loading, retry and empty history copy, with the glass header on empty'
 });
 
 it('centers initial loading above the floating tabs', async () => {
-  mockAccountState.isTransactionsLoading = true;
+  mockAccountState = {
+    transactionLists: { all: { ...emptyList, isLoading: true } },
+  };
   const view = await render(
     <TabBarInsets bottom={34}>
       <TransactionHistoryScreen />

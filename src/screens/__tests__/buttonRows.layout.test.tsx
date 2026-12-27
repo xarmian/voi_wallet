@@ -65,18 +65,24 @@ const mockBalance = {
 };
 const mockTimestamp = new Date(2024, 0, 2).getTime();
 const mockAccountState = {
-  recentTransactionsScope: '7_asa',
-  recentTransactions: [
-    {
-      id: 'tx',
-      type: 'asset-transfer',
-      from: 'OTHER',
-      to: 'ADDR',
-      amount: 5n,
-      timestamp: mockTimestamp,
+  transactionLists: {
+    '7_asa': {
+      transactions: [
+        {
+          id: 'tx',
+          type: 'asset-transfer',
+          from: 'OTHER',
+          to: 'ADDR',
+          amount: 5n,
+          timestamp: mockTimestamp,
+        },
+      ],
+      isLoading: false,
+      error: null,
+      hasMore: false,
+      isLoadingMore: false,
     },
-  ],
-  isTransactionsLoading: false,
+  },
 };
 jest.mock('@/store/walletStore', () => ({
   assetTransactionsScope: (id: number) => `${id}_asa`,

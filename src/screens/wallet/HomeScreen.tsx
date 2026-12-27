@@ -147,7 +147,7 @@ async function loadHomeAccountData({
   setNetworkStatus,
   setNetworkStatusError,
   loadAccountBalance,
-  loadAccountTransactions,
+  loadAllTransactions,
   loadEnvoiName,
 }: {
   accountId: string;
@@ -157,7 +157,7 @@ async function loadHomeAccountData({
   setNetworkStatus: (status: NetworkStatus) => void;
   setNetworkStatusError: (error: unknown) => void;
   loadAccountBalance: (accountId: string) => Promise<unknown>;
-  loadAccountTransactions: (accountId: string) => Promise<unknown>;
+  loadAllTransactions: (accountId: string) => Promise<unknown>;
   loadEnvoiName: (accountId: string) => Promise<unknown>;
 }): Promise<void> {
   const isCurrent = () =>
@@ -197,7 +197,7 @@ async function loadHomeAccountData({
     }
 
     await Promise.all([
-      loadAccountTransactions(accountId),
+      loadAllTransactions(accountId),
       loadEnvoiName(accountId),
       // Already running concurrently (self-handles state + errors); await it
       // here only so it settles within loadData rather than dangling.
@@ -411,8 +411,8 @@ export default function HomeScreen() {
   // gap where the splash could lift onto (or a redundant re-init could re-show)
   // the placeholder despite cached content being ready.
   const isWalletInitialized = useWalletStore((state) => state.isInitialized);
-  const loadAccountTransactions = useWalletStore(
-    (state) => state.loadAccountTransactions
+  const loadAllTransactions = useWalletStore(
+    (state) => state.loadAllTransactions
   );
   const {
     balance: accountBalance,
@@ -691,7 +691,7 @@ export default function HomeScreen() {
       setNetworkStatus,
       setNetworkStatusError,
       loadAccountBalance,
-      loadAccountTransactions,
+      loadAllTransactions,
       loadEnvoiName,
     });
     // TASK-318: the dep list is honest (a suppression here made the React
@@ -702,7 +702,7 @@ export default function HomeScreen() {
     activeAccountId,
     currentNetwork,
     loadAccountBalance,
-    loadAccountTransactions,
+    loadAllTransactions,
     loadEnvoiName,
   ]);
 
@@ -898,7 +898,7 @@ export default function HomeScreen() {
       // no-op, nor reload a previously active account (GH #12 / TASK-390).
       await loadAccountBalance(accountId, true);
       await Promise.all([
-        loadAccountTransactions(accountId),
+        loadAllTransactions(accountId),
         loadEnvoiName(accountId),
       ]);
     } catch (error) {
