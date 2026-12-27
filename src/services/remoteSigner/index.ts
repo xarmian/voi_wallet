@@ -13,6 +13,7 @@ import { NetworkId } from '@/types/network';
 import { findNetworkConfig } from '../network/config';
 import { SecureKeyManager } from '../secure/keyManager';
 import { keyBelongsToAddress } from '@/utils/keyIdentity';
+import { appCallAction } from '@/utils/appCallAction';
 import {
   RemoteSignerRequest,
   RemoteSignerResponse,
@@ -404,6 +405,7 @@ class RemoteSignerServiceClass {
       addr ? addr.toString() : undefined;
     const pay = txn.payment;
     const axfer = txn.assetTransfer;
+    const app = txn.applicationCall;
     const dangers = detectTransactionDangers(txn);
     const assetIndex: bigint | undefined =
       axfer?.assetIndex ??
@@ -417,7 +419,8 @@ class RemoteSignerServiceClass {
       amount: pay?.amount ?? axfer?.amount,
       fee: txn.fee,
       assetId: assetIndex,
-      appId: txn.applicationCall?.appIndex,
+      appId: app?.appIndex,
+      appAction: app ? appCallAction(app.onComplete, app.appIndex) : undefined,
       note,
       firstValid: txn.firstValid,
       lastValid: txn.lastValid,

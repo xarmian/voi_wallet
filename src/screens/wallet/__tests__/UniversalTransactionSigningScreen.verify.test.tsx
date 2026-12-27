@@ -70,12 +70,40 @@ const pressSignHandler = async (h: Review) => {
 const open = (options: Parameters<typeof openOutcome>[0] = {}) =>
   openOutcome({ locked: false, sign: false, dapp: DAPP, ...options });
 
+it.each([1, 2] as const)(
+  'shows the requesting site and hostname when unlocked for WalletConnect v%i without verification',
+  async (version) => {
+    const dapp = {
+      name: 'Fixture dApp',
+      url: 'https://good.example@other.example/path',
+    };
+    const h = await open({ dapp });
+    await h.rerenderWith({
+      ref: { version, kind: 'request', topic: 'topic', id: 1 },
+      verify: version === 2 ? verify('UNKNOWN') : undefined,
+    });
+
+    expect(h.view.getByText('Requested by')).toBeVisible();
+    expect(h.view.getByText(dapp.name)).toBeVisible();
+    expect(h.view.getByText('other.example')).toBeVisible();
+    expect(h.view.queryByText(/good\.example/)).toBeNull();
+    const disclaimer =
+      'The name and address are what the site says about itself.';
+    if (version === 2) {
+      expect(h.view.getByText(disclaimer)).toBeVisible();
+    } else {
+      expect(h.view.queryByText(disclaimer)).toBeNull();
+      expect(h.view.getByText('Website not verified')).toBeVisible();
+    }
+  }
+);
+
 it('VALID shows the verified host from Verify origin only, with no card', async () => {
   const h = await open({ verify: verify('VALID') });
   expect(
     h.view.getByText('Domain verified: verified-origin.example')
   ).toBeTruthy();
-  expect(h.view.queryByText(/claimed\.example/)).toBeNull();
+  expect(h.view.queryByText(/^Domain verified.*claimed/)).toBeNull();
   expect(h.view.queryByText("Website doesn't match")).toBeNull();
   expect(h.view.queryByText('Reported as a scam')).toBeNull();
   expect(h.view.queryAllByRole('checkbox')).toHaveLength(0);

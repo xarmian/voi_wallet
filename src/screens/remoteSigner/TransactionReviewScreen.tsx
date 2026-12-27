@@ -493,6 +493,13 @@ function TransactionReview({ request }: { request: RemoteSignerRequest }) {
             </Text>
           </View>
 
+          {txn.appAction && (
+            <View style={styles.detailRow}>
+              <Text style={styles.detailLabel}>Action</Text>
+              <Text style={styles.detailValue}>{txn.appAction}</Text>
+            </View>
+          )}
+
           {txn.appId !== undefined && txn.appId > 0n && (
             <View style={styles.detailRow}>
               <Text style={styles.detailLabel}>App ID</Text>
@@ -560,6 +567,13 @@ function TransactionReview({ request }: { request: RemoteSignerRequest }) {
         <View style={styles.fullDetailRow}>
           <Text style={styles.fullDetailLabel}>Asset ID</Text>
           <Text style={styles.fullDetailValue}>{txn.assetId.toString()}</Text>
+        </View>
+      )}
+
+      {txn.appAction && (
+        <View style={styles.fullDetailRow}>
+          <Text style={styles.fullDetailLabel}>Action</Text>
+          <Text style={styles.fullDetailValue}>{txn.appAction}</Text>
         </View>
       )}
 

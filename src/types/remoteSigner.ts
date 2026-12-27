@@ -310,6 +310,7 @@ export interface DecodedTransactionInfo {
   assetId?: bigint;
   /** Application ID (for app calls; 0n on app creation) */
   appId?: bigint;
+  appAction?: string;
   /** Note field (decoded as UTF-8 if possible) */
   note?: string;
   /** First valid round */

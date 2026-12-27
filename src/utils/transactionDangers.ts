@@ -91,6 +91,7 @@ export type DangerItem = {
       unverified?: boolean;
     }
   | { kind: 'assetDestroy'; assetId: bigint }
+  | { kind: 'appUpdate' | 'appDelete'; appId: bigint }
   | { kind: 'chatKey' }
 );
 
@@ -142,6 +143,18 @@ export const describeTransactionDangers = (txn: any): DangerItem[] => {
       from: clawbackFrom,
       target: encodeMaybeAddress(axfer.receiver),
     });
+  }
+  const app = txn.applicationCall;
+  const appId = BigInt(app?.appIndex ?? 0);
+  if (appId !== 0n) {
+    switch (app.onComplete) {
+      case algosdk.OnApplicationComplete.UpdateApplicationOC:
+        items.push({ sender, kind: 'appUpdate', appId });
+        break;
+      case algosdk.OnApplicationComplete.DeleteApplicationOC:
+        items.push({ sender, kind: 'appDelete', appId });
+        break;
+    }
   }
   const acfg = txn.assetConfig;
   const assetId =

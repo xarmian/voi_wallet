@@ -125,6 +125,7 @@ import {
 } from '@/hooks/useSecureScreen';
 import { Theme } from '@/constants/themes';
 import TransactionDangerBanner from '@/components/transaction/TransactionDangerBanner';
+import { appCallAction } from '@/utils/appCallAction';
 import {
   describeTransactionDangers,
   DangerItem,
@@ -171,6 +172,7 @@ interface ParsedTransaction {
   /** ASA index from the type-specific field; `undefined` means native currency. */
   assetId?: bigint;
   type: string;
+  appAction?: string;
   /** Every dangerous operation in this entry; undefined if undecodable. */
   dangers?: DangerItem[];
   /** False for a pre-signed or undecodable entry: this review doesn't sign it. */
@@ -367,6 +369,7 @@ function parseBatch(transactionBytes: string[]): {
       let toAddress = 'N/A';
       let amount: bigint | undefined;
       let assetId: bigint | undefined;
+      let appAction: string | undefined;
 
       if (txn.payment) {
         if (txn.payment.receiver?.publicKey) {
@@ -395,7 +398,8 @@ function parseBatch(transactionBytes: string[]): {
           ? algosdk.encodeAddress(txn.assetFreeze.freezeAccount.publicKey)
           : 'N/A';
       } else if (txn.applicationCall) {
-        const appIndex = txn.applicationCall.appIndex;
+        const { appIndex, onComplete } = txn.applicationCall;
+        appAction = appCallAction(onComplete, appIndex);
         toAddress =
           appIndex === 0n ? 'App Creation' : `App #${appIndex.toString()}`;
       }
@@ -407,6 +411,7 @@ function parseBatch(transactionBytes: string[]): {
         fee: txn.fee ?? 0n,
         note: decodeNoteForDisplay(txn.note),
         assetId,
+        appAction,
         type: isAlreadySigned ? `${txnType} (pre-signed)` : txnType,
         // Pre-signed entries are not listed, but whether they may touch an
         // asset decides whether its authority changes can be narrowed.
@@ -1811,6 +1816,12 @@ export function TransactionReview({
             <Text style={styles.detailLabel}>Type:</Text>
             <Text style={styles.detailValue}>{txn.type}</Text>
           </View>
+          {txn.appAction && (
+            <View style={styles.detailRow}>
+              <Text style={styles.detailLabel}>Action:</Text>
+              <Text style={styles.detailValue}>{txn.appAction}</Text>
+            </View>
+          )}
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>From:</Text>
             <Text style={styles.detailValue}>
@@ -1819,7 +1830,11 @@ export function TransactionReview({
           </View>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>To:</Text>
-            <Text style={styles.detailValue}>{truncateAddress(txn.to)}</Text>
+            <Text style={styles.detailValue}>
+              {algosdk.isValidAddress(txn.to)
+                ? truncateAddress(txn.to)
+                : txn.to}
+            </Text>
           </View>
           {txn.amount !== undefined && (
             <View style={styles.detailRow}>
@@ -2072,13 +2087,14 @@ export function TransactionReview({
       )
     : undefined;
 
+  const requesterHost = walletConnect
+    ? dappHost(walletConnect.dapp)
+    : undefined;
   const summary = signingSummary(
     parsedTransactions,
     networkInfo.currency,
     assetParams,
-    // A WalletConnect request names its website ("Unknown website" when its
-    // URL is missing or unreadable); a group the wallet built names none.
-    walletConnect ? dappHost(walletConnect.dapp) : undefined
+    requesterHost
   );
 
   return (
@@ -2126,6 +2142,20 @@ export function TransactionReview({
             contentContainerStyle={styles.scrollContent}
             showsVerticalScrollIndicator={false}
           >
+            {walletConnect && (
+              <GlassSurface level={2} style={styles.networkContainer}>
+                <Text style={styles.sectionTitle}>Requested by</Text>
+                <Text style={styles.networkName}>
+                  {safeDappText(walletConnect.dapp?.name) || 'Unknown dApp'}
+                </Text>
+                <Text style={styles.networkCurrency}>{requesterHost}</Text>
+                {verdict.kind === 'none' && (
+                  <Text style={styles.requesterDisclaimer}>
+                    The name and address are what the site says about itself.
+                  </Text>
+                )}
+              </GlassSurface>
+            )}
             {!!verifiedDomain && (
               <NoticeSurface tone="success" style={styles.verifiedRow}>
                 <Ionicons
@@ -2397,6 +2427,11 @@ const createStyles = (theme: Theme) =>
     networkCurrency: {
       fontSize: 14,
       color: theme.colors.textMuted,
+    },
+    requesterDisclaimer: {
+      marginTop: 8,
+      fontSize: 14,
+      color: theme.colors.textSecondary,
     },
     summaryContainer: {
       borderRadius: theme.borderRadius.xl,
