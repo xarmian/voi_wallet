@@ -15,6 +15,7 @@ jest.mock('@/contexts/AuthContext', () => ({
 jest.mock('@/services/secure', () => ({
   AccountSecureStorage: {
     getCredentialSource: jest.fn(),
+    getPinThrottleState: jest.fn(),
     isBiometricEnabled: jest.fn(async () => false),
     verifyPin: jest.fn(async () => false),
     checkPin: require('@/__tests__/fixtures/checkPinMock').checkPinMock,
@@ -52,6 +53,10 @@ beforeEach(() => {
   jest
     .mocked(AccountSecureStorage.getCredentialSource)
     .mockResolvedValue('pin');
+  jest.mocked(AccountSecureStorage.getPinThrottleState).mockResolvedValue({
+    lockedUntil: null,
+    attemptsRemaining: 5,
+  });
   alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   jest.spyOn(console, 'log').mockImplementation(() => {});
   checkPin = jest.spyOn(AccountSecureStorage, 'checkPin');
@@ -81,6 +86,10 @@ describe('UnifiedAuthModal', () => {
     expect(hapticNotify).toHaveBeenCalledTimes(5);
     expect(hapticNotify).toHaveBeenCalledWith('error');
 
+    jest.mocked(AccountSecureStorage.getPinThrottleState).mockResolvedValue({
+      lockedUntil: null,
+      attemptsRemaining: 4,
+    });
     checkPin.mockResolvedValue('refused');
     await enterPin(view);
     expect(alert).toHaveBeenLastCalledWith(
@@ -135,6 +144,10 @@ describe('SignerAuthModal', () => {
     expect(hapticNotify).toHaveBeenCalledTimes(5);
     expect(hapticNotify).toHaveBeenCalledWith('error');
 
+    jest.mocked(AccountSecureStorage.getPinThrottleState).mockResolvedValue({
+      lockedUntil: null,
+      attemptsRemaining: 4,
+    });
     checkPin.mockResolvedValue('refused');
     await enterPin(view);
     expect(view.getByText('Incorrect PIN. 4 attempts remaining.')).toBeTruthy();
@@ -159,34 +172,39 @@ describe('SignerAuthModal', () => {
 
 describe('the transaction PIN sheet', () => {
   const INCORRECT = /Incorrect PIN/;
-  const LOCKED = /Too many attempts/;
+  const LOCKED = /Too many wrong tries/;
   it.each([
-    [{ pinUnreadable: true, pinAttempts: 0 }, PIN_TEXT],
-    [{ pinUnreadable: true, pinAttempts: 2 }, PIN_TEXT],
-    [{ pinUnreadable: false, pinAttempts: 2 }, INCORRECT],
-    [{ pinUnreadable: true, pinAttempts: 5, isLocked: true }, LOCKED],
-  ])('%j shows only %s', async (state, shown) => {
-    const controller = {
-      getState: () => ({
-        state: 'authenticating',
-        isLocked: false,
-        maxPinAttempts: 5,
-        ...state,
-      }),
-      subscribe: () => () => {},
-      resetAfterDismiss: jest.fn(),
-    };
-    const view = await render(
-      <UnifiedTransactionAuthModal
-        visible
-        controller={controller as never}
-        request={null as never}
-        onComplete={jest.fn()}
-        onCancel={jest.fn()}
-      />
-    );
-    for (const text of [PIN_TEXT, INCORRECT, LOCKED]) {
-      expect(view.queryByText(text) !== null).toBe(text === shown);
+    [{ pinUnreadable: true, pinRefused: false }, 5, PIN_TEXT],
+    [{ pinUnreadable: true, pinRefused: false }, 3, PIN_TEXT],
+    [{ pinUnreadable: false, pinRefused: true }, 3, INCORRECT],
+    [{ pinUnreadable: true, pinRefused: false }, 0, LOCKED],
+  ] as const)(
+    '%j with %i left shows only %s',
+    async (state, attemptsRemaining, shown) => {
+      jest.mocked(AccountSecureStorage.getPinThrottleState).mockResolvedValue({
+        lockedUntil: attemptsRemaining === 0 ? Date.now() + 300_000 : null,
+        attemptsRemaining,
+      });
+      const controller = {
+        getState: () => ({
+          state: 'authenticating',
+          ...state,
+        }),
+        subscribe: () => () => {},
+        resetAfterDismiss: jest.fn(),
+      };
+      const view = await render(
+        <UnifiedTransactionAuthModal
+          visible
+          controller={controller as never}
+          request={null as never}
+          onComplete={jest.fn()}
+          onCancel={jest.fn()}
+        />
+      );
+      for (const text of [PIN_TEXT, INCORRECT, LOCKED]) {
+        expect(view.queryByText(text) !== null).toBe(text === shown);
+      }
     }
-  });
+  );
 });

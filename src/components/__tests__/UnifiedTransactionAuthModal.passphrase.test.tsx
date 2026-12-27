@@ -24,7 +24,10 @@ jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
 }));
 jest.mock('@/services/secure', () => ({
-  AccountSecureStorage: { getCredentialSource: jest.fn() },
+  AccountSecureStorage: {
+    getCredentialSource: jest.fn(),
+    getPinThrottleState: jest.fn(),
+  },
 }));
 jest.mock('@/services/auth/transactionAuthController', () => ({}));
 jest.mock('@/services/transactions/unifiedSigner', () => ({}));
@@ -41,6 +44,7 @@ const PLACEHOLDER = 'Enter your passphrase';
 const getCredentialSource = jest.mocked(
   AccountSecureStorage.getCredentialSource
 );
+const getThrottle = jest.mocked(AccountSecureStorage.getPinThrottleState);
 type View = Awaited<ReturnType<typeof render>>;
 type Source = Awaited<
   ReturnType<typeof AccountSecureStorage.getCredentialSource>
@@ -52,10 +56,8 @@ const idle = {
   biometricAvailable: false,
   isLedgerFlow: false,
   isRemoteSignerFlow: false,
-  pinAttempts: 0,
-  maxPinAttempts: 5,
+  pinRefused: false,
   pinUnreadable: false,
-  isLocked: false,
   ledgerStatus: 'idle',
 };
 type State = typeof idle;
@@ -150,6 +152,7 @@ function scrollAncestor(node: TestInstance) {
 
 beforeEach(() => {
   resetCoverForTests();
+  getThrottle.mockResolvedValue({ lockedUntil: null, attemptsRemaining: 5 });
   jest.spyOn(console, 'log').mockImplementation(() => {});
 });
 afterEach(() => {
@@ -230,18 +233,24 @@ describe('a passphrase wallet', () => {
   });
 
   it('blocks the field and Confirm during a lockout', async () => {
-    const { view, controller } = await open();
-    await type(view, PASSPHRASE);
-    await act(async () => controller.update({ isLocked: true }));
+    getThrottle.mockResolvedValue({
+      lockedUntil: Date.now() + 300_000,
+      attemptsRemaining: 0,
+    });
+    const { view } = await open();
     expect(field(view).props.editable).toBe(false);
     expect(view.getByText('Confirm')).toBeDisabled();
-    expect(view.getByText(/Too many attempts/)).toBeTruthy();
+    expect(view.getByText(/passphrase entry is paused/)).toBeTruthy();
   });
 
   it('clears a wrong passphrase and names it in the message', async () => {
     const { view, controller } = await open();
     controller.authenticateWithPin.mockImplementation(async () => {
-      controller.update({ pinAttempts: 1 });
+      getThrottle.mockResolvedValue({
+        lockedUntil: null,
+        attemptsRemaining: 4,
+      });
+      controller.update({ pinRefused: true });
       return false;
     });
     await type(view, PASSPHRASE);
@@ -276,7 +285,8 @@ describe('a PIN wallet', () => {
   });
 
   it('keeps its wording', async () => {
-    const { view } = await open({ source: 'pin', state: { pinAttempts: 2 } });
+    getThrottle.mockResolvedValue({ lockedUntil: null, attemptsRemaining: 3 });
+    const { view } = await open({ source: 'pin', state: { pinRefused: true } });
     expect(view.getByText('Incorrect PIN. 3 attempts remaining.')).toBeTruthy();
   });
 });
@@ -383,13 +393,16 @@ describe('clearing the typed passphrase', () => {
 
 describe('biometrics next to the passphrase', () => {
   it('offers the button only when biometrics are available', async () => {
+    getThrottle.mockResolvedValue({
+      lockedUntil: Date.now() + 300_000,
+      attemptsRemaining: 0,
+    });
     const { view, controller } = await open({
       state: { biometricAvailable: true },
     });
     await fireEvent.press(view.getByLabelText('Use biometrics'));
     expect(controller.authenticateWithBiometrics).toHaveBeenCalledTimes(1);
-    await act(async () => controller.update({ isLocked: true }));
-    expect(view.getByLabelText('Use biometrics')).toBeDisabled();
+    expect(view.getByLabelText('Use biometrics')).toBeEnabled();
     await act(async () => controller.update({ biometricAvailable: false }));
     expect(view.queryByLabelText('Use biometrics')).toBeNull();
   });
