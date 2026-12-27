@@ -8,6 +8,7 @@ import React, {
   useState,
   useMemo,
   useEffect,
+  useLayoutEffect,
   useRef,
   useSyncExternalStore,
 } from 'react';
@@ -51,6 +52,7 @@ import { MultiAccountWalletService } from '@/services/wallet';
 import { AccountMetadata } from '@/types/wallet';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import {
+  algorandNamespaceChains,
   getChainDataByChainId,
   getNetworkByChainId,
   getProposalChains,
@@ -314,8 +316,31 @@ export function ConnectReview({
   );
   const [isLoading, setIsLoading] = useState(false);
   const [accounts, setAccounts] = useState<AccountMetadata[]>([]);
-  const [selectedAccountIds, setSelectedAccountIds] = useState<Set<string>>(
+  const [chosenAccountIds, setChosenAccountIds] = useState<Set<string>>(
     new Set()
+  );
+  const selectionEdited = useRef(false);
+  useEffect(() => {
+    selectionEdited.current = false;
+  }, [requestKey]);
+
+  // A check can temporarily hide a chosen account. Only listed accounts count.
+  const selectedAccounts = accounts.filter(({ id }) =>
+    chosenAccountIds.has(id)
+  );
+  const selectedAccountIds = new Set(selectedAccounts.map(({ id }) => id));
+  const selectedEligibility = eligibility.filter(({ account }) =>
+    selectedAccountIds.has(account.id)
+  );
+  const requiredChains =
+    !isV1 && proposal
+      ? algorandNamespaceChains(proposal.requiredNamespaces)
+      : [];
+  const missingChains = requiredChains.filter(
+    (chain) =>
+      !selectedEligibility.some(({ eligibleChains }) =>
+        eligibleChains.includes(chain)
+      )
   );
 
   // Whether the accounts held were loaded for the network that is picked.
@@ -346,7 +371,8 @@ export function ConnectReview({
     if (chainId === pickedChain) return;
     setNetworkPick({ requestKey, chainId });
     // Nothing of the earlier pick stays selected or shown while this one loads.
-    setSelectedAccountIds(new Set());
+    selectionEdited.current = false;
+    setChosenAccountIds(new Set());
     setAccounts([]);
     setEligibility([]);
     setApprovedChains([]);
@@ -410,11 +436,13 @@ export function ConnectReview({
         .filter((entry) => entry.eligibleChains.length)
         .map((entry) => entry.account);
       setAccounts(signableAccounts);
-      // Pre-select all signable accounts by default
-      const initialSelection = new Set(
-        signableAccounts.map((account) => account.id)
-      );
-      setSelectedAccountIds(initialSelection);
+      // Keep any edits, including ones made while the checks were running.
+      if (!selectionEdited.current) {
+        const eligibleIds = signableAccounts.map(({ id }) => id);
+        setChosenAccountIds(
+          (previous) => new Set([...previous, ...eligibleIds])
+        );
+      }
     } catch (error) {
       if (current !== generation.current) return;
       console.error('Failed to load accounts:', redactError(error));
@@ -436,9 +464,9 @@ export function ConnectReview({
     }
   };
 
-  // The post-quantum warning's Continue runs the latest handleApprove, so
-  // every check reruns on the current state.
-  const handleApproveRef = useRef<() => Promise<void>>(async () => {});
+  const continueApprovalRef = useRef<
+    (shown: Map<string, Set<string>>) => Promise<void>
+  >(async () => {});
   /**
    * Read after an await, when this render's values may be stale: the
    * proposal closed (the app went to the background, or it was decided), or
@@ -457,7 +485,7 @@ export function ConnectReview({
     // acknowledged for this proposal.
     if (scamBlocked) return false;
     // The accounts shared are the ones loaded for the picked network.
-    if (!accountsMatchPick) return false;
+    if (!accountsMatchPick || missingChains.length > 0) return false;
     // TASK-438: connecting shares account addresses, so it needs review access.
     if (requiresReviewUnlock && !reviewGrant.isValid(requestKey)) return false;
     if (accounts.length === 0) {
@@ -473,15 +501,21 @@ export function ConnectReview({
     // The one-time warning before a post-quantum account connects to a dApp,
     // shown only once Connect is tapped. Cancel sends and records nothing:
     // the proposal stays open.
-    const selectsPostQuantum = eligibility.some(
-      (entry) =>
-        selectedAccountIds.has(entry.account.id) &&
-        entry.postQuantumChains.length > 0
+    const selectsPostQuantum = selectedEligibility.some(
+      (entry) => entry.postQuantumChains.length > 0
     );
     if (selectsPostQuantum && !(await isPostQuantumDappWarningAcknowledged())) {
       // The read awaited: show nothing if the proposal closed or the app
       // locked meanwhile.
       if (closedOrLocked()) return false;
+      // Accounts can reload behind the warning. Continue must only share
+      // the accounts and networks shown when Connect was tapped.
+      const shown = new Map(
+        selectedEligibility.map(({ account, eligibleChains }) => [
+          account.id,
+          new Set(eligibleChains),
+        ])
+      );
       Alert.alert(
         POST_QUANTUM_DAPP_WARNING_TITLE,
         POST_QUANTUM_DAPP_WARNING_BODY,
@@ -493,7 +527,7 @@ export function ConnectReview({
               if (decidedRef.current) return;
               void (async () => {
                 await acknowledgePostQuantumDappWarning();
-                await handleApproveRef.current();
+                await continueApprovalRef.current(shown);
               })();
             },
           },
@@ -529,10 +563,6 @@ export function ConnectReview({
     // From here on leaving the app does not end the review.
     const releaseConnection = ref ? coordinator.holdConnection(ref) : undefined;
     try {
-      const selectedAccounts = accounts.filter((account) =>
-        selectedAccountIds.has(account.id)
-      );
-
       if (!ref) return;
       let won: boolean;
       try {
@@ -565,7 +595,17 @@ export function ConnectReview({
       } else {
         // Handle v2 session approval
         const wcService = WalletConnectService.getInstance();
-        await wcService.approveSession(proposal!, selectedAccounts);
+        const reviewedChains = Object.fromEntries(
+          selectedEligibility.map(({ account, eligibleChains }) => [
+            account.id,
+            eligibleChains,
+          ])
+        );
+        await wcService.approveSession(
+          proposal!,
+          selectedAccounts,
+          reviewedChains
+        );
       }
 
       approved = true;
@@ -604,8 +644,19 @@ export function ConnectReview({
     }
   };
 
-  useEffect(() => {
-    handleApproveRef.current = handleApprove;
+  useLayoutEffect(() => {
+    continueApprovalRef.current = async (shown) => {
+      const unchanged =
+        shown.size === selectedEligibility.length &&
+        selectedEligibility.every(({ account, eligibleChains }) => {
+          const chains = shown.get(account.id);
+          return (
+            chains?.size === eligibleChains.length &&
+            eligibleChains.every((chain) => chains.has(chain))
+          );
+        });
+      if (unchanged) await handleApprove();
+    };
   });
 
   const handleReject = async () => {
@@ -756,7 +807,8 @@ export function ConnectReview({
   };
 
   const handleToggleAccountSelection = (accountId: string) => {
-    setSelectedAccountIds((prev) => {
+    selectionEdited.current = true;
+    setChosenAccountIds((prev) => {
       const newSelection = new Set(prev);
       if (newSelection.has(accountId)) {
         newSelection.delete(accountId);
@@ -768,14 +820,33 @@ export function ConnectReview({
   };
 
   const handleSelectAll = () => {
+    selectionEdited.current = true;
     if (selectedAccountIds.size === accounts.length) {
       // Deselect all
-      setSelectedAccountIds(new Set());
+      setChosenAccountIds(new Set());
     } else {
-      // Select all
-      setSelectedAccountIds(new Set(accounts.map((account) => account.id)));
+      setChosenAccountIds(
+        (previous) => new Set([...previous, ...accounts.map(({ id }) => id)])
+      );
     }
   };
+
+  let selectionNotice: string | null = null;
+  if (selectedAccountIds.size === 0) {
+    selectionNotice = 'Please select at least one account to connect';
+  } else if (!probing && missingChains.length > 0) {
+    const networks = missingChains.map(chainLabel).join(', ');
+    const retryCanHelp = missingChains.some((chain) => {
+      const hasEligibleAccount = eligibility.some(({ eligibleChains }) =>
+        eligibleChains.includes(chain)
+      );
+      const candidates = hasEligibleAccount ? selectedEligibility : eligibility;
+      return candidates.some(({ errorChains }) => errorChains.includes(chain));
+    });
+    selectionNotice = retryCanHelp
+      ? `This dApp requires ${networks}, and that check didn't finish. Tap Retry before you connect.`
+      : `This dApp requires ${networks}, and none of the selected accounts can sign there.`;
+  }
 
   const renderAccounts = () => (
     <GlassSurface level={2} style={styles.accountsContainer}>
@@ -803,12 +874,10 @@ export function ConnectReview({
         </TouchableOpacity>
       </View>
 
-      {selectedAccountIds.size === 0 && (
+      {selectionNotice && (
         <NoticeSurface tone="warning" style={styles.warningBanner}>
           <Ionicons name="warning" size={16} color={theme.colors.warning} />
-          <Text style={styles.warningBannerText}>
-            Please select at least one account to connect
-          </Text>
+          <Text style={styles.warningBannerText}>{selectionNotice}</Text>
         </NoticeSurface>
       )}
 
@@ -907,6 +976,7 @@ export function ConnectReview({
     connectBusy ||
     accounts.length === 0 ||
     selectedAccountIds.size === 0 ||
+    missingChains.length > 0 ||
     !accountsMatchPick ||
     scamBlocked;
 

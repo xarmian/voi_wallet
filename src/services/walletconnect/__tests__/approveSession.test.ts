@@ -265,6 +265,28 @@ describe('WalletConnectService.approveSession — config-gated chain policy', ()
       expect(chains).not.toContain(UNSUPPORTED);
     });
 
+    it('shares only the reviewed chain when both chains pass at approval', async () => {
+      const selected = { ...account('AAAA'), id: 'selected' };
+      await service.approveSession(proposalWith([VOI], [ALGO]), [selected], {
+        [selected.id]: [VOI],
+      });
+
+      expect(Keys.getSigningInfo).toHaveBeenCalledWith(
+        'AAAA',
+        'algorand-mainnet'
+      );
+      expect(mockApprove).toHaveBeenCalledWith(
+        expect.objectContaining({
+          namespaces: {
+            algorand: expect.objectContaining({
+              accounts: [`${VOI}:AAAA`],
+              chains: [VOI],
+            }),
+          },
+        })
+      );
+    });
+
     it('falls back to the default chains when no chains are requested', async () => {
       await service.approveSession(proposalWith(), [account('AAAA')]);
       expect(mockReject).not.toHaveBeenCalled();

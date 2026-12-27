@@ -268,7 +268,13 @@ it('Continue records the flag and connects with the post-quantum account', async
   });
   await waitFor(() => expect(mockApprove).toHaveBeenCalledTimes(1));
   expect(mockAcknowledge).toHaveBeenCalledTimes(1);
-  expect(mockApprove).toHaveBeenCalledWith(proposal, [falcon, standard]);
+  expect(mockApprove).toHaveBeenCalledWith(proposal, [falcon, standard], {
+    [falcon.id]: [VOI_CHAIN_DATA.chainId, ALGORAND_MAINNET_CHAIN_DATA.chainId],
+    [standard.id]: [
+      VOI_CHAIN_DATA.chainId,
+      ALGORAND_MAINNET_CHAIN_DATA.chainId,
+    ],
+  });
 });
 
 it('an ed25519-only connect shows no warning', async () => {
@@ -284,7 +290,12 @@ it('an ed25519-only connect shows no warning', async () => {
     expect.anything(),
     expect.anything()
   );
-  expect(mockApprove).toHaveBeenCalledWith(proposal, [standard]);
+  expect(mockApprove).toHaveBeenCalledWith(proposal, [standard], {
+    [standard.id]: [
+      VOI_CHAIN_DATA.chainId,
+      ALGORAND_MAINNET_CHAIN_DATA.chainId,
+    ],
+  });
 });
 
 it('two taps on Connect with the flag in storage only approve once', async () => {
@@ -311,7 +322,13 @@ it('two taps on Connect with the flag in storage only approve once', async () =>
     expect.anything()
   );
   expect(alert).not.toHaveBeenCalledWith('Request ended', expect.anything());
-  expect(mockApprove).toHaveBeenCalledWith(proposal, [falcon, standard]);
+  expect(mockApprove).toHaveBeenCalledWith(proposal, [falcon, standard], {
+    [falcon.id]: [VOI_CHAIN_DATA.chainId, ALGORAND_MAINNET_CHAIN_DATA.chainId],
+    [standard.id]: [
+      VOI_CHAIN_DATA.chainId,
+      ALGORAND_MAINNET_CHAIN_DATA.chainId,
+    ],
+  });
 });
 
 it('backgrounding while the acknowledgement read is pending closes the proposal, and Connect does not approve', async () => {

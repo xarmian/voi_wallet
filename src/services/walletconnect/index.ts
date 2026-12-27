@@ -661,7 +661,8 @@ export class WalletConnectService extends EventEmitter {
 
   async approveSession(
     proposal: SessionProposal,
-    selectedAccounts?: AccountMetadata[]
+    selectedAccounts?: AccountMetadata[],
+    reviewedChains?: Readonly<Record<string, readonly string[]>>
   ): Promise<void> {
     // Checked again before each answer the SDK sends: a wipe can start while
     // the accounts and their signing authority are read.
@@ -703,6 +704,21 @@ export class WalletConnectService extends EventEmitter {
         accounts,
         chainsToInclude
       );
+      // A fresh check can remove a chain, but must never add one the person didn't see.
+      if (reviewedChains) {
+        for (const entry of eligibility) {
+          const { id } = entry.account;
+          const reviewed = Object.prototype.hasOwnProperty.call(
+            reviewedChains,
+            id
+          )
+            ? reviewedChains[id]
+            : [];
+          entry.eligibleChains = entry.eligibleChains.filter((chain) =>
+            reviewed.includes(chain)
+          );
+        }
+      }
       const formattedAccounts = eligibility.flatMap(
         ({ account, eligibleChains }) =>
           eligibleChains.map((chain) =>
