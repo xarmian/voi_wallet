@@ -8,6 +8,7 @@ import React from 'react';
 import { expectTabKeyboardSpacer } from '@/__tests__/fixtures/expectTabKeyboardSpacer';
 import { Alert, KeyboardAvoidingView, Platform } from 'react-native';
 import { TabBarInsets } from '@/components/navigation/TabBarInsets';
+import type { LedgerAccountImportProps } from '@/components/ledger/AccountImport';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 
 const mockNavigation = {
@@ -20,6 +21,7 @@ const mockFocusEffect = jest.fn();
 let mockParams: { isOnboarding?: boolean } = {};
 const mockAddWatchAccount = jest.fn();
 const mockRefresh = jest.fn();
+const mockLedgerDiscovery = jest.fn();
 const mockExistingAccounts: never[] = [];
 jest.mock('@react-navigation/native', () => ({
   NavigationContext: require('react').createContext(undefined),
@@ -101,11 +103,23 @@ jest.mock('@/components/ledger/ConnectionModal', () => ({
   __esModule: true,
   default: () => null,
 }));
-jest.mock('@/components/ledger/AccountImport', () => ({
-  __esModule: true,
-  default: ({ footerComponent }: { footerComponent: React.ReactNode }) =>
-    footerComponent,
-}));
+jest.mock('@/components/ledger/AccountImport', () => {
+  const { Button } = require('react-native');
+  return {
+    __esModule: true,
+    default: ({ list, footerComponent }: LedgerAccountImportProps) => (
+      <>
+        {list.accounts[1] && (
+          <Button
+            title="Select second account"
+            onPress={() => list.onToggleSelect(list.accounts[1])}
+          />
+        )}
+        {footerComponent}
+      </>
+    ),
+  };
+});
 jest.mock('@/components/ledger/AccountPreview', () => {
   const { Button } = require('react-native');
   return {
@@ -132,20 +146,25 @@ jest.mock('@/components/auth-account/AuthAccountDiscovery', () => {
   return {
     __esModule: true,
     default: ({
+      ledgerAccounts,
       onSkip,
       onImportComplete,
     }: {
+      ledgerAccounts: LedgerAccountDiscoveryResult[];
       onSkip: () => void;
       onImportComplete: (count: number) => void;
-    }) => (
-      <>
-        <Button title="Skip discovery" onPress={onSkip} />
-        <Button
-          title="Complete discovery"
-          onPress={() => onImportComplete(1)}
-        />
-      </>
-    ),
+    }) => {
+      mockLedgerDiscovery(ledgerAccounts);
+      return (
+        <>
+          <Button title="Skip discovery" onPress={onSkip} />
+          <Button
+            title="Complete discovery"
+            onPress={() => onImportComplete(1)}
+          />
+        </>
+      );
+    },
   };
 });
 jest.mock('expo-camera', () => {
@@ -174,6 +193,7 @@ import { MultiAccountWalletService } from '@/services/wallet';
 import {
   AccountDeletionPreconditionError,
   AccountType,
+  type LedgerAccountDiscoveryResult,
   type Wallet,
 } from '@/types/wallet';
 import {
@@ -772,7 +792,15 @@ describe('watch onboarding decision', () => {
   });
 });
 
-async function renderLedger(isOnboarding: boolean) {
+async function renderLedger(
+  isOnboarding: boolean,
+  secondAccount?: LedgerAccountDiscoveryResult
+) {
+  if (secondAccount) {
+    jest
+      .mocked(MultiAccountWalletService.detectLedgerAccounts)
+      .mockResolvedValueOnce([mockLedgerAccount, secondAccount]);
+  }
   const screen = await render(
     <LedgerAccountImportScreen
       navigation={mockNavigation as never}
@@ -784,6 +812,9 @@ async function renderLedger(isOnboarding: boolean) {
       MultiAccountWalletService.detectLedgerAccounts
     ).toHaveBeenCalledTimes(1)
   );
+  if (secondAccount) {
+    await fireEvent.press(screen.getByText('Select second account'));
+  }
   await fireEvent.press(screen.getByText('Import Ledger selection'));
   return screen;
 }
@@ -796,6 +827,13 @@ function expectOnlyLedgerImport() {
 }
 
 describe('Ledger onboarding completion decision', () => {
+  const secondAccount = {
+    ...mockLedgerAccount,
+    derivationIndex: 1,
+    derivationPath: "m/44'/283'/1'/0/0",
+    address: 'B'.repeat(58),
+    publicKey: '01'.repeat(32),
+  };
   let pinPresent: boolean;
   let accountCount: number;
   let events: string[];
@@ -827,6 +865,35 @@ describe('Ledger onboarding completion decision', () => {
         accountCount += 1;
         return {} as never;
       });
+  });
+
+  it('searches only for the accounts that were imported', async () => {
+    jest
+      .mocked(MultiAccountWalletService.importLedgerAccount)
+      .mockRejectedValueOnce(new Error('import failed'));
+
+    await renderLedger(true, secondAccount);
+    await pressAlert('Ledger Import Complete', 'Search for Rekeyed Accounts');
+
+    expect(mockLedgerDiscovery).toHaveBeenLastCalledWith([secondAccount]);
+  });
+
+  it('offers only OK and skips rescanning when both Ledger imports fail', async () => {
+    jest
+      .mocked(MultiAccountWalletService.importLedgerAccount)
+      .mockRejectedValue(new Error('import failed'));
+
+    await renderLedger(true, secondAccount);
+
+    expect(Alert.alert).toHaveBeenLastCalledWith(
+      'Import Failed',
+      'None of the 2 selected Ledger accounts could be imported. They are still selected, so you can try again.',
+      [{ text: 'OK' }]
+    );
+    expect(mockRefresh).toHaveBeenCalledTimes(1);
+    expect(
+      MultiAccountWalletService.detectLedgerAccounts
+    ).toHaveBeenCalledTimes(1);
   });
 
   it('heals an orphan PIN before importing, then replaces with SecuritySetup', async () => {

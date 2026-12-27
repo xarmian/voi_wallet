@@ -37,6 +37,8 @@ import { KEYPAD_DIGIT_MAX_FONT_SIZE_MULTIPLIER } from '@/constants/accessibility
 import { AccountSecureStorage } from '@/services/secure';
 import type { SecretSource } from '@/services/secure/SessionKeyVault';
 import { hapticNotify } from '@/utils/haptics';
+import { pinLockoutMsLeft, usePinThrottle } from '@/hooks/usePinThrottle';
+import { pinLockedText, pinRefusedText } from '@/utils/pinThrottleText';
 import { pinUnreadableText } from '@/utils/pinUnreadable';
 
 interface SignerAuthModalProps {
@@ -91,12 +93,8 @@ export default function SignerAuthModal({
   const [error, setError] = useState<string | null>(null);
   const [isVerifying, setIsVerifying] = useState(false);
   const [biometricAvailable, setBiometricAvailable] = useState(false);
-  const [pinAttempts, setPinAttempts] = useState(0);
-  const [isLocked, setIsLocked] = useState(false);
-  const [lockUntil, setLockUntil] = useState<number | null>(null);
-
-  const MAX_ATTEMPTS = 5;
-  const LOCKOUT_DURATION = 30000; // 30 seconds
+  const { locked, msLeft, refresh } = usePinThrottle(visible && !covered);
+  const errorText = locked ? pinLockedText(secretNoun, msLeft) : error;
 
   // Check biometric availability on mount
   useEffect(() => {
@@ -116,9 +114,6 @@ export default function SignerAuthModal({
       checkBiometric();
       setPin('');
       setError(null);
-      setPinAttempts(0);
-      setIsLocked(false);
-      setLockUntil(null);
     }
   }, [visible]);
 
@@ -140,41 +135,26 @@ export default function SignerAuthModal({
     };
   }, []);
 
-  // Auto-prompt for biometric auth when modal opens
+  // A new open can prompt even during a stored lockout. Uncovering the
+  // same paused keypad should not repeat a prompt that already ran.
+  const promptedThisOpen = useRef(false);
   useEffect(() => {
-    if (
-      visible &&
+    if (!visible) {
+      promptedThisOpen.current = false;
+    } else if (
       biometricAvailable &&
       !isVerifying &&
       !covered &&
-      !isLocked
+      (!locked || !promptedThisOpen.current)
     ) {
+      promptedThisOpen.current = true;
       handleBiometricAuth();
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- biometric auto-prompt on open; keyed on visible/biometricAvailable/covered. handleBiometricAuth, isVerifying and isLocked are read at that commit; verification completion and lockout expiry must not re-prompt.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Verification completion and lockout expiry must not trigger a biometric prompt.
   }, [visible, biometricAvailable, covered]);
 
-  // Handle lockout timer
-  useEffect(() => {
-    if (lockUntil) {
-      const remaining = lockUntil - Date.now();
-      if (remaining > 0) {
-        const timer = setTimeout(() => {
-          setIsLocked(false);
-          setLockUntil(null);
-          setPinAttempts(0);
-        }, remaining);
-        return () => clearTimeout(timer);
-      } else {
-        setIsLocked(false);
-        setLockUntil(null);
-        setPinAttempts(0);
-      }
-    }
-  }, [lockUntil]);
-
   const handleNumberPress = (number: string) => {
-    if (isLocked || pin.length >= 6 || isVerifying) return;
+    if (locked || pin.length >= 6 || isVerifying) return;
 
     const newPin = pin + number;
     setPin(newPin);
@@ -186,7 +166,7 @@ export default function SignerAuthModal({
   };
 
   const handleBackspace = () => {
-    if (isLocked || isVerifying) return;
+    if (locked || isVerifying) return;
     setPin(pin.slice(0, -1));
     setError(null);
   };
@@ -210,21 +190,15 @@ export default function SignerAuthModal({
         hapticNotify('error');
         setError(pinUnreadableText(secretNoun));
       } else {
-        const attempts = pinAttempts + 1;
-        setPinAttempts(attempts);
         setPin('');
         hapticNotify('error');
-
-        if (attempts >= MAX_ATTEMPTS) {
-          setIsLocked(true);
-          // eslint-disable-next-line react-hooks/purity -- False positive: this Date.now() runs inside handlePinSubmit, an async event handler invoked on submit (after `await checkPin`), NOT during render. Reading the wall clock at call time to stamp the lockout expiry is correct here. No biometric/auth behavior changed.
-          setLockUntil(Date.now() + LOCKOUT_DURATION);
-          setError('Too many attempts. Try again in 30 seconds.');
-        } else {
-          setError(
-            `Incorrect ${secretNoun}. ${MAX_ATTEMPTS - attempts} attempts remaining.`
-          );
-        }
+        const throttle = await refresh();
+        if (epoch !== coverEpoch.current || isCovered()) return;
+        setError(
+          pinLockoutMsLeft(throttle) > 0
+            ? null
+            : pinRefusedText(secretNoun, throttle?.attemptsRemaining ?? null)
+        );
       }
     } catch (error) {
       console.error('Secret verification error:', error);
@@ -238,13 +212,13 @@ export default function SignerAuthModal({
   // Passphrase submit — reuses the same handlePinSubmit()/verify path as the
   // keypad; it only differs in how the secret is entered (full string vs. digits).
   const handlePassphraseSubmit = () => {
-    if (isLocked || isVerifying || pin.length === 0) return;
+    if (locked || isVerifying || pin.length === 0) return;
     handlePinSubmit(pin);
   };
 
   const handleBiometricAuth = async () => {
     const epoch = coverEpoch.current;
-    if (isCovered() || isVerifying || isLocked) return;
+    if (isCovered() || isVerifying) return;
     setIsVerifying(true);
     setError(null);
 
@@ -307,7 +281,7 @@ export default function SignerAuthModal({
   );
 
   const renderPassphraseInput = () => {
-    const submitDisabled = isLocked || isVerifying || pin.length === 0;
+    const submitDisabled = locked || isVerifying || pin.length === 0;
     return (
       <View style={styles.passphraseContainer}>
         <TextInput
@@ -322,7 +296,7 @@ export default function SignerAuthModal({
           secureTextEntry
           autoCapitalize="none"
           autoCorrect={false}
-          editable={!isLocked && !isVerifying}
+          editable={!locked && !isVerifying}
           onSubmitEditing={handlePassphraseSubmit}
           returnKeyType="go"
           autoFocus
@@ -360,18 +334,14 @@ export default function SignerAuthModal({
                   key={key}
                   style={styles.keypadButton}
                   onPress={handleBiometricAuth}
-                  disabled={isVerifying || isLocked}
+                  disabled={isVerifying}
                   accessibilityRole="button"
                   accessibilityLabel="Use biometrics"
                 >
                   <Ionicons
                     name="finger-print"
                     size={28}
-                    color={
-                      isLocked
-                        ? theme.colors.textMuted
-                        : theme.colors.primaryDark
-                    }
+                    color={theme.colors.primaryDark}
                   />
                 </TouchableOpacity>
               );
@@ -383,16 +353,14 @@ export default function SignerAuthModal({
                   key={key}
                   style={styles.keypadButton}
                   onPress={handleBackspace}
-                  disabled={isVerifying || isLocked}
+                  disabled={isVerifying || locked}
                   accessibilityRole="button"
                   accessibilityLabel="Delete last digit"
                 >
                   <Ionicons
                     name="backspace-outline"
                     size={24}
-                    color={
-                      isLocked ? theme.colors.textMuted : theme.colors.text
-                    }
+                    color={locked ? theme.colors.textMuted : theme.colors.text}
                   />
                 </TouchableOpacity>
               );
@@ -403,12 +371,12 @@ export default function SignerAuthModal({
                 key={key}
                 style={styles.keypadButton}
                 onPress={() => handleNumberPress(key)}
-                disabled={isVerifying || isLocked}
+                disabled={isVerifying || locked}
               >
                 <Text
                   style={[
                     styles.keypadButtonText,
-                    (isVerifying || isLocked) && styles.numberTextDisabled,
+                    (isVerifying || locked) && styles.numberTextDisabled,
                   ]}
                   maxFontSizeMultiplier={KEYPAD_DIGIT_MAX_FONT_SIZE_MULTIPLIER}
                 >
@@ -483,8 +451,8 @@ export default function SignerAuthModal({
 
             {!isPassphrase && renderPinDots()}
 
-            {error && (
-              <WholeWordText style={styles.error}>{error}</WholeWordText>
+            {errorText && (
+              <WholeWordText style={styles.error}>{errorText}</WholeWordText>
             )}
 
             {isPassphrase ? renderPassphraseInput() : numberPad}

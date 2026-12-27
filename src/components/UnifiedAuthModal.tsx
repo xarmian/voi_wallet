@@ -25,6 +25,9 @@ import { AccountSecureStorage } from '@/services/secure';
 import type { SecretSource } from '@/services/secure/SessionKeyVault';
 import { LedgerDeviceInfo } from '@/services/ledger/transport';
 import { hapticNotify } from '@/utils/haptics';
+import { SECURITY_CONFIG } from '@/config/security';
+import { pinLockoutMsLeft, usePinThrottle } from '@/hooks/usePinThrottle';
+import { attemptsLeftText, pinLockedText } from '@/utils/pinThrottleText';
 import { pinUnreadableText, pinUnreadableTitle } from '@/utils/pinUnreadable';
 
 // Cross-platform alert helper
@@ -100,11 +103,21 @@ export default function UnifiedAuthModal({
   const [credentialSource, setCredentialSource] = useState<SecretSource>('pin');
   const isPassphrase = credentialSource === 'passphrase';
   const secretNoun = isPassphrase ? 'passphrase' : 'PIN';
-  const [attempts, setAttempts] = useState(0);
-  const [isLocked, setIsLocked] = useState(false);
+  const [biometricAuthenticated, setBiometricAuthenticated] = useState(false);
+  const { locked, msLeft, attemptsRemaining, refresh } = usePinThrottle(
+    visible && !covered
+  );
+  // Only next to PIN or passphrase entry, not while the accepted request runs.
+  const attemptsText =
+    !locked &&
+    !isProcessing &&
+    !biometricAuthenticated &&
+    attemptsRemaining !== null &&
+    attemptsRemaining < SECURITY_CONFIG.PIN_ATTEMPT_LIMIT
+      ? attemptsLeftText(attemptsRemaining)
+      : null;
   const [isAuthenticating, setIsAuthenticating] = useState(false);
   const [biometricAttempted, setBiometricAttempted] = useState(false);
-  const [biometricAuthenticated, setBiometricAuthenticated] = useState(false);
   // Bumped every time the modal closes, and when a biometric success is handed
   // on without a Confirm step. A biometric result that resolves after
   // the modal was closed (an aborted prompt, then a new one) is stale and must
@@ -129,24 +142,14 @@ export default function UnifiedAuthModal({
     [visible]
   );
 
-  const MAX_ATTEMPTS = 5;
-  const LOCKOUT_TIME = 30000; // 30 seconds
-
   // Determine if biometrics should be used
   const shouldUseBiometrics = biometricEnabled ?? authState.biometricEnabled;
-
-  // Debug: Track processing state changes
-  useEffect(() => {
-    console.log('UnifiedAuthModal: isProcessing changed to:', isProcessing);
-  }, [isProcessing]);
 
   // Reset state when modal opens
   useEffect(() => {
     // Reset before the auto-prompt effect so its attempted flag is retained.
     if (visible) {
       setPin('');
-      setAttempts(0);
-      setIsLocked(false);
       setBiometricAttempted(false);
       setBiometricAuthenticated(false);
     }
@@ -295,7 +298,7 @@ export default function UnifiedAuthModal({
   };
 
   const handleNumberPress = (number: string) => {
-    if (isLocked || pin.length >= 6 || isAuthenticating) return;
+    if (locked || pin.length >= 6 || isAuthenticating) return;
 
     const newPin = pin + number;
     setPin(newPin);
@@ -306,7 +309,7 @@ export default function UnifiedAuthModal({
   };
 
   const handleBackspace = () => {
-    if (isLocked || isAuthenticating) return;
+    if (locked || isAuthenticating) return;
     setPin(pin.slice(0, -1));
   };
 
@@ -324,8 +327,8 @@ export default function UnifiedAuthModal({
       }
       if (check === 'verified') {
         setPin('');
-        setAttempts(0);
         setIsAuthenticating(false);
+        void refresh();
         onSuccess(enteredPin);
       } else if (check === 'unreadable') {
         setPin('');
@@ -335,26 +338,19 @@ export default function UnifiedAuthModal({
           pinUnreadableText(secretNoun)
         );
       } else {
-        const newAttempts = attempts + 1;
-        setAttempts(newAttempts);
         setPin('');
         hapticNotify('error');
+        const throttle = await refresh();
+        if (epoch !== coverEpoch.current || isCovered()) return;
 
-        if (newAttempts >= MAX_ATTEMPTS) {
-          setIsLocked(true);
-          showAlert(
-            'Too Many Attempts',
-            `Authentication locked for ${LOCKOUT_TIME / 1000} seconds`
-          );
-
-          setTimeout(() => {
-            setIsLocked(false);
-            setAttempts(0);
-          }, LOCKOUT_TIME);
+        const remaining = pinLockoutMsLeft(throttle);
+        if (remaining > 0) {
+          showAlert('Too Many Attempts', pinLockedText(secretNoun, remaining));
         } else {
           showAlert(
             `Incorrect ${secretNoun}`,
-            `${MAX_ATTEMPTS - newAttempts} attempts remaining`
+            attemptsLeftText(throttle?.attemptsRemaining ?? null) ??
+              'Try again.'
           );
         }
       }
@@ -370,7 +366,7 @@ export default function UnifiedAuthModal({
   // Passphrase submit — reuses the same verifyPin()/verify path as the keypad;
   // it only differs in how the secret is entered (full string vs. 6 digits).
   const handlePassphraseSubmit = () => {
-    if (isLocked || isAuthenticating || pin.length === 0) return;
+    if (locked || isAuthenticating || pin.length === 0) return;
     verifyPin(pin);
   };
 
@@ -398,7 +394,6 @@ export default function UnifiedAuthModal({
   const handleCancel = () => {
     coverEpoch.current += 1;
     setPin('');
-    setAttempts(0);
     setBiometricAttempted(false);
     setBiometricAuthenticated(false);
     onCancel();
@@ -421,7 +416,7 @@ export default function UnifiedAuthModal({
   };
 
   const renderPassphraseInput = () => {
-    const submitDisabled = isLocked || isAuthenticating || pin.length === 0;
+    const submitDisabled = locked || isAuthenticating || pin.length === 0;
     return (
       <View style={styles.passphraseContainer}>
         <TextInput
@@ -433,7 +428,7 @@ export default function UnifiedAuthModal({
           secureTextEntry
           autoCapitalize="none"
           autoCorrect={false}
-          editable={!isLocked && !isAuthenticating}
+          editable={!locked && !isAuthenticating}
           onSubmitEditing={handlePassphraseSubmit}
           returnKeyType="go"
           autoFocus
@@ -474,14 +469,14 @@ export default function UnifiedAuthModal({
                   key={itemIndex}
                   style={styles.keypadButton}
                   onPress={handleBackspace}
-                  disabled={isLocked || isAuthenticating}
+                  disabled={locked || isAuthenticating}
                   accessibilityRole="button"
                   accessibilityLabel="Delete last digit"
                 >
                   <Ionicons
                     name="backspace-outline"
                     size={20}
-                    color={theme.colors.text}
+                    color={locked ? theme.colors.textMuted : theme.colors.text}
                   />
                 </TouchableOpacity>
               );
@@ -492,10 +487,13 @@ export default function UnifiedAuthModal({
                 key={itemIndex}
                 style={styles.keypadButton}
                 onPress={() => handleNumberPress(item)}
-                disabled={isLocked || isAuthenticating}
+                disabled={locked || isAuthenticating}
               >
                 <Text
-                  style={styles.keypadButtonText}
+                  style={[
+                    styles.keypadButtonText,
+                    locked && styles.numberTextDisabled,
+                  ]}
                   maxFontSizeMultiplier={KEYPAD_DIGIT_MAX_FONT_SIZE_MULTIPLIER}
                 >
                   {item}
@@ -607,7 +605,16 @@ export default function UnifiedAuthModal({
             <>
               {!isPassphrase && renderPinDots()}
 
-              {shouldUseBiometrics && !isLocked && (
+              {/* Above the keypad: large text pushes what follows it out of view. */}
+              {locked && (
+                <View style={styles.lockoutContainer}>
+                  <Text style={styles.lockoutText}>
+                    {pinLockedText(secretNoun, msLeft)}
+                  </Text>
+                </View>
+              )}
+
+              {shouldUseBiometrics && (
                 <TouchableOpacity
                   style={styles.biometricButton}
                   onPress={promptBiometric}
@@ -623,15 +630,6 @@ export default function UnifiedAuthModal({
               )}
 
               {isPassphrase ? renderPassphraseInput() : keypad}
-
-              {isLocked && (
-                <View style={styles.lockoutContainer}>
-                  <Text style={styles.lockoutText}>
-                    Authentication temporarily locked due to too many failed
-                    attempts
-                  </Text>
-                </View>
-              )}
             </>
           )}
         </ScrollView>
@@ -691,10 +689,8 @@ export default function UnifiedAuthModal({
           )}
         </View>
 
-        {attempts > 0 && (
-          <Text style={styles.attemptsText}>
-            Failed attempts: {attempts}/{MAX_ATTEMPTS}
-          </Text>
+        {attemptsText && (
+          <Text style={styles.attemptsText}>{attemptsText}</Text>
         )}
       </GlassSurface>
     </View>
@@ -831,8 +827,11 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.primaryDark,
       flexShrink: 1,
     },
+    numberTextDisabled: {
+      color: theme.colors.textMuted,
+    },
     lockoutContainer: {
-      marginBottom: theme.spacing.lg,
+      marginBottom: theme.spacing.sm,
       paddingHorizontal: theme.spacing.sm,
     },
     lockoutText: {

@@ -53,6 +53,10 @@ jest.mock('@/services/secure', () => ({
   AccountSecureStorage: {
     getCredentialSource: jest.fn(async () => 'pin'),
     isBiometricEnabled: jest.fn(async () => false),
+    getPinThrottleState: jest.fn(async () => ({
+      lockedUntil: null,
+      attemptsRemaining: 5,
+    })),
     verifyPin: jest.fn(async () => true),
     checkPin: require('@/__tests__/fixtures/checkPinMock').checkPinMock,
   },
@@ -373,22 +377,22 @@ it('DEFECT: PIN lockout survives cover/uncover without a biometric prompt', asyn
   jest
     .mocked(LocalAuthentication.authenticateAsync)
     .mockResolvedValue({ success: false, error: 'user_cancel' });
-  jest.mocked(AccountSecureStorage.verifyPin).mockResolvedValue(false);
+  jest.mocked(AccountSecureStorage.getPinThrottleState).mockResolvedValue({
+    lockedUntil: Date.now() + 300_000,
+    attemptsRemaining: 0,
+  });
   const tree = () => (
     <SignerAuthModal visible onSuccess={jest.fn()} onCancel={jest.fn()} />
   );
   const view = await render(tree());
   expect(LocalAuthentication.authenticateAsync).toHaveBeenCalledTimes(1);
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    for (const digit of ['1', '2', '3', '4', '5', '6'])
-      await fireEvent.press(view.getByText(digit));
-  }
+  expect(view.getByText(/entry is paused/)).toBeTruthy();
   mockCovered = true;
   await view.rerender(tree());
   mockCovered = false;
   await view.rerender(tree());
   expect(LocalAuthentication.authenticateAsync).toHaveBeenCalledTimes(1);
-  jest.mocked(AccountSecureStorage.verifyPin).mockResolvedValue(true);
+  expect(view.getByText(/entry is paused/)).toBeTruthy();
   await view.unmount();
   resetCoverForTests();
 });
@@ -406,19 +410,22 @@ it('DEFECT: lockout expiry never auto-prompts; explicit biometric press after ex
     jest
       .mocked(LocalAuthentication.authenticateAsync)
       .mockResolvedValue({ success: false, error: 'user_cancel' });
-    jest.mocked(AccountSecureStorage.verifyPin).mockResolvedValue(false);
+    const getThrottle = jest.mocked(AccountSecureStorage.getPinThrottleState);
+    getThrottle.mockResolvedValue({
+      lockedUntil: Date.now() + 300_000,
+      attemptsRemaining: 0,
+    });
     const onSuccess = jest.fn();
     const view = await render(
       <SignerAuthModal visible onSuccess={onSuccess} onCancel={jest.fn()} />
     );
     expect(LocalAuthentication.authenticateAsync).toHaveBeenCalledTimes(1);
-    for (let attempt = 0; attempt < 5; attempt += 1)
-      for (const digit of ['1', '2', '3', '4', '5', '6'])
-        await fireEvent.press(view.getByText(digit));
-    expect(view.getByText(/Too many attempts/)).toBeTruthy();
+    expect(view.getByText(/entry is paused/)).toBeTruthy();
+    getThrottle.mockResolvedValue({ lockedUntil: null, attemptsRemaining: 0 });
     await act(async () => {
-      await jest.advanceTimersByTimeAsync(30000);
+      await jest.advanceTimersByTimeAsync(300_000);
     });
+    expect(view.queryByText(/entry is paused/)).toBeNull();
     expect(LocalAuthentication.authenticateAsync).toHaveBeenCalledTimes(1);
     expect(onSuccess).not.toHaveBeenCalled();
     jest
@@ -430,7 +437,6 @@ it('DEFECT: lockout expiry never auto-prompts; explicit biometric press after ex
     await view.unmount();
   } finally {
     jest.useRealTimers();
-    jest.mocked(AccountSecureStorage.verifyPin).mockResolvedValue(true);
     resetCoverForTests();
   }
 });

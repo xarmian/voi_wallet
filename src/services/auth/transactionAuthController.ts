@@ -115,9 +115,8 @@ export interface TransactionAuthState_Interface {
   requiresPin: boolean;
   requiresBiometric: boolean;
   biometricAvailable: boolean;
-  pinAttempts: number;
-  maxPinAttempts: number;
-  isLocked: boolean;
+  /** The last PIN entered was refused: wrong, or entry is paused. */
+  pinRefused: boolean;
   /** The last PIN entered could not be checked. Not an attempt. */
   pinUnreadable: boolean;
 
@@ -224,9 +223,7 @@ export class TransactionAuthController {
       requiresPin: true,
       requiresBiometric: false,
       biometricAvailable: false,
-      pinAttempts: 0,
-      maxPinAttempts: 5,
-      isLocked: false,
+      pinRefused: false,
       pinUnreadable: false,
       isLedgerFlow: false,
       ledgerStatus: 'idle',
@@ -299,6 +296,7 @@ export class TransactionAuthController {
       previous.remoteSignerStatus !== newState.remoteSignerStatus ||
       previous.remoteSignerRequest !== newState.remoteSignerRequest ||
       previous.remoteSignerError !== newState.remoteSignerError ||
+      previous.pinRefused !== newState.pinRefused ||
       previous.pinUnreadable !== newState.pinUnreadable ||
       previous.requiresPin !== newState.requiresPin ||
       previous.requiresBiometric !== newState.requiresBiometric ||
@@ -570,8 +568,7 @@ export class TransactionAuthController {
     this.updateState({
       state: 'idle',
       error: null,
-      pinAttempts: 0,
-      isLocked: false,
+      pinRefused: false,
       pinUnreadable: false,
       signingProgress: null,
       result: null,
@@ -1630,14 +1627,8 @@ export class TransactionAuthController {
    * Authenticate with PIN
    */
   public async authenticateWithPin(pin: string): Promise<boolean> {
-    if (this.currentState.isLocked) {
-      throw new Error(
-        'Authentication is locked due to too many failed attempts'
-      );
-    }
-
     const generation = this.cancelledFlowGeneration;
-    this.updateState({ pinUnreadable: false });
+    this.updateState({ pinRefused: false, pinUnreadable: false });
     try {
       const check = await AccountSecureStorage.checkPin(pin);
       if (generation !== this.cancelledFlowGeneration) return false;
@@ -1648,7 +1639,6 @@ export class TransactionAuthController {
       }
       if (check === 'verified') {
         this.reviewFlowEnded = false;
-        // Reset attempts and proceed with signing
         // If ledger flow, wait until device is ready to start signing
         if (
           this.currentState.isLedgerFlow &&
@@ -1662,37 +1652,16 @@ export class TransactionAuthController {
         }
 
         this.updateState({
-          pinAttempts: 0,
           pinUnreadable: false,
           state: 'signing',
         });
         await this.startSigning(pin);
         return true;
       } else {
-        // Increment attempts
-        const newAttempts = this.currentState.pinAttempts + 1;
-        const isLocked = newAttempts >= this.currentState.maxPinAttempts;
-
         this.updateState({
-          pinAttempts: newAttempts,
-          isLocked,
-          error: new Error(
-            `Incorrect PIN. ${this.currentState.maxPinAttempts - newAttempts} attempts remaining.`
-          ),
+          pinRefused: true,
+          error: new Error('Incorrect PIN. Try again.'),
         });
-
-        if (isLocked) {
-          // Lock for 30 seconds
-          setTimeout(() => {
-            this.updateState({
-              isLocked: false,
-              pinAttempts: 0,
-              pinUnreadable: false,
-              error: null,
-            });
-          }, 30000);
-        }
-
         return false;
       }
     } catch (error) {
