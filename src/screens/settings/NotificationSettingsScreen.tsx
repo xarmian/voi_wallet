@@ -39,7 +39,7 @@ import { NFTBackground } from '@/components/common/NFTBackground';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import AccountListModal from '@/components/account/AccountListModal';
 import { useActiveAccount, useAccounts } from '@/store/walletStore';
-import { AccountMetadata, AccountType } from '@/types/wallet';
+import { AccountType } from '@/types/wallet';
 import {
   notificationService,
   NotificationPreferences,
@@ -312,19 +312,15 @@ export default function NotificationSettingsScreen() {
   const themeColors = useThemeColors();
   const { scrollY, onScroll } = useHeaderFrost();
   const styles = useThemedStyles(createStyles);
-  const activeAccount = useActiveAccount();
+  const selectedAccount = useActiveAccount();
   const accounts = useAccounts();
 
-  // Track which account's preferences we're viewing/editing
-  // This is separate from the global active account - we don't change the active account here
-  const [selectedAccount, setSelectedAccount] =
-    useState<AccountMetadata | null>(null);
   const [isAccountModalVisible, setIsAccountModalVisible] = useState(false);
 
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [permissionGranted, setPermissionGranted] = useState(false);
-  // The stored row for the selected account (TASK-603). 'unknown' means the
+  // The stored row for the active account (TASK-603). 'unknown' means the
   // read failed, so the master switch is disabled rather than writing over
   // state we could not read.
   const [subscription, setSubscription] = useState<
@@ -338,7 +334,7 @@ export default function NotificationSettingsScreen() {
   // Loads can resolve out of order after a quick account change; only the
   // newest applies its results.
   const loadSeq = useRef(0);
-  // The address selected now, for a write that finishes after a change.
+  // The current active address, for a write that finishes after a change.
   const selectedAddress = useRef<string | undefined>(undefined);
   // Preference writes in flight, and whether a Disable is writing the off row.
   const preferenceWrites = useRef(new Set<Promise<boolean>>());
@@ -350,6 +346,7 @@ export default function NotificationSettingsScreen() {
   // On only with permission AND a stored row with something on. A row with
   // every flag off is the account's opt-out.
   const notificationsEnabled =
+    !!selectedAccount &&
     permissionGranted &&
     subscription === 'present' &&
     hasAnyNotificationOn(preferences);
@@ -381,21 +378,8 @@ export default function NotificationSettingsScreen() {
       holdsOwnKey !== false ||
       selectedAccount?.type === AccountType.FALCON);
 
-  // Initialize the selected account to the active account, at render time — the
-  // React-canonical replacement for the old init-in-effect. The guard is
-  // self-limiting (once selectedAccount is set, !selectedAccount is false), so
-  // this settles in one pass without the extra post-paint render the effect
-  // incurred; the account stays user-changeable via the picker afterwards.
-  if (!selectedAccount && activeAccount) {
-    setSelectedAccount(activeAccount);
-  }
-
-  // Reload preferences when the selected account's address changes. Keyed on
-  // selectedAccount?.address — the content-stable slice that scopes the prefs.
-  // loadPreferences (a plain render-scope function) and the full selectedAccount
-  // object are intentionally omitted: loadPreferences reads selectedAccount fresh
-  // at call time, so listing either would only add identity-churn re-runs. This
-  // display is read-only and the writes read the address fresh.
+  // Reload when the active address changes. Writes in flight keep the
+  // account they started with.
   useEffect(() => {
     selectedAddress.current = selectedAccount?.address;
     if (selectedAccount) {
@@ -425,7 +409,7 @@ export default function NotificationSettingsScreen() {
         );
       }
 
-      // Load the stored subscription for the selected account
+      // Load the stored subscription for the active account
       const result = await notificationService.getSubscription(
         selectedAccount.address
       );
@@ -659,17 +643,6 @@ export default function NotificationSettingsScreen() {
     [selectedAccount, notificationsEnabled, preferences]
   );
 
-  // Handler for account selection from the modal
-  const handleAccountSelect = useCallback(
-    (accountId: string) => {
-      const account = accounts.find((a) => a.id === accountId);
-      if (account) {
-        setSelectedAccount(account);
-      }
-    },
-    [accounts]
-  );
-
   if (!isConfigured) {
     return (
       <NFTBackground>
@@ -760,7 +733,9 @@ export default function NotificationSettingsScreen() {
                   handleDisableNotifications();
                 }
               }}
-              disabled={isSaving || subscription === 'unknown'}
+              disabled={
+                !selectedAccount || isSaving || subscription === 'unknown'
+              }
             />
             {subscription === 'unknown' && (
               <View style={styles.deviceSettingsNotice}>
@@ -946,7 +921,6 @@ export default function NotificationSettingsScreen() {
             // Just close the modal - we don't navigate to add account from here
             setIsAccountModalVisible(false);
           }}
-          onAccountSelect={handleAccountSelect}
         />
       </TabBarForm>
     </NFTBackground>

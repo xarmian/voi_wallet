@@ -88,10 +88,26 @@ const mockAccount = { id: 'a1', address: 'ADDR1', type: 'standard' };
 const mockAccountB = { id: 'a2', address: 'ADDR2', type: 'standard' };
 let mockActiveAccount: { id: string; address: string; type: string } =
   mockAccount;
-jest.mock('@/store/walletStore', () => ({
-  useActiveAccount: () => mockActiveAccount,
-  useAccounts: () => [mockActiveAccount, mockAccountB],
-}));
+const mockAccountListeners = new Set<() => void>();
+jest.mock('@/store/walletStore', () => {
+  const React = jest.requireActual<typeof import('react')>('react');
+  const subscribe = (listener: () => void) => {
+    mockAccountListeners.add(listener);
+    return () => mockAccountListeners.delete(listener);
+  };
+  return {
+    useActiveAccount: () =>
+      React.useSyncExternalStore(subscribe, () => mockActiveAccount),
+    useAccounts: () => [mockActiveAccount, mockAccountB],
+  };
+});
+
+const selectAccount = (accountId: 'a1' | 'a2') =>
+  act(async () => {
+    mockActiveAccount = accountId === 'a1' ? mockAccount : mockAccountB;
+    mockAccountListeners.forEach((listener) => listener());
+  });
+
 jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
 }));
@@ -104,15 +120,7 @@ jest.mock('react-native-safe-area-context', () => {
   };
 });
 jest.mock('@/components/common/UniversalHeader', () => () => null);
-// Capture the picker's select callback so a test can change the account.
-const mockModal: { onAccountSelect?: (accountId: string) => void } = {};
-jest.mock(
-  '@/components/account/AccountListModal',
-  () => (props: { onAccountSelect: (accountId: string) => void }) => {
-    mockModal.onAccountSelect = props.onAccountSelect;
-    return null;
-  }
-);
+jest.mock('@/components/account/AccountListModal', () => () => null);
 jest.mock('@/components/common/NFTBackground', () => ({
   NFTBackground: ({ children }: { children: React.ReactNode }) => children,
 }));
@@ -126,7 +134,6 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockActiveAccount = mockAccount;
   mockSigner = MOCK_MISSING;
-  mockModal.onAccountSelect = undefined;
   mockGetSubscription.mockResolvedValue({ state: 'absent' });
   mockDisableAccount.mockResolvedValue(true);
   mockUnsubscribeAccount.mockResolvedValue(true);
@@ -559,7 +566,6 @@ it('ignores an older load that resolves after a newer one', async () => {
   });
   const view = await mount();
   expect(masterSwitch(view)).toBeChecked();
-  const select = mockModal.onAccountSelect!;
 
   // Switch to B (slow, would say on), then straight back to A (says off).
   const slowB = deferred<unknown>();
@@ -567,12 +573,8 @@ it('ignores an older load that resolves after a newer one', async () => {
   mockGetSubscription.mockImplementation((address: string) =>
     address === 'ADDR2' ? slowB.promise : fastA.promise
   );
-  await act(async () => {
-    select('a2');
-  });
-  await act(async () => {
-    select('a1');
-  });
+  await selectAccount('a2');
+  await selectAccount('a1');
 
   await act(async () => {
     fastA.resolve({ state: 'present', preferences: OFF_PREFS });
@@ -646,9 +648,7 @@ it('disables the switch, not the previous account state, when a later load throw
 
   mockGetSubscription.mockRejectedValue(new Error('network'));
   jest.spyOn(console, 'error').mockImplementation(() => {});
-  await act(async () => {
-    mockModal.onAccountSelect!('a2');
-  });
+  await selectAccount('a2');
 
   expect(masterSwitch(view)).not.toBeChecked();
   expect(masterSwitch(view).props.disabled).toBe(true);
@@ -899,7 +899,7 @@ it('a stored message choice can be turned off, then not on again, by an account 
   expect(messagesSwitch(view).props.disabled).toBe(true);
 });
 
-// --- The account changes while a write is in flight -----------------------
+// --- The active account changes ------------------------------------------
 
 // Differs from ON_PREFS, OFF_PREFS and the defaults in flags and minimum.
 const B_PREFS = {
@@ -918,10 +918,20 @@ const givenRows = (rows: { ADDR1: unknown; ADDR2: unknown }) => {
   }));
 };
 
-const selectAccount = (accountId: string) =>
-  act(async () => {
-    mockModal.onAccountSelect!(accountId);
-  });
+it('writes to the active account after the account on screen is deleted', async () => {
+  givenRows({ ADDR1: OFF_PREFS, ADDR2: OFF_PREFS });
+  jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const view = await mount();
+  expect(masterSwitch(view)).not.toBeChecked();
+
+  await selectAccount('a2');
+  expect(masterSwitch(view)).not.toBeChecked();
+  await fireEvent(masterSwitch(view), 'valueChange', true);
+  await act(async () => {});
+
+  expect(mockSubscribeAccount).toHaveBeenCalledTimes(1);
+  expect(mockSubscribeAccount).toHaveBeenCalledWith('ADDR2', expect.anything());
+});
 
 /** The master switch, each type's switch, and the minimum VOI amount. */
 const shownSettings = (view: Awaited<ReturnType<typeof mount>>) => ({
