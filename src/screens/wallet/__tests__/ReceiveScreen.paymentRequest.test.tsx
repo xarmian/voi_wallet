@@ -33,6 +33,12 @@ let mockLoaded = true;
 jest.mock('@/services/wallet/falconRecordCheck', () => ({
   verifyFalconRecord: jest.fn(),
 }));
+jest.mock('@/hooks/useBalanceAutoRefresh', () => ({
+  useBalanceAutoRefresh: jest.fn(),
+}));
+jest.mock('@/store/remoteSignerStore', () => ({
+  useAppMode: () => 'wallet',
+}));
 jest.mock('@/store/walletStore', () => ({
   useActiveAccount: () => mockAccount,
   useActiveAccountBalance: () => ({

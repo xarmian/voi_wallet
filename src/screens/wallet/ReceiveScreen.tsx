@@ -28,12 +28,14 @@ import type {
 import { PublicAddressQR } from '@/components/common/PublicAddressQR';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
+import { useBalanceAutoRefresh } from '@/hooks/useBalanceAutoRefresh';
 import { useButtonRowStyles } from '@/hooks/useButtonRowStyles';
 import { FIT_ONE_LINE, useEnlargedText } from '@/hooks/useEnlargedText';
 import { Theme } from '@/constants/themes';
 import { isAssetListIncomplete } from '@/utils/unresolvedAssets';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useActiveAccount, useActiveAccountBalance } from '@/store/walletStore';
+import { useAppMode } from '@/store/remoteSignerStore';
 import { useCurrentNetworkConfig } from '@/store/networkStore';
 import type { NetworkConfiguration } from '@/types/network';
 import {
@@ -89,6 +91,9 @@ export default function ReceiveScreen() {
   const network = useCurrentNetworkConfig();
 
   const activeAccount = useActiveAccount();
+  const appMode = useAppMode();
+  useBalanceAutoRefresh(activeAccount?.id, appMode !== 'signer');
+
   // A post-quantum address is shown, copied or shared only once this device's
   // key for the record is checked to derive it; anything else blocks Receive.
   const receiveGate = useFalconRecordCheck(activeAccount);

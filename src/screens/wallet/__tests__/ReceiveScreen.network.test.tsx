@@ -12,11 +12,21 @@ const mockLoadedView = {
   isLoading: false,
 };
 let mockBalanceView: Record<string, unknown>;
+const mockLoadBalance = jest.fn();
 
 jest.mock('@/services/wallet/falconRecordCheck', () => ({
   verifyFalconRecord: jest.fn(),
 }));
+jest.mock('@/services/network/offline', () => ({
+  shouldSkipForOffline: () => false,
+}));
+jest.mock('@/store/remoteSignerStore', () => ({
+  useAppMode: () => 'wallet',
+}));
 jest.mock('@/store/walletStore', () => ({
+  useWalletStore: {
+    getState: () => ({ loadAccountBalance: mockLoadBalance }),
+  },
   useActiveAccount: () => ({ id: 'a', address: 'ADDR', type: 'standard' }),
   useActiveAccountBalance: () => mockBalanceView,
 }));
@@ -27,6 +37,7 @@ jest.mock('@/store/networkStore', () => ({
 }));
 jest.mock('react-native-qrcode-svg', () => () => null);
 jest.mock('@react-navigation/native', () => ({
+  useIsFocused: () => true,
   useRoute: () => ({ params: mockRouteParams }),
   useNavigation: () => ({ goBack: jest.fn(), navigate: jest.fn() }),
 }));
@@ -53,6 +64,19 @@ beforeEach(() => {
   mockNetwork = 'algorand-mainnet';
   mockRouteParams = undefined;
   mockBalanceView = mockLoadedView;
+});
+
+it('checks the active balance on focus and forces a refresh after 30 seconds', async () => {
+  jest.useFakeTimers();
+  try {
+    const view = await render(<ReceiveScreen />);
+    expect(mockLoadBalance.mock.calls).toEqual([['a']]);
+    jest.advanceTimersByTime(30_000);
+    expect(mockLoadBalance.mock.calls).toEqual([['a'], ['a', true]]);
+    await view.unmount();
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 it('on Algorand, a bare Receive is titled and counted in ALGO', async () => {

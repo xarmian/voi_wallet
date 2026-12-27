@@ -232,7 +232,7 @@ function AssetDetailContent() {
     setRefreshing(true);
     const refreshPromises: Promise<any>[] = [];
 
-    refreshPromises.push(accountBalance.reload());
+    refreshPromises.push(loadAccountBalance(accountId, true));
 
     // Determine if this is an ARC-200 token
     const asset = effectiveBalance?.assets?.find(

@@ -23,6 +23,12 @@ const mockTransfer = {
   timestamp: 1700000000,
 };
 const mockAsync = jest.fn(async () => {});
+const mockGetAccountBalance = jest.fn(async () => ({
+  address: mockAccount.address,
+  amount: 1_000_000n,
+  minBalance: 0n,
+  assets: [{ assetId: 302189, assetType: 'asa', amount: 15n, decimals: 0 }],
+}));
 
 jest.mock('@react-navigation/native', () => ({
   useRoute: () => ({
@@ -58,14 +64,7 @@ jest.mock('@/services/network', () => ({
   NetworkService: {
     getInstance: () => ({
       getCurrentNetworkId: () => 'voi-mainnet',
-      getAccountBalance: async () => ({
-        address: mockAccount.address,
-        amount: 1_000_000n,
-        minBalance: 0n,
-        assets: [
-          { assetId: 302189, assetType: 'asa', amount: 15n, decimals: 0 },
-        ],
-      }),
+      getAccountBalance: mockGetAccountBalance,
       getAssetTransactionHistory: async () => ({
         transactions: [mockTransfer],
         hasMore: false,
@@ -133,13 +132,30 @@ jest.mock('@/components/common/UniversalHeader', () => ({
   default: () => null,
 }));
 
-it('keeps the asset transfer on screen when account history loads afterward', async () => {
+beforeEach(async () => {
   setActiveNetworkResolver(() => NetworkId.VOI_MAINNET);
   const accountId = mockAccount.id;
   useWalletStore.setState({
     wallet: { accounts: [mockAccount], activeAccountId: accountId } as Wallet,
+    accountStates: {},
   });
   await useWalletStore.getState().loadAccountBalance(accountId);
+});
+
+it('reads the balance from the network on pull to refresh even when just loaded', async () => {
+  const screen = await render(<AssetDetailScreen />);
+  expect(mockGetAccountBalance).toHaveBeenCalledTimes(1);
+  const [scrollHost] = screen.container.queryAll(
+    (node) => typeof node.props.refreshControl?.props?.onRefresh === 'function'
+  );
+  await act(async () => {
+    await scrollHost.props.refreshControl.props.onRefresh();
+  });
+  expect(mockGetAccountBalance).toHaveBeenCalledTimes(2);
+});
+
+it('keeps the asset transfer on screen when account history loads afterward', async () => {
+  const accountId = mockAccount.id;
   const screen = await render(<AssetDetailScreen />);
   expect(await screen.findByText('Asset Transfer')).toBeTruthy();
 
