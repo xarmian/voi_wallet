@@ -8,7 +8,14 @@ import React, {
 } from 'react';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { NFTBackground } from '@/components/common/NFTBackground';
-import { Alert, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import {
+  Alert,
+  type AlertButton,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import { TabBarForm } from '@/components/navigation/TabBarInsets';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RouteProp } from '@react-navigation/native';
@@ -422,12 +429,6 @@ const LedgerAccountImportScreen: React.FC<Props> = ({ navigation, route }) => {
 
     dispatch({ type: 'setImporting', value: true });
 
-    const results = {
-      imported: 0,
-      skipped: accounts.length - toImport.length,
-      failed: 0,
-    };
-
     try {
       // Heal before any store write makes the wallet nonempty. Persisting PIN
       // removal keeps later batches and restarts on the normal no-PIN path.
@@ -446,8 +447,8 @@ const LedgerAccountImportScreen: React.FC<Props> = ({ navigation, route }) => {
           foundKeyNeedsPinRef.current = true;
         }
       }
-      // Store the accounts being imported for auth discovery.
-      setImportedLedgerAccounts(toImport);
+
+      const imported: LedgerAccountDiscoveryResult[] = [];
       for (const account of toImport) {
         try {
           const derivedFromScan: LedgerAccountDerivation = {
@@ -477,13 +478,29 @@ const LedgerAccountImportScreen: React.FC<Props> = ({ navigation, route }) => {
             importRequest,
             derivedFromScan
           );
-          results.imported += 1;
+          imported.push(account);
         } catch (error) {
-          results.failed += 1;
           console.error('Failed to import Ledger account:', error);
         }
       }
 
+      if (imported.length === 0) {
+        await refreshWallet();
+        const buttons: AlertButton[] = [{ text: 'OK' }];
+        if (isOnboarding && importedLedgerAccounts.length > 0) {
+          buttons.push({ text: 'Continue', onPress: continueAfterImport });
+        }
+        Alert.alert(
+          'Import Failed',
+          toImport.length === 1
+            ? "The selected Ledger account couldn't be imported. It is still selected, so you can try again."
+            : `None of the ${toImport.length} selected Ledger accounts could be imported. They are still selected, so you can try again.`,
+          buttons
+        );
+        return;
+      }
+
+      setImportedLedgerAccounts(imported);
       await refreshWallet();
       await handleScanAccounts();
 
@@ -504,9 +521,10 @@ const LedgerAccountImportScreen: React.FC<Props> = ({ navigation, route }) => {
         });
       }
 
+      const failed = toImport.length - imported.length;
       Alert.alert(
         'Ledger Import Complete',
-        `Imported ${results.imported} Ledger account${results.imported === 1 ? '' : 's'}${results.failed ? `\nFailed: ${results.failed}` : ''}\n\nNext: We'll search for accounts that are rekeyed to your Ledger.`,
+        `Imported ${imported.length} Ledger account${imported.length === 1 ? '' : 's'}${failed ? `\nFailed: ${failed}` : ''}\n\nNext: We'll search for accounts that are rekeyed to your Ledger.`,
         alertButtons
       );
     } catch (error) {
@@ -526,6 +544,7 @@ const LedgerAccountImportScreen: React.FC<Props> = ({ navigation, route }) => {
     dispatch,
     ensureDeviceConnected,
     handleScanAccounts,
+    importedLedgerAccounts,
     isOnboarding,
     refreshWallet,
     selectedIndexes,
