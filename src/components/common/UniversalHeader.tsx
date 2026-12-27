@@ -26,6 +26,7 @@ interface UniversalHeaderProps {
   titleAccessibilityLabel?: string;
   scrollY?: SharedValue<number>;
   subtitle?: string;
+  /** Without this handler, the header hides the account selector. */
   onAccountSelectorPress?: () => void;
   showAccountSelector?: boolean;
   showBackButton?: boolean;
@@ -96,6 +97,7 @@ export default function UniversalHeader({
   // Above the default text size the row wraps: the back button and the title
   // keep the first line, and whatever doesn't fit beside them moves below.
   const enlarged = useEnlargedText();
+  const hasSelector = showAccountSelector && onAccountSelectorPress != null;
 
   // Back button animation
   const backButtonScale = useSharedValue(1);
@@ -188,12 +190,12 @@ export default function UniversalHeader({
       {/* Right side: account selector and/or right action. The selector's
           slot is a fixed width (see accountSelectorContainer), so the title
           gets everything else in the row. */}
-      {showAccountSelector && (
+      {hasSelector && (
         <View
           style={styles.accountSelectorContainer}
           testID="header-account-selector"
         >
-          <AccountSelector onPress={onAccountSelectorPress ?? (() => {})} />
+          <AccountSelector onPress={onAccountSelectorPress} />
         </View>
       )}
 
@@ -203,7 +205,7 @@ export default function UniversalHeader({
           style={[
             styles.rightActionContainer,
             enlarged && styles.rightActionWrapped,
-            showAccountSelector && styles.rightActionAfterSelector,
+            hasSelector && styles.rightActionAfterSelector,
           ]}
         >
           {rightAction}

@@ -72,6 +72,12 @@ const hostViewAbove = (node: Node): Node => {
 };
 
 describe('UniversalHeader account selector slot', () => {
+  it('hides the selector when no press handler is provided', async () => {
+    const view = await render(<UniversalHeader title="Confirm Transaction" />);
+    expect(view.queryByTestId('header-account-selector')).toBeNull();
+    expect(view.queryByLabelText(/^Account selector/)).toBeNull();
+  });
+
   it('is a fixed width that neither grows nor shrinks', async () => {
     const view = await renderHeader();
     const style = StyleSheet.flatten(

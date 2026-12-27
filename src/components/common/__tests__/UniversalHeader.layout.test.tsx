@@ -48,6 +48,7 @@ const renderHeader = async (floating: boolean) => {
       showBackButton
       backButtonTestID="back"
       floating={floating}
+      onAccountSelectorPress={jest.fn()}
       rightAction={<Text>chip</Text>}
     />
   );
