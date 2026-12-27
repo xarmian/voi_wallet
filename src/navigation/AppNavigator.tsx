@@ -440,7 +440,6 @@ export type WalletStackParamList = {
   Swap: {
     assetName?: string;
     assetId?: number;
-    accountId: string;
     networkId?: NetworkId;
   };
   TransactionConfirmation: {

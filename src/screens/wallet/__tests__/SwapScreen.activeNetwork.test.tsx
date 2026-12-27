@@ -15,6 +15,8 @@ import {
   View as MockView,
 } from 'react-native';
 import { render, fireEvent, act, within } from '@testing-library/react-native';
+import * as signer from '@/hooks/usePostQuantumSigner';
+import { useSwapNetworkBalance } from '@/hooks/useSwapNetworkBalance';
 import { getNavigationCallbacks } from '@/services/navigation/callbackRegistry';
 import { AppLockSignal } from '@/services/secure/appLockState';
 import { lapseEpoch } from '@/services/auth/flowLapse';
@@ -28,7 +30,14 @@ const mockGoBack = jest.fn();
 const mockProviderNetworks: string[] = [];
 let mockRouteNetworkId: string | undefined;
 const mockDispatch = jest.fn();
-const mockAccount = { id: 'a', address: 'ADDR' };
+const mockAccountA = { id: 'a', address: 'ADDR' };
+const mockAccountB = { id: 'b', address: 'ADDR_B' };
+const mockAccounts = [mockAccountA, mockAccountB];
+let mockAccount = mockAccountA;
+const mockGetQuote = jest.fn(async () => ({
+  unsignedTransactions: ['AQ=='],
+  outputAmount: '1000000',
+}));
 let mockAssetId = 5;
 let mockBalance: {
   amount: bigint;
@@ -77,10 +86,10 @@ jest.mock('@/store/walletStore', () => ({
   useActiveAccount: () => mockAccount,
   useWalletStore: Object.assign(
     (selector: (state: unknown) => unknown) =>
-      selector({ wallet: { accounts: [mockAccount] } }),
+      selector({ wallet: { accounts: mockAccounts } }),
     {
       getState: () => ({
-        wallet: { accounts: [mockAccount] },
+        wallet: { accounts: mockAccounts },
         loadAccountBalance: jest.fn(),
         refreshAllBalances: mockRefreshAllBalances,
       }),
@@ -91,12 +100,12 @@ jest.mock('@/store/experimentalStore', () => ({
   useIsSwapEnabled: () => true,
 }));
 jest.mock('@/hooks/useSwapNetworkBalance', () => ({
-  useSwapNetworkBalance: () => ({
+  useSwapNetworkBalance: jest.fn(() => ({
     balance: mockBalance,
     error: mockBalanceError,
     retry: jest.fn(),
     refresh: jest.fn(),
-  }),
+  })),
 }));
 jest.mock('@/utils/tokenImages', () => ({
   getTokenImageSource: () => null,
@@ -117,10 +126,7 @@ jest.mock('@/services/swap', () => ({
           name: id === 0 ? 'Voi' : 'Token',
           decimals: 6,
         }),
-        getQuote: async () => ({
-          unsignedTransactions: ['AQ=='],
-          outputAmount: '1000000',
-        }),
+        getQuote: mockGetQuote,
       };
     },
     getProviderInfo: () => ({ name: 'Provider', url: 'https://x.invalid' }),
@@ -131,7 +137,9 @@ jest.mock('@/components/common/KeyboardAwareScrollView', () =>
   require('@/__tests__/fixtures/mockKeyboardAwareScrollView')
 );
 jest.mock('@/components/swap/TokenSelector', () => ({
-  TokenSelector: () => null,
+  TokenSelector: ({ accountId }: { accountId: string }) => (
+    <MockView testID={`token-selector-${accountId}`} />
+  ),
 }));
 jest.mock('@/components/swap/SwapQuoteDisplay', () => ({
   SwapQuoteDisplay: () => null,
@@ -174,6 +182,7 @@ const CHANGED = 'The network changed to Algorand. Nothing was signed or sent.';
 
 let alert: jest.SpyInstance;
 beforeEach(() => {
+  mockAccount = mockAccountA;
   mockAssetId = 5;
   mockBalance = null;
   mockBalanceError = null;
@@ -218,6 +227,58 @@ async function reviewed() {
   const onSuccess = getNavigationCallbacks(params.callbackId)!.onSuccess!;
   return { view, params, onSuccess };
 }
+
+it('uses the active account even when the route still names another account', async () => {
+  mockAccount = mockAccountB;
+  const { view, params, onSuccess } = await reviewed();
+  expect(useSwapNetworkBalance).toHaveBeenLastCalledWith('ADDR_B', VOI);
+  expect(view.getAllByTestId('token-selector-b')).toHaveLength(2);
+  expect(mockGetQuote).toHaveBeenLastCalledWith(
+    expect.objectContaining({ userAddress: 'ADDR_B' })
+  );
+  expect(params.account).toEqual(mockAccountB);
+
+  await act(async () => {
+    await onSuccess({ signedTransactions: ['AQ=='], lapseEpoch: lapseEpoch() });
+  });
+  const reset = mockDispatch.mock.calls[0][0]({});
+  expect(reset.type).toBe('RESET');
+  expect(reset.state.routes[reset.state.index]).toMatchObject({
+    name: 'AssetDetail',
+    params: { accountId: 'b' },
+  });
+});
+
+it('keeps the amount and requotes for the new active account before review', async () => {
+  // Keep the signer check stable so only the address change triggers a quote.
+  jest.spyOn(signer, 'usePostQuantumSigner').mockReturnValue(false);
+  const view = await render(<SwapScreen />);
+  await fireEvent.changeText(view.getByPlaceholderText('0.0'), '2');
+  await act(async () => {
+    jest.advanceTimersByTime(400);
+  });
+  expect(view.getByText('Review Swap')).toBeEnabled();
+  expect(mockGetQuote).toHaveBeenLastCalledWith(
+    expect.objectContaining({ userAddress: 'ADDR' })
+  );
+
+  mockAccount = mockAccountB;
+  await view.rerender(<SwapScreen />);
+  expect(view.getByPlaceholderText('0.0')).toHaveDisplayValue('2');
+  await act(async () => {
+    jest.advanceTimersByTime(400);
+  });
+  expect(mockGetQuote).toHaveBeenLastCalledWith(
+    expect.objectContaining({ userAddress: 'ADDR_B' })
+  );
+  expect(useSwapNetworkBalance).toHaveBeenLastCalledWith('ADDR_B', VOI);
+  expect(view.getAllByTestId('token-selector-b')).toHaveLength(2);
+  await fireEvent.press(view.getByText('Review Swap'));
+  expect(mockNavigate).toHaveBeenCalledWith(
+    'UniversalTransactionSigning',
+    expect.objectContaining({ account: mockAccountB })
+  );
+});
 
 it('pins Review Swap and disables it before a quote and during submission', async () => {
   const view = await render(
