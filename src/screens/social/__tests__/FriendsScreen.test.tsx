@@ -5,13 +5,20 @@ import { useFriendsStore } from '@/store/friendsStore';
 import FriendsScreen from '../FriendsScreen';
 
 let mockNetwork = 'voi-mainnet';
+let mockMessaging = false;
+const mockNavigate = jest.fn();
 jest.mock('@/store/walletStore', () => ({}));
 jest.mock('@/store/networkStore', () => ({
   useCurrentNetwork: () => mockNetwork,
+  useCurrentNetworkConfig: () =>
+    require('@/services/network/config').getNetworkConfig(mockNetwork),
+}));
+jest.mock('@/store/experimentalStore', () => ({
+  useIsMessagingEnabled: () => mockMessaging,
 }));
 jest.mock('@react-native-async-storage/async-storage', () => ({}));
 jest.mock('@react-navigation/native', () => ({
-  useNavigation: () => ({ navigate: jest.fn() }),
+  useNavigation: () => ({ navigate: mockNavigate }),
 }));
 jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
@@ -77,4 +84,21 @@ it('switches the list, search and profile controls without looking up names unti
     useFriendsStore.setState({ friends: [] });
   });
   expect(view.getByText('Add friends by NFD name or address.')).toBeTruthy();
+});
+
+it('opens the message threads from the header only where messaging is available', async () => {
+  mockNetwork = 'voi-mainnet';
+  mockMessaging = true;
+  const view = await render(<FriendsScreen />);
+  await fireEvent.press(view.getByRole('button', { name: 'Messages' }));
+  expect(mockNavigate).toHaveBeenCalledWith('MessagesInbox');
+
+  mockMessaging = false;
+  await view.rerender(<FriendsScreen />);
+  expect(view.queryByLabelText('Messages')).toBeNull();
+
+  mockMessaging = true;
+  mockNetwork = 'algorand-mainnet';
+  await view.rerender(<FriendsScreen />);
+  expect(view.queryByLabelText('Messages')).toBeNull();
 });

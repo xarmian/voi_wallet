@@ -18,7 +18,11 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useWallpaperLabelStyle } from '@/hooks/useWallpaperLabelStyle';
 import { Theme } from '@/constants/themes';
-import { useCurrentNetwork } from '@/store/networkStore';
+import {
+  useCurrentNetwork,
+  useCurrentNetworkConfig,
+} from '@/store/networkStore';
+import { useIsMessagingEnabled } from '@/store/experimentalStore';
 import { addFriendHint } from '@/utils/friendLabel';
 import { nameServiceOf } from '@/utils/friendOnNetwork';
 import { useFriendsStore, useSortedFriends } from '@/store/friendsStore';
@@ -47,6 +51,8 @@ export default function FriendsScreen() {
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   const networkId = useCurrentNetwork();
+  const { capabilities } = useCurrentNetworkConfig();
+  const isMessagingEnabled = useIsMessagingEnabled();
   const service = nameServiceOf(networkId);
   const sortedFriends = useSortedFriends(networkId);
   const initialize = useFriendsStore((s) => s.initialize);
@@ -113,6 +119,10 @@ export default function FriendsScreen() {
   // Handle my profile
   const handleMyProfile = useCallback(() => {
     navigation.navigate('MyProfile');
+  }, [navigation]);
+
+  const handleMessages = useCallback(() => {
+    navigation.navigate('MessagesInbox');
   }, [navigation]);
 
   const handleStartNewList = useCallback(() => {
@@ -248,23 +258,42 @@ export default function FriendsScreen() {
           showAccountSelector={false}
           onAccountSelectorPress={() => {}}
           rightAction={
-            service === 'Envoi' ? (
-              <TouchableOpacity
-                style={styles.profileButton}
-                onPress={handleMyProfile}
-                accessibilityRole="button"
-                accessibilityLabel="My profile"
-              >
-                <Ionicons
-                  name="person-circle-outline"
-                  size={28}
-                  color={theme.colors.primary}
+            <View style={styles.headerActions}>
+              {isMessagingEnabled && capabilities.messaging && (
+                <TouchableOpacity
+                  style={styles.headerButton}
+                  onPress={handleMessages}
+                  accessibilityRole="button"
+                  accessibilityLabel="Messages"
+                >
+                  <Ionicons
+                    name="chatbubbles-outline"
+                    size={24}
+                    color={theme.colors.primary}
+                  />
+                </TouchableOpacity>
+              )}
+              {service === 'Envoi' ? (
+                <TouchableOpacity
+                  style={styles.headerButton}
+                  onPress={handleMyProfile}
+                  accessibilityRole="button"
+                  accessibilityLabel="My profile"
+                >
+                  <Ionicons
+                    name="person-circle-outline"
+                    size={28}
+                    color={theme.colors.primary}
+                  />
+                </TouchableOpacity>
+              ) : (
+                // Holds the header's height so the title stays put across networks.
+                <View
+                  style={styles.headerButton}
+                  testID="profile-placeholder"
                 />
-              </TouchableOpacity>
-            ) : (
-              // Holds the header's height so the title stays put across networks.
-              <View style={styles.profileButton} testID="profile-placeholder" />
-            )
+              )}
+            </View>
           }
         />
 
@@ -374,7 +403,12 @@ const createStyles = (theme: Theme) =>
     container: {
       flex: 1,
     },
-    profileButton: {
+    headerActions: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: theme.spacing.xs,
+    },
+    headerButton: {
       minHeight: 44,
       minWidth: 44,
       alignItems: 'center',

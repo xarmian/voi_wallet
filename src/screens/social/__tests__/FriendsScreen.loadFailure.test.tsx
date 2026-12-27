@@ -11,6 +11,8 @@ import FriendsScreen from '../FriendsScreen';
 jest.mock('@/store/walletStore', () => ({}));
 jest.mock('@/store/networkStore', () => ({
   useCurrentNetwork: () => 'voi-mainnet',
+  useCurrentNetworkConfig: () =>
+    require('@/services/network/config').getNetworkConfig('voi-mainnet'),
 }));
 jest.mock('@react-native-async-storage/async-storage', () => ({
   __esModule: true,
