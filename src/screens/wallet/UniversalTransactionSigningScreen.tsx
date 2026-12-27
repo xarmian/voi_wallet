@@ -2149,11 +2149,13 @@ export function TransactionReview({
                   {safeDappText(walletConnect.dapp?.name) || 'Unknown dApp'}
                 </Text>
                 <Text style={styles.networkCurrency}>{requesterHost}</Text>
-                {verdict.kind === 'none' && (
-                  <Text style={styles.requesterDisclaimer}>
-                    The name and address are what the site says about itself.
-                  </Text>
-                )}
+                {/* The unverified notice (v1) below says the same itself. */}
+                {verdict.kind !== 'verified' &&
+                  verdict.kind !== 'unverified' && (
+                    <Text style={styles.requesterDisclaimer}>
+                      The name and address are what the site says about itself.
+                    </Text>
+                  )}
               </GlassSurface>
             )}
             {!!verifiedDomain && (
