@@ -1,22 +1,8 @@
 import algosdk from 'algosdk';
 import { canonicalAddress } from '@/utils/canonicalAddress';
-import {
-  getActiveNameProvider,
-  getNameProvider,
-  type NameInfo,
-} from '@/services/names';
+import { getNameProvider, type NameInfo } from '@/services/names';
 import { getActiveNetworkId } from '@/services/network/activeNetwork';
 import type { NetworkId } from '@/types/network';
-
-// Cache for formatted address results to maintain stable references
-const formatCache = new Map<
-  string,
-  {
-    address: string;
-    nameInfo: NameInfo | null;
-    result: FormattedAddress;
-  }
->();
 
 export interface FormattedAddress {
   displayText: string;
@@ -25,73 +11,7 @@ export interface FormattedAddress {
   hasName: boolean;
 }
 
-/**
- * Format an address with its name if available
- * Returns a stable object reference to prevent React re-renders
- */
-export const formatAddressWithName = async (
-  address: string,
-  options: {
-    showFullAddress?: boolean;
-    prefixLength?: number;
-    suffixLength?: number;
-  } = {}
-): Promise<FormattedAddress> => {
-  const {
-    showFullAddress = false,
-    prefixLength = 6,
-    suffixLength = 4,
-  } = options;
-
-  // Validate address first
-  if (!address || !algosdk.isValidAddress(address)) {
-    return {
-      displayText: address || 'Invalid Address',
-      fullAddress: address || '',
-      hasName: false,
-    };
-  }
-
-  const nameInfo = (await getActiveNameProvider()?.getName(address)) ?? null;
-
-  // Check cache for stable reference
-  const cacheKey = `${address}-${showFullAddress}-${prefixLength}-${suffixLength}`;
-  const cached = formatCache.get(cacheKey);
-  if (cached && cached.address === address && cached.nameInfo === nameInfo) {
-    return cached.result;
-  }
-
-  // Create formatted address result
-  let displayText: string;
-
-  if (nameInfo?.name) {
-    // Show name if available
-    displayText = nameInfo.name;
-  } else if (showFullAddress) {
-    // Show full address if requested
-    displayText = address;
-  } else {
-    // Show shortened address
-    displayText = `${address.slice(0, prefixLength)}...${address.slice(-suffixLength)}`;
-  }
-
-  const result: FormattedAddress = Object.freeze({
-    displayText,
-    fullAddress: address,
-    envoiName: nameInfo?.name,
-    hasName: Boolean(nameInfo?.name),
-  });
-
-  // Cache the result
-  formatCache.set(cacheKey, { address, nameInfo, result });
-
-  return result;
-};
-
-/**
- * Synchronous version that only uses cached data
- * Useful for components that need immediate results
- */
+/** Format an address for display, using its name when one is given. */
 export const formatAddressSync = (
   address: string,
   nameInfo: NameInfo | null = null,
@@ -185,11 +105,4 @@ export const isLikelyEnvoiName = (
   const trimmed = input.trim();
   if (algosdk.isValidAddress(trimmed)) return false;
   return getNameProvider(networkId)?.isValidNameFormat(trimmed) ?? false;
-};
-
-/**
- * Clear expired entries from the format cache
- */
-export const clearFormatCache = (): void => {
-  formatCache.clear();
 };

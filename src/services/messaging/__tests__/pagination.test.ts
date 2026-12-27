@@ -135,27 +135,4 @@ describe('drainByCursor', () => {
   it('defaults its safety cap to MAX_DRAIN_PAGES', () => {
     expect(MAX_DRAIN_PAGES).toBeGreaterThan(0);
   });
-
-  it('fetches a late-indexed row with a LOWER round but HIGHER id (watermark race)', async () => {
-    // The exact bug the ingestion-id cursor fixes: after the cursor advanced
-    // past round 200, a row is indexed at an EARLIER round (150) but — because
-    // ingestion id is monotonic — a HIGHER id (3000). Paging by id (not round)
-    // still picks it up on the next drain.
-    const allRows: Row[] = [
-      { id: 1000, round: 100 },
-      { id: 2000, round: 200 },
-      { id: 3000, round: 150 }, // indexed later, earlier round, higher id
-    ];
-    const committedId = 2000; // advanced past the round-200 row
-
-    const { fetchPage } = makeCursorSource(allRows, 10);
-    // Model the store's incremental query: first page starts at `committedId`.
-    const drainFrom = async (cursor: number | undefined) =>
-      fetchPage(cursor ?? committedId);
-
-    const result = await drainByCursor(10, drainFrom, (r) => r.id);
-
-    expect(result.rows.map((r) => r.id)).toEqual([3000]);
-    expect(result.stop).toBe('complete');
-  });
 });

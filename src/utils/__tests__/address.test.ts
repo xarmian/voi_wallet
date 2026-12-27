@@ -1,21 +1,18 @@
 import algosdk from 'algosdk';
 import { addressSpellings } from './addressSpellings';
 
-import { getActiveNameProvider, getNameProvider } from '@/services/names';
+import { getNameProvider } from '@/services/names';
 import { NfdNameService } from '@/services/names/nfd';
 
 jest.mock('@/services/names', () => ({
-  getActiveNameProvider: jest.fn(),
   getNameProvider: jest.fn(),
 }));
 
 import {
   formatAddress,
   formatAddressSync,
-  formatAddressWithName,
   resolveAddressOrName,
   isLikelyEnvoiName,
-  clearFormatCache,
 } from '../address';
 const envoiInstance = {
   getName: jest.fn(),
@@ -30,7 +27,6 @@ const envoiInstance = {
 
 function enableEnvoi() {
   jest.mocked(getNameProvider).mockReturnValue(envoiInstance);
-  jest.mocked(getActiveNameProvider).mockReturnValue(envoiInstance);
 }
 
 // A fixed, known-valid 58-char Algorand address. Truncations below are
@@ -47,11 +43,8 @@ const genAddr = (): string => algosdk.generateAccount().addr.toString();
 beforeEach(() => {
   // clearMocks (jest config) wipes call data but NOT implementations, so we
   // re-pin the default gates every test to avoid leakage between tests.
-  clearFormatCache();
   jest.mocked(getNameProvider).mockReturnValue(null);
-  jest.mocked(getActiveNameProvider).mockReturnValue(null);
   envoiInstance.isValidNameFormat.mockReset().mockReturnValue(false);
-  envoiInstance.getName.mockReset();
   envoiInstance.getAddress.mockReset();
 });
 
@@ -168,95 +161,6 @@ describe('formatAddressSync', () => {
     const res = formatAddressSync(TAMPERED);
     expect(res.displayText).toBe(TAMPERED);
     expect(res.hasName).toBe(false);
-  });
-});
-
-describe('formatAddressWithName (Envoi feature OFF => pure formatting)', () => {
-  it('shortens a valid address and never touches Envoi when the feature is off', async () => {
-    const addr = genAddr();
-    const res = await formatAddressWithName(addr);
-    expect(res).toMatchObject({
-      displayText: `${addr.slice(0, 6)}...${addr.slice(-4)}`,
-      fullAddress: addr,
-      hasName: false,
-    });
-    expect(res.envoiName).toBeUndefined();
-    expect(envoiInstance.getName).not.toHaveBeenCalled();
-  });
-
-  it('returns a frozen result object', async () => {
-    const res = await formatAddressWithName(genAddr());
-    expect(Object.isFrozen(res)).toBe(true);
-  });
-
-  it('returns a STABLE reference for identical inputs (cache hit)', async () => {
-    const addr = genAddr();
-    const a = await formatAddressWithName(addr);
-    const b = await formatAddressWithName(addr);
-    expect(b).toBe(a); // same object reference, not just equal
-  });
-
-  it('caches per-options: different options => different object, correct text', async () => {
-    const a = await formatAddressWithName(KNOWN);
-    const b = await formatAddressWithName(KNOWN, {
-      prefixLength: 4,
-      suffixLength: 6,
-    });
-    expect(b).not.toBe(a);
-    expect(a.displayText).toBe(KNOWN_TRUNC_6_4);
-    expect(b.displayText).toBe(KNOWN_TRUNC_4_6);
-  });
-
-  it('short-circuits invalid input before any feature/service check', async () => {
-    enableEnvoi(); // even if enabled...
-    const res = await formatAddressWithName('not-an-address');
-    expect(res).toMatchObject({
-      displayText: 'not-an-address',
-      fullAddress: 'not-an-address',
-      hasName: false,
-    });
-    // ...validation returns first, so the resolver is never consulted.
-    expect(envoiInstance.getName).not.toHaveBeenCalled();
-  });
-});
-
-describe('formatAddressWithName (Envoi feature ON, resolver mocked)', () => {
-  it('uses the resolved Envoi name as the display text', async () => {
-    const addr = genAddr();
-    enableEnvoi();
-    envoiInstance.getName.mockResolvedValue({
-      name: 'carol.voi',
-      address: addr,
-    });
-
-    const res = await formatAddressWithName(addr);
-
-    expect(envoiInstance.getName).toHaveBeenCalledWith(addr);
-    expect(res.displayText).toBe('carol.voi');
-    expect(res.envoiName).toBe('carol.voi');
-    expect(res.hasName).toBe(true);
-    expect(res.fullAddress).toBe(addr);
-  });
-
-  it('falls back to truncation when the resolver returns no name', async () => {
-    const addr = genAddr();
-    enableEnvoi();
-    envoiInstance.getName.mockResolvedValue(null);
-
-    const res = await formatAddressWithName(addr);
-    expect(res.displayText).toBe(`${addr.slice(0, 6)}...${addr.slice(-4)}`);
-    expect(res.hasName).toBe(false);
-  });
-});
-
-describe('clearFormatCache', () => {
-  it('drops cached references so the next call rebuilds the object', async () => {
-    const addr = genAddr();
-    const first = await formatAddressWithName(addr);
-    clearFormatCache();
-    const second = await formatAddressWithName(addr);
-    expect(second).not.toBe(first); // new object after clear
-    expect(second).toEqual(first); // but identical content
   });
 });
 

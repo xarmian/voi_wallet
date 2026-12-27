@@ -2,9 +2,9 @@
  * Shared Algorand / algosdk-v3 test fixtures (TASK-149).
  *
  * Purpose: give the P0 signing / transaction / state test tasks one place to get
- * (a) real deterministic accounts, (b) real algosdk-v3 Transaction fixtures, and
- * (c) a minimal zustand store harness — so parallel worktrees stop re-rolling
- * their own inline copies (and stop conflicting on them).
+ * (a) real deterministic accounts and (b) real algosdk-v3 Transaction fixtures,
+ * so parallel worktrees stop re-rolling their own inline copies (and stop
+ * conflicting on them).
  *
  * SECURITY / DR-3 (non-negotiable): every key here is REAL crypto. Accounts are
  * derived entirely through algosdk itself — a deterministic 32-byte seed is turned
@@ -25,7 +25,6 @@ import { createHash } from 'crypto';
 
 import algosdk from 'algosdk';
 import { Buffer } from 'buffer';
-import { createStore } from 'zustand/vanilla';
 
 // ---------------------------------------------------------------------------
 // (a) Deterministic account factory
@@ -237,75 +236,4 @@ export function arc200TransferTxn(
   ];
 
   return appCallTxn(sender, { appArgs, ...overrides });
-}
-
-// ---------------------------------------------------------------------------
-// (c) Minimal zustand store test harness
-// ---------------------------------------------------------------------------
-
-// Structural (non-React) view of a zustand store instance. Matches both a
-// vanilla `createStore` and the `.getState/.setState/.subscribe` surface a
-// React `create(...)` store exposes, without importing zustand's types (so the
-// harness stays usable from any test regardless of middleware).
-export interface MinimalStoreApi<T> {
-  getState: () => T;
-  setState: (
-    partial: Partial<T> | ((state: T) => Partial<T>),
-    replace?: boolean
-  ) => void;
-  subscribe: (listener: (state: T, prev: T) => void) => () => void;
-}
-
-export interface StoreHarness<T> {
-  /** The underlying zustand store api (getState / setState / subscribe). */
-  readonly store: MinimalStoreApi<T>;
-  /** Current state snapshot. */
-  getState: () => T;
-  /** Patch state (partial or updater), same semantics as zustand setState. */
-  setState: MinimalStoreApi<T>['setState'];
-  /**
-   * Reset the store back to the state captured when the harness was created.
-   * Call in `beforeEach`/`afterEach` to isolate tests. Uses replace semantics
-   * so keys added during a test are dropped.
-   */
-  reset: () => void;
-}
-
-/**
- * Wrap an existing zustand store (vanilla or React) in a test harness that can
- * snapshot-and-reset its state between tests. The snapshot is taken at wrap time.
- *
- *   import { walletStore } from '@/store/walletStore';
- *   const harness = harnessForStore(walletStore);
- *   beforeEach(() => harness.reset());
- */
-export function harnessForStore<T>(store: MinimalStoreApi<T>): StoreHarness<T> {
-  // Shallow-clone the initial state so later mutations don't corrupt the baseline.
-  const initial = { ...(store.getState() as object) } as T;
-
-  return {
-    store,
-    getState: () => store.getState(),
-    setState: (partial, replace) => store.setState(partial, replace),
-    reset: () => store.setState({ ...(initial as object) } as T, true),
-  };
-}
-
-/**
- * Create a fresh in-memory zustand store from an initializer for tests that want
- * an isolated store rather than the app singleton. Returns a harness (see above).
- * Uses zustand's vanilla `createStore` so no React runtime is required.
- *
- *   const { getState, setState, reset } = createStoreHarness<{ n: number }>(
- *     (set) => ({ n: 0, inc: () => set((s) => ({ n: s.n + 1 })) })
- *   );
- */
-export function createStoreHarness<T>(
-  initializer: (set: MinimalStoreApi<T>['setState'], get: () => T) => T
-): StoreHarness<T> {
-  // Uses zustand's vanilla `createStore` (no React runtime required).
-  const store = createStore<T>(
-    initializer as never
-  ) as unknown as MinimalStoreApi<T>;
-  return harnessForStore(store);
 }

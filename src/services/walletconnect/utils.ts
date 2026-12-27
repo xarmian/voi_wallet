@@ -219,22 +219,6 @@ export function wakeLinkSessionTopic(url: unknown): WakeLink {
   }
 }
 
-export function parseWalletConnectRequestUri(uri: string): {
-  requestId?: number;
-  sessionTopic?: string;
-} {
-  try {
-    const qs = uri.split('?')[1] || '';
-    const params = new URLSearchParams(qs);
-    const requestIdStr = params.get('requestId') || undefined;
-    const sessionTopic = params.get('sessionTopic') || undefined;
-    const requestId = requestIdStr ? Number(requestIdStr) : undefined;
-    return { requestId, sessionTopic };
-  } catch {
-    return {};
-  }
-}
-
 /**
  * Parse WalletConnect v1 URI into its components
  * @param uri - WalletConnect v1 URI (e.g., wc:460d3411...@1?bridge=https://...&key=...&algorand=true)

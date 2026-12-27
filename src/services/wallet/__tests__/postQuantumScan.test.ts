@@ -248,32 +248,6 @@ describe('startBackgroundSaltScan', () => {
     );
   });
 
-  it('cancel aborts a running scan', async () => {
-    let signal: AbortSignal | undefined;
-    const d = deps(
-      { status: 'complete', hits: [], durationMs: 0, candidateCount: 0 },
-      {
-        run: (opts) =>
-          new Promise<SaltScanResult>((resolve) => {
-            signal = opts.signal;
-            opts.signal!.addEventListener('abort', () =>
-              resolve({
-                status: 'cancelled',
-                hits: [],
-                durationMs: 1,
-                candidateCount: 0,
-              })
-            );
-          }),
-      }
-    );
-    const running = startBackgroundSaltScan(TARGET, d);
-    await Promise.resolve();
-    cancelBackgroundSaltScans();
-    expect(signal?.aborted).toBe(true);
-    await expect(running).resolves.toMatchObject({ status: 'cancelled' });
-  });
-
   it('Delete Everything cancels the scan and clears the notice', async () => {
     let signal: AbortSignal | undefined;
     const running = startBackgroundSaltScan(

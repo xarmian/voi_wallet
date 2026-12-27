@@ -16,8 +16,6 @@ import {
   appCallTxn,
   arc200TransferTxn,
   roundTripTxn,
-  createStoreHarness,
-  harnessForStore,
   FIXTURE_ASSET_ID,
   FIXTURE_APP_ID,
 } from './algorand';
@@ -128,41 +126,5 @@ describe('fixtures/algorand: transaction factory (production decode path)', () =
       Uint8Array.from(args[2])
     );
     expect(amount).toBe(1000n);
-  });
-});
-
-describe('fixtures/algorand: zustand store harness', () => {
-  interface Counter {
-    n: number;
-    inc: () => void;
-  }
-
-  it('createStoreHarness drives a fresh store and resets to baseline', () => {
-    const h = createStoreHarness<Counter>((set) => ({
-      n: 0,
-      inc: () => set((s) => ({ n: s.n + 1 })),
-    }));
-
-    expect(h.getState().n).toBe(0);
-    h.getState().inc();
-    h.getState().inc();
-    expect(h.getState().n).toBe(2);
-
-    h.reset();
-    expect(h.getState().n).toBe(0);
-  });
-
-  it('harnessForStore snapshots an existing store and restores it', () => {
-    const h = createStoreHarness<Counter>((set) => ({
-      n: 5,
-      inc: () => set((s) => ({ n: s.n + 1 })),
-    }));
-    const wrapped = harnessForStore(h.store);
-
-    h.setState({ n: 99 });
-    expect(wrapped.getState().n).toBe(99);
-
-    wrapped.reset();
-    expect(wrapped.getState().n).toBe(5);
   });
 });
