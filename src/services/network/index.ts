@@ -1375,11 +1375,9 @@ export class NetworkService {
   }
 
   /**
-   * The fee one transaction from `sender` pays on this network. Without a
-   * sender, or for an ed25519 signer, the constant 1000 (0.001 VOI or ALGO,
-   * the minimum fee on both). A post-quantum (Falcon) signer pays 3x the
-   * network minimum fee (pqFees.ts, loaded lazily: it imports the key
-   * manager, which imports this module).
+   * Without a transaction to measure, estimate the network minimum for
+   * ed25519 or 3x that minimum for Falcon. Without a sender, return 1000.
+   * Load pqFees lazily because the key manager imports this module.
    */
   async estimateTransactionFee(sender?: string): Promise<number> {
     if (!sender) return 1000;

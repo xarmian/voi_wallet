@@ -1522,6 +1522,26 @@ describe('post-quantum send', () => {
     await settle();
   });
 
+  it('a press with a higher fee corrects Max, also when the send is refused', async () => {
+    const { TransactionService } = require('@/services/transactions');
+    const screen = await filledSend(PQ);
+    await fireEvent.press(await screen.findByLabelText(MAX_LABEL));
+    await settle();
+    mockEstimateTransactionCost.mockResolvedValue({ fee: 6000 });
+    jest
+      .mocked(TransactionService.validateTransaction)
+      .mockResolvedValueOnce(['Not enough']);
+
+    await runSend();
+
+    expect(mockNavigate).not.toHaveBeenCalled();
+    await fireEvent.press(await screen.findByLabelText(MAX_LABEL));
+    expect(screen.getByPlaceholderText(AMOUNT_PLACEHOLDER).props.value).toBe(
+      '4.094'
+    );
+    await settle();
+  });
+
   it('an ed25519 account: the fee and Max are unchanged', async () => {
     const screen = await filledSend({
       id: 'a1',

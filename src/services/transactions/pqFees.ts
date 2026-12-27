@@ -197,9 +197,8 @@ export function falconFeeWithSurcharge(
 }
 
 /**
- * NetworkService.estimateTransactionFee for a known sender: the flat Falcon
- * fee for a falcon signer, the constant 1000 otherwise (unchanged). An
- * explicit Number() for the number-returning API; fees are far below 2^53.
+ * Without a transaction to measure, use the network minimum for ed25519
+ * and the flat Falcon fee for a post-quantum sender.
  */
 export async function estimateFeeFor(
   networkService: Pick<
@@ -212,7 +211,6 @@ export async function estimateFeeFor(
     sender,
     networkService.getCurrentNetworkId()
   );
-  if (scheme === 'ed25519') return 1000;
   const quote = quoteOf(await networkService.getSuggestedParams());
-  return Number(falconFlatFee(quote));
+  return Number(scheme === 'ed25519' ? quote.minFee : falconFlatFee(quote));
 }

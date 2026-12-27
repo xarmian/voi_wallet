@@ -27,6 +27,7 @@ import { AppLockSignal } from '@/services/secure/appLockState';
 import { clearSessionSecurity } from '@/services/secure/sessionTeardown';
 import { isSoftwareAuthError } from '@/services/secure/authErrors';
 import { isUserRejection } from '@/services/auth/userRejection';
+import { isNetworkFeeRaised } from '@/services/transactions/reviewedFee';
 import { LedgerSigningInfo, WalletAccount, AccountType } from '@/types/wallet';
 import {
   ledgerTransportService,
@@ -2231,6 +2232,15 @@ export class TransactionAuthController {
               state: 'error',
               error: error instanceof Error ? error : new Error(String(error)),
             });
+          } else if (isNetworkFeeRaised(error)) {
+            // The device is not at fault: end the flow, so the screen can
+            // return for a new review.
+            this.updateState({
+              state: 'error',
+              ledgerStatus: 'idle',
+              ledgerError: null,
+              error: error as Error,
+            });
           } else if (!this.currentState.isLedgerFlow) {
             // SOFTWARE (non-Ledger) signing error before submit — NEVER route
             // through the Ledger "unlock your device" messaging (PR6.1); a
@@ -2374,10 +2384,13 @@ export class TransactionAuthController {
               });
               return;
             }
-            if (!this.currentState.isLedgerFlow) {
-              // SOFTWARE flow: the signer calls onError and then onComplete in the
-              // same tick, so listeners that batch updates see only the state
-              // published here. A software-auth failure returns to PIN entry; any
+            if (
+              !this.currentState.isLedgerFlow ||
+              isNetworkFeeRaised(result.error)
+            ) {
+              // SOFTWARE flow, or a fee to review again: the signer calls
+              // onError and then onComplete in the same tick, so listeners that
+              // batch updates see only the state published here. A software-auth failure returns to PIN entry; any
               // other failure ends the flow in 'error', which the auth modal
               // reports to its screen. Never Ledger-shape it (PR6.1).
               if (isSoftwareAuthError(result.error)) {

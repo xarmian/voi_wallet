@@ -95,6 +95,7 @@ import {
 import { AppLockSignal } from '@/services/secure/appLockState';
 import { AccountType } from '@/types/wallet';
 import { NetworkId } from '@/types/network';
+import { NETWORK_FEE_RAISED } from '@/services/transactions/reviewedFee';
 import { TransactionAuthController } from '../transactionAuthController';
 
 const signer = UnifiedTransactionSigner.getInstance()
@@ -215,6 +216,30 @@ async function sent() {
   controller.subscribe((state) => emitted.push(state.state));
   return { controller, emitted, before: controller.getState() };
 }
+
+it('a fee above the reviewed one ends the Ledger flow instead of offering the device again', async () => {
+  const error = new Error(`Transaction failed: ${NETWORK_FEE_RAISED}`);
+  signer.mockImplementation(
+    async (
+      _req: UnifiedTransactionRequest,
+      callbacks: UnifiedSigningCallbacks
+    ) => {
+      callbacks.onError?.(error);
+      callbacks.onComplete?.({ success: false, error });
+    }
+  );
+  const controller = new TransactionAuthController();
+  controllers.push(controller);
+  void controller.initializeSigningFlow(request());
+  await flush();
+
+  expect(signer).toHaveBeenCalledTimes(1);
+  expect(controller.getState()).toMatchObject({
+    state: 'error',
+    error,
+    ledgerError: null,
+  });
+});
 
 describe('after the send, Ledger events change nothing', () => {
   it('a disconnect keeps processing and the Ledger status as it was', async () => {

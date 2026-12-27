@@ -16,6 +16,10 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Arc200TransactionService } from '@/services/transactions/arc200';
 import { Arc72TransactionService } from '@/services/transactions/arc72';
 import {
+  isNetworkFeeRaised,
+  NETWORK_FEE_RAISED,
+} from '@/services/transactions/reviewedFee';
+import {
   ARC200_RECONFIRM_MESSAGE,
   isArc200MbrRace,
   isArc200ExpiredGroup,
@@ -270,6 +274,7 @@ export default function TransactionConfirmationScreen() {
       account: params.fromAccount,
       transferParams: {
         preparedGroup: group,
+        reviewedFee: isPreparedGroup ? undefined : params.estimatedFee,
         from: params.fromAccount.address,
         to: params.recipient.trim(),
         amount: amountInBaseUnits,
@@ -293,6 +298,15 @@ export default function TransactionConfirmationScreen() {
   const handleAuthComplete = async (success: boolean, result?: any) => {
     setShowAuthModal(false);
     setCurrentRequest(null);
+
+    if (!success && isNetworkFeeRaised(result?.error)) {
+      Alert.alert(
+        'Network Fee Went Up',
+        `${NETWORK_FEE_RAISED} Press Send Transaction again to see the new fee.`
+      );
+      navigation.goBack();
+      return;
+    }
 
     const recoveryResult =
       !success &&

@@ -65,9 +65,11 @@ import {
   applyFalconPerByteFee,
   noteSurcharge,
   senderFeeParams,
+  type SenderFeeParams,
   signerSchemeFor,
   type SignerScheme,
 } from './pqFees';
+import { applyReviewedFee } from './reviewedFee';
 import { CHAT_KEY_NOTE_PREFIX } from '@/services/messaging/types';
 
 /** Why a send that would publish a chat key is refused. */
@@ -132,6 +134,8 @@ export interface TransactionParams {
   tokenId?: string;
   note?: string;
   payForNoteSize?: true;
+  /** The fee the person approved for a native or ASA send only. */
+  reviewedFee?: number;
   networkId?: NetworkId; // Network to execute the transaction on
 }
 
@@ -196,6 +200,7 @@ export class TransactionService {
       tokenId: params.tokenId ?? null,
       note: params.note ?? null,
       payForNoteSize: params.payForNoteSize,
+      reviewedFee: params.reviewedFee,
     };
     return JSON.stringify(normalized);
   }
@@ -470,6 +475,49 @@ export class TransactionService {
     return senderFeeParams(service, params.from, params.networkId);
   }
 
+  private static makeTransfer(
+    params: TransactionParams,
+    assetType: 'voi' | 'asa',
+    fee: SenderFeeParams
+  ): algosdk.Transaction {
+    const transfer = {
+      sender: params.from,
+      receiver: params.to,
+      amount: params.amount,
+      note: params.note ? new Uint8Array(Buffer.from(params.note)) : undefined,
+      suggestedParams: fee.params,
+    };
+    const txn =
+      assetType === 'voi'
+        ? algosdk.makePaymentTxnWithSuggestedParamsFromObject(transfer)
+        : algosdk.makeAssetTransferTxnWithSuggestedParamsFromObject({
+            ...transfer,
+            assetIndex: params.assetId!,
+          });
+    applyFalconPerByteFee(txn, fee);
+    if (assetType === 'voi' && params.payForNoteSize)
+      txn.fee += noteSurcharge(txn.note.length, fee.quote.minFee);
+    return txn;
+  }
+
+  private static async estimateTransferFee(
+    params: TransactionParams,
+    assetType: 'voi' | 'asa'
+  ): Promise<bigint> {
+    const fee = await TransactionService.transferFee(params);
+    // Validation already reports invalid amounts. The SDK cannot encode negatives.
+    const amount = BigInt(params.amount);
+    if (amount < 0n || (assetType === 'asa' && amount === 0n))
+      return fee.scheme === 'falcon'
+        ? BigInt(fee.params.fee)
+        : fee.quote.minFee;
+
+    // Before a recipient is entered, the sender has the same encoded size.
+    const to = algosdk.isValidAddress(params.to) ? params.to : params.from;
+    return TransactionService.makeTransfer({ ...params, to }, assetType, fee)
+      .fee;
+  }
+
   static async buildVoiTransaction(
     params: TransactionParams,
     groupParams?: algosdk.SuggestedParams
@@ -489,18 +537,8 @@ export class TransactionService {
         throw new Error('Amount cannot be negative');
       }
 
-      const txn = algosdk.makePaymentTxnWithSuggestedParamsFromObject({
-        sender: params.from,
-        receiver: params.to,
-        amount: params.amount,
-        note: params.note
-          ? new Uint8Array(Buffer.from(params.note))
-          : undefined,
-        suggestedParams: fee.params,
-      });
-      applyFalconPerByteFee(txn, fee);
-      if (params.payForNoteSize)
-        txn.fee += noteSurcharge(txn.note.length, fee.quote.minFee);
+      const txn = TransactionService.makeTransfer(params, 'voi', fee);
+      applyReviewedFee(txn, params.reviewedFee);
 
       const txnBytes = algosdk.encodeUnsignedTransaction(txn);
 
@@ -547,17 +585,8 @@ export class TransactionService {
         throw new Error('Asset ID is required for ASA transactions');
       }
 
-      const txn = algosdk.makeAssetTransferTxnWithSuggestedParamsFromObject({
-        sender: params.from,
-        receiver: params.to,
-        amount: params.amount,
-        assetIndex: params.assetId,
-        note: params.note
-          ? new Uint8Array(Buffer.from(params.note))
-          : undefined,
-        suggestedParams: fee.params,
-      });
-      applyFalconPerByteFee(txn, fee);
+      const txn = TransactionService.makeTransfer(params, 'asa', fee);
+      applyReviewedFee(txn, params.reviewedFee);
 
       const txnBytes = algosdk.encodeUnsignedTransaction(txn);
 
@@ -1277,11 +1306,10 @@ export class TransactionService {
           (error: unknown) => ({ error })
         )
       : undefined;
-    const [funds, estimatedFee] = await Promise.all([
+    const [funds, fee] = await Promise.all([
       networkService.getAccountFunds(params.from, assetId),
-      networkService.estimateTransactionFee(params.from),
+      TransactionService.estimateTransferFee(params, assetType),
     ]);
-    const fee = BigInt(Math.trunc(estimatedFee));
 
     if (assetType === 'voi') {
       TransactionService.appendNativeCostErrors(
@@ -1417,20 +1445,13 @@ export class TransactionService {
         };
       }
 
-      // Handle VOI and ASA transfers
-      // Use the network specified in params, or default to Voi mainnet
-      const networkService = params.networkId
-        ? NetworkService.getInstance(params.networkId)
-        : NetworkService.getInstance();
-
-      const fee = await networkService.estimateTransactionFee(params.from);
-      const total: number | bigint = params.assetId
-        ? fee
-        : BigInt(params.amount) + BigInt(Math.trunc(fee));
-
+      const fee = await TransactionService.estimateTransferFee(
+        params,
+        assetType
+      );
       return {
-        fee,
-        total,
+        fee: Number(fee),
+        total: params.assetId ? Number(fee) : BigInt(params.amount) + fee,
       };
     } catch (error) {
       console.error('Failed to estimate transaction cost:', redactError(error));

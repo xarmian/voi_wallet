@@ -4,6 +4,7 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 );
 
 import algosdk from 'algosdk';
+import { SUGGESTED_PARAMS } from '@/__tests__/fixtures/algorand';
 import { NetworkService } from '@/services/network';
 import { toAssetSearchResult } from '@/services/network/assetSearchResult';
 import { MimirApiService, type MimirAsset } from '@/services/mimir';
@@ -291,6 +292,7 @@ describe('transaction validation names the asset as safe text', () => {
       }),
       isOptedIn: async () => false,
       estimateTransactionFee: async () => 1_000,
+      getSuggestedParams: async () => SUGGESTED_PARAMS,
       getCurrentNetworkId: () => NetworkId.VOI_MAINNET,
       getAssetInfo: async () => ({
         params: { name: '\u200b', unitName: 'U\u202eN' },

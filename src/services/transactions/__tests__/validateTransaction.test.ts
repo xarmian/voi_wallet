@@ -3,7 +3,7 @@
  * faked algod client. A balance list leaves out held assets whose details have
  * not loaded, so what an account holds is asked of the node itself.
  */
-import { makeAddress } from '@/__tests__/fixtures/algorand';
+import { makeAddress, SUGGESTED_PARAMS } from '@/__tests__/fixtures/algorand';
 import { NetworkId } from '@/types/network';
 
 jest.mock('@react-native-async-storage/async-storage', () =>
@@ -137,6 +137,7 @@ beforeEach(() => {
     accountAssetInformation,
     getAssetByID: (id: number) => ({ do: () => assetDetails(id) }),
   };
+  jest.spyOn(network, 'getSuggestedParams').mockResolvedValue(SUGGESTED_PARAMS);
   jest
     .spyOn(PeraAssetMetadataService.prototype, 'getVerifiedTiers')
     .mockResolvedValue(new Map());

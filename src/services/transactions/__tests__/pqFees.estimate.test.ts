@@ -1,9 +1,4 @@
-/**
- * The fee estimate follows the signer: a post-quantum (Falcon) sender's
- * estimate is 3x the network minimum fee, so the cost estimate, max-send and
- * the minimum-balance checks reserve it. The minimum balance itself does not
- * change, and an ed25519 sender's estimate is the same constant as before.
- */
+import algosdk from 'algosdk';
 import { makeAddress } from '@/__tests__/fixtures/algorand';
 import { NetworkId } from '@/types/network';
 
@@ -54,6 +49,7 @@ jest.mock('@/services/wallet', () => ({
 
 import { NetworkService } from '@/services/network';
 import { TransactionService } from '@/services/transactions';
+import { isNetworkFeeRaised } from '../reviewedFee';
 import { SecureKeyManager } from '@/services/secure/keyManager';
 
 const ES = makeAddress('pq-estimate:ed25519');
@@ -66,15 +62,17 @@ const MIN_BALANCE_ERROR =
   'Transaction would violate minimum balance requirement';
 
 let minFee: bigint;
+let perByte: bigint;
 const voi = NetworkService.getInstance(NetworkId.VOI_MAINNET);
 
 beforeEach(() => {
   mockFalconSenders.clear();
   mockFalconSenders.add(FS);
   minFee = 1000n;
+  perByte = 0n;
   jest.spyOn(voi, 'getSuggestedParams').mockImplementation(async () => ({
     flatFee: false,
-    fee: 0n,
+    fee: perByte,
     minFee,
     firstValid: 1n,
     lastValid: 1001n,
@@ -117,6 +115,80 @@ describe('cost estimate and max-send', () => {
     assetType: 'voi' as const,
     networkId: NetworkId.VOI_MAINNET,
   });
+
+  it('prices an ed25519 payment at the network minimum', async () => {
+    minFee = 2000n;
+    await expect(
+      TransactionService.estimateTransactionCost(send(ES, 10_000n))
+    ).resolves.toEqual({ fee: 2000, total: 12_000n });
+  });
+
+  it('reserves the network minimum fee above the minimum balance', async () => {
+    minFee = 2000n;
+    const account = { address: ES };
+    const available = BALANCE - MIN_BALANCE;
+    await expect(
+      TransactionService.validateTransaction(
+        send(ES, available - 1000n),
+        account
+      )
+    ).resolves.toContain(MIN_BALANCE_ERROR);
+    await expect(
+      TransactionService.validateTransaction(
+        send(ES, available - 2000n),
+        account
+      )
+    ).resolves.toEqual([]);
+  });
+
+  describe.each([
+    { scheme: 'ed25519', from: ES },
+    { scheme: 'Falcon', from: FS },
+  ])('$scheme per-byte pricing', ({ from }) => {
+    it.each([
+      { ...send(from, 10_000n), note: 'Payment with a note' },
+      { ...send(from, 10n), assetType: 'asa' as const, assetId: 7 },
+    ])(
+      'matches the built $assetType fee with or without a recipient',
+      async (params) => {
+        perByte = 20n;
+        const estimate =
+          await TransactionService.estimateTransactionCost(params);
+        const placeholder = await TransactionService.estimateTransactionCost({
+          ...params,
+          to: 'PLACEHOLDER',
+        });
+        const built = await TransactionService.buildTransaction(params);
+        if (!('txn' in built)) throw new Error('Expected one transaction');
+        expect(built.txn.fee).toBeGreaterThan(3000n);
+        expect(estimate.fee).toBe(Number(built.txn.fee));
+        expect(placeholder.fee).toBe(estimate.fee);
+      }
+    );
+  });
+
+  it.each([
+    send(ES, 20_000n),
+    { ...send(ES, 20n), assetType: 'asa' as const, assetId: 7 },
+  ])(
+    'encodes the reviewed $assetType fee and refuses a higher network fee',
+    async (params) => {
+      const built = await TransactionService.buildTransaction({
+        ...params,
+        reviewedFee: 3000,
+      });
+      if (!('txn' in built)) throw new Error('Expected one transaction');
+      expect(built.txn.fee).toBe(3000n);
+      expect(algosdk.decodeUnsignedTransaction(built.txnBytes).fee).toBe(3000n);
+
+      minFee = 2000n;
+      const result = await TransactionService.buildTransaction({
+        ...params,
+        reviewedFee: 1000,
+      }).catch((error: unknown) => error);
+      expect(isNetworkFeeRaised(result)).toBe(true);
+    }
+  );
 
   it('the cost estimate of a post-quantum send carries the Falcon fee', async () => {
     await expect(
