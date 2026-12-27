@@ -119,6 +119,16 @@ it('starts with the bare address, address actions and level M QR code', async ()
   expect(view.getByTestId('qr').props.accessibilityLabel).toBe('M');
 });
 
+it('names the selected network when sharing the address', async () => {
+  mockNetwork = getNetworkConfig('algorand-testnet');
+  const view = await render(<ReceiveScreen />);
+  await fireEvent.press(view.getByText('Share Address'));
+  expect(Share.share).toHaveBeenCalledWith({
+    message: 'My wallet address on Algorand Testnet: ADDR',
+    title: 'Algorand Testnet Address',
+  });
+});
+
 it('shows, copies and shares the native request while the address still copies separately', async () => {
   const view = await openRequest();
   const uri = 'voi://ADDR?amount=25500000';
