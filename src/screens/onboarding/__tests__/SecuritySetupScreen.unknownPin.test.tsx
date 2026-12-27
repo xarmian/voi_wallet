@@ -30,6 +30,7 @@ jest.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({
     unlock: jest.fn(async () => true),
     recheckAuthState: jest.fn(async () => {}),
+    noteBiometricsStored: jest.fn(),
     setupPin: (secret: string, source?: 'pin' | 'passphrase') =>
       jest
         .requireActual('@/services/secure/AccountSecureStorage')

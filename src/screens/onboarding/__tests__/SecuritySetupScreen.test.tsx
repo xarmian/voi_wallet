@@ -26,10 +26,12 @@ import {
   mockDropResolution,
   mockImportResolved,
   mockImportStandardAccount,
+  mockNoteBiometricsStored,
   mockPeekResolution,
   mockRefresh,
   mockSetActiveAccount,
   mockStoreImportAccount,
+  mockUnlock,
   MAIN_RESET,
   renderScreen,
   submitPin,
@@ -2178,6 +2180,21 @@ describe('biometric unlock that could not be switched on', () => {
     expect(alerts().slice(1)).toEqual([[TITLE, TEXT]]);
     await screen.unmount();
   });
+
+  it.each([true, false])(
+    'tells the session before unlocking whether it is on: %s',
+    async (works) => {
+      const { screen } = await submitWithBiometrics(
+        { source: 'mnemonic' },
+        works
+      );
+      expect(mockNoteBiometricsStored.mock.calls).toEqual([[works]]);
+      expect(mockNoteBiometricsStored.mock.invocationCallOrder[0]).toBeLessThan(
+        mockUnlock.mock.invocationCallOrder[0]
+      );
+      await screen.unmount();
+    }
+  );
 
   it('says nothing when it was switched on', async () => {
     const { screen, navigation } = await submitWithBiometrics(

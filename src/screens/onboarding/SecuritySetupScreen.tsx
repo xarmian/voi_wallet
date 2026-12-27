@@ -128,7 +128,12 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
   // hasPin=false in context, and lock()/inactivity/background auto-lock would no-op
   // until the NEXT launch. AuthContext.setupPin delegates to the same atomic
   // AccountSecureStorage.setupPin and then updates hasPin.
-  const { setupPin: authSetupPin, unlock, recheckAuthState } = useAuth();
+  const {
+    setupPin: authSetupPin,
+    unlock,
+    noteBiometricsStored,
+    recheckAuthState,
+  } = useAuth();
   const styles = useThemedStyles(createStyles);
   const { scrollY } = useHeaderFrost();
   const [mode, setMode] = useState<SecretSource>('pin');
@@ -381,6 +386,9 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
     } else {
       await AccountSecureStorage.setBiometricEnabled(false);
     }
+    // The unlock that follows keeps the session's flag as it is, so without
+    // this the lock screen would offer no biometrics until a restart.
+    noteBiometricsStored(biometricEnabled && !biometricNotOnRef.current);
   };
 
   React.useEffect(() => {

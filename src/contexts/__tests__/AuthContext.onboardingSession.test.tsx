@@ -113,6 +113,21 @@ it('fills the vault and starts a session with setupPin followed by unlock', asyn
   expect(result.current.authState.sessionId).toBe('test-session-id');
 });
 
+it('keeps biometrics on for the session when setup stored it before the unlock', async () => {
+  const result = await setupFirstPin();
+  jest.mocked(AccountSecureStorage.verifyPin).mockResolvedValue(true);
+  await act(async () => {
+    result.current.noteBiometricsStored(true);
+    expect(await result.current.unlock(TEST_PIN)).toBe(true);
+  });
+  expect(result.current.authState.biometricEnabled).toBe(true);
+  await act(async () => result.current.lock());
+  expect(result.current.authState).toMatchObject({
+    isLocked: true,
+    biometricEnabled: true,
+  });
+});
+
 it('locks a key-bearing wallet on recheck after setup unlock fails', async () => {
   const result = await setupFirstPin();
   jest
