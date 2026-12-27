@@ -279,7 +279,6 @@ beforeEach(() => {
     ],
   });
   useMessagesStore.setState({
-    isInitialized: true,
     currentUserAddress: 'ME',
     threads: {},
     showHiddenThreads: false,

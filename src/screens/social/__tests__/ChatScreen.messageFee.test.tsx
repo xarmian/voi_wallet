@@ -25,7 +25,6 @@ let mockFocused = true;
 const mockMessages: Message[] = [];
 const mockStore = {
   failedLoads: {},
-  isInitialized: true,
   get currentUserAddress() {
     return mockHeldAccount ?? mockMe;
   },
@@ -34,6 +33,7 @@ const mockStore = {
   },
   fetchThreadMessages: jest.fn(),
   markThreadAsRead: jest.fn(),
+  startPolling: jest.fn(() => jest.fn()),
   sendMessage: async (request: SendMessageRequest, retryId?: string) => {
     let row = mockMessages.find(({ id }) => id === retryId);
     if (!row) {

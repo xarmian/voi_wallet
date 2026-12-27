@@ -53,7 +53,6 @@ const mockNavigation = {
   canGoBack: () => true,
 };
 const mockMessages = {
-  isInitialized: true,
   failedLoads: {},
   isKeyRegistered: true,
   hiddenThreads: new Set(),
@@ -61,8 +60,7 @@ const mockMessages = {
   fetchAllThreads: jest.fn(),
   fetchThreadMessages: jest.fn(),
   markThreadAsRead: jest.fn(),
-  startPolling: jest.fn(),
-  stopPolling: jest.fn(),
+  startPolling: jest.fn(() => jest.fn()),
 };
 const mockRegister = jest.fn();
 jest.mock('../useChatKeyRegistration', () => ({

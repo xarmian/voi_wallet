@@ -91,6 +91,21 @@ describe('messagesStore.startPolling offline gating (TASK-191)', () => {
     resetOfflineGate();
   });
 
+  it('keeps a later poll running when the earlier screen stops polling', () => {
+    emit(ONLINE);
+    const stopFirst = useMessagesStore.getState().startPolling(ADDRESS, 1000);
+    const stopSecond = useMessagesStore.getState().startPolling(ADDRESS, 1000);
+
+    stopFirst();
+    jest.advanceTimersByTime(1000);
+    expect(fetchAllThreads).toHaveBeenCalledTimes(1);
+    expect(fetchAllThreads).toHaveBeenCalledWith(ADDRESS);
+
+    stopSecond();
+    jest.advanceTimersByTime(1000);
+    expect(fetchAllThreads).toHaveBeenCalledTimes(1);
+  });
+
   it('skips a tick fired while offline', () => {
     emit(OFFLINE);
     useMessagesStore.getState().startPolling(ADDRESS, 1000);

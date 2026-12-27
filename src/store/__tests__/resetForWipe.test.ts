@@ -60,7 +60,6 @@ describe('messages', () => {
         },
       },
       currentUserAddress: ADDRESS,
-      isInitialized: true,
       isKeyRegistered: true,
       keyCheckedAddress: ADDRESS,
       syncState: { cursor: 42, keys: ['K'], floor: 7 },
@@ -77,7 +76,6 @@ describe('messages', () => {
     expect(state.hiddenThreads.size).toBe(0);
     expect(state.isKeyRegistered).toBeNull();
     expect(state.keyCheckedAddress).toBeNull();
-    expect(state.isInitialized).toBe(false);
     expect(state.pollingInterval).toBeNull();
     expect(MessagingService.clearKeyCache).toHaveBeenCalled();
     expect(setItem).not.toHaveBeenCalled();

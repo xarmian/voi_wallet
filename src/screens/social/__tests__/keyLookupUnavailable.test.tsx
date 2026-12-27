@@ -284,7 +284,7 @@ beforeEach(async () => {
   jest.spyOn(console, 'error').mockImplementation(() => {});
   await store().clearCache();
   await AsyncStorage.clear();
-  useMessagesStore.setState({ isInitialized: true, lastError: null });
+  useMessagesStore.setState({ lastError: null });
 });
 afterEach(() => {
   store().stopPolling();
