@@ -20,3 +20,10 @@ it('groups large amounts when bigint toLocaleString returns plain digits', () =>
     spy.mockRestore();
   }
 });
+
+it('never shows a positive amount as zero', () => {
+  expect(formatTokenAmount(1n, 8)).toBe('0.00000001');
+  expect(formatTokenAmount(100n, 8)).toBe('0.000001');
+  expect(formatTokenAmount(123_456_789n, 8)).toBe('1.234567');
+  expect(formatTokenAmount(0n, 8)).toBe('0');
+});

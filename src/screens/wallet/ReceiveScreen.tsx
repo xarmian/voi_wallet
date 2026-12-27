@@ -376,8 +376,9 @@ function ReceiveContent({
               title: 'Payment Request',
             }
           : {
-              message: `My Voi wallet address: ${address}`,
-              title: 'Voi Wallet Address',
+              // The same address works on every network, so name this one.
+              message: `My wallet address on ${network.name}: ${address}`,
+              title: `${network.name} Address`,
             }
       );
     } catch {

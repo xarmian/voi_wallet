@@ -226,7 +226,7 @@ it('uses the active address for the QR code, both copy targets and Share', async
   ]);
   await fireEvent.press(view.getByText('Share Address'));
   expect(Share.share).toHaveBeenCalledWith({
-    message: 'My Voi wallet address: STD_ADDRESS',
-    title: 'Voi Wallet Address',
+    message: 'My wallet address on Voi Network: STD_ADDRESS',
+    title: 'Voi Network Address',
   });
 });
