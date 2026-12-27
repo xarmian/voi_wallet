@@ -948,6 +948,45 @@ describe('UniversalTransactionSigningScreen — approve button', () => {
     screen: Pick<Awaited<ReturnType<typeof render>>, 'getByRole'>
   ) => screen.getByRole('button', { name: /^Sign(?: with .+)?$/ });
 
+  it.each([
+    [algosdk.OnApplicationComplete.NoOpOC, 'Call', false],
+    [algosdk.OnApplicationComplete.OptInOC, 'Opt in', false],
+    [algosdk.OnApplicationComplete.UpdateApplicationOC, 'Update app', true],
+    [algosdk.OnApplicationComplete.DeleteApplicationOC, 'Delete app', true],
+  ] as const)(
+    'shows the full app ID for action %i (%s) and requires acknowledgment only for updates and deletions',
+    async (onComplete, action, dangerous) => {
+      const sender = makeAccount('app-action').addr;
+      mockAccounts = [walletAccount('Main', sender)];
+      mockRoutes[sender] = { kind: 'software', signingAddress: sender };
+      const appIndex = 12345678901234567890n;
+      const txn = algosdk.makeApplicationCallTxnFromObject({
+        sender,
+        appIndex,
+        onComplete,
+        suggestedParams: paramsFor(VOI),
+      });
+      const screen = await renderScreen({
+        networkId: VOI,
+        entries: [{ txn: b64(txn) }],
+        approved: [sender],
+        reviewedAccount: { address: sender, label: 'Main' },
+      });
+
+      expect(screen.getByText('Action:')).toBeVisible();
+      expect(screen.getByText(action)).toBeVisible();
+      expect(screen.getByText(`App #${appIndex}`)).toBeVisible();
+      const label = 'Acknowledge dangerous transaction warning';
+      if (dangerous) {
+        expect(approveButton(screen)).toBeDisabled();
+        await fireEvent.press(screen.getByLabelText(label));
+      } else {
+        expect(screen.queryByLabelText(label)).toBeNull();
+      }
+      await waitFor(() => expect(approveButton(screen)).toBeEnabled());
+    }
+  );
+
   it('is disabled and dimmed while nothing in the request can be signed', async () => {
     const theirs = makeAccount('approve-dimmed').addr;
     mockAccounts = [];

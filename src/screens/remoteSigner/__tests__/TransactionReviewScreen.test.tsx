@@ -188,6 +188,21 @@ it('lists an asset authority hand-over and gates Sign on the acknowledgment', as
   await waitFor(() => expect(mockAuthVisible).toBe(true));
 });
 
+it('shows the delete action on the app card and in full details', async () => {
+  const txn = algosdk.makeApplicationDeleteTxnFromObject({
+    sender: manager,
+    appIndex: 4242n,
+    suggestedParams: PARAMS,
+  });
+  mockRequest = { txns: [{ b: b64(txn) }] };
+  const view = await render(<TransactionReviewScreen />);
+
+  expect(view.getByText('Action')).toBeVisible();
+  expect(view.getByText('Delete app')).toBeVisible();
+  await fireEvent.press(view.getByText('Show Full Details'));
+  expect(view.getAllByText('Delete app')).toHaveLength(2);
+});
+
 it('marks authority changes unverified when the signer is offline', async () => {
   mockGetAssetInfo.mockRejectedValue(new Error('offline'));
   mockRequest = reconfigRequest();

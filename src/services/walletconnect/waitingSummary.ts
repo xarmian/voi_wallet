@@ -1,16 +1,10 @@
 import { networkByChainId } from '@/services/network/config';
-import { safeDappText } from '@/utils/dappText';
+import { dappHost, safeDappText } from '@/utils/dappText';
 import type { QueueDapp, QueueSnapshot } from './requestQueue';
 import { describeAge } from './requestTiming';
 import type { V1PairingState } from './v1/types';
 
-export function dappHost(dapp?: QueueDapp): string {
-  try {
-    return new URL(dapp?.url ?? '').hostname || 'Unknown website';
-  } catch {
-    return 'Unknown website';
-  }
-}
+export { dappHost };
 
 const SHORT_NAME_MAX = 24;
 

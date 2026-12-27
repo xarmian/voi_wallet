@@ -10,7 +10,7 @@ import {
 import { Image } from 'expo-image';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { reviewGrant } from '@/services/auth/reviewGrant';
-import { safeDappText } from '@/utils/signingSummary';
+import { dappHost, safeDappText } from '@/utils/dappText';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import {
   useAppSwitcherProtection,
@@ -23,13 +23,7 @@ export interface RequestDapp {
   url?: string;
   icon?: string;
 }
-export function dappHost(dapp?: RequestDapp): string {
-  try {
-    return new URL(dapp?.url ?? '').hostname || 'Unknown website';
-  } catch {
-    return 'Unknown website';
-  }
-}
+export { dappHost };
 
 export default function LockedRequestGate({
   requestKey,

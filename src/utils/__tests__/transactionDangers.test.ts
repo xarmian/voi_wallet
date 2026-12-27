@@ -242,6 +242,37 @@ describe('describeTransactionDangers', () => {
     ]);
   });
 
+  it('flags only updates and deletions of existing apps with their sender and app ID', () => {
+    const appId = 4242n;
+    const action = algosdk.OnApplicationComplete;
+    const dangers = (
+      onComplete: algosdk.OnApplicationComplete,
+      appIndex = appId
+    ) =>
+      describeTransactionDangers(
+        roundTrip(
+          algosdk.makeApplicationCallTxnFromObject({
+            sender: SENDER,
+            appIndex,
+            onComplete,
+            suggestedParams: SUGGESTED_PARAMS,
+          })
+        )
+      );
+
+    expect(dangers(action.UpdateApplicationOC)).toEqual([
+      { kind: 'appUpdate', appId, sender: SENDER },
+    ]);
+    expect(dangers(action.DeleteApplicationOC)).toEqual([
+      { kind: 'appDelete', appId, sender: SENDER },
+    ]);
+    expect(dangers(action.NoOpOC)).toEqual([]);
+    expect(dangers(action.OptInOC)).toEqual([]);
+    expect(dangers(action.CloseOutOC)).toEqual([]);
+    expect(dangers(action.ClearStateOC)).toEqual([]);
+    expect(dangers(action.NoOpOC, 0n)).toEqual([]);
+  });
+
   describe('chat key notes', () => {
     const note = Buffer.from('voi-msg-key:v1:key');
 
