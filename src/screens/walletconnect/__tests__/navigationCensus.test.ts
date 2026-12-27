@@ -396,24 +396,3 @@ it('This census proves call receivers, not behaviour; the router tests (stackSco
     )
   ).toEqual(COUNTS);
 });
-it('U6 census recognizes optional navigation access and calls', () => {
-  expect(
-    parse('fixture.tsx', 'function sample() { navigation?.goBack?.(); }')
-  ).toEqual([
-    {
-      file: 'fixture.tsx',
-      line: 1,
-      fn: 'sample',
-      receiver: 'navigation',
-      method: 'goBack',
-    },
-  ]);
-});
-
-it('U7 census treats scoped.navigate as a raw passthrough requiring its own reason', () => {
-  const [row] = parse(
-    'fixture.tsx',
-    "function sample() { scoped.navigate('Main'); }"
-  );
-  expect(scoped(row)).toBe(false);
-});

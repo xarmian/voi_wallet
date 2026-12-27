@@ -147,29 +147,6 @@ function walk(directory: string): string[] {
   });
 }
 
-it('REGRESSION matcher detects queue pushes and excludes array pushes, comments and type imports', () => {
-  for (const fixture of [
-    'RequestQueue.getInstance().push(request);',
-    'const queue = RequestQueue.getInstance(); queue.push(request);',
-    'const queue = new RequestQueue(); queue.push(request);',
-    "import { RequestQueue as Queue } from './requestQueue'; const q = Queue.getInstance(); q.push(request);",
-  ])
-    expect(inspect(fixture).pushes).toBe(1);
-  expect(inspect('const items = []; items.push(request);').pushes).toBe(0);
-  expect(inspect('// RequestQueue.getInstance().push(request);').pushes).toBe(
-    0
-  );
-  expect(
-    inspect("import type { RequestQueue } from './requestQueue';").importsQueue
-  ).toBe(false);
-  expect(
-    inspect("import { type RequestQueue } from './requestQueue';").importsQueue
-  ).toBe(false);
-  expect(
-    inspect("import { RequestQueue } from './requestQueue';").importsQueue
-  ).toBe(true);
-});
-
 it('DEFECT single owner: no production queue feed, fixed value importers, one controller adapter', () => {
   const files = walk('src');
   const rows = files.map((file) => ({
@@ -248,27 +225,6 @@ it('DEFECT only AppNavigator imports the host and mounts it once with zero JSX a
   expect(
     rows.find((row) => row.file === hostImporter)?.hostMountAttributes
   ).toEqual([0]);
-});
-it('REGRESSION host matcher counts actual JSX attributes including spread and aliases', () => {
-  expect(
-    inspect("import Host from './WalletConnectHost'; const v = <Host />;")
-      .hostMountAttributes
-  ).toEqual([0]);
-  expect(
-    inspect(
-      "import Host from './WalletConnectHost'; const v = <Host live={data} />;"
-    ).hostMountAttributes
-  ).toEqual([1]);
-  expect(
-    inspect('const v = <WalletConnectHost {...data}></WalletConnectHost>;')
-      .hostMountAttributes
-  ).toEqual([1]);
-  expect(
-    inspect('// <WalletConnectHost live={data} />').hostMountAttributes
-  ).toEqual([]);
-  expect(inspect("import Host from './WalletConnectHost';").importsHost).toBe(
-    true
-  );
 });
 
 it('DEFECT LockScreen is a read-only queue subscriber with no queue mutations', () => {

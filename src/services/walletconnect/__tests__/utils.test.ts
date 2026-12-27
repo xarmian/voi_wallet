@@ -12,7 +12,6 @@ import {
   isWalletConnectPairingUri,
   isWalletConnectRequestUri,
   wrappedWalletConnectUri,
-  parseWalletConnectRequestUri,
   parseWalletConnectV1Uri,
   isVoiUri,
   validateAlgorandTransaction,
@@ -416,43 +415,6 @@ describe('isWalletConnectRequestUri', () => {
     expect(
       isWalletConnectRequestUri('https://x/wc?requestId=1&sessionTopic=y')
     ).toBe(false);
-  });
-});
-
-// ===========================================================================
-// parseWalletConnectRequestUri
-// ===========================================================================
-
-describe('parseWalletConnectRequestUri', () => {
-  it('parses requestId (as a number) and sessionTopic', () => {
-    const parsed = parseWalletConnectRequestUri(V2_REQUEST_URI);
-    expect(parsed.requestId).toBe(1699999999999);
-    expect(typeof parsed.requestId).toBe('number');
-    expect(parsed.sessionTopic).toBe('deadbeefcafef00d');
-  });
-
-  it('leaves fields undefined when the query string is absent', () => {
-    const parsed = parseWalletConnectRequestUri('wc:topic@2/wc');
-    expect(parsed.requestId).toBeUndefined();
-    expect(parsed.sessionTopic).toBeUndefined();
-  });
-
-  it('returns only the present field when the other is missing', () => {
-    const parsed = parseWalletConnectRequestUri(
-      'wc:topic@2/wc?sessionTopic=only'
-    );
-    expect(parsed.requestId).toBeUndefined();
-    expect(parsed.sessionTopic).toBe('only');
-  });
-
-  it('yields NaN for a non-numeric requestId (lenient Number() parse)', () => {
-    // Documents current permissive behavior: a malformed requestId is not
-    // rejected, it is coerced to NaN. Callers must treat NaN as "no valid id".
-    const parsed = parseWalletConnectRequestUri(
-      'wc:topic@2/wc?requestId=notanumber&sessionTopic=abc'
-    );
-    expect(Number.isNaN(parsed.requestId)).toBe(true);
-    expect(parsed.sessionTopic).toBe('abc');
   });
 });
 

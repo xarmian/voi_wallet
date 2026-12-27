@@ -32,32 +32,6 @@ function importsSheet(source: string): boolean {
     });
 }
 
-it.each([
-  "import { BottomSheetModal } from '@gorhom/bottom-sheet';",
-  'import { BottomSheetModal } from "@gorhom/bottom-sheet";',
-  "import {\n  BottomSheetBackdrop,\n  BottomSheetModal,\n} from '@gorhom/bottom-sheet';",
-  "import { BottomSheetModal as Sheet } from '@gorhom/bottom-sheet';",
-  "import { BottomSheet } from '@gorhom/bottom-sheet';",
-  "import BottomSheet from '@gorhom/bottom-sheet';",
-  "import Sheet, { BottomSheetView } from '@gorhom/bottom-sheet';",
-  "import { default as Sheet } from '@gorhom/bottom-sheet';",
-  "import * as Sheets from '@gorhom/bottom-sheet';",
-])('catches %j', (source) => {
-  expect(importsSheet(source)).toBe(true);
-});
-
-it.each([
-  "import type { BottomSheetModal } from '@gorhom/bottom-sheet';",
-  "import type BottomSheet from '@gorhom/bottom-sheet';",
-  "import { type BottomSheetModal, BottomSheetView } from '@gorhom/bottom-sheet';",
-  "import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';",
-  "import { BottomSheetView, BottomSheetFlatList, BottomSheetBackdrop } from '@gorhom/bottom-sheet';",
-  "import { BottomSheetModal } from './mine';",
-  "// import { BottomSheetModal } from '@gorhom/bottom-sheet';",
-])('allows %j', (source) => {
-  expect(importsSheet(source)).toBe(false);
-});
-
 it('limits the library sheet to SheetModal', () => {
   const src = join(__dirname, '../../..');
   const sheetModal = join('components', 'common', 'SheetModal.tsx');

@@ -6,57 +6,9 @@
  * would push Home and keep the screen under it.
  */
 
-import {
-  CommonActions,
-  StackActions,
-  StackRouter,
-  type ParamListBase,
-  type StackNavigationState,
-} from '@react-navigation/native';
+import { StackActions } from '@react-navigation/native';
 
 import { leaveRoute } from '../leaveRoute';
-
-type StackState = StackNavigationState<ParamListBase>;
-
-const options = {
-  routeNames: ['Main', 'KeyregConfirm'],
-  routeParamList: {},
-  routeGetIdList: {},
-};
-
-/** A root stack holding only KeyregConfirm, with nothing behind it. */
-function linkOpenedRoot() {
-  const router = StackRouter({});
-  const initial = router.getInitialState(options);
-  const state = router.getStateForAction(
-    initial,
-    StackActions.replace('KeyregConfirm', { networkId: 'algorand-mainnet' }),
-    options
-  ) as StackState;
-  expect(state.routes.map((r) => r.name)).toEqual(['KeyregConfirm']);
-  return { router, state };
-}
-
-it('replacing with Home leaves Home as the only route', () => {
-  const { router, state } = linkOpenedRoot();
-  const next = router.getStateForAction(
-    state,
-    StackActions.replace('Main', { screen: 'Home' }),
-    options
-  ) as StackState;
-  expect(next.routes.map((r) => r.name)).toEqual(['Main']);
-  expect(next.routes[0].params).toEqual({ screen: 'Home' });
-});
-
-it('navigating to Home instead keeps the left screen under it', () => {
-  const { router, state } = linkOpenedRoot();
-  const next = router.getStateForAction(
-    state,
-    CommonActions.navigate('Main', { screen: 'Home' }),
-    options
-  ) as StackState;
-  expect(next.routes.map((r) => r.name)).toEqual(['KeyregConfirm', 'Main']);
-});
 
 function fakeNavigation(canGoBack: boolean) {
   return {

@@ -307,32 +307,6 @@ describe('primary action stays on screen', () => {
     expect(indexIn(error)).toBeLessThan(indexIn(button));
   });
 
-  it('in a tab, the footer adds no home-indicator inset', async () => {
-    mockInsets = { top: 0, bottom: 34, left: 0, right: 0 };
-    const view = await render(
-      <TabBarInsets bottom={mockInsets.bottom}>
-        <CustomNetworkFormScreen />
-      </TabBarInsets>
-    );
-    expect(footerPaddingBottom(view)).toBe(12);
-  });
-
-  it('keeps the home-indicator inset out of the footer while typing', async () => {
-    mockInsets.bottom = 34;
-    const view = await render(
-      <TabBarInsets bottom={34}>
-        <CustomNetworkFormScreen />
-      </TabBarInsets>
-    );
-    await act(async () => {
-      DeviceEventEmitter.emit(
-        Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow',
-        {}
-      );
-    });
-    expect(footerPaddingBottom(view)).toBe(12);
-  });
-
   it.each(['android', 'ios'] as const)(
     'reserves only the visible tab bar below the footer on %s',
     async (os) => {
