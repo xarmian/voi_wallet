@@ -42,6 +42,7 @@ import KeyboardAwareScrollView from '@/components/common/KeyboardAwareScrollView
 import AccountRecipientModal from '@/components/account/AccountRecipientModal';
 import { useActiveAccount } from '@/store/walletStore';
 import { fromSerializableClaimableItem } from '@/types/claimable';
+import { formatTokenAmount } from '@/components/claimable/formatTokenAmount';
 import { UNKNOWN_AMOUNT_TEXT } from '@/utils/unresolvedAssets';
 import { Arc200TransactionService } from '@/services/transactions/arc200';
 import { NetworkService } from '@/services/network';
@@ -78,25 +79,6 @@ type NavigationProp = NativeStackNavigationProp<
   WalletStackParamList,
   'ClaimToken'
 >;
-
-/**
- * Formats a bigint token amount for display
- */
-function formatTokenAmount(amount: bigint, decimals: number): string {
-  const divisor = BigInt(10 ** decimals);
-  const wholePart = amount / divisor;
-  const fractionalPart = amount % divisor;
-
-  if (fractionalPart === 0n) {
-    return wholePart.toLocaleString();
-  }
-
-  const fractionalStr = fractionalPart.toString().padStart(decimals, '0');
-  const trimmedFractional = fractionalStr.replace(/0+$/, '');
-  const displayFractional = trimmedFractional.slice(0, 6);
-
-  return `${wholePart.toLocaleString()}.${displayFractional}`;
-}
 
 export default function ClaimTokenScreen() {
   return (
