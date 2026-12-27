@@ -646,7 +646,7 @@ describe('remote batch submission ownership (TASK-418)', () => {
       setIsWaitingForConfirmation: noop,
       delayedRefreshTimeout: { current: null },
       setTimeout: noop,
-      accountId: null,
+      activeAccount: null,
       routeParams: null,
       inputToken: null,
       settledRef: { current: false },
