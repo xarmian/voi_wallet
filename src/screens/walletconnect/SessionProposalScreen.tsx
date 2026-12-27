@@ -317,6 +317,10 @@ export function ConnectReview({
   const [selectedAccountIds, setSelectedAccountIds] = useState<Set<string>>(
     new Set()
   );
+  const selectionEdited = useRef(false);
+  useEffect(() => {
+    selectionEdited.current = false;
+  }, [requestKey]);
 
   // Whether the accounts held were loaded for the network that is picked.
   const accountsMatchPick =
@@ -346,6 +350,7 @@ export function ConnectReview({
     if (chainId === pickedChain) return;
     setNetworkPick({ requestKey, chainId });
     // Nothing of the earlier pick stays selected or shown while this one loads.
+    selectionEdited.current = false;
     setSelectedAccountIds(new Set());
     setAccounts([]);
     setEligibility([]);
@@ -410,11 +415,15 @@ export function ConnectReview({
         .filter((entry) => entry.eligibleChains.length)
         .map((entry) => entry.account);
       setAccounts(signableAccounts);
-      // Pre-select all signable accounts by default
-      const initialSelection = new Set(
-        signableAccounts.map((account) => account.id)
-      );
-      setSelectedAccountIds(initialSelection);
+      // Include edits made while the eligibility checks were running.
+      const eligibleIds = signableAccounts.map((account) => account.id);
+      if (selectionEdited.current) {
+        setSelectedAccountIds(
+          (previous) => new Set(eligibleIds.filter((id) => previous.has(id)))
+        );
+      } else {
+        setSelectedAccountIds(new Set(eligibleIds));
+      }
     } catch (error) {
       if (current !== generation.current) return;
       console.error('Failed to load accounts:', redactError(error));
@@ -565,7 +574,16 @@ export function ConnectReview({
       } else {
         // Handle v2 session approval
         const wcService = WalletConnectService.getInstance();
-        await wcService.approveSession(proposal!, selectedAccounts);
+        const reviewedChains = Object.fromEntries(
+          eligibility
+            .filter(({ account }) => selectedAccountIds.has(account.id))
+            .map(({ account, eligibleChains }) => [account.id, eligibleChains])
+        );
+        await wcService.approveSession(
+          proposal!,
+          selectedAccounts,
+          reviewedChains
+        );
       }
 
       approved = true;
@@ -756,6 +774,7 @@ export function ConnectReview({
   };
 
   const handleToggleAccountSelection = (accountId: string) => {
+    selectionEdited.current = true;
     setSelectedAccountIds((prev) => {
       const newSelection = new Set(prev);
       if (newSelection.has(accountId)) {
@@ -768,6 +787,7 @@ export function ConnectReview({
   };
 
   const handleSelectAll = () => {
+    selectionEdited.current = true;
     if (selectedAccountIds.size === accounts.length) {
       // Deselect all
       setSelectedAccountIds(new Set());

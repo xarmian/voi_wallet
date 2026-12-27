@@ -109,8 +109,24 @@ jest.mock('@/components/common/UniversalHeader', () => {
 });
 jest.mock('@/components/walletconnect/AccountSelectionItem', () => {
   const { Text } = require('react-native');
-  return function AccountItem({ account }: { account: AccountMetadata }) {
-    return <Text>{account.label}</Text>;
+  return function AccountItem({
+    account,
+    isSelected,
+    onToggleSelection,
+  }: {
+    account: AccountMetadata;
+    isSelected: boolean;
+    onToggleSelection: (id: string) => void;
+  }) {
+    return (
+      <Text
+        accessibilityRole="switch"
+        accessibilityState={{ checked: isSelected }}
+        onPress={() => onToggleSelection(account.id)}
+      >
+        {account.label}
+      </Text>
+    );
   };
 });
 // The real hook over the mocked light theme, so the button styles render.
@@ -372,7 +388,13 @@ it('disables approval while probing, shows partial eligibility and errors, and r
   expect(screen.queryByText('Only on Voi Network')).toBeNull();
   expect(screen.getByRole('button', { name: 'Connect' })).toBeEnabled();
   await fireEvent.press(screen.getByRole('button', { name: 'Connect' }));
-  expect(mockApprove).toHaveBeenCalledWith(proposal, [rekeyed, standard]);
+  expect(mockApprove).toHaveBeenCalledWith(proposal, [rekeyed, standard], {
+    [rekeyed.id]: [VOI_CHAIN_DATA.chainId, ALGORAND_MAINNET_CHAIN_DATA.chainId],
+    [standard.id]: [
+      VOI_CHAIN_DATA.chainId,
+      ALGORAND_MAINNET_CHAIN_DATA.chainId,
+    ],
+  });
 });
 
 // TASK-518: navigate('Main') pushes a second Main, so Back from Home exposed
@@ -438,6 +460,36 @@ const signingInfo = (canSign: boolean) => ({
   isRekeyed: false,
   scheme: 'ed25519' as const,
 });
+
+it('keeps only the chosen account selected when Retry recovers a third account', async () => {
+  const third = { ...standard, id: 'third', address: 'THIRD', label: 'Third' };
+  jest
+    .mocked(MultiAccountWalletService.getAllAccounts)
+    .mockResolvedValue([rekeyed, standard, third]);
+  jest.mocked(Keys.getSigningInfo).mockImplementation(async (address) => {
+    if (address === third.address) throw new Error('offline');
+    return signingInfo(true);
+  });
+  const screen = await render(view({ proposal }));
+  await screen.findByText('Retry');
+  expect(screen.queryByText('Third')).toBeNull();
+  await fireEvent.press(screen.getByText('Rekeyed'));
+  expect(screen.getByText('Rekeyed')).not.toBeChecked();
+
+  jest.mocked(Keys.getSigningInfo).mockResolvedValue(signingInfo(true));
+  await fireEvent.press(screen.getByText('Retry'));
+  expect(await screen.findByText('Third')).not.toBeChecked();
+  expect(screen.getByText('Rekeyed')).not.toBeChecked();
+  expect(screen.getByText('Standard')).toBeChecked();
+  await fireEvent.press(screen.getByRole('button', { name: 'Connect' }));
+  expect(mockApprove).toHaveBeenCalledWith(proposal, [standard], {
+    [standard.id]: [
+      VOI_CHAIN_DATA.chainId,
+      ALGORAND_MAINNET_CHAIN_DATA.chainId,
+    ],
+  });
+});
+
 it.each([true, false])(
   'keeps latest probe authoritative (older first: %s)',
   async (olderFirst) => {
@@ -1785,7 +1837,16 @@ describe('Verify verdict on the connect review', () => {
       ]);
       await fireEvent.press(screen.getByText(action));
       if (action === 'Connect') {
-        expect(mockApprove).toHaveBeenCalledWith(shown, [standard, rekeyed]);
+        expect(mockApprove).toHaveBeenCalledWith(shown, [standard, rekeyed], {
+          [standard.id]: [
+            VOI_CHAIN_DATA.chainId,
+            ALGORAND_MAINNET_CHAIN_DATA.chainId,
+          ],
+          [rekeyed.id]: [
+            VOI_CHAIN_DATA.chainId,
+            ALGORAND_MAINNET_CHAIN_DATA.chainId,
+          ],
+        });
         expect(answers).toHaveLength(0);
       } else {
         expectAnswer('declined');

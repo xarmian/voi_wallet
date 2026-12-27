@@ -256,7 +256,9 @@ it('DEFECT approve finishes the head and ignores Main (behaviour question for pr
   await approve(view);
   expect(decide).toHaveBeenCalledWith(ref, 'approved');
   expect(session.lastReason).toBeUndefined();
-  expect(mockApprove).toHaveBeenCalledWith(proposal, [account]);
+  expect(mockApprove).toHaveBeenCalledWith(proposal, [account], {
+    [account.id]: [VOI_CHAIN_DATA.chainId],
+  });
   expect(settle).not.toHaveBeenCalled();
   expectOnlyTheCard({
     title: 'Approved',
