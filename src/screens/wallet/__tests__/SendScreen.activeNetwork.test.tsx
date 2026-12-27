@@ -18,6 +18,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react-native';
+import type { NFTToken } from '@/types/nft';
 import type { AccountBalance, AssetBalance } from '@/types/wallet';
 import type { useActiveAccountBalance } from '@/store/walletStore';
 import { TransactionService } from '@/services/transactions';
@@ -281,8 +282,17 @@ jest.mock('@/components/common/UniversalHeader', () => {
   const { Text } = require('react-native');
   return {
     __esModule: true,
-    default: ({ title }: { title: string }) => (
-      <Text testID="header-title">{title}</Text>
+    default: ({
+      title,
+      onAccountSelectorPress,
+    }: {
+      title: string;
+      onAccountSelectorPress?: () => void;
+    }) => (
+      <>
+        <Text testID="header-title">{title}</Text>
+        <Text onPress={onAccountSelectorPress}>Select account</Text>
+      </>
     ),
   };
 });
@@ -311,10 +321,14 @@ jest.mock('@/components/account/AccountAvatar', () => ({
   __esModule: true,
   default: () => null,
 }));
-jest.mock('@/components/account/AccountListModal', () => ({
-  __esModule: true,
-  default: () => null,
-}));
+jest.mock('@/components/account/AccountListModal', () => {
+  const { Text } = require('react-native');
+  return {
+    __esModule: true,
+    default: ({ isVisible }: { isVisible: boolean }) =>
+      isVisible ? <Text>Account list</Text> : null,
+  };
+});
 jest.mock('@/components/account/AddAccountModal', () => ({
   __esModule: true,
   default: () => null,
@@ -1653,6 +1667,87 @@ describe('options from the active account balance', () => {
       'TransactionConfirmation',
       expect.objectContaining({ assetId: 7, estimatedFee: 3000 })
     );
+  });
+
+  const startPendingSend = async () => {
+    let resolveValidation!: (errors: string[]) => void;
+    const validation = new Promise<string[]>((resolve) => {
+      resolveValidation = resolve;
+    });
+    jest
+      .mocked(TransactionService.validateTransaction)
+      .mockReturnValueOnce(validation);
+    let sending: unknown;
+    await act(async () => {
+      sending = mockButtonPress.get('Send Transaction')!();
+    });
+    expect(TransactionService.validateTransaction).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ id: 'a1' })
+    );
+    return (errors: string[]) =>
+      act(async () => {
+        resolveValidation(errors);
+        await sending;
+      });
+  };
+
+  it.each([
+    { kind: 'a token payment', params: { assetId: 7 } },
+    {
+      kind: 'an NFT',
+      params: {
+        nftToken: {
+          networkId: VOI,
+          contractId: 7,
+          tokenId: '1',
+          owner: 'ADDR_VOI',
+          metadataURI: '',
+          metadata: { name: 'Art' },
+          approved: '',
+          mintRound: 1,
+          isBurned: false,
+        } satisfies NFTToken,
+      },
+    },
+  ])(
+    'drops the review for $kind when the account changes during validation',
+    async ({ params }) => {
+      mockStoreBalance = storeBalance([holding(7)]);
+      mockRouteParams = { networkId: VOI, recipient: PAYEE, ...params };
+      const screen = await render(<SendScreen />);
+      if ('assetId' in params) {
+        await fireEvent.changeText(screen.getByPlaceholderText(/^0\./), '1');
+      }
+      const finishValidation = await startPendingSend();
+      mockActiveAccount = { id: 'a2', address: 'ADDR_OTHER' };
+      await screen.rerender(<SendScreen />);
+      await finishValidation([]);
+      expect(mockNavigate).not.toHaveBeenCalled();
+      expect(Alert.alert).not.toHaveBeenCalled();
+
+      await pressSend();
+      expect(mockNavigate).toHaveBeenCalledWith(
+        'TransactionConfirmation',
+        expect.objectContaining({ fromAccount: mockActiveAccount })
+      );
+    }
+  );
+
+  it('blocks the account list during validation and opens it after an error', async () => {
+    mockRouteParams = { recipient: PAYEE, amount: '1000000' };
+    const screen = await render(<SendScreen />);
+    const finishValidation = await startPendingSend();
+    await fireEvent.press(screen.getByText('Select account'));
+    expect(screen.queryByText('Account list')).toBeNull();
+
+    await finishValidation(['Insufficient balance']);
+    expect(Alert.alert).toHaveBeenCalledWith(
+      'Transaction Error',
+      'Insufficient balance'
+    );
+    await fireEvent.press(screen.getByText('Select account'));
+    expect(screen.getByText('Account list')).toBeTruthy();
   });
 
   it("stops when a valid transfer can't be priced, and shows a validation error without waiting for the price", async () => {

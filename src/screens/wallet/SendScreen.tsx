@@ -560,6 +560,11 @@ function SendForm() {
     (state) => state.loadAccountBalance
   );
   const activeAccountId = activeAccount?.id;
+  const currentAccountId = useRef(activeAccountId);
+  useEffect(() => {
+    currentAccountId.current = activeAccountId;
+  }, [activeAccountId]);
+
   useEffect(() => {
     if (activeAccountId) void loadAccountBalance(activeAccountId, true);
   }, [activeAccountId, loadAccountBalance]);
@@ -1196,12 +1201,13 @@ function SendForm() {
       return;
     }
 
-    // While this request is awaited below, a new one can replace the form, or
-    // open in another tab. The review, errors and alerts of this one then no
-    // longer belong on screen.
+    // Drop the review, errors and alerts if the request or account changes
+    // or Send loses focus while checks are running.
     const pressedRouteKey = prefilledRouteKey.current;
     const isLeft = () =>
-      prefilledRouteKey.current !== pressedRouteKey || !navigation.isFocused();
+      prefilledRouteKey.current !== pressedRouteKey ||
+      currentAccountId.current !== activeAccount.id ||
+      !navigation.isFocused();
 
     // Set loading state
     setIsSending(true);
@@ -1425,7 +1431,7 @@ function SendForm() {
   };
 
   const handleAccountSelectorPress = () => {
-    console.log('ACCOUNT SELECTOR PRESSED - OPENING MODAL');
+    if (isSending) return;
     setIsAccountModalVisible(true);
   };
 
