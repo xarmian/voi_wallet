@@ -34,7 +34,7 @@ export const formatNativeBalance = (
 
 /**
  * Get currency symbol for balance display based on network
- * @deprecated Use network store currentNetworkConfig.nativeToken directly
+ * @deprecated Use useCurrentNetworkConfig().nativeToken directly
  */
 export const getCurrencySymbol = (currency?: string): string => {
   return currency || 'VOI';
