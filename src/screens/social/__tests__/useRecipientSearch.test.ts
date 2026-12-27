@@ -60,16 +60,11 @@ it.each(['nameAddress', 'dismissedNameAddress'])(
     mockState.friends = [
       { address, envoiName: 'alice.voi', [field]: newAddress },
     ];
-    mockState.isInitialized = false;
-    try {
-      const { result } = await renderHook(() => useRecipientSearch());
-      await act(async () => result.current.setSearchQuery('alice.voi'));
-      expect(result.current.searchResults).not.toContainEqual(
-        expect.objectContaining({ address })
-      );
-    } finally {
-      mockState.isInitialized = true;
-    }
+    const { result } = await renderHook(() => useRecipientSearch());
+    expect(result.current.searchResults).toHaveLength(1);
+    await act(async () => result.current.setSearchQuery('alice.voi'));
+    expect(result.current.searchPending).toBe(true);
+    expect(result.current.searchResults).toEqual([]);
   }
 );
 

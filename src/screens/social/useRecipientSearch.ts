@@ -90,6 +90,11 @@ export function useRecipientSearch() {
   const request = useMemo(() => {
     const query = input.text.trim();
     const address = canonicalAddress(query);
+    const moved = new Set(
+      friends
+        .filter((f) => f.nameAddress || f.dismissedNameAddress)
+        .map((f) => f.address)
+    );
     // A person can type a private nickname into the same field as a network
     // name: no remote search until the friends list is known, and none for
     // text from a nickname.
@@ -102,6 +107,9 @@ export function useRecipientSearch() {
         friendsKnown &&
         !matchesNickname(friends, query),
       local: localResults(friends, query, address),
+      // Rows that may stay on screen during a search. A friend whose name moved
+      // would look like the answer to a search for that name.
+      previous: input.previous.filter((r) => !moved.has(r.address)),
     };
   }, [input, friends, friendsKnown]);
   const [answer, setAnswer] = useState<{
@@ -114,7 +122,7 @@ export function useRecipientSearch() {
     request.remote && (!current || current.status === 'loading');
   const searchResults =
     current?.results ??
-    (searchPending && !request.local.length ? input.previous : request.local);
+    (searchPending && !request.local.length ? request.previous : request.local);
 
   const run = useCallback(async () => {
     setAnswer({ request, status: 'loading' });
