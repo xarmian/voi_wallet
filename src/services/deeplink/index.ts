@@ -1477,7 +1477,14 @@ export class DeepLinkService {
       const parsed = this.parseVoiUri(url);
 
       switch (parsed.action) {
-        case 'send':
+        case 'send': {
+          // This format pays native VOI only: a link that names a token must
+          // not turn into a VOI payment.
+          const { asset, assetId } = parsed.params;
+          if ([asset, assetId].some((id) => id !== undefined && id !== '0')) {
+            showAlert(INVALID_LINK_TITLE, INVALID_LINK_MESSAGE);
+            return false;
+          }
           if (await this.refuseLink(true, 'Home')) return false;
           await this.navigateToRoute(
             tabRoute('Home', 'Send', {
@@ -1492,6 +1499,7 @@ export class DeepLinkService {
             })
           );
           return true;
+        }
 
         case 'receive': {
           if (await this.refuseLink(true, 'Home')) return false;

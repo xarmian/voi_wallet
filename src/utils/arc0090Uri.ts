@@ -318,6 +318,18 @@ function parseSchemeAndAuthority(uri: string): {
 }
 
 /**
+ * False when a payment link names an asset that can't be read exactly. Dropping
+ * it instead would turn the request into a payment in the native currency.
+ */
+export function hasValidPaymentAsset(params: URLSearchParams): boolean {
+  return params
+    .getAll('asset')
+    .every(
+      (value) => /^\d+$/.test(value) && Number.isSafeInteger(Number(value))
+    );
+}
+
+/**
  * Parses a payment URI
  * Format: scheme://[authority/]address?amount=...&asset=...
  */
@@ -342,12 +354,12 @@ function parsePaymentUri(uri: string): Arc0090PaymentUri | null {
       }
     }
 
+    if (!hasValidPaymentAsset(searchParams)) {
+      console.warn('Invalid asset ID in payment URI');
+      return null;
+    }
     if (searchParams.has('asset')) {
-      const asset = searchParams.get('asset')!;
-      // Validate asset ID is a non-negative integer
-      if (/^\d+$/.test(asset)) {
-        params.asset = asset;
-      }
+      params.asset = searchParams.get('asset')!;
     }
 
     if (searchParams.has('label')) {

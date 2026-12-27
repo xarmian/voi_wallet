@@ -1,3 +1,4 @@
+import { hasValidPaymentAsset } from '@/utils/arc0090Uri';
 import { canonicalAddress } from '@/utils/canonicalAddress';
 
 export interface AlgorandUriParams {
@@ -62,6 +63,7 @@ export function parseAlgorandUri(uri: string): ParsedAlgorandUri | null {
 
     // Parse parameters
     const params: AlgorandUriParams = {};
+    let validAsset = true;
 
     if (paramsPart) {
       const searchParams = new URLSearchParams(paramsPart);
@@ -84,12 +86,10 @@ export function parseAlgorandUri(uri: string): ParsedAlgorandUri | null {
         }
       }
 
-      if (searchParams.has('asset')) {
-        const asset = searchParams.get('asset')!;
-        // Validate asset ID is a positive integer
-        if (/^\d+$/.test(asset) && parseInt(asset) > 0) {
-          params.asset = asset;
-        }
+      validAsset = hasValidPaymentAsset(searchParams);
+      const asset = searchParams.get('asset');
+      if (validAsset && asset !== null && Number(asset) > 0) {
+        params.asset = asset;
       }
 
       if (searchParams.has('label')) {
@@ -113,7 +113,7 @@ export function parseAlgorandUri(uri: string): ParsedAlgorandUri | null {
     return {
       address: canonical ?? finalAddress,
       params,
-      isValid: !finalAddress || canonical !== null,
+      isValid: validAsset && (!finalAddress || canonical !== null),
       scheme,
     };
   } catch (error) {

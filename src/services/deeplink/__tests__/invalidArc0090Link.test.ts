@@ -115,6 +115,8 @@ const makeNavRef = () => {
 };
 
 describe('invalid ARC-0090 links', () => {
+  const address = algosdk.generateAccount().addr.toString();
+  const payment = `voi://${address}?amount=1000000`;
   let service: DeepLinkService;
   let nav: ReturnType<typeof makeNavRef>;
   let alert: jest.SpyInstance;
@@ -141,6 +143,14 @@ describe('invalid ARC-0090 links', () => {
     ['parse failure', `voi://${'A'.repeat(56)}?amount=1000`],
     ['unknown type', 'algorand://SENTINELTYPE'],
     ['not an ARC-0090 shape', 'voi:ABC'],
+    ['malformed asset', `${payment}&asset=31566704x`],
+    ['empty asset', `${payment}&asset=`],
+    ['negative asset', `${payment}&asset=-1`],
+    ['unsafe asset ID', `${payment}&asset=9007199254740993`],
+    [
+      'legacy token payment',
+      `voi://send?to=${address}&amount=1000000&asset=302190`,
+    ],
   ])(
     'shows one Invalid Link alert for %s without navigating',
     async (_name, uri) => {
@@ -156,9 +166,15 @@ describe('invalid ARC-0090 links', () => {
     }
   );
 
-  it('navigates for a valid payment without an Invalid Link alert', async () => {
-    const address = algosdk.generateAccount().addr.toString();
+  it('opens Send without an asset parameter for asset=0', async () => {
+    expect(await service.testDeepLink(`${payment}&asset=0`)).toBe(true);
+    expect(alert).not.toHaveBeenCalled();
+    const send = nav.navigate.mock.calls[0][1].params.state.routes[1];
+    expect(send.name).toBe('Send');
+    expect(send.params).not.toHaveProperty('asset');
+  });
 
+  it('navigates for a valid payment without an Invalid Link alert', async () => {
     expect(await service.testDeepLink(`voi://${address}?amount=1`)).toBe(true);
     expect(alert).not.toHaveBeenCalled();
     expect(nav.navigate).toHaveBeenCalledTimes(1);
