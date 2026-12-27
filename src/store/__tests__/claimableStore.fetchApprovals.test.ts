@@ -523,11 +523,12 @@ describe('claimableStore.fetchApprovals guards (TASK-188)', () => {
       // that was loading, and commit an empty hidden set over the user's
       // hidden tokens.
       const storageResolvers: ((value: string | null) => void)[] = [];
-      mockStorageGetItem.mockImplementation(
-        () =>
-          new Promise((resolve) => {
-            storageResolvers.push(resolve as (v: string | null) => void);
-          })
+      mockStorageGetItem.mockImplementation((storageKey) =>
+        storageKey.startsWith('@claimable/hidden/')
+          ? new Promise((resolve) => {
+              storageResolvers.push(resolve as (v: string | null) => void);
+            })
+          : Promise.resolve(null)
       );
 
       const p1 = useClaimableStore.getState().fetchApprovals(ACCOUNT_A);

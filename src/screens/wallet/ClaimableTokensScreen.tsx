@@ -52,6 +52,7 @@ import UniversalHeader from '@/components/common/UniversalHeader';
 import { GlassButton } from '@/components/common/GlassButton';
 import { GlassCard } from '@/components/common/GlassCard';
 import ClaimableTokenItem from '@/components/claimable/ClaimableTokenItem';
+import InsufficientClaimSheet from '@/components/claimable/InsufficientClaimSheet';
 import {
   useClaimableStore,
   useClaimableItemsForAccount,
@@ -62,7 +63,12 @@ import {
 } from '@/store/claimableStore';
 import { useActiveAccount } from '@/store/walletStore';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
-import { ClaimableItem, toSerializableClaimableItem } from '@/types/claimable';
+import {
+  ClaimableItem,
+  isHiddenClaimable,
+  isInsufficient,
+  toSerializableClaimableItem,
+} from '@/types/claimable';
 import type { WalletStackParamList } from '@/navigation/AppNavigator';
 import { CapabilityGate } from '@/components/network/CapabilityGate';
 
@@ -122,21 +128,25 @@ function ClaimableTokens() {
   // read as an empty list rather than being shown under this account's name.
   const accountItems = useClaimableItemsForAccount(activeAccount?.address);
 
-  const displayedItems = useMemo(
+  const visibleItems = useMemo(
     () =>
-      showHidden
-        ? accountItems
-        : accountItems.filter((item) => !hiddenApprovals.has(item.id)),
-    [accountItems, hiddenApprovals, showHidden]
-  );
-  const visibleCount = useMemo(
-    () => accountItems.filter((item) => !hiddenApprovals.has(item.id)).length,
+      accountItems.filter((item) => !isHiddenClaimable(item, hiddenApprovals)),
     [accountItems, hiddenApprovals]
   );
-  const hiddenCount = useMemo(
-    () => accountItems.filter((item) => hiddenApprovals.has(item.id)).length,
-    [accountItems, hiddenApprovals]
-  );
+  const displayedItems = showHidden ? accountItems : visibleItems;
+  const visibleCount = visibleItems.length;
+  const hiddenCount = accountItems.length - visibleCount;
+
+  // The insufficient token being explained. Forgotten as soon as that no
+  // longer fits the list (another account, a refresh), so that the sheet does
+  // not open again by itself later.
+  const [explainedId, setExplainedId] = useState<string | null>(null);
+  const explainedItem =
+    accountItems.find(
+      (item) => item.id === explainedId && isInsufficient(item)
+    ) ?? null;
+  if (explainedId !== null && !explainedItem) setExplainedId(null);
+  const closeExplanation = useCallback(() => setExplainedId(null), []);
 
   // Latest active account, readable from the delayed post-claim callbacks
   // without re-arming their timers.
@@ -271,9 +281,10 @@ function ClaimableTokens() {
     }
   }, [activeAccount?.address, fetchApprovals]);
 
-  // Navigate to single claim screen
+  // Navigate to single claim screen, or explain why there is nothing to claim
   const handleItemPress = useCallback(
     (item: ClaimableItem) => {
+      if (isInsufficient(item)) setExplainedId(item.id);
       if (!item.isClaimable) return;
       navigation.navigate('ClaimToken', {
         claimableItem: toSerializableClaimableItem(item),
@@ -298,6 +309,17 @@ function ClaimableTokens() {
     (item) => item.isClaimable && !hiddenApprovals.has(item.id)
   ).length;
 
+  const toggleHiddenByHand = useCallback(
+    (item: ClaimableItem) => {
+      if (hiddenApprovals.has(item.id)) {
+        unhideApproval(item.id);
+      } else {
+        hideApproval(item.id);
+      }
+    },
+    [hiddenApprovals, hideApproval, unhideApproval]
+  );
+
   // Render right swipe actions (hide/unhide)
   const renderRightActions = useCallback(
     (item: ClaimableItem) => {
@@ -313,13 +335,7 @@ function ClaimableTokens() {
                 : theme.colors.error,
             },
           ]}
-          onPress={() => {
-            if (isHidden) {
-              unhideApproval(item.id);
-            } else {
-              hideApproval(item.id);
-            }
-          }}
+          onPress={() => toggleHiddenByHand(item)}
         >
           <Ionicons
             name={isHidden ? 'eye-outline' : 'eye-off-outline'}
@@ -334,8 +350,7 @@ function ClaimableTokens() {
     },
     [
       hiddenApprovals,
-      hideApproval,
-      unhideApproval,
+      toggleHiddenByHand,
       styles,
       theme.colors.primary,
       theme.colors.buttonText,
@@ -369,13 +384,32 @@ function ClaimableTokens() {
             color={styles.emptyIcon.color}
           />
         </View>
-        <Text style={styles.emptyTitle}>No Claimable Tokens</Text>
-        <Text style={styles.emptySubtitle}>
-          When someone approves tokens for you to claim, they will appear here.
-        </Text>
+        {hiddenCount > 0 ? (
+          <>
+            <Text style={styles.emptyTitle}>Nothing to Claim Right Now</Text>
+            <Text style={styles.emptySubtitle}>
+              {hiddenCount === 1
+                ? '1 token is hidden.'
+                : `${hiddenCount} tokens are hidden.`}
+            </Text>
+            <GlassButton
+              label="Show Hidden"
+              onPress={toggleShowHidden}
+              style={styles.showHidden}
+            />
+          </>
+        ) : (
+          <>
+            <Text style={styles.emptyTitle}>No Claimable Tokens</Text>
+            <Text style={styles.emptySubtitle}>
+              When someone approves tokens for you to claim, they will appear
+              here.
+            </Text>
+          </>
+        )}
       </GlassSurface>
     ),
-    [styles]
+    [styles, hiddenCount, toggleShowHidden]
   );
 
   // Render loading state
@@ -477,19 +511,28 @@ function ClaimableTokens() {
   // and mounts/unmounts them (it does not reuse instances across items), so a
   // row's open/closed swipe state stays bound to its own item.
   const renderItem = useCallback(
-    ({ item }: { item: ClaimableItem }) => (
-      <ReanimatedSwipeable
-        renderRightActions={() => renderRightActions(item)}
-        overshootRight={false}
-      >
+    ({ item }: { item: ClaimableItem }) => {
+      const isHidden = hiddenApprovals.has(item.id);
+      const row = (
         <ClaimableTokenItem
           item={item}
           onPress={() => handleItemPress(item)}
-          isHidden={hiddenApprovals.has(item.id)}
+          isHidden={isHidden}
+          onToggleHidden={() => toggleHiddenByHand(item)}
         />
-      </ReanimatedSwipeable>
-    ),
-    [hiddenApprovals, renderRightActions, handleItemPress]
+      );
+      // Hidden already: a swipe to hide it would do nothing visible.
+      if (isInsufficient(item) && !isHidden) return row;
+      return (
+        <ReanimatedSwipeable
+          renderRightActions={() => renderRightActions(item)}
+          overshootRight={false}
+        >
+          {row}
+        </ReanimatedSwipeable>
+      );
+    },
+    [hiddenApprovals, renderRightActions, handleItemPress, toggleHiddenByHand]
   );
 
   const keyExtractor = useCallback((item: ClaimableItem) => item.id, []);
@@ -597,6 +640,10 @@ function ClaimableTokens() {
           // blur view, so this is a precaution rather than a requirement.
           removeClippedSubviews={false}
         />
+        <InsufficientClaimSheet
+          item={explainedItem}
+          onClose={closeExplanation}
+        />
       </SafeAreaView>
     </NFTBackground>
   );
@@ -608,6 +655,7 @@ const createStyles = (theme: Theme) =>
       flex: 1,
     },
     claimAll: { minHeight: 44 },
+    showHidden: { marginTop: theme.spacing.lg },
     scrollView: {
       flex: 1,
     },
@@ -712,7 +760,8 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
       width: 80,
       marginBottom: 8,
-      borderRadius: theme.borderRadius.md,
+      // The row's own radius: a smaller one shows behind the row's corners.
+      borderRadius: theme.borderRadius.xl,
     },
     swipeActionText: {
       fontSize: 12,

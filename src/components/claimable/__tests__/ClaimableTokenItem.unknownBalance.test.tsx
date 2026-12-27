@@ -143,3 +143,25 @@ describe('ClaimableTokenItem unknown balance (TASK-188)', () => {
     expect(queryByText('Unavailable')).toBeNull();
   });
 });
+
+it('hides a row with its own button, which an insufficient row lacks', async () => {
+  const onPress = jest.fn();
+  const onToggleHidden = jest.fn();
+  const row = (item: ClaimableItem) => (
+    <ClaimableTokenItem
+      item={item}
+      onPress={onPress}
+      onToggleHidden={onToggleHidden}
+    />
+  );
+  const view = await render(
+    row({ ...baseItem, ownerBalance: 500n, isClaimable: true })
+  );
+  await fireEvent.press(view.getByRole('button', { name: 'Hide Test Token' }));
+  expect(onToggleHidden).toHaveBeenCalledTimes(1);
+  expect(onPress).not.toHaveBeenCalled();
+
+  await view.rerender(row(baseItem));
+  expect(view.getByText('Insufficient')).toBeTruthy();
+  expect(view.queryByRole('button', { name: 'Hide Test Token' })).toBeNull();
+});

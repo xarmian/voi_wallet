@@ -11,11 +11,16 @@ import { subscribeWithSelector } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { MimirApiService, Arc200Approval } from '@/services/mimir';
 import { EnvoiService } from '@/services/envoi';
-import { ClaimableItem, TokenApproval } from '@/types/claimable';
+import {
+  ClaimableItem,
+  TokenApproval,
+  isInsufficient,
+} from '@/types/claimable';
 import { dedupeLatestApprovals } from '@/utils/arc200Approvals';
 import { registerWipeReset, wipeEpoch, wipedSince } from '@/services/wipe/gate';
 
 const HIDDEN_STORAGE_KEY_PREFIX = '@claimable/hidden/';
+const SHOW_HIDDEN_STORAGE_KEY = '@claimable/show-hidden';
 
 // Helper to get storage key for hidden items per account
 const getHiddenStorageKey = (accountAddress: string) =>
@@ -51,6 +56,12 @@ const inFlightFetches = new Map<string, Promise<void>>();
  * before that would drop the ids saved earlier.
  */
 const unsavedHiddenChanges = new Map<string, Map<string, boolean>>();
+
+/** The one read of the saved toggle, null until the first fetch starts it. */
+let showHiddenLoad: Promise<void> | null = null;
+
+/** Set once the toggle's value is final: a read that ends later is ignored. */
+let showHiddenSettled = false;
 
 /**
  * Generation guard, same idiom as `walletStore`'s `transactionsRequestSeq`.
@@ -99,6 +110,7 @@ interface ClaimableState {
    * hidden set over the user's hidden tokens.
    */
   hiddenApprovalsAccount: string | null;
+  /** One saved preference for the whole wallet, not reset by a switch. */
   showHiddenApprovals: boolean;
   isLoading: boolean;
   isValidating: boolean;
@@ -114,13 +126,6 @@ interface ClaimableState {
   currentAccountAddress: string | null;
   /** Why the last load for `currentAccountAddress` failed. */
   lastError: string | null;
-
-  // Computed getters
-  getVisibleClaimableItems: () => ClaimableItem[];
-  getHiddenClaimableItems: () => ClaimableItem[];
-  getVisibleClaimableCount: () => number;
-  getHiddenClaimableCount: () => number;
-  getTotalClaimableCount: () => number;
 
   // Actions
   fetchApprovals: (
@@ -150,47 +155,6 @@ export const useClaimableStore = create<ClaimableState>()(
     hasPartialFailure: false,
     currentAccountAddress: null,
     lastError: null,
-
-    /**
-     * Get visible (non-hidden) claimable items
-     */
-    getVisibleClaimableItems: () => {
-      const { claimableItems, hiddenApprovals } = get();
-      return claimableItems.filter((item) => !hiddenApprovals.has(item.id));
-    },
-
-    /**
-     * Get hidden claimable items
-     */
-    getHiddenClaimableItems: () => {
-      const { claimableItems, hiddenApprovals } = get();
-      return claimableItems.filter((item) => hiddenApprovals.has(item.id));
-    },
-
-    /**
-     * Get count of visible claimable items
-     */
-    getVisibleClaimableCount: () => {
-      const { claimableItems, hiddenApprovals } = get();
-      return claimableItems.filter((item) => !hiddenApprovals.has(item.id))
-        .length;
-    },
-
-    /**
-     * Get count of hidden claimable items
-     */
-    getHiddenClaimableCount: () => {
-      const { claimableItems, hiddenApprovals } = get();
-      return claimableItems.filter((item) => hiddenApprovals.has(item.id))
-        .length;
-    },
-
-    /**
-     * Get total count of all claimable items
-     */
-    getTotalClaimableCount: () => {
-      return get().claimableItems.length;
-    },
 
     /**
      * Fetch approvals from MimirAPI and validate owner balances.
@@ -261,7 +225,10 @@ export const useClaimableStore = create<ClaimableState>()(
      * Toggle showing hidden approvals
      */
     toggleShowHidden: () => {
-      set({ showHiddenApprovals: !get().showHiddenApprovals });
+      const showHidden = !get().showHiddenApprovals;
+      showHiddenSettled = true;
+      set({ showHiddenApprovals: showHidden });
+      void persistShowHidden(showHidden, wipeEpoch());
     },
 
     /**
@@ -282,7 +249,6 @@ export const useClaimableStore = create<ClaimableState>()(
         itemsAccountAddress: null,
         hiddenApprovals: new Set<string>(),
         hiddenApprovalsAccount: null,
-        showHiddenApprovals: false,
         isLoading: false,
         isValidating: false,
         lastFetchedAt: {},
@@ -322,7 +288,6 @@ export function resetClaimableSession(): void {
     itemsAccountAddress: null,
     hiddenApprovals: new Set<string>(),
     hiddenApprovalsAccount: null,
-    showHiddenApprovals: false,
     isLoading: false,
     isValidating: false,
     lastFetchedAt: {},
@@ -334,7 +299,11 @@ export function resetClaimableSession(): void {
 }
 
 // TASK-492: forget the previous wallet's claimables without persisting.
-registerWipeReset('claimable', resetClaimableSession);
+registerWipeReset('claimable', () => {
+  resetClaimableSession();
+  showHiddenSettled = true;
+  useClaimableStore.setState({ showHiddenApprovals: false });
+});
 
 type ClaimableSet = (partial: Partial<ClaimableState>) => void;
 type ClaimableGet = () => ClaimableState;
@@ -376,11 +345,12 @@ async function runFetchApprovals(
       itemsAccountAddress: null,
       hiddenApprovals: new Set<string>(),
       hiddenApprovalsAccount: null,
-      showHiddenApprovals: false,
       hasPartialFailure: false,
       lastError: null,
     });
   }
+
+  if (!showHiddenSettled) await (showHiddenLoad ??= loadShowHidden());
 
   // Hydrate the persisted hidden set whenever it is not already loaded for
   // this account. Keyed on `hiddenApprovalsAccount`, NOT on `isAccountSwitch`:
@@ -548,7 +518,7 @@ async function runFetchApprovals(
         // Nobody can confirm an amount that can't be shown either.
         isClaimable:
           !ownerBalanceUnknown &&
-          ownerBalance >= approvalAmount &&
+          !isInsufficient({ amount: approvalAmount, ownerBalance }) &&
           metadata?.decimals !== undefined,
         approval,
       };
@@ -605,6 +575,30 @@ function omitAccount(
   const next = { ...stamps };
   delete next[accountAddress];
   return next;
+}
+
+/** Load the saved toggle. A read that fails leaves the hidden rows hidden. */
+async function loadShowHidden(): Promise<void> {
+  try {
+    const saved = await AsyncStorage.getItem(SHOW_HIDDEN_STORAGE_KEY);
+    if (showHiddenSettled) return;
+    useClaimableStore.setState({ showHiddenApprovals: saved === 'true' });
+  } catch (error) {
+    console.error('Failed to load the hidden tokens toggle:', error);
+  }
+  showHiddenSettled = true;
+}
+
+async function persistShowHidden(
+  showHidden: boolean,
+  epoch: number
+): Promise<void> {
+  if (wipedSince(epoch)) return;
+  try {
+    await AsyncStorage.setItem(SHOW_HIDDEN_STORAGE_KEY, String(showHidden));
+  } catch (error) {
+    console.error('Failed to save the hidden tokens toggle:', error);
+  }
 }
 
 /** The saved hidden set. One that is not valid JSON reads as empty. */
@@ -733,57 +727,6 @@ async function persistHiddenApprovals(
 // ============================================================================
 
 /**
- * Hook to get visible claimable items (reactive)
- */
-export function useVisibleClaimableItems(): ClaimableItem[] {
-  const claimableItems = useClaimableStore((state) => state.claimableItems);
-  const hiddenApprovals = useClaimableStore((state) => state.hiddenApprovals);
-  return claimableItems.filter((item) => !hiddenApprovals.has(item.id));
-}
-
-/**
- * Hook to get hidden claimable items (reactive)
- */
-export function useHiddenClaimableItems(): ClaimableItem[] {
-  const claimableItems = useClaimableStore((state) => state.claimableItems);
-  const hiddenApprovals = useClaimableStore((state) => state.hiddenApprovals);
-  return claimableItems.filter((item) => hiddenApprovals.has(item.id));
-}
-
-/**
- * Hook to get visible claimable count (reactive)
- */
-export function useVisibleClaimableCount(): number {
-  const claimableItems = useClaimableStore((state) => state.claimableItems);
-  const hiddenApprovals = useClaimableStore((state) => state.hiddenApprovals);
-  return claimableItems.filter((item) => !hiddenApprovals.has(item.id)).length;
-}
-
-/**
- * Hook to get hidden claimable count (reactive)
- */
-export function useHiddenClaimableCount(): number {
-  const claimableItems = useClaimableStore((state) => state.claimableItems);
-  const hiddenApprovals = useClaimableStore((state) => state.hiddenApprovals);
-  return claimableItems.filter((item) => hiddenApprovals.has(item.id)).length;
-}
-
-/**
- * Hook to get total claimable count (reactive)
- */
-export function useTotalClaimableCount(): number {
-  return useClaimableStore((state) => state.claimableItems.length);
-}
-
-/**
- * Hook to check if a specific approval is hidden (reactive)
- */
-export function useIsApprovalHidden(approvalId: string): boolean {
-  const hiddenApprovals = useClaimableStore((state) => state.hiddenApprovals);
-  return hiddenApprovals.has(approvalId);
-}
-
-/**
  * Hook to get showHiddenApprovals state (reactive)
  */
 export function useShowHiddenApprovals(): boolean {
@@ -795,13 +738,6 @@ export function useShowHiddenApprovals(): boolean {
  */
 export function useClaimableLoading(): boolean {
   return useClaimableStore((state) => state.isLoading);
-}
-
-/**
- * Hook to get validating state (reactive)
- */
-export function useClaimableValidating(): boolean {
-  return useClaimableStore((state) => state.isValidating);
 }
 
 /**
@@ -817,13 +753,6 @@ export function useClaimableError(
       ? state.lastError
       : null
   );
-}
-
-/**
- * Hook to get all claimable items (both visible and hidden) (reactive)
- */
-export function useAllClaimableItems(): ClaimableItem[] {
-  return useClaimableStore((state) => state.claimableItems);
 }
 
 // Stable identity so an account-bound miss doesn't re-render consumers.
@@ -852,16 +781,19 @@ export function useClaimableItemsForAccount(
 }
 
 /**
- * Hook to get the visible (non-hidden) claimable count for a specific account
- * (reactive). Returns 0 unless the held items belong to `accountAddress`, so a
- * badge or banner never reports one account's total under another's name.
+ * Hook to get how many tokens a specific account can claim now, without those
+ * hidden by hand (reactive). Returns 0 unless the held items belong to
+ * `accountAddress`, so a badge or banner never reports one account's total
+ * under another's name.
  */
 export function useVisibleClaimableCountForAccount(
   accountAddress: string | null | undefined
 ): number {
   const claimableItems = useClaimableItemsForAccount(accountAddress);
   const hiddenApprovals = useClaimableStore((state) => state.hiddenApprovals);
-  return claimableItems.filter((item) => !hiddenApprovals.has(item.id)).length;
+  return claimableItems.filter(
+    (item) => item.isClaimable && !hiddenApprovals.has(item.id)
+  ).length;
 }
 
 /**
@@ -888,18 +820,4 @@ export function useClaimablePartialFailure(
     !!accountAddress &&
     itemsAccountAddress === accountAddress
   );
-}
-
-/**
- * Hook to get items to display based on showHiddenApprovals toggle (reactive)
- */
-export function useDisplayedClaimableItems(): ClaimableItem[] {
-  const claimableItems = useClaimableStore((state) => state.claimableItems);
-  const hiddenApprovals = useClaimableStore((state) => state.hiddenApprovals);
-  const showHidden = useClaimableStore((state) => state.showHiddenApprovals);
-
-  if (showHidden) {
-    return claimableItems;
-  }
-  return claimableItems.filter((item) => !hiddenApprovals.has(item.id));
 }

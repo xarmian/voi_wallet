@@ -79,9 +79,16 @@ jest.mock('@/services/mimir', () => ({
     forNetwork: () => ({
       getArc200ApprovalsForSpender: (spender: string) =>
         mockGetApprovals(spender),
-      getArc200TokensMetadata: async () => ({ tokens: [] }),
-      batchGetArc200Balances: async () => ({
-        balances: new Map(),
+      getArc200TokensMetadata: async (ids: number[]) => ({
+        tokens: ids.map((contractId) => ({ contractId, decimals: 0 })),
+      }),
+      batchGetArc200Balances: async (pairs: MockApproval[]) => ({
+        balances: new Map(
+          pairs.map(({ contractId, owner }) => [
+            `${contractId}_${owner}`,
+            '100',
+          ])
+        ),
         failed: [],
       }),
     }),

@@ -98,6 +98,24 @@ describe('account-bound claimable reads (TASK-188)', () => {
     expect(result.current).toBe(1);
   });
 
+  it('counts only what can be claimed now', async () => {
+    const unclaimable = { ownerBalance: 0n, isClaimable: false };
+    useClaimableStore.setState({
+      claimableItems: [
+        item('claimable'),
+        { ...item('insufficient'), ...unclaimable },
+        { ...item('unknown'), ...unclaimable, ownerBalanceUnknown: true },
+        item('hidden'),
+      ],
+      hiddenApprovals: new Set(['hidden']),
+    });
+
+    const { result } = await renderHook(() =>
+      useVisibleClaimableCountForAccount(ACCOUNT_A)
+    );
+    expect(result.current).toBe(1);
+  });
+
   it('counts zero for a non-active account rather than the other account total', async () => {
     const { result } = await renderHook(() =>
       useVisibleClaimableCountForAccount(ACCOUNT_B)

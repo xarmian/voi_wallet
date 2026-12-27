@@ -562,6 +562,8 @@ export class MimirApiService {
     try {
       const url = new URL(`${this.config.baseUrl}/arc200/approvals`);
       url.searchParams.append('spender', spenderAddress);
+      // The largest page. The default one leaves out older approvals.
+      url.searchParams.append('limit', '1000');
 
       const response = await this.fetchWithRetry(url.toString());
 
