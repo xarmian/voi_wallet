@@ -624,22 +624,22 @@ describe('post-quantum fees on the review', () => {
     );
   });
 
-  it('a remote-signer primary declines the post-quantum entry', async () => {
+  it('an airgap account rekeyed to a key held here signs beside a post-quantum entry', async () => {
     mockAccounts = [
       account('Airgap', E, 'remote_signer'),
       account('Quantum', F, 'falcon'),
     ];
+    mockRoutes[E] = { kind: 'software', signingAddress: X, rekeyedTo: X };
     const view = await renderScreen(
       [{ txn: b64(pay(E, 1000)) }, { txn: b64(pay(F, 3000)) }],
       E
     );
-    await waitFor(() =>
-      expect(
-        view.getByText(/the airgap signer can't make a post-quantum signature/)
-      ).toBeTruthy()
-    );
-    expect(view.queryByText(/Post-quantum key/)).toBeNull();
-    expect(mockGetSuggestedParams).not.toHaveBeenCalled();
+    expect(
+      await view.findByText(/Signs with Quantum .*Post-quantum key/)
+    ).toBeTruthy();
+    expect(
+      view.queryByText(/the airgap signer can't make a post-quantum signature/)
+    ).toBeNull();
   });
 
   it.each([

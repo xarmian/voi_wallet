@@ -274,7 +274,7 @@ describe('the storage payment', () => {
   });
 });
 
-describe('the storage payment is kept though the simulation passes', () => {
+describe('the storage payment when the simulation passes', () => {
   const expectPayment = async (
     extra: { forceMbrPayment?: boolean } = {}
   ): Promise<void> => {
@@ -291,6 +291,18 @@ describe('the storage payment is kept though the simulation passes', () => {
   it('for an air-gap account', () => {
     mockWalletAccounts[0].type = AccountType.REMOTE_SIGNER;
     return expectPayment();
+  });
+
+  it('omits the payment for an air-gap account rekeyed to a standard account in the wallet', async () => {
+    const signer = makeAddress('arc72:local-signer');
+    mockWalletAccounts[0].type = AccountType.REMOTE_SIGNER;
+    mockWalletAccounts.push({ address: signer, type: AccountType.STANDARD });
+    mockSigningInfo.mockResolvedValue({ signingAddress: signer });
+
+    const { transactions, needsMbrPayment } = await build();
+    expect(transactions.map((txn) => txn.type)).toEqual(['appl']);
+    expect(needsMbrPayment).toBe(false);
+    expect(voi.simulate.mock.calls).toEqual([[1]]);
   });
 
   it('for an account rekeyed to an air-gap signer', () => {

@@ -7,7 +7,6 @@ jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
 );
 
-import { AccountType } from '@/types/wallet';
 import { stakeCheck } from '@/services/reti/rules';
 import {
   ALGO,
@@ -188,20 +187,20 @@ describe('maxStakeable', () => {
 describe('signerBlockReason', () => {
   it('lets software, Falcon and Ledger signers through', () => {
     expect(
-      signerBlockReason(AccountType.STANDARD, {
+      signerBlockReason({
         kind: 'software',
         signingAddress: 'A',
       })
     ).toBeNull();
     expect(
-      signerBlockReason(AccountType.FALCON, {
+      signerBlockReason({
         kind: 'falcon',
         signingAccountId: 'x',
         signingAddress: 'A',
       })
     ).toBeNull();
     expect(
-      signerBlockReason(AccountType.LEDGER, {
+      signerBlockReason({
         kind: 'ledger',
         ledgerAccount: {} as never,
         signerAddress: 'A',
@@ -210,53 +209,22 @@ describe('signerBlockReason', () => {
     ).toBeNull();
   });
 
-  it('refuses every air-gapped account before anything is built, rekeyed or not', () => {
-    // The signer refuses any air-gapped sender at signing, whatever its key.
-    for (const route of [
-      { kind: 'software' as const, signingAddress: 'A' },
-      { kind: 'software' as const, signingAddress: 'B', rekeyedTo: 'B' },
-      {
-        kind: 'ledger' as const,
-        ledgerAccount: {} as never,
-        signerAddress: 'B',
-        viaRekey: true,
-      },
-    ])
-      expect(signerBlockReason(AccountType.REMOTE_SIGNER, route)).toBe(
-        "Staking isn't available for air-gapped accounts yet."
-      );
-  });
-
-  it.each([
-    [AccountType.REMOTE_SIGNER, undefined],
-    [AccountType.STANDARD, 'A'],
-    [AccountType.REKEYED, 'A'],
-    [AccountType.WATCH, 'A'],
-    [AccountType.LEDGER, 'A'],
-  ])('refuses a %s account that an airgap signer signs for', (type, auth) => {
+  it('refuses a remote-signer route', () => {
     expect(
-      signerBlockReason(type, {
+      signerBlockReason({
         kind: 'remote-signer',
         signingAddress: 'A',
-        rekeyedTo: auth,
       })
     ).toBe("Staking isn't available for air-gapped accounts yet.");
   });
 
   it('says why an account that cannot sign is blocked', () => {
     expect(
-      signerBlockReason(AccountType.WATCH, {
+      signerBlockReason({
         kind: 'unavailable',
         reason: 'Cannot sign transactions for watch-only accounts',
       })
     ).toBe('Cannot sign transactions for watch-only accounts');
-    expect(
-      signerBlockReason(AccountType.REMOTE_SIGNER, {
-        kind: 'falcon',
-        signingAccountId: 'x',
-        signingAddress: 'A',
-      })
-    ).toBe("The airgap signer can't make a post-quantum signature.");
   });
 });
 

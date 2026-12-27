@@ -2304,6 +2304,10 @@ describe('signTransaction — appl routing', () => {
 describe('signTransaction — account-type routing guards', () => {
   it('rejects a REMOTE_SIGNER account with RemoteSignerRequiredError', async () => {
     const account = accountOf('remote', AccountType.REMOTE_SIGNER);
+    mockResolveSigningRoute.mockResolvedValue({
+      kind: 'remote-signer',
+      signingAddress: account.address,
+    });
     const { cb, fns } = makeCallbacks();
 
     const result = await signer.signTransaction(
@@ -2342,55 +2346,61 @@ describe('signTransaction — account-type routing guards', () => {
 // TASK-425: a persisted WATCH account signs when chain state says it can
 // ===========================================================================
 
-describe('signTransaction — WATCH accounts follow the signing route (TASK-425)', () => {
+describe('signTransaction — watch and airgap accounts follow the signing route', () => {
   // Stands in for the account's own address in the table below.
   const SELF = '__SELF__';
 
   const transferParams = (networkId?: string) =>
     ({ toAddress: 'x', amount: 1, networkId }) as never;
 
-  it('signs a WATCH account rekeyed on chain to a key we hold', async () => {
-    const account = accountOf('watch-rekeyed', AccountType.WATCH);
-    mockResolveSigningRoute.mockResolvedValueOnce({
-      kind: 'software',
-      signingAddress: 'AUTH_WE_HOLD',
-      rekeyedTo: 'AUTH_WE_HOLD',
-    });
+  it.each([AccountType.WATCH, AccountType.REMOTE_SIGNER])(
+    'signs a %s account rekeyed on chain to a key we hold',
+    async (type) => {
+      const account = accountOf(`${type}-rekeyed`, type);
+      mockResolveSigningRoute.mockResolvedValue({
+        kind: 'software',
+        signingAddress: 'AUTH_WE_HOLD',
+        rekeyedTo: 'AUTH_WE_HOLD',
+      });
 
-    const result = await signer.signTransaction({
-      type: 'voi_transfer',
-      account,
-      pin: '1234',
-      transferParams: transferParams('voi-mainnet'),
-    });
+      const result = await signer.signTransaction({
+        type: 'voi_transfer',
+        account,
+        pin: '1234',
+        transferParams: transferParams('voi-mainnet'),
+      });
 
-    expect(result.success).toBe(true);
-    expect(mockResolveSigningRoute).toHaveBeenCalledWith(
-      account.address,
-      'voi-mainnet'
-    );
-    // The sender stays the WATCH address; key choice is the signer's route.
-    expect(mockTxService.sendTransaction.mock.calls[0][1]).toBe(account);
-  });
+      expect(result.success).toBe(true);
+      expect(mockResolveSigningRoute).toHaveBeenCalledWith(
+        account.address,
+        'voi-mainnet'
+      );
+      // Rekeying changes which key signs but keeps the original sender.
+      expect(mockTxService.sendTransaction.mock.calls[0][1]).toBe(account);
+    }
+  );
 
-  it('refuses a WATCH account whose auth key we do not hold, with the route reason', async () => {
-    const account = accountOf('watch-foreign', AccountType.WATCH);
-    mockResolveSigningRoute.mockResolvedValueOnce({
-      kind: 'unavailable',
-      reason:
-        'Cannot sign transactions for this rekeyed account - signing key not available',
-    });
+  it.each([AccountType.WATCH, AccountType.REMOTE_SIGNER])(
+    'refuses a %s account whose auth key we do not hold, with the route reason',
+    async (type) => {
+      const account = accountOf(`${type}-foreign`, type);
+      mockResolveSigningRoute.mockResolvedValue({
+        kind: 'unavailable',
+        reason:
+          'Cannot sign transactions for this rekeyed account - signing key not available',
+      });
 
-    const result = await signer.signTransaction({
-      type: 'voi_transfer',
-      account,
-      transferParams: transferParams(),
-    });
+      const result = await signer.signTransaction({
+        type: 'voi_transfer',
+        account,
+        transferParams: transferParams(),
+      });
 
-    expect(result.success).toBe(false);
-    expect(result.error?.message).toMatch(/signing key not available/i);
-    expect(mockTxService.sendTransaction).not.toHaveBeenCalled();
-  });
+      expect(result.success).toBe(false);
+      expect(result.error?.message).toMatch(/signing key not available/i);
+      expect(mockTxService.sendTransaction).not.toHaveBeenCalled();
+    }
+  );
 
   it('refuses a WATCH account rekeyed to an airgap signer, which signs by QR', async () => {
     const account = accountOf('watch-airgap', AccountType.WATCH);

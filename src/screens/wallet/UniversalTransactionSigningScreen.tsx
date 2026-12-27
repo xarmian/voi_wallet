@@ -59,7 +59,7 @@ import { safeDappText, signingSummary } from '@/utils/signingSummary';
 import type { ReviewedEntry } from '@/services/walletconnect/signedSummary';
 
 import { RootStackParamList } from '@/navigation/AppNavigator';
-import { AccountMetadata, AccountType, AssetParams } from '@/types/wallet';
+import { AccountMetadata, AssetParams } from '@/types/wallet';
 import { NetworkId, NetworkConfiguration } from '@/types/network';
 import {
   findNetworkConfig,
@@ -1188,11 +1188,7 @@ export function TransactionReview({
         }
         const isMixed =
           primaryClass !== null && authClassOf(resolution) !== primaryClass;
-        if (
-          resolution.scheme === 'falcon' &&
-          (primaryMethod === 'airgap' ||
-            (!isMixed && primary?.type === AccountType.REMOTE_SIGNER))
-        ) {
+        if (resolution.scheme === 'falcon' && primaryMethod === 'airgap') {
           return {
             kind: 'declined',
             address: sender,
