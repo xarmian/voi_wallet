@@ -70,6 +70,21 @@ export interface ClaimableItem {
   approval: TokenApproval;
 }
 
+/** Whether the owner is known to hold less than the approved amount. */
+export function isInsufficient(
+  item: Pick<ClaimableItem, 'amount' | 'ownerBalance' | 'ownerBalanceUnknown'>
+): boolean {
+  return !item.ownerBalanceUnknown && item.ownerBalance < item.amount;
+}
+
+/** Whether the list leaves `item` out: hidden by hand, or insufficient. */
+export function isHiddenClaimable(
+  item: ClaimableItem,
+  hiddenByHand: ReadonlySet<string>
+): boolean {
+  return hiddenByHand.has(item.id) || isInsufficient(item);
+}
+
 /**
  * Parameters for claiming a single token
  */

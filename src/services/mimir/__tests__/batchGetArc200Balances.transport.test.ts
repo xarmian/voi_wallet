@@ -51,3 +51,16 @@ describe('batchGetArc200Balances: a real transport failure is treated as a degra
     expect(result.balances.size).toBe(0);
   });
 });
+
+it('asks for the largest page of approvals', async () => {
+  mockFetchBuffered.mockResolvedValue({
+    ok: true,
+    json: async () => ({ approvals: [] }),
+  });
+
+  await service.getArc200ApprovalsForSpender('SPENDER');
+
+  const url = new URL(mockFetchBuffered.mock.calls[0][0]);
+  expect(url.searchParams.get('spender')).toBe('SPENDER');
+  expect(url.searchParams.get('limit')).toBe('1000');
+});

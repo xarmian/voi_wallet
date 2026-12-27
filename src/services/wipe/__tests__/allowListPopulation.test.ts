@@ -38,6 +38,8 @@ const KNOWN_WIPED_KEYS = new Set([
   // The NFT picked for the theme names a token the previous wallet owned.
   '@voi_wallet_nft_theme',
   '@voi_wallet_nft_theme_colors',
+  // Hidden claimable tokens are out of the list again for a fresh wallet.
+  '@claimable/show-hidden',
   // Remote signer pairing and mode.
   '@voi_remote_signer_mode',
   '@voi_signer_config',

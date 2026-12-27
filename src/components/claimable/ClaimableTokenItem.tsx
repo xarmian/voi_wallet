@@ -3,45 +3,28 @@ import { GlassSurface } from '@/components/common/GlassSurface';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@/components/common/Ionicons';
-import { ClaimableItem } from '@/types/claimable';
+import { ClaimableItem, isInsufficient } from '@/types/claimable';
 import { UNKNOWN_AMOUNT_TEXT } from '@/utils/unresolvedAssets';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { normalizeAssetImageUrl } from '@/utils/assetImages';
 import { truncateAddress } from '@/utils/truncateAddress';
+import { formatTokenAmount } from './formatTokenAmount';
 
 interface ClaimableTokenItemProps {
   item: ClaimableItem;
   onPress: () => void;
+  /** Hidden by hand, which an insufficient row need not be. */
   isHidden?: boolean;
-}
-
-/**
- * Formats a bigint token amount for display with proper decimals
- */
-function formatTokenAmount(amount: bigint, decimals: number): string {
-  const divisor = BigInt(10 ** decimals);
-  const wholePart = amount / divisor;
-  const fractionalPart = amount % divisor;
-
-  if (fractionalPart === 0n) {
-    return wholePart.toLocaleString();
-  }
-
-  // Pad fractional part with leading zeros if needed
-  const fractionalStr = fractionalPart.toString().padStart(decimals, '0');
-  // Trim trailing zeros
-  const trimmedFractional = fractionalStr.replace(/0+$/, '');
-  // Limit to 6 decimal places for display
-  const displayFractional = trimmedFractional.slice(0, 6);
-
-  return `${wholePart.toLocaleString()}.${displayFractional}`;
+  /** Hides or unhides the row by hand. */
+  onToggleHidden?: () => void;
 }
 
 export default function ClaimableTokenItem({
   item,
   onPress,
   isHidden = false,
+  onToggleHidden,
 }: ClaimableTokenItemProps) {
   const [imageError, setImageError] = useState(false);
   const styles = useThemedStyles(createStyles);
@@ -51,9 +34,11 @@ export default function ClaimableTokenItem({
   const formattedAmount = amountUnknown
     ? UNKNOWN_AMOUNT_TEXT
     : formatTokenAmount(item.amount, tokenDecimals);
-  const claimUnavailable =
-    item.ownerBalanceUnknown ||
-    (amountUnknown && item.ownerBalance >= item.amount);
+  const insufficient = isInsufficient(item);
+  const claimUnavailable = !item.isClaimable && !insufficient;
+  const pressable = item.isClaimable || insufficient;
+  // An insufficient row is out of the list already: hiding it would do nothing.
+  const canToggleHidden = !!onToggleHidden && (isHidden || !insufficient);
   const ownerDisplay = item.ownerEnvoiName || truncateAddress(item.owner);
 
   const renderTokenImage = () => {
@@ -85,12 +70,20 @@ export default function ClaimableTokenItem({
 
   return (
     <GlassSurface level={2} noBlur style={styles.row}>
-      <TouchableOpacity
-        style={[styles.container, isHidden && styles.containerHidden]}
-        onPress={onPress}
-        disabled={!item.isClaimable}
-      >
-        <View style={styles.leftSection}>
+      <View style={[styles.content, isHidden && styles.contentHidden]}>
+        <TouchableOpacity
+          style={[
+            styles.container,
+            canToggleHidden && styles.containerBesideButton,
+            isHidden && styles.containerHidden,
+          ]}
+          onPress={onPress}
+          disabled={!pressable}
+          accessibilityRole={pressable ? 'button' : undefined}
+          accessibilityHint={
+            insufficient ? "Explains why it can't be claimed" : undefined
+          }
+        >
           <View style={styles.imageContainer}>
             {renderTokenImage()}
             {isHidden && (
@@ -120,52 +113,62 @@ export default function ClaimableTokenItem({
                 />
               )}
             </View>
+            {/* Below the name, not beside it: on a narrow screen the buttons
+                would leave the two too little room. */}
+            <View style={styles.amountRow}>
+              <Text style={[styles.amount, isHidden && styles.textHidden]}>
+                {formattedAmount}
+              </Text>
+              <Text
+                style={[styles.symbol, isHidden && styles.textHidden]}
+                numberOfLines={1}
+              >
+                {item.tokenSymbol}
+              </Text>
+            </View>
             <Text
               style={[styles.ownerText, isHidden && styles.textHidden]}
               numberOfLines={1}
             >
               From: {ownerDisplay}
             </Text>
+            {/* An unknown owner balance must never read as "Insufficient": that
+              tells the user a claimable token cannot be claimed on what may be a
+              transient network error (TASK-188). */}
+            {claimUnavailable && (
+              <View style={styles.badge} testID="claimable-unknown-badge">
+                <Text style={styles.badgeText}>Unavailable</Text>
+              </View>
+            )}
+            {insufficient && (
+              <View style={styles.badge}>
+                <Text style={styles.badgeText}>Insufficient</Text>
+              </View>
+            )}
           </View>
-        </View>
-
-        <View style={styles.rightSection}>
-          <View style={styles.amountContainer}>
-            <Text
-              style={[styles.amount, isHidden && styles.textHidden]}
-              numberOfLines={1}
-            >
-              {formattedAmount}
-            </Text>
-            <Text
-              style={[styles.symbol, isHidden && styles.textHidden]}
-              numberOfLines={1}
-            >
-              {item.tokenSymbol}
-            </Text>
-          </View>
-          {/* An unknown owner balance must never read as "Insufficient": that
-            tells the user a claimable token cannot be claimed on what may be a
-            transient network error (TASK-188). */}
-          {claimUnavailable && (
-            <View style={styles.unknownBadge} testID="claimable-unknown-badge">
-              <Text style={styles.unknownText}>Unavailable</Text>
-            </View>
-          )}
-          {!item.isClaimable && !claimUnavailable && (
-            <View style={styles.insufficientBadge}>
-              <Text style={styles.insufficientText}>Insufficient</Text>
-            </View>
-          )}
-          {item.isClaimable && !isHidden && (
+          {pressable && !isHidden && (
             <Ionicons
               name="chevron-forward"
               size={16}
               color={styles.chevron.color}
             />
           )}
-        </View>
-      </TouchableOpacity>
+        </TouchableOpacity>
+        {canToggleHidden && (
+          <TouchableOpacity
+            style={styles.hideButton}
+            onPress={onToggleHidden}
+            accessibilityRole="button"
+            accessibilityLabel={`${isHidden ? 'Unhide' : 'Hide'} ${item.tokenName}`}
+          >
+            <Ionicons
+              name={isHidden ? 'eye-outline' : 'eye-off-outline'}
+              size={20}
+              color={styles.hideIcon.color}
+            />
+          </TouchableOpacity>
+        )}
+      </View>
     </GlassSurface>
   );
 }
@@ -178,22 +181,34 @@ const createStyles = (theme: Theme) =>
       marginBottom: 8,
       backgroundColor: theme.colors.surfaceElevated,
     },
-    container: {
+    content: {
       flexDirection: 'row',
       alignItems: 'center',
-      justifyContent: 'space-between',
+    },
+    contentHidden: {
+      backgroundColor: theme.colors.surfacePressed,
+    },
+    container: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
       paddingVertical: 14,
       paddingHorizontal: 16,
     },
+    containerBesideButton: {
+      paddingRight: 4,
+    },
     containerHidden: {
-      backgroundColor: theme.colors.surfacePressed,
       opacity: 0.6,
     },
-    leftSection: {
-      flexDirection: 'row',
+    hideButton: {
+      width: 44,
+      height: 44,
+      marginRight: 4,
       alignItems: 'center',
-      flex: 1,
+      justifyContent: 'center',
     },
+    hideIcon: { color: theme.colors.textSecondary },
     imageContainer: {
       position: 'relative',
     },
@@ -231,7 +246,7 @@ const createStyles = (theme: Theme) =>
     tokenNameRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      marginBottom: 4,
+      marginBottom: 2,
     },
     tokenName: {
       fontSize: 16,
@@ -250,13 +265,12 @@ const createStyles = (theme: Theme) =>
     textHidden: {
       color: theme.colors.textMuted,
     },
-    rightSection: {
-      alignItems: 'flex-end',
+    amountRow: {
       flexDirection: 'row',
-      gap: 8,
-    },
-    amountContainer: {
-      alignItems: 'flex-end',
+      flexWrap: 'wrap',
+      alignItems: 'baseline',
+      columnGap: 4,
+      marginBottom: 2,
     },
     amount: {
       fontVariant: ['tabular-nums'],
@@ -267,20 +281,11 @@ const createStyles = (theme: Theme) =>
     symbol: {
       fontSize: 12,
       color: theme.colors.textSecondary,
-      marginTop: 2,
+      flexShrink: 1,
     },
-    insufficientBadge: {
-      backgroundColor: theme.colors.errorLight,
-      paddingHorizontal: 8,
-      paddingVertical: 4,
-      borderRadius: theme.borderRadius.sm,
-    },
-    insufficientText: {
-      fontSize: 11,
-      color: theme.colors.error,
-      fontWeight: '500',
-    },
-    unknownBadge: {
+    badge: {
+      alignSelf: 'flex-start',
+      marginTop: 6,
       // A real token, not `textMuted + '20'`: `textMuted` is `rgba(...)` in the
       // dark theme, so appending an alpha suffix yields an invalid color and
       // the badge loses its background entirely.
@@ -289,7 +294,7 @@ const createStyles = (theme: Theme) =>
       paddingVertical: 4,
       borderRadius: theme.borderRadius.sm,
     },
-    unknownText: {
+    badgeText: {
       fontSize: 11,
       color: theme.colors.textSecondary,
       fontWeight: '500',
