@@ -11,7 +11,13 @@ import {
 } from '@/utils/friendLabel';
 import { columnStyle } from '@/constants/layout';
 import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, {
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+} from 'react';
 import {
   View,
   Text,
@@ -960,6 +966,8 @@ function SendForm() {
   // the options in the render before its reset lands, and the estimate that
   // starts then, for the previous amount, must not outlive the reset. An NFT
   // send has its own estimate below.
+  // Another account can have another fee, so switching prices again and discards
+  // the estimate still running for the previous one.
   const hasAssetOption = !!getCurrentAssetOption();
   const feeRefill = useRef<string | null>(null);
   useEffect(() => {
@@ -979,8 +987,15 @@ function SendForm() {
       // eslint-disable-next-line react-hooks/immutability -- updateFeeEstimate is declared later (see note above); the effect runs post-commit when the binding exists.
       updateFeeEstimate();
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: keyed on `amount`, the request and the asset joining the options (see the notes above); updateFeeEstimate omitted on purpose.
-  }, [amount, feeRequestNonce, assetStillLoading, pickMissing, hasAssetOption]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: keyed on `amount`, the account, the request and the asset joining the options (see the notes above); updateFeeEstimate omitted on purpose.
+  }, [
+    amount,
+    activeAccountId,
+    feeRequestNonce,
+    assetStillLoading,
+    pickMissing,
+    hasAssetOption,
+  ]);
 
   const spendable = getSpendableBase();
   const maxAmount =
@@ -991,8 +1006,10 @@ function SendForm() {
   // Max can be tapped before the first estimate. Only a new fee can refill
   // the exact native amount Max left in the field. At zero spendable, keep
   // the amount so the existing balance error explains why it can't be sent.
+  // A layout effect, so the refill is part of the update that shows the fee: no
+  // edit, asset pick or press of Send can come between the two and be undone.
   const previousFee = useRef({ estimatedFee, optionRouteKey, activeAccountId });
-  useEffect(() => {
+  useLayoutEffect(() => {
     const previous = previousFee.current;
     previousFee.current = { estimatedFee, optionRouteKey, activeAccountId };
     if (

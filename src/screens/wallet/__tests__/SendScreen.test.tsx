@@ -475,6 +475,31 @@ describe('Max before the first fee estimate', () => {
     expect(amount.props.value).toBe('2');
   });
 
+  it('uses the fee of the account that is sending after a switch', async () => {
+    mockBalances[VOI] = bal(VOI, 5_000_000n, 900_000n);
+    const first = makeDeferred<{ fee: number }>();
+    const second = makeDeferred<{ fee: number }>();
+    mockEstimateTransactionCost.mockImplementation(
+      ({ from }: { from: string }) =>
+        from === 'ADDR_OTHER' ? second.promise : first.promise
+    );
+    const screen = await render(<SendScreen />);
+    await settle();
+    await fireEvent.press(screen.getByLabelText(MAX_LABEL));
+    mockActiveAccount = { id: 'a2', address: 'ADDR_OTHER' };
+    await screen.rerender(<SendScreen />);
+    await settle();
+    await fireEvent.press(screen.getByLabelText(MAX_LABEL));
+    const amount = screen.getByPlaceholderText(AMOUNT_PLACEHOLDER);
+
+    await act(async () => first.resolve({ fee: 3000 }));
+    await settle();
+    expect(amount.props.value).toBe('4.1');
+    await act(async () => second.resolve({ fee: 1000 }));
+    await settle();
+    expect(amount.props.value).toBe('4.099');
+  });
+
   it('keeps the full token balance when the fee arrives', async () => {
     mockSingleAssets = {
       [`${VOI}:12345`]: {
