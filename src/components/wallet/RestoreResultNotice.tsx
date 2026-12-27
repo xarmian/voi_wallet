@@ -2,11 +2,13 @@
  * RestoreResultNotice: the Home banner after a phrase or file restore that
  * involved post-quantum accounts. It lists what was added, offers accounts
  * rekeyed to the restored post-quantum account and the Pera 7.1.0 address
- * (watch only), and shows the background salt scan with its duration. Every
- * offer is added only on the user's tap. Dismissing it stops a running scan.
+ * (watch only), and shows the background salt scan with its duration. For a
+ * restored account with activity only on another network, it names that one
+ * and offers the switch. Every offer is added, and the network switched, only
+ * on the user's tap. Dismissing it stops a running scan.
  */
 import React, { useCallback, useRef, useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import { Alert, View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@/components/common/Ionicons';
 import {
   GlassBanner,
@@ -20,6 +22,7 @@ import {
   type RestoreNotice,
   type RestoreNoticeScan,
 } from '@/store/restoreNoticeStore';
+import { useCurrentNetwork } from '@/store/networkStore';
 import { useWalletStore } from '@/store/walletStore';
 import {
   addLegacyWatch,
@@ -36,6 +39,8 @@ import {
 } from '@/services/secure/falcon/postQuantum';
 import { formatAddress } from '@/utils/address';
 import { getNetworkDisplayName } from '@/services/network/config';
+import { switchNetworkByPerson } from '@/services/network/switchByPerson';
+import type { NetworkId } from '@/types/network';
 
 const seconds = (ms?: number) =>
   ms === undefined ? '' : ` (${(ms / 1000).toFixed(1)} s)`;
@@ -73,6 +78,19 @@ function scanLine(scan: RestoreNoticeScan): string {
   }
 }
 
+/** Never asks for a wallet refresh: the switch does its own. */
+async function switchTo(networkId: NetworkId): Promise<boolean> {
+  try {
+    await switchNetworkByPerson(networkId);
+  } catch (error) {
+    Alert.alert(
+      'Network Switch Failed',
+      error instanceof Error ? error.message : 'Failed to switch network'
+    );
+  }
+  return false;
+}
+
 const refreshWallet = () => {
   void useWalletStore.getState().refresh();
 };
@@ -80,6 +98,7 @@ const refreshWallet = () => {
 export default function RestoreResultNotice() {
   const styles = useThemedStyles(createStyles);
   const notice = useRestoreNoticeStore((state) => state.notice);
+  const currentNetwork = useCurrentNetwork();
   // Adds in flight, by offer: the button is disabled until its add settles,
   // so a second tap never adds twice. The ref guards taps before a re-render.
   const inFlightRef = useRef(new Set<string>());
@@ -125,6 +144,16 @@ export default function RestoreResultNotice() {
 
   const added = addedLine(notice);
   const partial = phrasePartialResultCopy(notice);
+  // Home shows one network at a time, so an account used only on another one
+  // looks empty here. By network: the restored accounts with activity there.
+  const activeElsewhere = new Map<NetworkId, string[]>();
+  for (const { account, found, none } of notice.activity ?? []) {
+    if (!none.includes(currentNetwork)) continue;
+    const name = `${KIND_NAME[account.kind]} ${formatAddress(account.address)}`;
+    for (const id of found) {
+      activeElsewhere.set(id, [...(activeElsewhere.get(id) ?? []), name]);
+    }
+  }
   return (
     <GlassBanner style={styles.card} testID="home-restore-result-notice">
       <View style={styles.header}>
@@ -160,6 +189,20 @@ export default function RestoreResultNotice() {
       {notice.postQuantumUnavailable && (
         <Text style={styles.line}>{PHRASE_POST_QUANTUM_UNAVAILABLE_COPY}</Text>
       )}
+
+      {[...activeElsewhere].map(([networkId, names]) => (
+        <View key={networkId} style={styles.row}>
+          <Text style={styles.rowText}>
+            {`Activity on ${getNetworkDisplayName(networkId)}, none on ${getNetworkDisplayName(currentNetwork)}: ${names.join(' and ')}.`}
+          </Text>
+          {action(
+            `Switch to ${getNetworkDisplayName(networkId)}`,
+            `switch:${networkId}`,
+            false,
+            () => switchTo(networkId)
+          )}
+        </View>
+      ))}
 
       {notice.rekeyedOffers.map((offer) => (
         <View key={offer.account.address} style={styles.row}>

@@ -171,6 +171,52 @@ describe('importResolvedPhrase', () => {
     expect(mockStartScan).not.toHaveBeenCalled();
   });
 
+  it('says where each restored account has activity', async () => {
+    const facts = resolution({
+      standard: {
+        address: 'A_ADDRESS',
+        byNetwork: {
+          [VOI]: { status: 'no-state' },
+          [ALGO]: { status: 'state' },
+        },
+      },
+      postQuantum: {
+        address: 'F_ADDRESS',
+        salt: 5,
+        byNetwork: {
+          [VOI]: { status: 'no-state' },
+          [ALGO]: { status: 'state' },
+        },
+      },
+    });
+    const activityOf = async (
+      plan: 'standard' | 'both',
+      discoveryFailed = false
+    ) => {
+      await importResolvedPhrase({
+        plan,
+        mnemonic: MNEMONIC,
+        backupVerified: true,
+        resolution: { ...facts, discoveryFailed },
+        importers: importers(),
+      });
+      return useRestoreNoticeStore.getState().notice!.activity;
+    };
+    const a = {
+      account: { kind: 'standard', address: 'A_ADDRESS' },
+      found: [ALGO],
+      none: [VOI],
+    };
+    const f = {
+      account: { kind: 'post-quantum', address: 'F_ADDRESS' },
+      found: [ALGO],
+    };
+    expect(await activityOf('standard')).toEqual([a]);
+    expect(await activityOf('both')).toEqual([a, { ...f, none: [VOI] }]);
+    // The accounts rekeyed to F couldn't be searched: Voi isn't called empty.
+    expect(await activityOf('both', true)).toEqual([a, { ...f, none: [] }]);
+  });
+
   it('post-quantum: only F, which takes the label', async () => {
     await importResolvedPhrase({
       plan: 'post-quantum',

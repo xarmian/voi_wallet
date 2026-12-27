@@ -11,11 +11,22 @@ import type {
   NonCanonicalPQAddress,
   SaltScanHit,
 } from '@/services/secure/falcon/saltScan';
+import type { NetworkId } from '@/types/network';
 import type { NetworkAuthAccount } from '@/types/wallet';
 
 export interface RestoreNoticeAccount {
   kind: 'standard' | 'post-quantum';
   address: string;
+}
+
+/**
+ * Where the phrase check found activity for one restored account. A network
+ * that couldn't be fully checked for it is in neither list.
+ */
+export interface RestoredActivity {
+  account: RestoreNoticeAccount;
+  found: NetworkId[];
+  none: NetworkId[];
 }
 
 export type OfferState = 'offered' | 'adding' | 'added' | 'failed';
@@ -60,6 +71,8 @@ export interface RestoreNotice {
   standardKeyFailed?: string;
   /** This device couldn't check the phrase for a post-quantum account. */
   postQuantumUnavailable: boolean;
+  /** Per restored account, only for a phrase that was looked up. */
+  activity?: RestoredActivity[];
   rekeyedOffers: RekeyedOffer[];
   legacy: LegacyOffer | null;
   scans: RestoreNoticeScan[];
