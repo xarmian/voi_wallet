@@ -476,7 +476,7 @@ export default function UnifiedAuthModal({
                   <Ionicons
                     name="backspace-outline"
                     size={20}
-                    color={theme.colors.text}
+                    color={locked ? theme.colors.textMuted : theme.colors.text}
                   />
                 </TouchableOpacity>
               );
@@ -490,7 +490,10 @@ export default function UnifiedAuthModal({
                 disabled={locked || isAuthenticating}
               >
                 <Text
-                  style={styles.keypadButtonText}
+                  style={[
+                    styles.keypadButtonText,
+                    locked && styles.numberTextDisabled,
+                  ]}
                   maxFontSizeMultiplier={KEYPAD_DIGIT_MAX_FONT_SIZE_MULTIPLIER}
                 >
                   {item}
@@ -602,6 +605,15 @@ export default function UnifiedAuthModal({
             <>
               {!isPassphrase && renderPinDots()}
 
+              {/* Above the keypad: large text pushes what follows it out of view. */}
+              {locked && (
+                <View style={styles.lockoutContainer}>
+                  <Text style={styles.lockoutText}>
+                    {pinLockedText(secretNoun, msLeft)}
+                  </Text>
+                </View>
+              )}
+
               {shouldUseBiometrics && (
                 <TouchableOpacity
                   style={styles.biometricButton}
@@ -618,14 +630,6 @@ export default function UnifiedAuthModal({
               )}
 
               {isPassphrase ? renderPassphraseInput() : keypad}
-
-              {locked && (
-                <View style={styles.lockoutContainer}>
-                  <Text style={styles.lockoutText}>
-                    {pinLockedText(secretNoun, msLeft)}
-                  </Text>
-                </View>
-              )}
             </>
           )}
         </ScrollView>
@@ -823,8 +827,11 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.primaryDark,
       flexShrink: 1,
     },
+    numberTextDisabled: {
+      color: theme.colors.textMuted,
+    },
     lockoutContainer: {
-      marginBottom: theme.spacing.lg,
+      marginBottom: theme.spacing.sm,
       paddingHorizontal: theme.spacing.sm,
     },
     lockoutText: {
