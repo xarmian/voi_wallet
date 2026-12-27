@@ -1,4 +1,5 @@
 import React from 'react';
+import { Alert } from 'react-native';
 import { activateApproval } from './helpers/activateApproval';
 import { lightTheme } from '@/constants/themes';
 import { act, render } from '@testing-library/react-native';
@@ -9,6 +10,7 @@ const VOI = 'voi-mainnet';
 const ALGO = 'algorand-mainnet';
 
 const mockReplace = jest.fn();
+const mockGoBack = jest.fn();
 const mockAuth = jest.fn();
 const mockReview = jest.fn();
 const params = {
@@ -26,7 +28,7 @@ const params = {
 let mockParams: Record<string, unknown> = params;
 jest.mock('@react-navigation/native', () => ({
   useRoute: () => ({ params: mockParams }),
-  useNavigation: () => ({ replace: mockReplace }),
+  useNavigation: () => ({ replace: mockReplace, goBack: mockGoBack }),
 }));
 jest.mock('@/store/networkStore', () => ({
   useCurrentNetwork: () => mockParams.networkId,
@@ -102,6 +104,7 @@ beforeEach(() => {
   mockGroup = undefined;
   mockGetNameProvider.mockReturnValue(null);
 });
+afterEach(() => jest.restoreAllMocks());
 async function confirm() {
   const view = await render(<TransactionConfirmationScreen />);
   await activateApproval(view.getByText('Confirm & Send'));
@@ -118,6 +121,41 @@ it('signs an asa_transfer of one base unit for an ASA NFT', async () => {
     expect.objectContaining({ isNftTransfer: true, isVoiTransaction: false })
   );
 });
+it.each([
+  { ...params, estimatedFee: 2000 },
+  {
+    ...params,
+    assetType: 'voi',
+    assetId: 0,
+    assetSymbol: 'ALGO',
+    assetDecimals: 6,
+    nftToken: undefined,
+    estimatedFee: 3000,
+  },
+])(
+  'passes the reviewed $assetType fee to auth and returns to Send if it rises',
+  async (send) => {
+    mockParams = send;
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    const auth = await confirm();
+    expect(mockReview.mock.calls.at(-1)[0].fee).toBe(send.estimatedFee);
+    expect(auth.request.transferParams.reviewedFee).toBe(send.estimatedFee);
+
+    const message =
+      'The network fee is higher than the one you reviewed. Nothing was sent.';
+    await act(async () =>
+      auth.onComplete(false, {
+        error: new Error(`Transaction failed: ${message}`),
+      })
+    );
+    expect(alert).toHaveBeenCalledWith(
+      'Network Fee Went Up',
+      `${message} Press Send Transaction again to see the new fee.`
+    );
+    expect(mockGoBack).toHaveBeenCalledTimes(1);
+    expect(mockReplace).not.toHaveBeenCalled();
+  }
+);
 it('returns to the NFT tab after an ASA NFT send', async () => {
   const auth = await confirm();
   await act(async () => auth.onComplete(true, { transactionId: 'txn' }));
