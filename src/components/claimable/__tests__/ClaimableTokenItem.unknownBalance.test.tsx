@@ -35,6 +35,11 @@ jest.mock('@/contexts/ThemeContext', () => ({
   },
 }));
 
+// The amount follows the number format saved in the wallet settings.
+jest.mock('@/store/walletStore', () => ({
+  useWalletStore: { getState: () => ({ wallet: null }) },
+}));
+
 const baseItem: ClaimableItem = {
   id: '1_OWNER',
   contractId: 1,
