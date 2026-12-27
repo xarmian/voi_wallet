@@ -8,6 +8,7 @@ const mockState = {
     envoiName: string;
     nickname?: string;
     nameAddress?: string;
+    dismissedNameAddress?: string;
   }[],
   isInitialized: true,
   isLoading: false,
@@ -48,6 +49,22 @@ it.each([undefined, 'moved'])(
         nickname: 'Mom',
       },
     ]);
+  }
+);
+
+it.each(['nameAddress', 'dismissedNameAddress'])(
+  'excludes the old address when a name has moved (%s)',
+  async (field) => {
+    const { canonical: address } = addressSpellings();
+    const { canonical: newAddress } = addressSpellings();
+    mockState.friends = [
+      { address, envoiName: 'alice.voi', [field]: newAddress },
+    ];
+    const { result } = await renderHook(() => useRecipientSearch());
+    expect(result.current.searchResults).toHaveLength(1);
+    await act(async () => result.current.setSearchQuery('alice.voi'));
+    expect(result.current.searchPending).toBe(true);
+    expect(result.current.searchResults).toEqual([]);
   }
 );
 
