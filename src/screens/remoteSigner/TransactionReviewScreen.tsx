@@ -47,6 +47,7 @@ import {
   mintReviewAck,
   reviewContentKey,
 } from '@/services/remoteSigner/reviewAck';
+import { isOneGroup } from '@/services/transactions/groupAssembly';
 import {
   RemoteSignerRequest,
   DecodedTransactionInfo,
@@ -315,7 +316,17 @@ function TransactionReview({ request }: { request: RemoteSignerRequest }) {
   }, [decodedTransactions, showTestNetworks]);
 
   const totalTxns = decodedTransactions.length;
-  const isGroup = totalTxns > 1;
+  const isBatch = totalTxns > 1;
+  // Being in one request doesn't make transactions succeed or fail together:
+  // they can be independent, or only part of a larger group.
+  const isAtomicGroup = useMemo(() => {
+    if (decodedTransactions.length < 2) return false;
+    try {
+      return isOneGroup(decodedTransactions.map((txn) => txn.raw));
+    } catch {
+      return false;
+    }
+  }, [decodedTransactions]);
 
   // TASK-440 / TASK-445: the same detector and banner as the wallet's signing
   // review. Every dangerous operation in the request is listed with its
@@ -428,7 +439,7 @@ function TransactionReview({ request }: { request: RemoteSignerRequest }) {
             />
             <Text style={styles.txnTypeLabel}>{typeLabel}</Text>
           </View>
-          {isGroup && (
+          {isBatch && (
             <View style={styles.txnIndexBadge}>
               <Text style={styles.txnIndex}>
                 {index + 1} of {totalTxns}
@@ -680,8 +691,8 @@ function TransactionReview({ request }: { request: RemoteSignerRequest }) {
             </NoticeSurface>
           )}
 
-          {/* Transaction Group Summary */}
-          {isGroup && (
+          {/* Batch Summary */}
+          {isBatch && (
             <GlassSurface level={2} style={styles.groupSummary}>
               <Ionicons
                 name="layers-outline"
@@ -689,7 +700,9 @@ function TransactionReview({ request }: { request: RemoteSignerRequest }) {
                 color={theme.colors.primary}
               />
               <Text style={styles.groupText}>
-                Atomic Group: {totalTxns} transactions
+                {isAtomicGroup
+                  ? `Atomic Group: ${totalTxns} transactions`
+                  : `${totalTxns} transactions in this request`}
               </Text>
             </GlassSurface>
           )}
@@ -703,8 +716,8 @@ function TransactionReview({ request }: { request: RemoteSignerRequest }) {
           )}
 
           {/* Transaction Cards */}
-          {isGroup
-            ? // Show all transactions in group
+          {isBatch
+            ? // Show all transactions in the batch
               decodedTransactions.map((txn, index) =>
                 renderTransactionSummary(txn, index)
               )
@@ -730,7 +743,7 @@ function TransactionReview({ request }: { request: RemoteSignerRequest }) {
           {showFullDetails &&
             decodedTransactions.map((txn, index) => (
               <View key={`full-${index}`}>
-                {isGroup && (
+                {isBatch && (
                   <View style={styles.fullDetailsTxnHeaderContainer}>
                     <Text style={styles.fullDetailsTxnHeader}>
                       Transaction {index + 1}
@@ -759,7 +772,7 @@ function TransactionReview({ request }: { request: RemoteSignerRequest }) {
 
           <TouchableOpacity
             accessibilityRole="button"
-            accessibilityLabel={isGroup ? `Sign All ${totalTxns}` : 'Sign'}
+            accessibilityLabel={isBatch ? `Sign All ${totalTxns}` : 'Sign'}
             accessibilityState={{ busy: isSigning }}
             style={[styles.signButton, signBlocked && styles.buttonDisabled]}
             onPress={handleSign}
@@ -782,7 +795,7 @@ function TransactionReview({ request }: { request: RemoteSignerRequest }) {
                     signBlocked && styles.signButtonTextDisabled,
                   ]}
                 >
-                  Sign {isGroup ? `All ${totalTxns}` : ''}
+                  Sign {isBatch ? `All ${totalTxns}` : ''}
                 </Text>
               </>
             )}
