@@ -1,9 +1,9 @@
 import { act, renderHook } from '@testing-library/react-native';
 import { AppState, AppStateStatus } from 'react-native';
 import {
-  HOME_BALANCE_POLL_MS,
-  useHomeBalanceAutoRefresh,
-} from '../useHomeBalanceAutoRefresh';
+  BALANCE_POLL_MS,
+  useBalanceAutoRefresh,
+} from '../useBalanceAutoRefresh';
 
 let mockFocused = true;
 const mockSkip = jest.fn();
@@ -52,8 +52,8 @@ const changeState = (state: AppStateStatus) =>
   });
 
 it('checks freshness on mount and forces a refresh every 30 seconds', async () => {
-  expect(HOME_BALANCE_POLL_MS).toBe(30_000);
-  await renderHook(() => useHomeBalanceAutoRefresh('A', true));
+  expect(BALANCE_POLL_MS).toBe(30_000);
+  await renderHook(() => useBalanceAutoRefresh('A', true));
   expect(mockLoadBalance.mock.calls).toEqual([['A']]);
   jest.advanceTimersByTime(29_999);
   expect(mockLoadBalance).toHaveBeenCalledTimes(1);
@@ -64,7 +64,7 @@ it('checks freshness on mount and forces a refresh every 30 seconds', async () =
 });
 
 it('stops on blur and starts a new polling cycle on refocus', async () => {
-  const view = await renderHook(() => useHomeBalanceAutoRefresh('A', true));
+  const view = await renderHook(() => useBalanceAutoRefresh('A', true));
   mockFocused = false;
   await view.rerender({});
   jest.advanceTimersByTime(60_000);
@@ -77,7 +77,7 @@ it('stops on blur and starts a new polling cycle on refocus', async () => {
 });
 
 it('pauses in the background and checks freshness on return', async () => {
-  await renderHook(() => useHomeBalanceAutoRefresh('A', true));
+  await renderHook(() => useBalanceAutoRefresh('A', true));
   await changeState('background');
   jest.advanceTimersByTime(60_000);
   expect(mockLoadBalance.mock.calls).toEqual([['A']]);
@@ -88,7 +88,7 @@ it('pauses in the background and checks freshness on return', async () => {
 });
 
 it('never refreshes in signer mode', async () => {
-  await renderHook(() => useHomeBalanceAutoRefresh('A', false));
+  await renderHook(() => useBalanceAutoRefresh('A', false));
   jest.advanceTimersByTime(60_000);
   await changeState('background');
   await changeState('active');
@@ -99,7 +99,7 @@ it('never refreshes in signer mode', async () => {
 it('waits for a nonempty account ID and stops when disabled', async () => {
   let id: string | undefined;
   let enabled = true;
-  const view = await renderHook(() => useHomeBalanceAutoRefresh(id, enabled));
+  const view = await renderHook(() => useBalanceAutoRefresh(id, enabled));
   id = '';
   await view.rerender({});
   jest.advanceTimersByTime(30_000);
@@ -114,7 +114,7 @@ it('waits for a nonempty account ID and stops when disabled', async () => {
 
 it('skips offline calls and retries on the next tick after reconnecting', async () => {
   mockSkip.mockReturnValue(true);
-  await renderHook(() => useHomeBalanceAutoRefresh('A', true));
+  await renderHook(() => useBalanceAutoRefresh('A', true));
   jest.advanceTimersByTime(30_000);
   expect(mockSkip.mock.calls).toEqual([['home-refresh'], ['home-refresh']]);
   expect(mockLoadBalance).not.toHaveBeenCalled();
@@ -125,7 +125,7 @@ it('skips offline calls and retries on the next tick after reconnecting', async 
 
 it('cancels the previous account timer when switching accounts', async () => {
   let id = 'A';
-  const view = await renderHook(() => useHomeBalanceAutoRefresh(id, true));
+  const view = await renderHook(() => useBalanceAutoRefresh(id, true));
   jest.advanceTimersByTime(15_000);
   id = 'B';
   await view.rerender({});
@@ -137,7 +137,7 @@ it('cancels the previous account timer when switching accounts', async () => {
 it('clears the interval and removes the AppState subscription on unmount', async () => {
   const start = jest.spyOn(global, 'setInterval');
   const clear = jest.spyOn(global, 'clearInterval');
-  const view = await renderHook(() => useHomeBalanceAutoRefresh('A', true));
+  const view = await renderHook(() => useBalanceAutoRefresh('A', true));
   const interval = start.mock.results[0].value;
   await view.unmount();
   expect(remove).toHaveBeenCalledTimes(1);
@@ -148,7 +148,7 @@ it('clears the interval and removes the AppState subscription on unmount', async
 
 it('polls when the launch app state is not yet known', async () => {
   AppState.currentState = 'unknown' as AppStateStatus;
-  await renderHook(() => useHomeBalanceAutoRefresh('A', true));
+  await renderHook(() => useBalanceAutoRefresh('A', true));
   expect(mockLoadBalance.mock.calls).toEqual([['A']]);
   jest.advanceTimersByTime(30_000);
   expect(mockLoadBalance.mock.calls).toEqual([['A'], ['A', true]]);

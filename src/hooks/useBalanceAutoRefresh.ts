@@ -4,9 +4,9 @@ import { useIsFocused } from '@react-navigation/native';
 import { shouldSkipForOffline } from '@/services/network/offline';
 import { useWalletStore } from '@/store/walletStore';
 
-export const HOME_BALANCE_POLL_MS = 30_000;
+export const BALANCE_POLL_MS = 30_000;
 
-export function useHomeBalanceAutoRefresh(
+export function useBalanceAutoRefresh(
   accountId: string | undefined,
   enabled: boolean
 ): void {
@@ -31,7 +31,7 @@ export function useHomeBalanceAutoRefresh(
     const interval = setInterval(() => {
       if (shouldSkipForOffline('home-refresh')) return;
       void useWalletStore.getState().loadAccountBalance(accountId, true);
-    }, HOME_BALANCE_POLL_MS);
+    }, BALANCE_POLL_MS);
 
     return () => clearInterval(interval);
   }, [accountId, enabled, focused, appState]);

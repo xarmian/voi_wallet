@@ -90,7 +90,6 @@ jest.mock('@/store/walletStore', () => ({
     {
       getState: () => ({
         wallet: { accounts: mockAccounts },
-        loadAccountBalance: jest.fn(),
         refreshAllBalances: mockRefreshAllBalances,
       }),
     }
@@ -104,7 +103,6 @@ jest.mock('@/hooks/useSwapNetworkBalance', () => ({
     balance: mockBalance,
     error: mockBalanceError,
     retry: jest.fn(),
-    refresh: jest.fn(),
   })),
 }));
 jest.mock('@/utils/tokenImages', () => ({
@@ -247,6 +245,22 @@ it('uses the active account even when the route still names another account', as
     name: 'AssetDetail',
     params: { accountId: 'b' },
   });
+});
+
+it('refreshes balances on swap success and again five seconds later after unmount', async () => {
+  const { view, onSuccess } = await reviewed();
+  await act(async () => {
+    await onSuccess({ signedTransactions: ['AQ=='], lapseEpoch: lapseEpoch() });
+  });
+  const callsBeforeUnmount = mockRefreshAllBalances.mock.calls.length;
+
+  await view.unmount();
+  jest.advanceTimersByTime(5000);
+  expect(mockRefreshAllBalances.mock.calls).toEqual([
+    [{ force: true }],
+    [{ force: true }],
+  ]);
+  expect(callsBeforeUnmount).toBe(1);
 });
 
 it('keeps the amount and requotes for the new active account before review', async () => {

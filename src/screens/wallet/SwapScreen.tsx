@@ -96,6 +96,8 @@ interface SwapScreenRouteParams {
 }
 
 const NATIVE_TOKEN_ID = 0; // Native token ID for both VOI and ALGO
+const REFRESH_AGAIN_MS = 5000;
+let laterRefresh: ReturnType<typeof setTimeout> | null = null;
 
 /**
  * Swap on the active network. Opened for a network that isn't active, it
@@ -130,9 +132,6 @@ function SwapForm() {
     useNavigation<NativeStackNavigationProp<WalletStackParamList, 'Swap'>>();
   const route = useRoute();
   const routeParams = route.params as SwapScreenRouteParams | undefined;
-  const delayedRefreshTimeout = useRef<ReturnType<typeof setTimeout> | null>(
-    null
-  );
 
   // Experimental feature guard - redirect if swap is not enabled
   const isSwapEnabled = useIsSwapEnabled();
@@ -162,7 +161,6 @@ function SwapForm() {
     balance: accountBalance,
     error: balanceErrorForSelectedNetwork,
     retry: retryBalanceLoad,
-    refresh: refreshSelectedNetworkBalance,
   } = useSwapNetworkBalance(activeAccount?.address, selectedNetwork);
 
   // Token selection state
@@ -200,15 +198,6 @@ function SwapForm() {
     loadInitialTokens();
     loadStoredSlippage();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- load once on mount (comment above: a network switch remounts the form instead); both loaders are read at the mount commit.
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      if (delayedRefreshTimeout.current) {
-        clearTimeout(delayedRefreshTimeout.current);
-        delayedRefreshTimeout.current = null;
-      }
-    };
   }, []);
 
   // Handle Android back button for local modals
@@ -602,21 +591,16 @@ function SwapForm() {
             }
       );
 
-      // Refresh balances once after a short delay to allow indexer updates
-      if (delayedRefreshTimeout.current) {
-        clearTimeout(delayedRefreshTimeout.current);
-      }
-      delayedRefreshTimeout.current = setTimeout(() => {
-        const store = useWalletStore.getState();
-        if (activeAccount) {
-          store.loadAccountBalance(activeAccount.id, true);
-        }
-        store.refreshAllBalances({ force: true });
-        // The screen's own balance is fetched per network, so the store refresh
-        // above does not reach it.
-        refreshSelectedNetworkBalance();
-        delayedRefreshTimeout.current = null;
-      }, 5000);
+      const refresh = () => {
+        void useWalletStore.getState().refreshAllBalances({ force: true });
+      };
+      refresh();
+      // The timer outlives this screen, which the navigation reset removes.
+      if (laterRefresh) clearTimeout(laterRefresh);
+      laterRefresh = setTimeout(() => {
+        laterRefresh = null;
+        refresh();
+      }, REFRESH_AGAIN_MS);
 
       const resolveAssetDetailParams = () => {
         if (!activeAccount) {

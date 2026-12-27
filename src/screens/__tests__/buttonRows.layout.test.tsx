@@ -84,14 +84,20 @@ const mockAccountState = {
     },
   },
 };
+jest.mock('@/store/remoteSignerStore', () => ({
+  useAppMode: () => 'wallet',
+}));
 jest.mock('@/store/walletStore', () => ({
   assetTransactionsScope: (id: number) => `${id}_asa`,
-  useWalletStore: (selector: (state: unknown) => unknown) =>
-    selector({
-      loadAssetTransactions: async () => {},
-      loadMoreAssetTransactions: async () => {},
-      isInitialized: true,
-    }),
+  useWalletStore: Object.assign(
+    (selector: (state: unknown) => unknown) =>
+      selector({
+        loadAssetTransactions: async () => {},
+        loadMoreAssetTransactions: async () => {},
+        isInitialized: true,
+      }),
+    { getState: () => ({ loadAccountBalance: jest.fn() }) }
+  ),
   useAccountState: () => mockAccountState,
   useAccountBalance: () => ({ balance: mockBalance }),
   useAccounts: () => mockAccounts,
