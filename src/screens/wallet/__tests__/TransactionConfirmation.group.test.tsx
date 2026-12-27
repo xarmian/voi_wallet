@@ -5,7 +5,6 @@ import { act, fireEvent, render, within } from '@testing-library/react-native';
 import { makeAddress } from '@/__tests__/fixtures/algorand';
 import { getNetworkConfig } from '@/services/network/config';
 import { useGroupsStore, type GroupRow } from '@/store/groupsStore';
-import { formatAddress } from '@/utils/address';
 import TransactionConfirmationScreen from '../TransactionConfirmationScreen';
 
 const VOI = 'voi-mainnet';
@@ -182,7 +181,7 @@ it('identifies a member group even when hidden and passes its name to verificati
   const view = await render(<TransactionConfirmationScreen />);
   expect(view.getByText('Trip fund')).toBeTruthy();
   expect(view.getByText('Group')).toBeTruthy();
-  expect(view.getByText(formatAddress(recipient))).toBeTruthy();
+  expect(view.getByText(recipient)).toBeTruthy();
   expect(view.getByText('Verified recipient: Trip fund')).toBeTruthy();
   expect(view.queryByText(/members manage it/)).toBeNull();
   expect(refresh).not.toHaveBeenCalled();
