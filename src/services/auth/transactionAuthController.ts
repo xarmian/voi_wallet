@@ -204,7 +204,10 @@ export class TransactionAuthController {
   private signerRunToken: symbol | null = null;
   private reviewLapseUnsubscribe: (() => void) | null = null;
   private userCancelled = false;
-  private deviceVerificationInProgress: boolean = false;
+  private deviceVerification: {
+    deviceId: string;
+    promise: Promise<void>;
+  } | null = null;
   private ledgerRecoveryTimer: ReturnType<typeof setTimeout> | null = null;
   private ledgerRecoveryReason: 'app_required' | 'device_locked' | null = null;
   private lastProgressUpdateTime: number = 0;
@@ -444,6 +447,7 @@ export class TransactionAuthController {
         ledgerStatus: 'ready',
         ledgerError: null,
       });
+      this.releaseFlowDiscovery();
       await this.maybeStartSigningIfReady();
     } catch (error) {
       if (generation !== this.cancelledFlowGeneration) return;
@@ -561,7 +565,7 @@ export class TransactionAuthController {
     this.ledgerVerificationCache = null; // Clear cache on new flow
     this.userExplicitlyRejected = false; // Reset rejection flag for new flow
     this.signingAbortController = null; // Clear any previous abort controller
-    this.deviceVerificationInProgress = false; // Reset verification semaphore
+    this.deviceVerification = null;
     this.cancelLedgerAutoRecovery();
     // Reset to a clean state first, but stay in 'idle' until we determine auth requirements
     this.updateState({
@@ -933,6 +937,7 @@ export class TransactionAuthController {
           });
           isDeviceReady = true;
         } catch (verifyError) {
+          if (this.reviewFlowEnded) return;
           // A connection event may have started signing during verification.
           if (this.hasStartedSigning || this.isSigningInProgress) return;
           if (__DEV__) {
@@ -1184,12 +1189,15 @@ export class TransactionAuthController {
       return;
     }
 
-    // Prevent concurrent verification calls using semaphore
-    if (this.deviceVerificationInProgress) {
-      if (__DEV__) {
-        console.log('✅ SKIPPING verification - already in progress');
-      }
-      return;
+    const running = this.deviceVerification;
+    if (running) {
+      if (running.deviceId === device.id) return running.promise;
+
+      // Wait for the transport, then check this device independently.
+      const generation = this.cancelledFlowGeneration;
+      await running.promise.catch(() => {});
+      if (generation !== this.cancelledFlowGeneration) return;
+      return this.verifyLedgerDeviceReady(device, options);
     }
 
     // Check cache first to avoid redundant verification calls
@@ -1207,10 +1215,24 @@ export class TransactionAuthController {
       return;
     }
 
+    const check = {
+      deviceId: device.id,
+      promise: this.checkLedgerDevice(device, now),
+    };
+    this.deviceVerification = check;
     try {
-      // Set semaphore to prevent concurrent calls
-      this.deviceVerificationInProgress = true;
+      await check.promise;
+    } finally {
+      if (this.deviceVerification === check) this.deviceVerification = null;
+    }
+  }
 
+  private async checkLedgerDevice(
+    device: LedgerDeviceInfo,
+    now: number
+  ): Promise<void> {
+    const generation = this.cancelledFlowGeneration;
+    try {
       if (!device.connected) {
         throw new Error('Device not connected');
       }
@@ -1229,6 +1251,7 @@ export class TransactionAuthController {
 
       // Try to verify the app - this will throw specific errors for different states
       await ledgerAlgorandService.verifyApp({ requireAppOpen: true });
+      if (generation !== this.cancelledFlowGeneration) return;
 
       // Cache successful verification
       this.ledgerVerificationCache = {
@@ -1251,7 +1274,9 @@ export class TransactionAuthController {
       }
 
       // Clear cache on error
-      this.ledgerVerificationCache = null;
+      if (generation === this.cancelledFlowGeneration) {
+        this.ledgerVerificationCache = null;
+      }
 
       // Check for specific error types to provide better state management
       const errorMessage =
@@ -1272,8 +1297,6 @@ export class TransactionAuthController {
         lowerMessage.includes('bolos') ||
         lowerMessage.includes('dashboard')
       ) {
-        // Clear cache when wrong app detected to ensure fresh verification next time
-        this.ledgerVerificationCache = null;
         throw new Error('APP_REQUIRED');
       }
 
@@ -1287,9 +1310,6 @@ export class TransactionAuthController {
 
       // Generic error
       throw new Error(`Device is not ready: ${errorMessage}`);
-    } finally {
-      // Always clear the semaphore
-      this.deviceVerificationInProgress = false;
     }
   }
 
@@ -2862,7 +2882,7 @@ export class TransactionAuthController {
     this.startDeferredByCover = false;
     this.hasSubmittedToNetwork = false;
     this.ledgerVerificationCache = null;
-    this.deviceVerificationInProgress = false;
+    this.deviceVerification = null;
     this.cancelLedgerAutoRecovery();
 
     if (this.signingAbortController) {

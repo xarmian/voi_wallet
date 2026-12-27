@@ -136,6 +136,13 @@ const flush = async () => {
   for (let i = 0; i < 50; i += 1) await Promise.resolve();
 };
 
+/** Run the handler the controller registered for a transport event. */
+const emit = (event: string, payload: unknown) => {
+  const call = transport.on.mock.calls.find(([name]) => name === event);
+  expect(call).toBeDefined();
+  void (call![1] as (info: unknown) => Promise<void>)(payload);
+};
+
 /** The transport's 'disconnected' handler the controller registered. */
 const fireDisconnected = () => {
   const call = transport.on.mock.calls.find(
@@ -382,6 +389,37 @@ describe('Ledger already connected when signing starts', () => {
     controller.cleanup();
   });
 
+  it('keeps the device locked when recovery overlaps a device update check', async () => {
+    let rejectCheck!: (error: Error) => void;
+    (ledgerAlgorandService.verifyApp as jest.Mock)
+      .mockRejectedValueOnce(new Error('Device locked'))
+      .mockReturnValueOnce(
+        new Promise<void>((_, reject) => {
+          rejectCheck = reject;
+        })
+      );
+    const controller = new TransactionAuthController();
+    await controller.initializeSigningFlow(request());
+    expect(controller.getState().ledgerStatus).toBe('device_locked');
+    expect(ledgerAlgorandService.verifyApp).toHaveBeenCalledTimes(1);
+
+    emit('deviceUpdated', DEVICE);
+    await flush();
+    expect(ledgerAlgorandService.verifyApp).toHaveBeenCalledTimes(2);
+
+    jest.advanceTimersByTime(1000);
+    await flush();
+    expect(controller.getState().ledgerStatus).toBe('device_locked');
+    expect(signer).not.toHaveBeenCalled();
+    expect(ledgerAlgorandService.verifyApp).toHaveBeenCalledTimes(2);
+
+    rejectCheck(new Error('Device locked'));
+    await flush();
+    expect(controller.getState().ledgerStatus).toBe('device_locked');
+    expect(signer).not.toHaveBeenCalled();
+    controller.cleanup();
+  });
+
   it('stays idle without scheduling recovery if canceled during the first check', async () => {
     let rejectCheck!: (error: Error) => void;
     (ledgerAlgorandService.verifyApp as jest.Mock).mockReturnValueOnce(
@@ -572,13 +610,6 @@ describe('ledger connect cancelled', () => {
         })
     );
     return () => resolve();
-  };
-
-  /** Run the handler the controller registered for a transport event. */
-  const emit = (event: string, payload: unknown) => {
-    const call = transport.on.mock.calls.find(([name]) => name === event);
-    expect(call).toBeDefined();
-    void (call![1] as (info: unknown) => Promise<void>)(payload);
   };
 
   /** No 'ready' and no signing: the cancelled flow stays ended. */
