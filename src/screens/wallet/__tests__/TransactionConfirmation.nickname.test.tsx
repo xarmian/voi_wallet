@@ -1,7 +1,7 @@
 import { activateApproval } from './helpers/activateApproval';
 import React from 'react';
 import { Text as MockText } from 'react-native';
-import { render } from '@testing-library/react-native';
+import { render, within } from '@testing-library/react-native';
 import { makeAddress } from '@/__tests__/fixtures/algorand';
 import { lightTheme } from '@/constants/themes';
 import { useFriendsStore } from '@/store/friendsStore';
@@ -158,4 +158,13 @@ it('marks a local nickname beside the full address and leaves it out of authenti
   expect(
     view.getByText('Authenticate to send 1 VOI to ' + formatAddress(recipient))
   ).toBeTruthy();
+});
+
+it('shows only the full address under Recipient address for an unnamed recipient', async () => {
+  useFriendsStore.setState({ isInitialized: true, friends: [] });
+  const view = await render(<TransactionConfirmationScreen />);
+  const card = within(view.getByTestId('glass-surface'));
+  expect(card.getByText(recipient)).toBeTruthy();
+  expect(card.getByText('Recipient address')).toBeTruthy();
+  expect(card.queryByText(formatAddress(recipient))).toBeNull();
 });

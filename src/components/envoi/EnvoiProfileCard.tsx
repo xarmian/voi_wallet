@@ -258,6 +258,8 @@ export default function EnvoiProfileCard({
   const enlarged = useEnlargedText();
   const walletAccounts = useWalletStore((state) => state.wallet?.accounts);
   const displayName = group?.name ?? (envoiProfile?.name || name);
+  const headingLabel =
+    displayName || (showFullAddress ? 'Recipient address' : undefined);
   const bio = envoiProfile?.bio;
   // The width of the card's content: the column less, on each side, the
   // padding of the screen (spacing.md at most), of the card (spacing.lg) and
@@ -380,14 +382,14 @@ export default function EnvoiProfileCard({
         <View style={enlarged ? WRAPPED_ROW_ITEM : ROW_ITEM}>
           <Text
             style={styles.profileName}
-            // A name keeps its words whole; an address can break anywhere.
+            // Keep words whole. A shortened address can break anywhere.
             maxFontSizeMultiplier={
-              enlarged && displayName
-                ? wordFitMultiplier(displayName, 20, contentWidth)
+              enlarged && headingLabel
+                ? wordFitMultiplier(headingLabel, 20, contentWidth)
                 : undefined
             }
           >
-            {displayName || formatAddress(address)}
+            {headingLabel || formatAddress(address)}
           </Text>
 
           {group && (
@@ -405,7 +407,9 @@ export default function EnvoiProfileCard({
             onPress={copyAddressToClipboard}
             style={styles.addressContainer}
           >
-            <Text style={styles.profileAddress} selectable={showFullAddress}>
+            {/* Not selectable: the system Copy menu would skip the key check
+                that copying one of this wallet's addresses can need. */}
+            <Text style={styles.profileAddress}>
               {showFullAddress ? address : formatAddress(address)}
             </Text>
             <Ionicons

@@ -513,11 +513,7 @@ export default function TransactionConfirmationScreen() {
               group={sendingToGroup ? { name: groupName } : undefined}
               caution={caution}
               envoiProfile={recipientProfile}
-              showFullAddress={Boolean(
-                label.kind === 'nickname' ||
-                recipientProfile?.name ||
-                (!sendingToGroup && recipientName)
-              )}
+              showFullAddress
               isLoading={isLoadingProfile}
             />
           </GlassSurface>
