@@ -111,6 +111,20 @@ beforeEach(() => {
   mockAsset.mockResolvedValue(page([a, b], 'old'));
 });
 
+it('leaves loaded history pages alone when Home preloads the account', async () => {
+  await loadAll();
+  mockAll.mockResolvedValueOnce(page([c]));
+  await useWalletStore.getState().loadMoreTransactions(accountId);
+  mockAll.mockClear();
+
+  await useWalletStore.getState().preloadAllTransactions(accountId);
+
+  expect(mockAll).not.toHaveBeenCalled();
+  expect(
+    account().transactionLists[ALL_TRANSACTIONS_SCOPE].transactions
+  ).toEqual([a, b, c]);
+});
+
 describe.each([
   {
     scope: ALL_TRANSACTIONS_SCOPE,

@@ -59,6 +59,7 @@ jest.mock('@/store/walletStore', () => ({
 
 jest.mock('@/store/networkStore', () => ({
   useCurrentNetwork: () => 'voi-mainnet',
+  useCurrentNetworkConfig: () => ({ nativeToken: 'VOI' }),
 }));
 
 jest.mock('@/contexts/AuthContext', () => ({

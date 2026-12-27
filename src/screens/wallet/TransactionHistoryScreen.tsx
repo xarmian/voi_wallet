@@ -36,7 +36,10 @@ import { ListFooterSpinner } from '@/components/common/ListFooterSpinner';
 import { ErrorStateView } from '@/components/common/ErrorStateView';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { useTheme } from '@/contexts/ThemeContext';
-import { useCurrentNetwork } from '@/store/networkStore';
+import {
+  useCurrentNetwork,
+  useCurrentNetworkConfig,
+} from '@/store/networkStore';
 import { redactError } from '@/utils/logRedaction';
 
 export default function TransactionHistoryScreen() {
@@ -57,6 +60,7 @@ export default function TransactionHistoryScreen() {
   const titleWidth =
     columnWidth - 2 * theme.spacing.lg - 2 * theme.spacing.xs - 88;
   const currentNetwork = useCurrentNetwork();
+  const { nativeToken } = useCurrentNetworkConfig();
 
   const { updateActivity } = useAuth();
   const activeAccount = useActiveAccount();
@@ -176,7 +180,7 @@ export default function TransactionHistoryScreen() {
 
       try {
         // Get the asset symbol and ID for the transaction
-        let assetName = 'VOI';
+        let assetName = nativeToken;
         let assetId = 0;
         // Undefined = decimals unresolved; the detail screen shows a placeholder
         // rather than scaling by 0 (which renders the wrong magnitude).
@@ -227,6 +231,7 @@ export default function TransactionHistoryScreen() {
       accountState.balance?.assets,
       getTokenMetadata,
       getAssetMetadata,
+      nativeToken,
       navigation,
     ]
   );

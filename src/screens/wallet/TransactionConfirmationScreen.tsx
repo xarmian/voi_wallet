@@ -347,7 +347,7 @@ export default function TransactionConfirmationScreen() {
         // result screen treats as confirmed success (backward-compatible).
         confirmed: result?.confirmed,
         homeRoute,
-        networkId: params.networkId as NetworkId | undefined,
+        networkId: selectedNetworkId,
       };
       navigation.replace('TransactionResult', successParams);
     } else if (unsettled) {
@@ -370,7 +370,7 @@ export default function TransactionConfirmationScreen() {
         pendingTitle: unsettled.title,
         pendingMessage: unsettled.message,
         homeRoute,
-        networkId: params.networkId as NetworkId | undefined,
+        networkId: selectedNetworkId,
       };
       navigation.replace('TransactionResult', pendingParams);
     } else {
@@ -394,7 +394,7 @@ export default function TransactionConfirmationScreen() {
         isSuccess: false,
         errorMessage,
         homeRoute,
-        networkId: params.networkId as NetworkId | undefined,
+        networkId: selectedNetworkId,
       };
       navigation.replace('TransactionResult', errorParams);
     }

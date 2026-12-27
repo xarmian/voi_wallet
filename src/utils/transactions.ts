@@ -15,27 +15,48 @@ export function sortTransactionsNewestFirst(
   });
 }
 
+// ARC-200 transfers made inside one transaction all carry the outer id.
+function transactionKey(tx: TransactionInfo): string {
+  if (!tx.id) {
+    return `${tx.assetId ?? 'na'}-${tx.timestamp ?? 'na'}-${tx.from ?? 'na'}-${tx.to ?? 'na'}-${tx.amount ?? 'na'}`;
+  }
+  if (tx.type === 'arc200-transfer') {
+    return `${tx.id}:arc200:${tx.contractId}:${tx.from}:${tx.to}:${tx.amount}`;
+  }
+  return tx.innerPath ? `${tx.id}:inner:${tx.innerPath}` : tx.id;
+}
+
 /**
- * Deduplicate a list of transactions by their unique identifier.
- * Falls back to a composite key when id is missing to reduce duplication risk.
+ * Remove repeated rows. An application call gives way to its ARC-200 transfers,
+ * and a transfer of zero gives way to a real one in the same transaction.
  */
 export const dedupeTransactions = (
   transactions: TransactionInfo[]
 ): TransactionInfo[] => {
-  const seen = new Set<string>();
-  const result: TransactionInfo[] = [];
-
+  const unique = new Map<string, TransactionInfo>();
+  const transferIds = new Set<string>();
+  const realTransferIds = new Set<string>();
   for (const tx of transactions) {
-    const fallbackKey = `${tx.assetId ?? 'na'}-${tx.timestamp ?? 'na'}-${tx.from ?? 'na'}-${tx.to ?? 'na'}-${tx.amount ?? 'na'}`;
-    const key = tx.id || fallbackKey;
-
-    if (seen.has(key)) {
-      continue;
+    const key = transactionKey(tx);
+    if (unique.has(key)) continue;
+    unique.set(key, tx);
+    if (tx.id && tx.type === 'arc200-transfer') {
+      transferIds.add(tx.id);
+      if (tx.amount) realTransferIds.add(tx.id);
     }
-
-    seen.add(key);
-    result.push(tx);
   }
 
+  const result: TransactionInfo[] = [];
+  for (const tx of unique.values()) {
+    if (tx.type === 'application-call' && transferIds.has(tx.id)) continue;
+    const isTransfer = tx.type === 'arc200-transfer';
+    if (isTransfer && !tx.amount && realTransferIds.has(tx.id)) continue;
+    const call = isTransfer ? unique.get(tx.id) : undefined;
+    if (call?.type === 'application-call') {
+      result.push({ ...tx, fee: call.fee, note: tx.note ?? call.note });
+    } else {
+      result.push(tx);
+    }
+  }
   return result;
 };

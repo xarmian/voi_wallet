@@ -434,6 +434,7 @@ export interface AssetParams {
 
 export interface TransactionInfo {
   id: string;
+  innerPath?: string; // Position within the parent (e.g., "0.2"), whose id this row uses.
   from: string;
   to: string;
   amount: number | bigint;

@@ -427,7 +427,7 @@ import HomeScreen from '../HomeScreen';
 // The store's own loader, for the tests that let a load run.
 const loadAccountBalance = useWalletStore.getState().loadAccountBalance;
 const mockLoadAccountBalance = jest.fn(async () => {});
-const mockLoadAllTransactions = jest.fn(async () => {});
+const mockPreloadAllTransactions = jest.fn(async () => {});
 const account = {
   id: 'acc-1',
   address: 'A'.repeat(58),
@@ -495,7 +495,7 @@ beforeEach(() => {
       },
     } as never,
     loadAccountBalance: mockLoadAccountBalance,
-    loadAllTransactions: mockLoadAllTransactions,
+    preloadAllTransactions: mockPreloadAllTransactions,
     loadEnvoiName: jest.fn(async () => {}),
   });
 });
@@ -506,7 +506,7 @@ it('reloads the balance and history when the network changes', async () => {
   await flush();
   expect(mockLoadAccountBalance).toHaveBeenCalledWith('acc-1');
   mockLoadAccountBalance.mockClear();
-  mockLoadAllTransactions.mockClear();
+  mockPreloadAllTransactions.mockClear();
 
   await act(async () => {
     useNetworkStore.setState({ currentNetwork: ALGO as NetworkId });
@@ -514,7 +514,7 @@ it('reloads the balance and history when the network changes', async () => {
   await flush();
 
   expect(mockLoadAccountBalance).toHaveBeenCalledWith('acc-1');
-  expect(mockLoadAllTransactions).toHaveBeenCalledWith('acc-1');
+  expect(mockPreloadAllTransactions).toHaveBeenCalledWith('acc-1');
 });
 
 it('lists the active network’s assets, with no combined view', async () => {

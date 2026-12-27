@@ -3,6 +3,7 @@ import { Alert, Linking, StyleSheet } from 'react-native';
 import { render, fireEvent, waitFor } from '@testing-library/react-native';
 import { copyToClipboard } from '@/utils/clipboard';
 import { getTransactionUrl } from '@/utils/blockExplorer';
+import { NetworkId } from '@/types/network';
 import TransactionResultScreen from '../TransactionResultScreen';
 
 const mockReset = jest.fn();
@@ -36,7 +37,10 @@ jest.mock('@/utils/haptics', () => ({
 jest.mock('@/utils/blockExplorer', () => ({
   getTransactionUrl: jest.fn(() => 'https://example.com/tx'),
 }));
-jest.mock('@/services/network/config', () => ({ hasExplorer: () => true }));
+jest.mock('@/services/network/config', () => ({
+  ...jest.requireActual('@/services/network/config'),
+  hasExplorer: () => true,
+}));
 
 const sent = {
   isSuccess: true,
@@ -47,6 +51,16 @@ const sent = {
   transactionId: 'ABCDEFGH12345678IJKLMNOP',
 };
 afterEach(() => jest.restoreAllMocks());
+
+it('labels the fee of a send on Algorand in ALGO', async () => {
+  mockParams = {
+    ...sent,
+    assetSymbol: 'ALGO',
+    networkId: NetworkId.ALGORAND_MAINNET,
+  };
+  const view = await render(<TransactionResultScreen />);
+  expect(view.getByText('0.001000 ALGO')).toBeTruthy();
+});
 
 it.each([
   [
