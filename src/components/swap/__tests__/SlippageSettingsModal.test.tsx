@@ -1,4 +1,5 @@
 import React from 'react';
+import { KeyboardAvoidingView, Platform, View } from 'react-native';
 import { fireEvent, render } from '@testing-library/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -31,6 +32,30 @@ async function renderModal() {
   const save = () => view.getByRole('button', { name: 'Save Settings' });
   return { view, input, save, onSave };
 }
+
+it('keeps the Custom field inside a keyboard-avoiding view', async () => {
+  const avoiding = jest
+    .spyOn(KeyboardAvoidingView.prototype, 'render')
+    .mockImplementation(function (this: KeyboardAvoidingView) {
+      return <View testID="keyboard-view">{this.props.children}</View>;
+    });
+  try {
+    for (const [os, behavior] of [
+      ['ios', 'padding'],
+      ['android', 'height'],
+    ] as const) {
+      jest.replaceProperty(Platform, 'OS', os);
+      const { view, input } = await renderModal();
+      expect(avoiding.mock.contexts.at(-1)).toMatchObject({
+        props: { behavior, style: { flex: 1 } },
+      });
+      expect(view.getByTestId('keyboard-view')).toContainElement(input);
+      await view.unmount();
+    }
+  } finally {
+    jest.restoreAllMocks();
+  }
+});
 
 it('displays and saves a comma decimal as the same percentage', async () => {
   const { input, save, onSave } = await renderModal();

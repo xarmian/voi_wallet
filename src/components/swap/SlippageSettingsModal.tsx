@@ -18,6 +18,8 @@ import {
   StyleSheet,
   TouchableWithoutFeedback,
   Animated,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import { AppModal } from '@/components/common/AppModal';
 import { Ionicons } from '@/components/common/Ionicons';
@@ -157,116 +159,124 @@ export const SlippageSettingsModal: React.FC<SlippageSettingsModalProps> = ({
       onRequestClose={onClose}
       onLink={onClose}
     >
-      <TouchableWithoutFeedback onPress={onClose} accessible={false}>
-        <View style={styles.overlay}>
-          <TouchableWithoutFeedback accessible={false}>
-            <Animated.View
-              style={[
-                styles.modalContainer,
-                !reduced && { transform: [{ translateY }] },
-              ]}
-            >
-              {/* Header */}
-              <View style={styles.header}>
-                <Text style={styles.title}>Slippage Tolerance</Text>
-                <TouchableOpacity
-                  onPress={onClose}
-                  style={styles.closeButton}
-                  accessibilityRole="button"
-                  accessibilityLabel="Close"
-                >
-                  <Ionicons name="close" size={24} color={themeColors.text} />
-                </TouchableOpacity>
-              </View>
-
-              <ScrollView
-                keyboardShouldPersistTaps="handled"
-                style={styles.content}
+      <KeyboardAvoidingView
+        style={styles.keyboardView}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      >
+        <TouchableWithoutFeedback onPress={onClose} accessible={false}>
+          <View style={styles.overlay}>
+            <TouchableWithoutFeedback accessible={false}>
+              <Animated.View
+                style={[
+                  styles.modalContainer,
+                  !reduced && { transform: [{ translateY }] },
+                ]}
               >
-                {/* Info */}
-                <Text style={styles.description}>
-                  Slippage is the difference between the expected price and the
-                  executed price.
-                </Text>
+                {/* Header */}
+                <View style={styles.header}>
+                  <Text style={styles.title}>Slippage Tolerance</Text>
+                  <TouchableOpacity
+                    onPress={onClose}
+                    style={styles.closeButton}
+                    accessibilityRole="button"
+                    accessibilityLabel="Close"
+                  >
+                    <Ionicons name="close" size={24} color={themeColors.text} />
+                  </TouchableOpacity>
+                </View>
 
-                {/* Preset Options */}
-                <View style={styles.presetsContainer}>
-                  {PRESET_SLIPPAGES.map((slippage) => (
-                    <TouchableOpacity
-                      key={slippage}
-                      style={[
-                        styles.presetButton,
-                        !isCustom &&
-                          selectedSlippage === slippage &&
-                          styles.presetButtonActive,
-                      ]}
-                      onPress={() => handlePresetSelect(slippage)}
-                    >
-                      <Text
+                <ScrollView
+                  keyboardShouldPersistTaps="handled"
+                  style={styles.content}
+                >
+                  {/* Info */}
+                  <Text style={styles.description}>
+                    Slippage is the difference between the expected price and
+                    the executed price.
+                  </Text>
+
+                  {/* Preset Options */}
+                  <View style={styles.presetsContainer}>
+                    {PRESET_SLIPPAGES.map((slippage) => (
+                      <TouchableOpacity
+                        key={slippage}
                         style={[
-                          styles.presetText,
+                          styles.presetButton,
                           !isCustom &&
                             selectedSlippage === slippage &&
-                            styles.presetTextActive,
+                            styles.presetButtonActive,
                         ]}
+                        onPress={() => handlePresetSelect(slippage)}
                       >
-                        {slippage}%
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-
-                {/* Custom Input */}
-                <View style={styles.customContainer}>
-                  <Text style={styles.customLabel}>Custom</Text>
-                  <View
-                    style={[
-                      styles.customInputContainer,
-                      isCustom && styles.customInputActive,
-                    ]}
-                  >
-                    <TextInput
-                      style={styles.customInput}
-                      value={customSlippage}
-                      onChangeText={handleCustomSlippageChange}
-                      placeholder="0.0"
-                      placeholderTextColor={themeColors.textMuted}
-                      keyboardType="decimal-pad"
-                      maxLength={5}
-                    />
-                    <Text style={styles.percentSign}>%</Text>
+                        <Text
+                          style={[
+                            styles.presetText,
+                            !isCustom &&
+                              selectedSlippage === slippage &&
+                              styles.presetTextActive,
+                          ]}
+                        >
+                          {slippage}%
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
                   </View>
-                </View>
 
-                {/* Warning Message */}
-                {warningMessage && (
-                  <NoticeSurface tone="warning" style={styles.warningContainer}>
-                    <Ionicons
-                      name="warning"
-                      size={16}
-                      color={themeColors.warning}
-                    />
-                    <Text style={styles.warningText}>{warningMessage}</Text>
-                  </NoticeSurface>
-                )}
+                  {/* Custom Input */}
+                  <View style={styles.customContainer}>
+                    <Text style={styles.customLabel}>Custom</Text>
+                    <View
+                      style={[
+                        styles.customInputContainer,
+                        isCustom && styles.customInputActive,
+                      ]}
+                    >
+                      <TextInput
+                        style={styles.customInput}
+                        value={customSlippage}
+                        onChangeText={handleCustomSlippageChange}
+                        placeholder="0.0"
+                        placeholderTextColor={themeColors.textMuted}
+                        keyboardType="decimal-pad"
+                        maxLength={5}
+                      />
+                      <Text style={styles.percentSign}>%</Text>
+                    </View>
+                  </View>
 
-                {/* Save Button */}
-                <GlassButton
-                  label="Save Settings"
-                  variant="primary"
-                  size="lg"
-                  onPress={handleSave}
-                  disabled={slippageToSave === null}
-                  style={slippageToSave === null && styles.saveButtonDisabled}
-                  labelStyle={
-                    slippageToSave === null && styles.saveButtonTextDisabled
-                  }
-                />
-              </ScrollView>
-            </Animated.View>
-          </TouchableWithoutFeedback>
-        </View>
-      </TouchableWithoutFeedback>
+                  {/* Warning Message */}
+                  {warningMessage && (
+                    <NoticeSurface
+                      tone="warning"
+                      style={styles.warningContainer}
+                    >
+                      <Ionicons
+                        name="warning"
+                        size={16}
+                        color={themeColors.warning}
+                      />
+                      <Text style={styles.warningText}>{warningMessage}</Text>
+                    </NoticeSurface>
+                  )}
+
+                  {/* Save Button */}
+                  <GlassButton
+                    label="Save Settings"
+                    variant="primary"
+                    size="lg"
+                    onPress={handleSave}
+                    disabled={slippageToSave === null}
+                    style={slippageToSave === null && styles.saveButtonDisabled}
+                    labelStyle={
+                      slippageToSave === null && styles.saveButtonTextDisabled
+                    }
+                  />
+                </ScrollView>
+              </Animated.View>
+            </TouchableWithoutFeedback>
+          </View>
+        </TouchableWithoutFeedback>
+      </KeyboardAvoidingView>
     </AppModal>
   );
 };
@@ -288,6 +298,7 @@ export const getStoredSlippage = async (): Promise<number> => {
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
+    keyboardView: { flex: 1 },
     overlay: {
       flex: 1,
       backgroundColor: theme.colors.overlay,
