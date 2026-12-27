@@ -442,6 +442,58 @@ it('offers no Groups while messaging is turned off', async () => {
   }
 });
 
+describe('Max before the first fee estimate', () => {
+  async function pressMax() {
+    mockBalances[VOI] = bal(VOI, 5_000_000n, 900_000n);
+    const estimate = makeDeferred<{ fee: number }>();
+    mockEstimateTransactionCost.mockReturnValue(estimate.promise);
+    const screen = await render(<SendScreen />);
+    await settle();
+    await fireEvent.press(screen.getByLabelText(MAX_LABEL));
+    const amount = screen.getByPlaceholderText(AMOUNT_PLACEHOLDER);
+    const finishEstimate = async () => {
+      await act(async () => estimate.resolve({ fee: 1000 }));
+      await settle();
+      expect(screen.getByText(/Estimated Fee: 0\.001/)).toBeTruthy();
+    };
+    return { screen, amount, finishEstimate };
+  }
+
+  it('leaves room for the fee and reserve on the first native Max tap', async () => {
+    const { screen, amount, finishEstimate } = await pressMax();
+    expect(amount.props.value).toBe('4.1');
+    await finishEstimate();
+    expect(amount.props.value).toBe('4.099');
+    expect(screen.queryByText(/exceeds spendable balance/i)).toBeNull();
+  });
+
+  it('keeps an amount edited after Max while the estimate is pending', async () => {
+    const { amount, finishEstimate } = await pressMax();
+    expect(amount.props.value).toBe('4.1');
+    await fireEvent.changeText(amount, '2');
+    await finishEstimate();
+    expect(amount.props.value).toBe('2');
+  });
+
+  it('keeps the full token balance when the fee arrives', async () => {
+    mockSingleAssets = {
+      [`${VOI}:12345`]: {
+        assetId: 12345,
+        amount: 7_000_000n,
+        decimals: 6,
+        symbol: 'TST',
+        name: 'Test',
+        assetType: 'asa',
+      },
+    };
+    mockRouteParams = { networkId: VOI, asset: '12345' };
+    const { amount, finishEstimate } = await pressMax();
+    expect(amount.props.value).toBe('7');
+    await finishEstimate();
+    expect(amount.props.value).toBe('7');
+  });
+});
+
 describe('SendScreen native minimum-balance math (TASK-239)', () => {
   it('subtracts the selected network minBalance from native Max', async () => {
     // 5 VOI balance, 0.9 VOI reserve, 0.001 VOI fee (from the route param).
@@ -497,10 +549,10 @@ describe('SendScreen native minimum-balance math (TASK-239)', () => {
     await fireEvent.press(maxButton);
 
     const amountInput = screen.getByPlaceholderText(AMOUNT_PLACEHOLDER);
-    // Correct (VOI-only): 5_000_000 - 0 - 900_000 = 4_100_000 -> "4.1".
-    // Aggregate bug would give 5_000_000 - 1_400_000 = 3_600_000 -> "3.6".
-    expect(amountInput.props.value).toBe('4.1');
-    expect(amountInput.props.value).not.toBe('3.6');
+    // Correct (VOI-only): 5_000_000 - 1000 - 900_000 = 4_099_000 -> "4.099".
+    // Aggregate bug would give 5_000_000 - 1000 - 1_400_000 -> "3.599".
+    expect(amountInput.props.value).toBe('4.099');
+    expect(amountInput.props.value).not.toBe('3.599');
 
     // The spend network's balance is fetched; the other network's is not summed.
     const fetchedNetworks = mockGetAccountBalance.mock.calls.map((c) => c[0]);
@@ -521,12 +573,12 @@ describe('SendScreen native minimum-balance math (TASK-239)', () => {
     await settle();
     expect(screen.queryByTestId(`asset-option-${VOI}-0`)).toBeNull();
 
-    // 3_000_000 - 500_000 = 2_500_000 -> "2.5", using ALGO's reserve (0.5),
+    // 3_000_000 - 1000 - 500_000 -> "2.499", using ALGO's reserve (0.5),
     // NOT VOI's (0.9).
     const maxButton = await screen.findByLabelText(MAX_LABEL);
     await fireEvent.press(maxButton);
     const amountInput = screen.getByPlaceholderText(AMOUNT_PLACEHOLDER);
-    expect(amountInput.props.value).toBe('2.5');
+    expect(amountInput.props.value).toBe('2.499');
     await settle();
   });
 
@@ -544,10 +596,10 @@ describe('SendScreen native minimum-balance math (TASK-239)', () => {
     await fireEvent.press(maxButton);
 
     const amountInput = screen.getByPlaceholderText(AMOUNT_PLACEHOLDER);
-    // Record-based: 5_000_000 - 900_000 = 4_100_000 -> "4.1".
-    // Snapshot-based (the bug round-4 closes): 9_000_000 - 900_000 -> "8.1".
-    expect(amountInput.props.value).toBe('4.1');
-    expect(amountInput.props.value).not.toBe('8.1');
+    // Record-based: 5_000_000 - 1000 - 900_000 = 4_099_000 -> "4.099".
+    // Snapshot-based: 9_000_000 - 1000 - 900_000 -> "8.099".
+    expect(amountInput.props.value).toBe('4.099');
+    expect(amountInput.props.value).not.toBe('8.099');
     await settle();
   });
 
@@ -1520,6 +1572,25 @@ describe('post-quantum send', () => {
       '4.097'
     );
     await settle();
+  });
+
+  it('keeps the Max amount in the field and confirmation when Send reprices it', async () => {
+    const screen = await filledSend(PQ);
+    await fireEvent.press(screen.getByLabelText(MAX_LABEL));
+    await settle();
+    const amount = screen.getByPlaceholderText(AMOUNT_PLACEHOLDER);
+    expect(amount.props.value).toBe('4.097');
+    mockEstimateTransactionCost.mockResolvedValue({ fee: 2000 });
+
+    await runSend();
+    await settle();
+
+    expect(screen.getByText(/Estimated Fee: 0\.002/)).toBeTruthy();
+    expect(amount.props.value).toBe('4.097');
+    expect(mockNavigate).toHaveBeenCalledWith(
+      'TransactionConfirmation',
+      expect.objectContaining({ amount: '4.097', estimatedFee: 2000 })
+    );
   });
 
   it('a press with a higher fee corrects Max, also when the send is refused', async () => {

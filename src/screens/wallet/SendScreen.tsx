@@ -234,6 +234,7 @@ function SendForm() {
   const friends = useNetworkFriends(selectedNetworkId);
   const [recipientInputFocused, setRecipientInputFocused] = useState(false);
   const [amount, setAmount] = useState('');
+  const [nativeMaxAmount, setNativeMaxAmount] = useState<string | null>(null);
   // The open request asks for an amount that could not be converted.
   const [requestedAmountMissing, setRequestedAmountMissing] = useState(false);
   const [note, setNote] = useState('');
@@ -372,6 +373,7 @@ function SendForm() {
     if (prefilledRouteKey.current !== optionRouteKey) {
       const isFirstRun = prefilledRouteKey.current === null;
       prefilledRouteKey.current = optionRouteKey;
+      setNativeMaxAmount(null);
       setRequestedAmountMissing(false);
       // Not only ignored through its key: the same request can be opened again
       // after another one.
@@ -567,6 +569,7 @@ function SendForm() {
   const activeAccountId = activeAccount?.id;
   const currentAccountId = useRef(activeAccountId);
   useEffect(() => {
+    if (currentAccountId.current !== activeAccountId) setNativeMaxAmount(null);
     currentAccountId.current = activeAccountId;
   }, [activeAccountId]);
 
@@ -958,9 +961,15 @@ function SendForm() {
   // starts then, for the previous amount, must not outlive the reset. An NFT
   // send has its own estimate below.
   const hasAssetOption = !!getCurrentAssetOption();
+  const feeRefill = useRef<string | null>(null);
   useEffect(() => {
     if (contextNftToken) return;
     feeEstimateSeq.current += 1;
+    // The native fee is independent of the amount. Repricing our own
+    // correction could keep changing the amount if each quote differs.
+    const refilled = feeRefill.current === amount && amount === nativeMaxAmount;
+    feeRefill.current = null;
+    if (refilled) return;
     if (
       amount &&
       parseFloat(amount) > 0 &&
@@ -972,6 +981,44 @@ function SendForm() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: keyed on `amount`, the request and the asset joining the options (see the notes above); updateFeeEstimate omitted on purpose.
   }, [amount, feeRequestNonce, assetStillLoading, pickMissing, hasAssetOption]);
+
+  const spendable = getSpendableBase();
+  const maxAmount =
+    spendable > 0n
+      ? formatBaseUnitsToAmount(spendable, getAssetDecimals())
+      : null;
+
+  // Max can be tapped before the first estimate. Only a new fee can refill
+  // the exact native amount Max left in the field. At zero spendable, keep
+  // the amount so the existing balance error explains why it can't be sent.
+  const previousFee = useRef({ estimatedFee, optionRouteKey, activeAccountId });
+  useEffect(() => {
+    const previous = previousFee.current;
+    previousFee.current = { estimatedFee, optionRouteKey, activeAccountId };
+    if (
+      previous.estimatedFee === estimatedFee ||
+      previous.optionRouteKey !== optionRouteKey ||
+      previous.activeAccountId !== activeAccountId ||
+      isSending ||
+      !sendsNativeToken ||
+      amount !== nativeMaxAmount ||
+      !maxAmount ||
+      amount === maxAmount
+    )
+      return;
+    feeRefill.current = maxAmount;
+    setAmount(maxAmount);
+    setNativeMaxAmount(maxAmount);
+  }, [
+    estimatedFee,
+    optionRouteKey,
+    activeAccountId,
+    isSending,
+    sendsNativeToken,
+    amount,
+    nativeMaxAmount,
+    maxAmount,
+  ]);
 
   // Fee estimation for NFT transfers. Same item-3 decision: keyed on the token +
   // recipient (an NFT transfer has no user-entered amount), not on the asset/
@@ -1042,6 +1089,7 @@ function SendForm() {
                       displayAmount += '.' + fractionalStr;
                     }
                   }
+                  setNativeMaxAmount(null);
                   setAmount(displayAmount);
                 }
               } else if (
@@ -1065,6 +1113,7 @@ function SendForm() {
                     displayAmount += '.' + fractionalStr;
                   }
                 }
+                setNativeMaxAmount(null);
                 setAmount(displayAmount);
               }
 
@@ -1214,7 +1263,8 @@ function SendForm() {
       currentAccountId.current !== activeAccount.id ||
       !navigation.isFocused();
 
-    // Set loading state
+    // The fee priced on press can arrive even after validation ends.
+    setNativeMaxAmount(null);
     setIsSending(true);
 
     try {
@@ -1462,6 +1512,7 @@ function SendForm() {
     setSelectedAssetId(assetId);
     setShowAssetSelector(false);
     // Clear amount when asset changes to avoid confusion
+    setNativeMaxAmount(null);
     setAmount('');
     clearFeeEstimate();
   };
@@ -1846,6 +1897,7 @@ function SendForm() {
                         });
                         dropRequestedAmount.current();
                         setRequestedAmountMissing(false);
+                        setNativeMaxAmount(null);
                         setAmount(''); // Clear amount when switching assets
                         clearFeeEstimate();
                       }}
@@ -1875,9 +1927,10 @@ function SendForm() {
                     placeholder={amountPlaceholder}
                     placeholderTextColor={themeColors.placeholder}
                     value={amount}
-                    onChangeText={(t) =>
-                      setAmount((prev) => sanitizeAmountInput(t) ?? prev)
-                    }
+                    onChangeText={(t) => {
+                      setNativeMaxAmount(null);
+                      setAmount((prev) => sanitizeAmountInput(t) ?? prev);
+                    }}
                     keyboardType="decimal-pad"
                     editable={!isSending}
                   />
@@ -1914,29 +1967,20 @@ function SendForm() {
                     </TouchableOpacity>
                   </NoticeSurface>
                 )}
-                {getSpendableBase() > 0n && (
+                {maxAmount && (
                   <TouchableOpacity
                     style={styles.maxTarget}
-                    onPress={() =>
-                      setAmount(
-                        formatBaseUnitsToAmount(
-                          getSpendableBase(),
-                          getAssetDecimals()
-                        )
-                      )
-                    }
+                    onPress={() => {
+                      setAmount(maxAmount);
+                      setNativeMaxAmount(sendsNativeToken ? maxAmount : null);
+                    }}
                     disabled={isSending}
                     accessibilityRole="button"
                     accessibilityLabel="Send maximum spendable amount"
                     accessibilityState={{ disabled: isSending }}
                   >
                     <Text style={styles.maxButton}>
-                      Max:{' '}
-                      {formatBaseUnitsToAmount(
-                        getSpendableBase(),
-                        getAssetDecimals()
-                      )}{' '}
-                      {getAssetSymbol()}
+                      Max: {maxAmount} {getAssetSymbol()}
                     </Text>
                   </TouchableOpacity>
                 )}
