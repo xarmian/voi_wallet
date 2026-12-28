@@ -112,8 +112,12 @@ export default function RemoteSignerSettingsScreen() {
 
   // The accounts whose own key we hold and which that key controls, so they
   // can be transferred to airgap (TASK-425 U2: an undone rekey included).
+  // Wallet mode only: the check contacts the networks, and a signer is offline.
   const transferableAccounts =
-    useOwnKeyAccounts(accounts, filterTransferableAccounts) ?? NO_ACCOUNTS;
+    useOwnKeyAccounts(
+      isInitialized && appMode === 'wallet' ? accounts : NO_ACCOUNTS,
+      filterTransferableAccounts
+    ) ?? NO_ACCOUNTS;
   const transferableIds = useMemo(
     () => new Set(transferableAccounts.map((acc) => acc.id)),
     [transferableAccounts]

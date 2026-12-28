@@ -47,9 +47,11 @@ function useAlgod(
   answer: (id: number) => Promise<unknown> = details
 ): number[] {
   const asked: number[] = [];
+  const readAccount = async () => ({ amount: 1n, minBalance: 0n, assets });
   (service as any).algodClient = {
     accountInformation: () => ({
-      do: async () => ({ amount: 1n, minBalance: 0n, assets }),
+      do: readAccount,
+      exclude: () => ({ do: readAccount }),
     }),
     getAssetByID: (id: number) => ({
       do: () => {
