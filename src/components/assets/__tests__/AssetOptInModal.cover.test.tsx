@@ -84,6 +84,7 @@ const cover = (next: boolean) => act(async () => setCovered(next));
 const verifyPin = jest.mocked(AccountSecureStorage.verifyPin);
 const authenticate = jest.mocked(LocalAuthentication.authenticateAsync);
 const submit = jest.mocked(submitAsaOptIn);
+type Submitted = Awaited<ReturnType<typeof submitAsaOptIn>>;
 const AUTH_TITLE = 'Authorize Asset Opt-In';
 const PLACEHOLDER = 'Enter Asset ID or name';
 
@@ -130,7 +131,7 @@ beforeEach(() => {
   onSuccess.mockClear();
   verifyPin.mockReset();
   mockBiometricEnabled = false;
-  submit.mockResolvedValue('TXID');
+  submit.mockResolvedValue({ txId: 'TXID', confirmed: true });
   jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   jest.spyOn(console, 'log').mockImplementation(() => {});
 });
@@ -187,7 +188,7 @@ it.each([false, true])('a PIN check pending across a lock=%s', async (lock) => {
 it('a lock during a submit neither prompts nor submits again', async () => {
   mockBiometricEnabled = true;
   authenticate.mockResolvedValue({ success: true });
-  const pending = deferred<string>();
+  const pending = deferred<Submitted>();
   submit.mockReturnValueOnce(pending.promise);
   const view = await openAsset();
   await fireEvent.press(view.getByText('Confirm'));
@@ -201,7 +202,7 @@ it('a lock during a submit neither prompts nor submits again', async () => {
   ).toBeDisabled();
   expect(authenticate).toHaveBeenCalledTimes(1);
 
-  await act(async () => pending.resolve('TXID'));
+  await act(async () => pending.resolve({ txId: 'TXID', confirmed: true }));
   expect(submit).toHaveBeenCalledTimes(1);
   expect(authenticate).toHaveBeenCalledTimes(1);
   expect(Alert.alert).toHaveBeenCalledTimes(1);
@@ -256,7 +257,7 @@ it.each([false, true])(
 
 it('stays open after a lock while an opt-in is being submitted', async () => {
   verifyPin.mockResolvedValueOnce(true);
-  const pending = deferred<string>();
+  const pending = deferred<Submitted>();
   submit.mockReturnValueOnce(pending.promise);
   const view = await openAsset();
   for (const digit of ['1', '2', '3', '4', '5', '6'])
@@ -271,7 +272,7 @@ it('stays open after a lock while an opt-in is being submitted', async () => {
   await fireEvent(nativeModals(view)[0], 'requestClose');
   expect(onClose).not.toHaveBeenCalled();
 
-  await act(async () => pending.resolve('TXID'));
+  await act(async () => pending.resolve({ txId: 'TXID', confirmed: true }));
   expect(onClose).toHaveBeenCalledTimes(1);
 });
 
@@ -285,11 +286,11 @@ describe.each([
 ] as const)('%s opt-in', (_name, error, title) => {
   async function submitWithPin(closes: boolean) {
     verifyPin.mockResolvedValueOnce(true);
-    const pending = deferred<string>();
+    const pending = deferred<Submitted>();
     submit.mockReturnValueOnce(
-      pending.promise.then((txId) => {
+      pending.promise.then((submitted) => {
         if (error) throw error;
-        return txId;
+        return submitted;
       })
     );
     const view = await openAsset(true, closes);
@@ -301,7 +302,7 @@ describe.each([
   it('that ends under a lock closes the sheet before its alert', async () => {
     const { view, pending } = await submitWithPin(true);
     await cover(true);
-    await act(async () => pending.resolve('TXID'));
+    await act(async () => pending.resolve({ txId: 'TXID', confirmed: true }));
 
     expect(onSuccess).toHaveBeenCalledTimes(error ? 0 : 1);
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -321,7 +322,7 @@ describe.each([
   it('closes its authentication step itself', async () => {
     const { view, pending } = await submitWithPin(false);
     expect(view.getByText(AUTH_TITLE)).toBeTruthy();
-    await act(async () => pending.resolve('TXID'));
+    await act(async () => pending.resolve({ txId: 'TXID', confirmed: true }));
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(view.queryByText(AUTH_TITLE)).toBeNull();
   });
@@ -342,7 +343,7 @@ describe('with the alerts the app installs', () => {
     AppState.currentState = 'active';
     AppLockSignal.setUnlocked(true);
     verifyPin.mockResolvedValueOnce(true);
-    const pending = deferred<string>();
+    const pending = deferred<Submitted>();
     submit.mockReturnValueOnce(pending.promise);
     const view = await openAsset(true, true);
     for (const digit of ['1', '2', '3', '4', '5', '6'])
@@ -351,7 +352,7 @@ describe('with the alerts the app installs', () => {
 
     AppLockSignal.setUnlocked(false);
     await cover(true);
-    await act(async () => pending.resolve('TXID'));
+    await act(async () => pending.resolve({ txId: 'TXID', confirmed: true }));
     expect(onSuccess).toHaveBeenCalledTimes(1);
     expect(native).not.toHaveBeenCalled();
 

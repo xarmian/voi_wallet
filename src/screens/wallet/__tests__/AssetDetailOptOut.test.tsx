@@ -22,6 +22,7 @@ const mockAccounts = [{ id: 'account', address: mockAddress }];
 const mockAccountRead = jest.fn();
 const mockSign = jest.fn();
 const mockSubmit = jest.fn();
+const mockWaitForConfirmation = jest.fn(async () => {});
 const mockAsync = jest.fn(async () => {});
 const mockLoadBalance = jest.fn(async (..._args: unknown[]) => {});
 const mockGoBack = jest.fn();
@@ -123,7 +124,7 @@ jest.mock('@/services/network', () => ({
         minFee: 1000,
       }),
       submitTransaction: mockSubmit,
-      waitForConfirmation: mockAsync,
+      waitForConfirmation: mockWaitForConfirmation,
     }),
   },
 }));
@@ -214,7 +215,7 @@ beforeEach(() => {
   setActiveNetworkResolver(() => NetworkId.VOI_MAINNET);
   alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   mockSign.mockResolvedValue(new Uint8Array([1]));
-  mockSubmit.mockReset().mockResolvedValue({ txId: 'TXID' });
+  mockSubmit.mockReset().mockResolvedValue({ txId: 'TXID', confirmed: true });
 });
 afterEach(() => alert.mockRestore());
 
@@ -266,4 +267,10 @@ it('an empty asset is removed by closing it to the account itself', async () => 
   expect((await removeAndApprove())[0]).toBe('Success');
   const txn = mockSign.mock.calls[0][0] as algosdk.Transaction;
   expect(txn.assetTransfer?.closeRemainderTo?.toString()).toBe(mockAddress);
+});
+
+it('a removal confirmed on submission is not waited for again', async () => {
+  balances(0n);
+  expect((await removeAndApprove())[0]).toBe('Success');
+  expect(mockWaitForConfirmation).not.toHaveBeenCalled();
 });

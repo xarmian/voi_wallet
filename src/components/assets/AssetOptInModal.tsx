@@ -260,15 +260,17 @@ export default function AssetOptInModal({
     setError('');
 
     try {
-      const txId = await submitAsaOptIn(
+      const { txId, confirmed } = await submitAsaOptIn(
         selectedAsset.assetId,
         activeAccount.address,
         selectedNetworkId,
         pin
       );
 
-      const networkService = NetworkService.getInstance(selectedNetworkId);
-      await networkService.waitForConfirmation(txId, 4);
+      if (!confirmed) {
+        const networkService = NetworkService.getInstance(selectedNetworkId);
+        await networkService.waitForConfirmation(txId, 4);
+      }
       await refreshAllBalances({ force: true });
 
       // Close before the alert here and below. On Android a lock and unlock

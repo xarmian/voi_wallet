@@ -271,13 +271,14 @@ export async function validateAsaOptOut(
 
 /**
  * Sign and submit an ASA opt-in transaction
+ * `confirmed: false` means submitted but not confirmed yet, it may still land.
  */
 export async function submitAsaOptIn(
   assetId: number,
   address: string,
   networkId: NetworkId,
   pin?: string
-): Promise<string> {
+): Promise<{ txId: string; confirmed: boolean }> {
   // Only the active network: nothing is validated, built or signed for
   // another one.
   assertActiveNetwork(networkId);
@@ -313,20 +314,19 @@ export async function submitAsaOptIn(
   assertActiveNetwork(networkId);
 
   // Submit transaction
-  const { txId } = await networkService.submitTransaction(signedTxn);
-
-  return txId;
+  return await networkService.submitTransaction(signedTxn);
 }
 
 /**
  * Sign and submit an ASA opt-out transaction
+ * `confirmed: false` means submitted but not confirmed yet, it may still land.
  */
 export async function submitAsaOptOut(
   assetId: number,
   address: string,
   networkId: NetworkId,
   pin?: string
-): Promise<string> {
+): Promise<{ txId: string; confirmed: boolean }> {
   // Only the active network: nothing is validated, built or signed for
   // another one.
   assertActiveNetwork(networkId);
@@ -362,7 +362,5 @@ export async function submitAsaOptOut(
   assertActiveNetwork(networkId);
 
   // Submit transaction
-  const { txId } = await networkService.submitTransaction(signedTxn);
-
-  return txId;
+  return await networkService.submitTransaction(signedTxn);
 }
