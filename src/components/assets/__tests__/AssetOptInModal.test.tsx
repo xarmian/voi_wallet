@@ -75,7 +75,9 @@ beforeEach(() => {
   jest
     .mocked(validateAsaOptIn)
     .mockResolvedValue({ valid: true, mbrCost: 100000 });
-  jest.mocked(submitAsaOptIn).mockResolvedValue('TXID');
+  jest
+    .mocked(submitAsaOptIn)
+    .mockResolvedValue({ txId: 'TXID', confirmed: true });
 });
 afterEach(() => jest.restoreAllMocks());
 
@@ -192,6 +194,9 @@ it('detects an existing bigint holding after selecting an ID lookup', async () =
 });
 
 it('has no network picker: it searches and opts in on the active network', async () => {
+  jest
+    .mocked(submitAsaOptIn)
+    .mockResolvedValue({ txId: 'TXID', confirmed: false });
   mockSdkAsset(0);
   const view = await search('31566704');
   expect(view.queryByText('Network')).toBeNull();
@@ -217,6 +222,20 @@ it('has no network picker: it searches and opts in on the active network', async
   );
   expect(service.waitForConfirmation).toHaveBeenCalledWith('TXID', 4);
   expect(mockRefreshAllBalances).toHaveBeenCalledWith({ force: true });
+});
+
+it('an opt-in confirmed on submission is not waited for again', async () => {
+  mockSdkAsset(0);
+  const view = await search('31566704');
+  await fireEvent.press(view.getByText('USD Coin'));
+  await fireEvent.press(view.getByRole('button', { name: 'Opt In' }));
+  await fireEvent.press(view.getByText('Authenticate'));
+  expect(service.waitForConfirmation).not.toHaveBeenCalled();
+  expect(mockRefreshAllBalances).toHaveBeenCalledWith({ force: true });
+  expect(Alert.alert).toHaveBeenCalledWith(
+    'Success',
+    'Successfully opted into USD Coin'
+  );
 });
 
 it('shows the asset details and minimum balance lock before authenticating the opt-in', async () => {

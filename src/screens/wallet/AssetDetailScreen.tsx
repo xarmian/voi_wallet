@@ -464,7 +464,7 @@ function AssetDetailContent() {
 
       // On the active network only: submitAsaOptOut refuses if it changed
       // before signing or before submitting.
-      const txId = await submitAsaOptOut(
+      const { txId, confirmed } = await submitAsaOptOut(
         assetId,
         currentAccount.address,
         currentNetwork,
@@ -472,10 +472,12 @@ function AssetDetailContent() {
       );
 
       // Wait for confirmation on the network the opt-out was submitted to.
-      await NetworkService.getInstance(currentNetwork).waitForConfirmation(
-        txId,
-        4
-      );
+      if (!confirmed) {
+        await NetworkService.getInstance(currentNetwork).waitForConfirmation(
+          txId,
+          4
+        );
+      }
 
       const { refreshAllBalances } = useWalletStore.getState();
       await Promise.all([

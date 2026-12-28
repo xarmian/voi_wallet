@@ -73,7 +73,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   active = VOI;
   setActiveNetworkResolver(() => active);
-  submit = jest.fn().mockResolvedValue({ txId: 'TXID' });
+  submit = jest.fn().mockResolvedValue({ txId: 'TXID', confirmed: true });
   mockSign.mockResolvedValue(new Uint8Array([1]));
 });
 afterAll(() => setActiveNetworkResolver(() => VOI));
@@ -100,7 +100,7 @@ describe.each(cases)('%s', (_name, run, holdings) => {
 
   it('signs and submits on the active network', async () => {
     active = ALGO;
-    await expect(run()).resolves.toBe('TXID');
+    await expect(run()).resolves.toEqual({ txId: 'TXID', confirmed: true });
     expect(mockSign.mock.calls[0][3]).toBe(ALGO);
     expect(submit).toHaveBeenCalledTimes(1);
     for (const [networkId] of mockGetInstance.mock.calls) {
