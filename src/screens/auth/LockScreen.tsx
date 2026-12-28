@@ -846,8 +846,11 @@ export default function LockScreen({
 
   return (
     <CoastSafeArea style={styles.container} edges={['top', 'bottom']}>
-      {/* Scrolls so a tall lockout layout is never clipped at either edge. */}
+      {/* Scrolls so a tall lockout layout is never clipped at either edge. Not a
+          tab, but it fills the screen like one: on Android inTabScreen shrinks
+          the view by the keyboard, so everything stays within reach. */}
       <KeyboardAwareScrollView
+        inTabScreen
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator
@@ -965,10 +968,7 @@ const createStyles = (theme: Theme) =>
     content: {
       flexGrow: 1,
       paddingHorizontal: theme.spacing.lg,
-      // Not paddingVertical: on Android the scroll view adds the keyboard's
-      // height to paddingBottom and would drop the lower half.
-      paddingTop: theme.spacing.sm,
-      paddingBottom: theme.spacing.sm,
+      paddingVertical: theme.spacing.sm,
       justifyContent: 'center',
     },
     header: {
