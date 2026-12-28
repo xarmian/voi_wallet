@@ -44,6 +44,7 @@ jest.mock('@/services/wipe/notices', () => ({
 }));
 jest.mock('@/hooks/useThemedStyles', () => ({
   useThemedStyles: () => new Proxy({}, { get: () => ({}) }),
+  useThemeColors: () => require('@/constants/themes').lightTheme.colors,
 }));
 jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),

@@ -59,7 +59,24 @@ jest.mock('react-native-safe-area-context', () => ({
   SafeAreaView: ({ children }: { children: React.ReactNode }) => children,
 }));
 jest.mock('@/utils/haptics', () => ({ hapticNotify: jest.fn() }));
+// The real shared scroll view. It keeps keepVisibleRef to itself, so the mock
+// also puts the ref on the host view, where a test can read it.
+jest.mock('@/components/common/KeyboardAwareScrollView', () => {
+  const { default: Actual } = jest.requireActual(
+    '@/components/common/KeyboardAwareScrollView'
+  );
+  return {
+    __esModule: true,
+    default: (props: { keepVisibleRef?: unknown }) =>
+      require('react').createElement(Actual, {
+        ...props,
+        testID: 'shared-scroll',
+        hostKeepVisibleRef: props.keepVisibleRef,
+      }),
+  };
+});
 
+import { AccountSecureStorage } from '@/services/secure';
 import LockScreen from '../LockScreen';
 
 type Node = {
@@ -100,4 +117,25 @@ test('during a PIN lockout the Reset Application button sits inside a ScrollView
   // under the status bar either.
   const title = view.getByText('Wallet Locked') as unknown as Node;
   expect(scrollAncestor(title)).toBe(scroll);
+});
+
+test('keeps Unlock in view with the passphrase field while the keyboard is up', async () => {
+  jest
+    .mocked(AccountSecureStorage.getCredentialSource)
+    .mockResolvedValueOnce('passphrase');
+  jest
+    .mocked(AccountSecureStorage.getPinThrottleState)
+    .mockResolvedValueOnce({ lockedUntil: null, attemptsRemaining: 5 });
+  const view = await render(<LockScreen />);
+  const field = await view.findByPlaceholderText('Enter your passphrase');
+
+  const scroll = view.getByTestId('shared-scroll');
+  expect(scroll).toContainElement(field);
+
+  const keepVisibleRef = scroll.props.hostKeepVisibleRef as React.RefObject<
+    React.Component<React.PropsWithChildren>
+  >;
+  const kept = await render(<>{keepVisibleRef.current.props.children}</>);
+  expect(kept.getByText('Unlock')).toBeTruthy();
+  expect(kept.queryByPlaceholderText('Enter your passphrase')).toBeNull();
 });

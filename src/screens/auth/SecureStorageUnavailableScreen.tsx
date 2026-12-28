@@ -492,7 +492,8 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.text,
       fontSize: 16,
       textAlign: 'center',
-      letterSpacing: 2,
+      // No letterSpacing: iOS reuses the native field and would carry the
+      // spacing over to fields opened later.
     },
     resetFailedNotice: {
       fontSize: 13,

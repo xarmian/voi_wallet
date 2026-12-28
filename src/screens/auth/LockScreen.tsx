@@ -3,6 +3,7 @@ import WholeWordText from '@/components/common/WholeWordText';
 import { StatusRegion } from '@/components/common/StatusRegion';
 import { LockTile } from '@/components/common/LockTile';
 import { CoastSafeArea } from '@/components/common/CoastSafeArea';
+import KeyboardAwareScrollView from '@/components/common/KeyboardAwareScrollView';
 import { PinKeypad, pinStyles } from '@/components/common/PinKeypad';
 import React, {
   useState,
@@ -20,7 +21,6 @@ import {
   TouchableOpacity,
   TextInput,
   Platform,
-  ScrollView,
   useWindowDimensions,
 } from 'react-native';
 
@@ -347,6 +347,7 @@ export default function LockScreen({
     recheckAuthStateRef.current = recheckAuthState;
   });
 
+  const unlockButtonRef = useRef<React.ComponentRef<typeof View>>(null);
   const authentication = useAuthenticationGuard();
   const focusGeneration = useRef(0);
   const focused = useRef(false);
@@ -766,17 +767,19 @@ export default function LockScreen({
           returnKeyType="go"
           autoFocus
         />
-        <TouchableOpacity
-          style={[
-            styles.passphraseSubmit,
-            (inputDisabled || pin.length === 0) &&
-              styles.passphraseSubmitDisabled,
-          ]}
-          onPress={handlePassphraseSubmit}
-          disabled={inputDisabled || pin.length === 0}
-        >
-          <Text style={styles.passphraseSubmitText}>Unlock</Text>
-        </TouchableOpacity>
+        <View ref={unlockButtonRef} collapsable={false}>
+          <TouchableOpacity
+            style={[
+              styles.passphraseSubmit,
+              (inputDisabled || pin.length === 0) &&
+                styles.passphraseSubmitDisabled,
+            ]}
+            onPress={handlePassphraseSubmit}
+            disabled={inputDisabled || pin.length === 0}
+          >
+            <Text style={styles.passphraseSubmitText}>Unlock</Text>
+          </TouchableOpacity>
+        </View>
       </View>
     );
   };
@@ -843,12 +846,17 @@ export default function LockScreen({
 
   return (
     <CoastSafeArea style={styles.container} edges={['top', 'bottom']}>
-      {/* Scrolls so a tall lockout layout is never clipped at either edge. */}
-      <ScrollView
+      {/* Scrolls so a tall lockout layout is never clipped at either edge. Not a
+          tab, but it fills the screen like one: on Android inTabScreen shrinks
+          the view by the keyboard, so everything stays within reach. */}
+      <KeyboardAwareScrollView
+        inTabScreen
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator
         bounces={false}
         alwaysBounceVertical={false}
+        keepVisibleRef={unlockButtonRef}
       >
         <View
           style={
@@ -946,7 +954,7 @@ export default function LockScreen({
             </TouchableOpacity>
           </View>
         )}
-      </ScrollView>
+      </KeyboardAwareScrollView>
     </CoastSafeArea>
   );
 }
