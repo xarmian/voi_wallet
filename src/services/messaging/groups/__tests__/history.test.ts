@@ -326,6 +326,27 @@ it('stores ciphertext when the list read fails and shows it after recovery', asy
   expect((await sync()).messages.map((m) => m.text)).toEqual(['A']);
 });
 
+it('searches for change proposals only while a list is missing', async () => {
+  await setup();
+  install();
+  expect((await sync()).lists.current?.list).toEqual(smaller);
+  const indexed = search.getMockImplementation()!;
+  search.mockClear();
+  search.mockImplementation(async (q) => {
+    if (q.prefix === 'voi-grp:v1:CgAA') throw Error('offline');
+    return indexed(q);
+  });
+
+  for (const searches of [1, 2]) {
+    expect((await sync()).historyStatus).toBe('ok');
+    const prefixes = search.mock.calls.map(([q]) => q.prefix);
+    expect(prefixes.filter((p) => p === 'voi-grp:v1:CwAA')).toHaveLength(
+      searches
+    );
+    expect(prefixes).not.toContain('voi-grp:v1:CgAA');
+  }
+});
+
 it('keeps a waiting threshold proposal for a current member when a removed account syncs first', async () => {
   const syncRemoved = await setupRemoval();
   const change = proposal({ ...smaller, threshold: 1 }, smaller, 32, bytes(17));
