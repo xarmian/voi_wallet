@@ -390,6 +390,47 @@ describe('NetworkService.getAccountBalance: bounded ASA metadata pass (TASK-489)
       await run;
     });
 
+    it('shows the balance and looks up assets while the prices are still loading', async () => {
+      (service as any).assetParamsCache.set('1001', {
+        decimals: 2,
+        name: 'Known',
+      });
+      let answer!: (prices: Map<number, number>) => void;
+      jest
+        .mocked(AlgorandPriceService.getAssetPrices)
+        .mockReturnValue(new Promise((resolve) => (answer = resolve)));
+      const lookup = jest.fn(hangs);
+      useAlgod(makeAssets(2), lookup);
+      const { run, partials } = start();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(lookup).toHaveBeenCalledTimes(1);
+      expect(partials).toEqual([]);
+
+      await jest.advanceTimersByTimeAsync(1_000);
+      expect(partials).toHaveLength(1);
+      const [{ balance: unpriced }] = partials;
+      expect(unpriced.amount).toBe(5_000_000n);
+      expect(ids(unpriced)).toEqual([1001]);
+      expect(unpriced.nativePrice).toBeUndefined();
+      expect(unpriced.assets[0].usdValue).toBeUndefined();
+
+      answer(
+        new Map([
+          [0, 1.5],
+          [1001, 4],
+        ])
+      );
+      await jest.advanceTimersByTimeAsync(BUDGET_MS);
+      const final = await run;
+      expect(partials).toHaveLength(2);
+      for (const balance of [partials[1].balance, final]) {
+        expect(balance.nativePrice).toBe(1.5);
+        expect(balance.assets).toEqual([
+          expect.objectContaining({ assetId: 1001, usdValue: '4' }),
+        ]);
+      }
+    });
+
     it("does not wait for Pera's verified list", async () => {
       let answer!: (tiers: Map<number, 'trusted'>) => void;
       jest

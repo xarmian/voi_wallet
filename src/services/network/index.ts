@@ -140,8 +140,10 @@ const ASSET_METADATA_CONCURRENCY = 8;
 // timeout (REQUEST_TIMEOUT_MS) so a single slow lookup is not cut short by it.
 const ASSET_METADATA_BUDGET_MS = 20_000;
 
-// The wait before a load's second partial balance. Each later wait is twice the
-// last: taking one in redraws the whole token list, which for hundreds of
+// The wait before a load's second partial balance, and before its first one while
+// the prices are still loading: they normally come within it, and a list shown
+// without values would change its order a moment later. Each later wait is twice
+// the last: taking one in redraws the whole token list, which for hundreds of
 // tokens every second would keep the screen from answering.
 const FIRST_PARTIAL_WAIT_MS = 1_000;
 
@@ -164,9 +166,9 @@ export interface AccountFunds {
 
 export interface AccountBalanceOptions {
   /**
-   * Called while asset details are still being looked up, with everything known
-   * so far, and again as more arrive. Never called once the load settles, nor
-   * when no lookup is needed.
+   * Called while asset details or prices are still loading, with everything
+   * known so far, and again as more arrive. Never called once the load settles,
+   * nor when no lookup is needed and the prices come quickly.
    */
   onPartial?: (balance: AccountBalance) => void;
 }
@@ -475,16 +477,24 @@ export class NetworkService {
         tiers = read;
       });
 
-      const [accountInfo, mimirAssets, priceData, rekeyInfo] =
-        await Promise.allSettled([
-          accountInfoPromise,
-          this.getMimirAssets(address),
-          this.getPricingData(address, accountInfoPromise),
-          // TASK-458: always a fresh authority read, so a rekey made outside
-          // the wallet shows on the next refresh even inside the 10s cache
-          // TTL (Codex pass C #3). The cache still serves signing lookups.
-          this.getAccountRekeyInfo(address, false, true),
-        ]);
+      // A slow price source holds back neither the lookups nor the partial
+      // balances, only the result. It never rejects.
+      let prices:
+        Awaited<ReturnType<NetworkService['getPricingData']>> | undefined;
+      const pricesRead = this.getPricingData(address, accountInfoPromise).then(
+        (read) => {
+          prices = read;
+        }
+      );
+
+      const [accountInfo, mimirAssets, rekeyInfo] = await Promise.allSettled([
+        accountInfoPromise,
+        this.getMimirAssets(address),
+        // TASK-458: always a fresh authority read, so a rekey made outside
+        // the wallet shows on the next refresh even inside the 10s cache
+        // TTL (Codex pass C #3). The cache still serves signing lookups.
+        this.getAccountRekeyInfo(address, false, true),
+      ]);
 
       if (accountInfo.status === 'rejected') {
         throw new Error(`Failed to fetch account info: ${accountInfo.reason}`);
@@ -514,7 +524,7 @@ export class NetworkService {
       };
 
       // The known holdings in holdings order, through the same steps whether or
-      // not lookups are still running.
+      // not lookups and prices are still loading.
       const resolvedHoldings: ResolvedHolding[] =
         accountAssets.map(knownHolding);
       const composeBalance = (): AccountBalance => {
@@ -532,8 +542,7 @@ export class NetworkService {
           );
         }
         // Enhance assets with pricing data for Algorand network
-        const pricing = priceData.status === 'fulfilled' ? priceData.value : {};
-        assets = this.enhanceAssetsWithPricing(assets, pricing.assetPrices);
+        assets = this.enhanceAssetsWithPricing(assets, prices?.assetPrices);
         const unresolvedHoldings = accountAssets
           .filter((_, index) => resolvedHoldings[index] === null)
           .map(({ assetId, amount }) => ({ assetId: Number(assetId), amount }));
@@ -543,7 +552,7 @@ export class NetworkService {
           amount: account.amount,
           minBalance: account.minBalance,
           assets,
-          nativePrice: pricing.nativePrice,
+          nativePrice: prices?.nativePrice,
           ...(unresolvedHoldings.length > 0 && {
             unresolvedAssets: unresolvedHoldings.length,
             unresolvedHoldings,
@@ -558,13 +567,22 @@ export class NetworkService {
 
       let partialTimer: ReturnType<typeof setTimeout> | undefined;
       let partialWait = FIRST_PARTIAL_WAIT_MS;
+      let partialSent = false;
       const sendPartial = () => {
         partialTimer = undefined;
+        partialSent = true;
         try {
           onPartial?.(composeBalance());
         } catch (error) {
           console.warn('A partial balance was not taken:', redactError(error));
         }
+      };
+      const schedulePartial = () => {
+        if (!onPartial || partialTimer) return;
+        partialTimer = setTimeout(() => {
+          partialWait *= 2;
+          sendPartial();
+        }, partialWait);
       };
 
       // Resolve a holding whose params are not cached: fetch them and populate
@@ -673,13 +691,25 @@ export class NetworkService {
           const index = missing[nextMissing++];
           const holding = await resolveAssetBalance(accountAssets[index]);
           resolvedHoldings[index] = holding;
-          if (onPartial && holding !== null && !partialTimer) {
-            partialTimer = setTimeout(sendPartial, partialWait);
-            partialWait *= 2;
-          }
+          if (holding !== null) schedulePartial();
         }
       };
-      if (missing.length > 0) sendPartial();
+      let lookingUp = missing.length > 0;
+      if (!prices) {
+        schedulePartial();
+        void pricesRead.then(() => {
+          // With no lookup running the result follows at once.
+          if (!lookingUp) return;
+          if (partialSent) {
+            schedulePartial();
+          } else {
+            clearTimeout(partialTimer);
+            sendPartial();
+          }
+        });
+      } else if (lookingUp) {
+        sendPartial();
+      }
       try {
         try {
           await Promise.all(
@@ -689,10 +719,12 @@ export class NetworkService {
             )
           );
         } finally {
+          lookingUp = false;
           clearTimeout(metadataBudgetTimer);
           if (learned) void this.assetParamsStore?.save();
         }
         await tiersRead;
+        await pricesRead;
       } finally {
         clearTimeout(partialTimer);
       }
