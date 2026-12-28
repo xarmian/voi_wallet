@@ -428,7 +428,7 @@ function Propose({ group, address, ready }: GroupProps) {
                 )}
                 <Text style={styles.name}>Amount</Text>
                 <TextInput
-                  style={[styles.input, styles.amount]}
+                  style={styles.amountInput}
                   accessibilityLabel="Amount"
                   keyboardType="decimal-pad"
                   value={amount}
@@ -470,9 +470,19 @@ function Propose({ group, address, ready }: GroupProps) {
   );
 }
 
-const createStyles = (theme: Theme) =>
-  StyleSheet.create({
-    ...groupStyles(theme),
+const createStyles = (theme: Theme) => {
+  const shared = groupStyles(theme);
+  return StyleSheet.create({
+    ...shared,
+    // Not the heading's spacing and line height: iOS reuses the native field
+    // and would carry them over to fields opened later. One object, because an
+    // undefined line height in a style array reaches Android as 0.
+    amountInput: {
+      ...shared.input,
+      ...shared.amount,
+      letterSpacing: 0,
+      lineHeight: undefined,
+    },
     footer: {
       borderTopWidth: StyleSheet.hairlineWidth,
       borderTopColor: theme.colors.border,
@@ -482,3 +492,4 @@ const createStyles = (theme: Theme) =>
     },
     message: { paddingVertical: theme.spacing.sm },
   });
+};

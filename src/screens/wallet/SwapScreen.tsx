@@ -1254,6 +1254,8 @@ const createStyles = (theme: Theme) =>
     },
     amountContainer: { flexGrow: 1, flexBasis: 160 },
     amountInput: {
+      // Named, so that iOS drops the line height an earlier field left behind.
+      textAlign: 'auto',
       minHeight: 44,
       fontSize: theme.typography.heading1.fontSize,
       fontVariant: ['tabular-nums'],
