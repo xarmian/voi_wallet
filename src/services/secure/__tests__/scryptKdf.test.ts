@@ -6,8 +6,10 @@
 // that makes the swap safe: identical output to @noble means existing v2 blobs
 // stay decryptable with no envelope change.
 
+import { scrypt as nodeScrypt, scryptSync } from 'crypto';
 import {
   scryptRaw,
+  BACKUP_SCRYPT_KAT,
   SCRYPT_PARITY_KAT,
   getScryptBackend,
   __resetScryptBackendForTests,
@@ -68,24 +70,51 @@ describe('scryptKdf shim', () => {
   });
 });
 
+const SECRET = 'leak-canary-password-7f3a';
+const SALT = 'leak-canary-salt-9c1e';
+const ERR_MSG = 'leak-canary-native-error-message';
+// An identifier-shaped secret smuggled in as Error.name must not be logged.
+const HOSTILE_NAME = 'leakCanaryPassword7f3a';
+
+type Mod = typeof import('../scryptKdf');
+
+/** Load a fresh copy of the shim against the given quick-crypto module. */
+const loadWith = (qc: Record<string, unknown>): Mod => {
+  jest.resetModules();
+  jest.doMock('react-native-quick-crypto', () => qc);
+  return require('../scryptKdf') as Mod;
+};
+
+/** Every warn arg must be a plain string free of inputs, outputs and error text. */
+const assertNoLeak = (
+  warn: jest.SpyInstance,
+  derived: Uint8Array,
+  alsoForbidden: string[] = []
+) => {
+  const forbidden = [
+    SECRET,
+    SALT,
+    bytesToHex(utf8ToBytes(SALT)),
+    bytesToHex(derived),
+    SCRYPT_PARITY_KAT.pw,
+    SCRYPT_PARITY_KAT.salt,
+    SCRYPT_PARITY_KAT.expectedHex,
+    ERR_MSG,
+    HOSTILE_NAME,
+    ...alsoForbidden,
+  ];
+  for (const call of warn.mock.calls) {
+    for (const arg of call) {
+      expect(typeof arg).toBe('string');
+      for (const f of forbidden) expect(arg as string).not.toContain(f);
+    }
+  }
+};
+
 // DR-7 / HT-377: every fallback path is LOUD in all builds (console.warn, which
 // release bundles keep) and logs ONLY the backend name and the error class.
 describe('scryptKdf loud fallback (DR-7)', () => {
-  const SECRET = 'leak-canary-password-7f3a';
-  const SALT = 'leak-canary-salt-9c1e';
-  const ERR_MSG = 'leak-canary-native-error-message';
-  // An identifier-shaped secret smuggled in as Error.name must not be logged.
-  const HOSTILE_NAME = 'leakCanaryPassword7f3a';
   const PARAMS = { N: 256, r: 8, p: 1, dkLen: 32 };
-
-  type Mod = typeof import('../scryptKdf');
-
-  /** Load a fresh copy of the shim against the given quick-crypto module. */
-  const loadWith = (qc: Record<string, unknown>): Mod => {
-    jest.resetModules();
-    jest.doMock('react-native-quick-crypto', () => qc);
-    return require('../scryptKdf') as Mod;
-  };
 
   /** A fake native scrypt: correct on the parity KAT, then per `mode`. */
   const fakeNative =
@@ -118,27 +147,6 @@ describe('scryptKdf loud fallback (DR-7)', () => {
         (e: Error) => cb(e, new Uint8Array())
       );
     };
-
-  /** Every warn arg must be a plain string free of inputs, outputs and error text. */
-  const assertNoLeak = (warn: jest.SpyInstance, derived: Uint8Array) => {
-    const forbidden = [
-      SECRET,
-      SALT,
-      bytesToHex(utf8ToBytes(SALT)),
-      bytesToHex(derived),
-      SCRYPT_PARITY_KAT.pw,
-      SCRYPT_PARITY_KAT.salt,
-      SCRYPT_PARITY_KAT.expectedHex,
-      ERR_MSG,
-      HOSTILE_NAME,
-    ];
-    for (const call of warn.mock.calls) {
-      for (const arg of call) {
-        expect(typeof arg).toBe('string');
-        for (const f of forbidden) expect(arg as string).not.toContain(f);
-      }
-    }
-  };
 
   let warn: jest.SpyInstance;
   beforeEach(() => {
@@ -245,5 +253,230 @@ describe('scryptKdf loud fallback (DR-7)', () => {
     await mod.scryptRaw(SECRET, utf8ToBytes(SALT), PARAMS);
     expect(mod.getScryptBackend()).toBe('native');
     expect(warn).not.toHaveBeenCalled();
+  });
+});
+
+// Backups use native only after it also reproduced a vector at their own cost
+// settings: a file written from wrong bytes could never be opened again.
+describe('scryptForBackup', () => {
+  const BACKUP_PARAMS = { N: 2 ** 15, r: 8, p: 1, dkLen: 32 };
+
+  type NativeOptions = { N: number; r: number; p: number; maxmem?: number };
+  type NativeCallback = (err: Error | null, out: Uint8Array) => void;
+  type NativeArgs = [
+    pw: Uint8Array,
+    salt: Uint8Array,
+    keylen: number,
+    opts: NativeOptions,
+    cb: NativeCallback,
+  ];
+
+  const isBackupCheck = ([pw, , , opts]: NativeArgs) =>
+    opts.N === BACKUP_PARAMS.N &&
+    bytesToHex(pw) === bytesToHex(utf8ToBytes(BACKUP_SCRYPT_KAT.pw));
+
+  /** Node's scrypt (OpenSSL) as the native module; `intercept` may take a call. */
+  const nativeModule = (
+    intercept: (args: NativeArgs) => boolean = () => false
+  ) =>
+    jest.fn((...args: NativeArgs) => {
+      if (intercept(args)) return;
+      const [pw, salt, keylen, opts, cb] = args;
+      nodeScrypt(pw, salt, keylen, opts, cb);
+    });
+
+  const callsAtBackupCost = (native: ReturnType<typeof nativeModule>) =>
+    native.mock.calls.filter(([, , , opts]) => opts.N === BACKUP_PARAMS.N);
+
+  const viaNoble = async (params: typeof BACKUP_PARAMS, secret = SECRET) =>
+    bytesToHex(
+      await scryptAsync(utf8ToBytes(secret), utf8ToBytes(SALT), {
+        ...params,
+        maxmem: MAXMEM,
+      })
+    );
+
+  const backupKatText = () => [
+    BACKUP_SCRYPT_KAT.pw,
+    BACKUP_SCRYPT_KAT.salt,
+    BACKUP_SCRYPT_KAT.expectedHex,
+  ];
+
+  let warn: jest.SpyInstance;
+  beforeEach(() => {
+    warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    warn.mockRestore();
+    jest.dontMock('react-native-quick-crypto');
+  });
+
+  it('has a vector that noble and OpenSSL both reproduce', async () => {
+    const { pw, salt, params, expectedHex } = BACKUP_SCRYPT_KAT;
+    expect(params).toEqual(BACKUP_PARAMS);
+    // Non-ASCII, so the check also covers how the password is encoded.
+    expect(utf8ToBytes(pw).length).toBeGreaterThan(pw.length);
+
+    const noble = await scryptAsync(utf8ToBytes(pw), utf8ToBytes(salt), {
+      ...params,
+      maxmem: MAXMEM,
+    });
+    expect(bytesToHex(noble)).toBe(expectedHex);
+
+    const { N, r, p, dkLen } = params;
+    const openssl = scryptSync(utf8ToBytes(pw), utf8ToBytes(salt), dkLen, {
+      N,
+      r,
+      p,
+      maxmem: MAXMEM,
+    });
+    expect(openssl.toString('hex')).toBe(expectedHex);
+  });
+
+  it('uses noble when native is wrong only at the backup settings', async () => {
+    const native = nativeModule(([pw, salt, keylen, opts, cb]) => {
+      if (opts.N !== BACKUP_PARAMS.N) return false;
+      const wrong = scryptSync(pw, salt, keylen, opts);
+      wrong[keylen - 1] ^= 1;
+      cb(null, wrong);
+      return true;
+    });
+    const mod = loadWith({ scrypt: native });
+
+    const out = await mod.scryptForBackup(
+      SECRET,
+      utf8ToBytes(SALT),
+      BACKUP_PARAMS
+    );
+    expect(bytesToHex(out)).toBe(await viaNoble(BACKUP_PARAMS));
+    expect(mod.getScryptBackend()).toBe('native');
+
+    // The verdict is kept: a second backup neither checks nor warns again.
+    await mod.scryptForBackup(SECRET, utf8ToBytes(SALT), BACKUP_PARAMS);
+    expect(callsAtBackupCost(native)).toHaveLength(1);
+    expect(native.mock.calls.filter(isBackupCheck)).toHaveLength(1);
+    expect(warn.mock.calls).toEqual([
+      [
+        '[scryptKdf] backend=native: native scrypt failed byte-parity at the backup settings; using @noble for backups',
+      ],
+    ]);
+    assertNoLeak(warn, out, backupKatText());
+
+    // The wallet's own keys still use native.
+    const unlockParams = { ...BACKUP_PARAMS, N: 256 };
+    const unlock = await mod.scryptRaw(SECRET, utf8ToBytes(SALT), unlockParams);
+    expect(bytesToHex(unlock)).toBe(await viaNoble(unlockParams));
+    expect(native.mock.calls.filter(([, , , o]) => o.N === 256)).toHaveLength(
+      1
+    );
+  });
+
+  it('uses noble when native throws at the backup settings', async () => {
+    const native = nativeModule((args) => {
+      if (args[3].N !== BACKUP_PARAMS.N) return false;
+      args[4](new RangeError(ERR_MSG), new Uint8Array());
+      return true;
+    });
+    const mod = loadWith({ scrypt: native });
+
+    const out = await mod.scryptForBackup(
+      SECRET,
+      utf8ToBytes(SALT),
+      BACKUP_PARAMS
+    );
+    expect(bytesToHex(out)).toBe(await viaNoble(BACKUP_PARAMS));
+    expect(mod.getScryptBackend()).toBe('native');
+    expect(callsAtBackupCost(native)).toHaveLength(1);
+    expect(native.mock.calls.filter(isBackupCheck)).toHaveLength(1);
+    expect(warn.mock.calls).toEqual([
+      [
+        '[scryptKdf] backend=native: native scrypt threw during the check at the backup settings; using @noble for backups',
+        'RangeError',
+      ],
+    ]);
+    assertNoLeak(warn, out, backupKatText());
+  });
+
+  it('uses noble for a call that fails after both checks passed', async () => {
+    const native = nativeModule((args) => {
+      if (args[3].N !== BACKUP_PARAMS.N || isBackupCheck(args)) return false;
+      args[4](
+        Object.assign(new Error(ERR_MSG), { name: HOSTILE_NAME }),
+        new Uint8Array()
+      );
+      return true;
+    });
+    const mod = loadWith({ scrypt: native });
+
+    const out = await mod.scryptForBackup(
+      SECRET,
+      utf8ToBytes(SALT),
+      BACKUP_PARAMS
+    );
+    expect(bytesToHex(out)).toBe(await viaNoble(BACKUP_PARAMS));
+    expect(callsAtBackupCost(native)).toHaveLength(2);
+    expect(warn.mock.calls).toEqual([
+      [
+        '[scryptKdf] backend=native: native call failed; @noble for this call',
+        'Error(custom)',
+      ],
+    ]);
+    assertNoLeak(warn, out, backupKatText());
+  });
+
+  it.each([
+    ['N', { ...BACKUP_PARAMS, N: 2 ** 14 }],
+    ['r', { ...BACKUP_PARAMS, r: 4 }],
+    ['p', { ...BACKUP_PARAMS, p: 2 }],
+    ['dkLen', { ...BACKUP_PARAMS, dkLen: 64 }],
+  ])(
+    'uses noble, silently, when %s is not the checked value',
+    async (_, params) => {
+      const native = nativeModule();
+      const mod = loadWith({ scrypt: native });
+      const out = await mod.scryptForBackup(SECRET, utf8ToBytes(SALT), params);
+      expect(bytesToHex(out)).toBe(await viaNoble(params));
+      expect(native).not.toHaveBeenCalled();
+      expect(warn).not.toHaveBeenCalled();
+    }
+  );
+
+  it('checks once for overlapping first calls, then uses native', async () => {
+    const native = nativeModule();
+    const mod = loadWith({ scrypt: native });
+    const [a, b] = await Promise.all([
+      mod.scryptForBackup(SECRET, utf8ToBytes(SALT), BACKUP_PARAMS),
+      mod.scryptForBackup('größe', utf8ToBytes(SALT), BACKUP_PARAMS),
+    ]);
+    expect(bytesToHex(a)).toBe(await viaNoble(BACKUP_PARAMS));
+    expect(bytesToHex(b)).toBe(await viaNoble(BACKUP_PARAMS, 'größe'));
+    expect(native.mock.calls.filter(isBackupCheck)).toHaveLength(1);
+    expect(callsAtBackupCost(native)).toHaveLength(3);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('never tries a native that failed the small vector', async () => {
+    const native = nativeModule(([, , keylen, opts, cb]) => {
+      if (opts.N === BACKUP_PARAMS.N) return false;
+      cb(null, new Uint8Array(keylen));
+      return true;
+    });
+    const mod = loadWith({ scrypt: native });
+    const out = await mod.scryptForBackup(
+      SECRET,
+      utf8ToBytes(SALT),
+      BACKUP_PARAMS
+    );
+    expect(bytesToHex(out)).toBe(await viaNoble(BACKUP_PARAMS));
+    expect(mod.getScryptBackend()).toBe('js');
+    expect(callsAtBackupCost(native)).toHaveLength(0);
+  });
+
+  it('adds no check to scryptRaw', async () => {
+    const native = nativeModule();
+    const mod = loadWith({ scrypt: native });
+    await mod.scryptRaw(SECRET, utf8ToBytes(SALT), BACKUP_PARAMS);
+    expect(native.mock.calls.filter(isBackupCheck)).toHaveLength(0);
+    expect(callsAtBackupCost(native)).toHaveLength(1);
   });
 });

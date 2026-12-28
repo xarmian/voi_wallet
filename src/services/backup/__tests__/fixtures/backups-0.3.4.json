@@ -1,0 +1,62 @@
+[
+  {
+    "name": "v2, ASCII password",
+    "password": "throwaway fixture passphrase 1",
+    "plaintext": "{\"synthetic\":true,\"name\":\"v2, ASCII password\",\"items\":[1,2,3],\"text\":\"grün 🌿\"}",
+    "envelope": {
+      "format": "voibackup",
+      "version": 2,
+      "kdf": "scrypt",
+      "kdfParams": {
+        "N": 32768,
+        "r": 8,
+        "p": 1,
+        "dkLen": 32
+      },
+      "salt": "b19d93fe506c0268e021a303e70e312aa63d171dd8172dc7692aa7237a526e13",
+      "iv": "dfc70fd38d5574ce8fc79fc812da883d",
+      "ciphertext": "YpgjEqpxciF9dxwD/yZ7JjAVSamrA6zaU5DlE1j9nXUzcGMSbsLQ42v4jamTPUenD39Uk96/s+NtcYfV+RPu84vkLavRPAwy3dgSE8g8EHVOAA==",
+      "hmac": "164b8279c0c0deb44f079b8f69bf40764f39b9073064c4941f4e88869cfcf732"
+    }
+  },
+  {
+    "name": "v2, non-ASCII password",
+    "password": "throwaway größe 🔑 passphrase 2",
+    "plaintext": "{\"synthetic\":true,\"name\":\"v2, non-ASCII password\",\"items\":[1,2,3],\"text\":\"grün 🌿\"}",
+    "envelope": {
+      "format": "voibackup",
+      "version": 2,
+      "kdf": "scrypt",
+      "kdfParams": {
+        "N": 32768,
+        "r": 8,
+        "p": 1,
+        "dkLen": 32
+      },
+      "salt": "c8c1100aa3dd812c5045b6019ee4d7227bbb9623cde62559e2ac074ff42c07a0",
+      "iv": "1f7b07a90598e623ac79c53de5992469",
+      "ciphertext": "iFDtdjiuS6VCxeU2occdjoFnEGVejMDgJ2D/Bt9vv9u7ZCIu/PsIg3Fk2bwjqyZ3EMJ5QcidJCv2o/2kV0NGc4cv77B9o7FWXf6uCcq6XhjmPOdwuA4=",
+      "hmac": "1b353cff8876bb1190281c2503e20512327f6e75b90a6d60c2249711ca9e5cbe"
+    }
+  },
+  {
+    "name": "v4, post-quantum",
+    "password": "throwaway fixture passphrase 3",
+    "plaintext": "{\"synthetic\":true,\"name\":\"v4, post-quantum\",\"items\":[1,2,3],\"text\":\"grün 🌿\"}",
+    "envelope": {
+      "format": "voibackup",
+      "version": 4,
+      "kdf": "scrypt",
+      "kdfParams": {
+        "N": 32768,
+        "r": 8,
+        "p": 1,
+        "dkLen": 32
+      },
+      "salt": "009a25e590ceb2b9940983c9a58da66588da650e053255ab417348b64a6f7982",
+      "iv": "6477fc7ef202f0542c5c2fe942ce32d1",
+      "ciphertext": "8ZHfnnT617mz33ea6+ZDDzZx1riZPmsLj2z5veeAHLow/3M04zEI+7lIJVIRYVyMCcmNvpNogzH7b0MzhHaFInmH2cXpzXlOsjsR9W6ALuM=",
+      "hmac": "9e33bcdf3af1056ba13d39b33eb84898a89ccca6800f5cb09852c26aef8ff225"
+    }
+  }
+]
