@@ -686,6 +686,8 @@ const createStyles = (theme: Theme) =>
       // spacing and the line height over to fields opened later.
       letterSpacing: 0,
       lineHeight: undefined,
+      // Named, so that iOS drops the line height an earlier field left behind.
+      textAlign: 'auto',
       color: theme.colors.text,
       flex: 1,
       minHeight: 56,
