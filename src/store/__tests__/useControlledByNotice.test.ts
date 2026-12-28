@@ -9,6 +9,9 @@ import { useWalletStore } from '../walletStore';
 import { useControlledByNotice } from '../useControlledByNotice';
 
 const mockLookup = jest.fn();
+jest.mock('@react-navigation/native', () => ({
+  useIsFocused: () => true,
+}));
 jest.mock('@/services/network', () => ({
   NetworkService: {
     getInstance: (network: string) => ({

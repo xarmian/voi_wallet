@@ -1328,6 +1328,7 @@ describe('options from the active account balance', () => {
       expect(Alert.alert).not.toHaveBeenCalled();
       expect(TransactionService.validateTransaction).toHaveBeenCalledWith(
         expect.objectContaining({ assetType: 'asa', assetId: 7, amount: 1n }),
+        expect.anything(),
         expect.anything()
       );
       expect(mockNavigate).toHaveBeenCalledWith(
@@ -1530,6 +1531,10 @@ describe('options from the active account balance', () => {
 
     it('has its fee estimated as itself, not as VOI', async () => {
       await pickAndType();
+      // The preview of a contract token waits for the inputs to settle.
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 350));
+      });
       expect(mockEstimateTransactionCost).toHaveBeenLastCalledWith(
         expect.objectContaining({
           assetType: 'arc200',
@@ -1677,7 +1682,8 @@ describe('options from the active account balance', () => {
     });
     expect(TransactionService.validateTransaction).toHaveBeenCalledWith(
       expect.anything(),
-      expect.objectContaining({ id: 'a1' })
+      expect.objectContaining({ id: 'a1' }),
+      expect.anything()
     );
     return (errors: string[]) =>
       act(async () => {
@@ -1828,6 +1834,7 @@ describe('options from the active account balance', () => {
     });
     expect(TransactionService.validateTransaction).toHaveBeenCalledWith(
       asAsa,
+      expect.anything(),
       expect.anything()
     );
     expect(mockNavigate).toHaveBeenCalledWith('TransactionConfirmation', asAsa);

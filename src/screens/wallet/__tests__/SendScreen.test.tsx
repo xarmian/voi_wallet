@@ -1921,7 +1921,8 @@ describe('ASA NFT sends', () => {
     const view = await send();
     expect(TransactionService.validateTransaction).toHaveBeenCalledWith(
       expect.objectContaining(transfer),
-      mockActiveAccount
+      mockActiveAccount,
+      expect.anything()
     );
     expect(mockNavigate).toHaveBeenCalledWith(
       'TransactionConfirmation',
@@ -2273,5 +2274,101 @@ describe('a requested token amount that cannot be filled in', () => {
     expect(screen.getByText(MISSING)).toBeTruthy();
     await pickNative(screen);
     expect(screen.queryByText(MISSING)).toBeNull();
+  });
+});
+
+describe('a contract token', () => {
+  const TOKEN = 390001;
+  const [first, second] = [3, 4].map((fill) =>
+    require('algosdk').encodeAddress(new Uint8Array(32).fill(fill))
+  );
+  const wait = (ms: number) =>
+    act(async () => {
+      await jest.advanceTimersByTimeAsync(ms);
+    });
+  const open = async () => {
+    const screen = await render(<SendScreen />);
+    await settle();
+    return {
+      screen,
+      typeAmount: (text: string) =>
+        fireEvent.changeText(screen.getByPlaceholderText(/^0\./), text),
+      typeRecipient: (text: string) =>
+        fireEvent.changeText(
+          screen.getByPlaceholderText('Enter address'),
+          text
+        ),
+    };
+  };
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    mockActiveAccount = { id: 'a1', address: 'ADDR_VOI', type: 'standard' };
+    mockAlgodAmounts = { [VOI]: 5_000_000n };
+    mockSingleAssets = {
+      [`${VOI}:${TOKEN}`]: {
+        assetId: 0,
+        contractId: TOKEN,
+        amount: 500_000_000n,
+        decimals: 6,
+        symbol: 'BUCK',
+        assetType: 'arc200',
+      },
+    };
+    mockRouteParams = { networkId: VOI, asset: String(TOKEN) };
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('previews the fee of a contract token once, when amount and recipient are settled', async () => {
+    const { screen, typeAmount, typeRecipient } = await open();
+    for (const text of ['1', '12', '125']) {
+      await typeAmount(text);
+      await wait(1_000);
+    }
+    expect(mockEstimateTransactionCost).not.toHaveBeenCalled();
+
+    await typeRecipient(first);
+    await wait(299);
+    expect(mockEstimateTransactionCost).not.toHaveBeenCalled();
+    await wait(1);
+    const estimateTo = (to: string) => [
+      expect.objectContaining({
+        to,
+        amount: 125_000_000n,
+        assetType: 'arc200',
+        contractId: TOKEN,
+      }),
+    ];
+    expect(mockEstimateTransactionCost.mock.calls).toEqual([estimateTo(first)]);
+    expect(screen.getByText(/Estimated Fee: 0\.001/)).toBeTruthy();
+
+    await typeRecipient(second);
+    expect(screen.queryByText(/Estimated Fee/)).toBeNull();
+    await wait(1_000);
+    expect(mockEstimateTransactionCost.mock.calls).toEqual([
+      estimateTo(first),
+      estimateTo(second),
+    ]);
+    expect(screen.getByText(/Estimated Fee: 0\.001/)).toBeTruthy();
+  });
+
+  it('gives validation the estimate it already started', async () => {
+    const validate = jest
+      .mocked(TransactionService.validateTransaction)
+      .mockClear()
+      .mockResolvedValueOnce([]);
+    const { screen, typeAmount, typeRecipient } = await open();
+    await typeRecipient(first);
+    await typeAmount('125');
+    await fireEvent.press(screen.getByText('Send Transaction'));
+    await wait(1_000);
+    expect(mockNavigate).toHaveBeenCalledTimes(1);
+    expect(mockEstimateTransactionCost).toHaveBeenCalledTimes(1);
+    expect(validate).toHaveBeenCalledTimes(1);
+    expect(validate.mock.calls[0][2]).toBe(
+      mockEstimateTransactionCost.mock.results[0].value
+    );
   });
 });

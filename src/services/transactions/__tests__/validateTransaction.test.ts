@@ -54,6 +54,7 @@ import {
   TransactionService,
   type TransactionParams,
 } from '@/services/transactions';
+import { Arc200TransactionService } from '@/services/transactions/arc200';
 
 const SENDER = makeAddress('validate:sender');
 const RECIPIENT = makeAddress('validate:recipient');
@@ -159,7 +160,8 @@ afterAll(() => {
 /** The errors, or 'still running' when it has not settled after `ms`. */
 async function validate(
   params: Partial<TransactionParams> = {},
-  ms = 100
+  ms = 100,
+  cost?: Promise<{ total: number | bigint }>
 ): Promise<string[] | 'still running'> {
   let outcome: string[] | 'still running' = 'still running';
   void TransactionService.validateTransaction(
@@ -172,7 +174,8 @@ async function validate(
       networkId: NetworkId.ALGORAND_MAINNET,
       ...params,
     },
-    { address: SENDER, type: 'standard' } as never
+    { address: SENDER, type: 'standard' } as never,
+    cost
   ).then((errors) => {
     outcome = errors;
   });
@@ -345,4 +348,38 @@ describe('what a send asks of the node', () => {
     expectNoLists();
     expect(accountAssetInformation).not.toHaveBeenCalled();
   });
+});
+
+it('uses the cost the caller already reads for a contract token', async () => {
+  jest.spyOn(network, 'getAccountBalance').mockResolvedValue({
+    address: SENDER,
+    amount: 5_000_000n,
+    minBalance: 100_000n,
+    assets: [{ assetType: 'arc200', contractId: 9, amount: 1_000n }],
+  } as never);
+  const estimate = jest
+    .spyOn(Arc200TransactionService, 'estimateArc200TransferCost')
+    .mockResolvedValue({ total: 1_000n } as never);
+  const validateToken = (cost: Promise<{ total: number | bigint }>) =>
+    validate(
+      { assetId: undefined, assetType: 'arc200', contractId: 9 },
+      100,
+      cost
+    );
+
+  await expect(
+    validateToken(Promise.resolve({ total: 1_000n }))
+  ).resolves.toEqual([]);
+  await expect(
+    validateToken(Promise.resolve({ total: 5_000_001n }))
+  ).resolves.toEqual([
+    'Insufficient VOI balance for ARC-200 transfer fees and MBR',
+    MIN_BALANCE_ERROR,
+  ]);
+  const unread = Promise.reject(new Error('timeout'));
+  unread.catch(() => {});
+  await expect(validateToken(unread)).resolves.toEqual([
+    'Failed to estimate ARC-200 transfer cost',
+  ]);
+  expect(estimate).not.toHaveBeenCalled();
 });
