@@ -1388,7 +1388,14 @@ async function settleJoins(session: Session, data: AccountGroups) {
       check();
       const expired = await pastLastValid(pending.lastValid);
       check();
-      const tx = await lookupPayment(pending.txId);
+      const tx = await lookupPayment(pending.txId).catch((error) => {
+        if (
+          (error as { response?: { status?: number } })?.response?.status !==
+          404
+        )
+          throw error;
+        return undefined;
+      });
       check();
       if (!tx) {
         if (expired && pendingJoins.get(id) === pending)

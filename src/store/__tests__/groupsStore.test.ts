@@ -2,7 +2,9 @@ import {
   chain,
   deferred,
   disk,
+  health,
   lastRound,
+  lookupTransaction,
   message,
   newest,
   page,
@@ -1153,6 +1155,43 @@ it('settles a pending join from the ignored list on a later sync', async () => {
   await state().refresh();
   expect(thread()?.name).toBe(list.name);
   expect(state().invites[group]).toBeUndefined();
+});
+
+it('stops waiting for an expired join that never landed', async () => {
+  const indexer = NetworkService.getInstance().getIndexerClient();
+  Object.assign(NetworkService.getInstance(), {
+    getIndexerClient: () => ({
+      ...indexer,
+      makeHealthCheck: () => ({ do: health }),
+    }),
+  });
+  invite();
+  await start();
+  await state().ignore(group);
+  submit.mockImplementationOnce((blob: Uint8Array) => ({
+    txId: algosdk.decodeSignedTransaction(blob).txn.txID(),
+    confirmed: false,
+  }));
+  await state().join(group, 1000n);
+  expect(state().invites[group].waiting).toBe(true);
+  const { lastValid } = algosdk.decodeSignedTransaction(
+    submit.mock.calls[0][0]
+  ).txn;
+  const missing = { response: { status: 404 } };
+
+  health.mockResolvedValue({ round: lastValid + 1n });
+  lookupTransaction.mockRejectedValue(Error('offline'));
+  await state().refresh();
+  expect(state().invites[group].waiting).toBe(true);
+
+  health.mockResolvedValue({ round: lastValid });
+  lookupTransaction.mockRejectedValue(missing);
+  await state().refresh();
+  expect(state().invites[group].waiting).toBe(true);
+
+  health.mockResolvedValue({ round: lastValid + 1n });
+  await state().refresh();
+  expect(state().invites[group].waiting).toBe(false);
 });
 
 it('keeps a thread tick from starving the inbox when their timers coincide', async () => {
