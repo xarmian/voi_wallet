@@ -6,7 +6,7 @@ import { expectPrivacyProps } from '@/__tests__/fixtures/expectPrivacyProps';
 import { expectPinnedAction } from '@/__tests__/fixtures/mockKeyboardAwareScrollView';
 import { TabBarInsets } from '@/components/navigation/TabBarInsets';
 import React from 'react';
-import { Alert } from 'react-native';
+import { Alert, StyleSheet } from 'react-native';
 import { act, fireEvent, render } from '@testing-library/react-native';
 import ChangePinScreen from '../ChangePinScreen';
 import { AccountSecureStorage } from '@/services/secure';
@@ -125,6 +125,19 @@ it('a stored PIN asks for the current one first', async () => {
   await flush();
 
   expect(view.getByText('Enter Current PIN')).toBeTruthy();
+});
+
+it('the PIN field sets no letter spacing, which iOS would carry over to later fields', async () => {
+  jest
+    .mocked(AccountSecureStorage.getCredentialSource)
+    .mockResolvedValueOnce('pin');
+
+  const view = await render(<ChangePinScreen />);
+  const input = await view.findByPlaceholderText('••••••');
+
+  expect(StyleSheet.flatten(input.props.style)).not.toHaveProperty(
+    'letterSpacing'
+  );
 });
 
 // TASK-574: a PIN change whose outcome the store could not settle. The screen

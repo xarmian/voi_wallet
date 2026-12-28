@@ -601,7 +601,8 @@ const createStyles = (theme: Theme) =>
       padding: theme.spacing.lg,
       fontSize: 28,
       textAlign: 'center',
-      letterSpacing: 8,
+      // No letterSpacing: iOS reuses the native field and would carry the
+      // spacing over to fields opened later.
       borderWidth: 1,
       borderColor: theme.glassLevels[2].border,
       fontWeight: '600',
