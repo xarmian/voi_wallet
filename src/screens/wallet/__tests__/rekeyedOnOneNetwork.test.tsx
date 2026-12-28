@@ -133,6 +133,7 @@ jest.mock('react-native-safe-area-context', () => ({
   initialWindowMetrics: null,
 }));
 jest.mock('@react-navigation/native', () => ({
+  useIsFocused: () => true,
   useRoute: () => ({ params: {} }),
   useNavigation: () => ({ goBack: jest.fn(), navigate: jest.fn() }),
 }));

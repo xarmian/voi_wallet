@@ -50,6 +50,7 @@ import {
   useCurrentNetwork,
   useCurrentNetworkConfig,
   useIsNetworkSwitching,
+  useNetworkStore,
 } from '@/store/networkStore';
 import { NetworkId } from '@/types/network';
 import AccountListModal from '@/components/account/AccountListModal';
@@ -932,8 +933,14 @@ export default function HomeScreen() {
           // and a forced fetch takes ownership of the claimable store, so
           // refreshing a stale account here would discard the account the user
           // switched to.
+          //
+          // The network is read live for the same reason: it can change while
+          // the balance loads, and only one with claims has anything to fetch.
           if (activeAccountAddressRef.current === refreshedAddress) {
-            await fetchApprovals(refreshedAddress, { force: true });
+            const liveNetwork = useNetworkStore.getState().currentNetwork;
+            if (networkCapability(liveNetwork, 'claims')) {
+              await fetchApprovals(refreshedAddress, { force: true });
+            }
           }
         }
       }
@@ -956,10 +963,11 @@ export default function HomeScreen() {
   // Fetch claimable tokens when the account changes, and again once a network
   // switch has finished: the switch resets the claimables session (dropping
   // any fetch in flight) after the new network is published, so a fetch begun
-  // mid-switch would be lost.
+  // mid-switch would be lost. A network without claims has nothing to fetch.
   const isSwitchingNetwork = useIsNetworkSwitching();
   useEffect(() => {
     if (!activeAccount?.address || isSwitchingNetwork) return;
+    if (!networkCapability(currentNetwork, 'claims')) return;
     fetchApprovals(activeAccount.address);
   }, [
     activeAccount?.address,

@@ -1,4 +1,5 @@
 import { act, renderHook } from '@testing-library/react-native';
+import { AppState, AppStateStatus } from 'react-native';
 import { NetworkId } from '@/types/network';
 import {
   networkRekeyStatus,
@@ -8,6 +9,10 @@ import { invalidateRekeyStatus } from '@/services/wallet/rekeyStatusInvalidation
 import { useNetworkRekeyStatus } from '../useNetworkRekeyStatus';
 import { useNetworkStore } from '../networkStore';
 const mockLookup = jest.fn();
+let mockFocused = true;
+jest.mock('@react-navigation/native', () => ({
+  useIsFocused: () => mockFocused,
+}));
 jest.mock('@/services/network', () => ({
   NetworkService: {
     getInstance: (network: string) => ({
@@ -24,6 +29,7 @@ jest.mock('../networkStore', () => ({
 
 beforeEach(() => {
   jest.useFakeTimers();
+  mockFocused = true;
   useNetworkStore.setState({
     availableNetworks: [NetworkId.VOI_MAINNET, NetworkId.ALGORAND_MAINNET],
   });
@@ -148,4 +154,53 @@ it('uses the answer of a re-read that outlasted its own expiry', async () => {
   ).toEqual(['self', 'self']);
   expect(result.current.delegatedEverywhere).toBe(false);
   await unmount();
+});
+
+it('reads only while its screen is in view', async () => {
+  let changeState: (state: AppStateStatus) => void = () => {};
+  const listen = jest.spyOn(AppState, 'addEventListener').mockImplementation(((
+    event: string,
+    listener: typeof changeState
+  ) => {
+    if (event === 'change') changeState = listener;
+    return { remove: jest.fn() };
+  }) as typeof AppState.addEventListener);
+  const { result, rerender, unmount } = await renderHook(() =>
+    useNetworkRekeyStatus('SOURCE')
+  );
+  const pass = (ms: number) =>
+    act(async () => {
+      await jest.advanceTimersByTimeAsync(ms);
+    });
+  // One act per expiry, so a re-read it schedules would run.
+  const passTwoExpiries = async () => {
+    await pass(REKEY_STATUS_TTL + 20);
+    await pass(REKEY_STATUS_TTL + 20);
+  };
+  const networksRead = () => mockLookup.mock.calls.map(([, id]) => id).sort();
+  const both = [NetworkId.ALGORAND_MAINNET, NetworkId.VOI_MAINNET];
+  await pass(20);
+  expect(networksRead()).toEqual(both);
+
+  mockLookup.mockClear();
+  mockFocused = false;
+  await rerender({});
+  await passTwoExpiries();
+  expect(mockLookup).not.toHaveBeenCalled();
+  expect(result.current.delegatedEverywhere).toBe(true);
+  mockFocused = true;
+  await rerender({});
+  await pass(20);
+  expect(networksRead()).toEqual(both);
+
+  mockLookup.mockClear();
+  await act(() => changeState('background'));
+  await passTwoExpiries();
+  expect(mockLookup).not.toHaveBeenCalled();
+  expect(result.current.delegatedEverywhere).toBe(true);
+  await act(() => changeState('active'));
+  await pass(20);
+  expect(networksRead()).toEqual(both);
+  await unmount();
+  listen.mockRestore();
 });
