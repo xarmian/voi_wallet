@@ -9,7 +9,6 @@ import {
   matchingFriends,
   verifiedEnvoiName,
 } from '@/utils/friendLabel';
-import { columnStyle } from '@/constants/layout';
 import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import React, {
   useState,
@@ -26,11 +25,8 @@ import {
   TouchableOpacity,
   Alert,
   ActivityIndicator,
-  ScrollView,
-  BackHandler,
   useWindowDimensions,
 } from 'react-native';
-import { AppModal } from '@/components/common/AppModal';
 import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@/components/common/Ionicons';
@@ -45,7 +41,7 @@ import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { useTheme } from '@/contexts/ThemeContext';
 import { TransactionService } from '@/services/transactions';
-import { NetworkService } from '@/services/network';
+import { NetworkService, type AccountFunds } from '@/services/network';
 import { fitAmount } from '@/utils/fitAmount';
 import { chooseSendOption, SendOption } from '@/utils/sendOptionSelection';
 import {
@@ -55,17 +51,11 @@ import {
 } from '@/store/walletStore';
 import {
   formatNativeBalance,
-  formatAssetBalance,
   parseAmountToBaseUnits,
   formatBaseUnitsToAmount,
   sanitizeAmountInput,
 } from '@/utils/bigint';
-import {
-  AccountType,
-  type WalletAccount,
-  type AssetBalance,
-  type AccountBalance,
-} from '@/types/wallet';
+import { AccountType, type WalletAccount } from '@/types/wallet';
 import {
   useCurrentNetwork,
   useCurrentNetworkConfig,
@@ -264,7 +254,6 @@ function SendForm() {
     );
   });
   const [selectedAssetId, setSelectedAssetId] = useState<number | null>(null);
-  const [showAssetSelector, setShowAssetSelector] = useState(false);
   const [signingLoading, setSigningLoading] = useState(true);
   const [signingError, setSigningError] = useState(false);
   const [signingAttempt, setSigningAttempt] = useState(0);
@@ -594,19 +583,19 @@ function SendForm() {
   });
   const pickMissing = !!userPick && !selectedAsset;
 
-  // Single-network AccountBalance for the effective transaction network, stored
-  // WITH the (address, networkId) identity it was loaded for. The native
+  // Native funds on the effective transaction network, stored WITH the
+  // (address, networkId) identity they were loaded for. The native
   // spendable/Max math must subtract THIS network's minimum-balance reserve;
   // keying to the wrong network — or reusing a record after the account/network
   // selection changes — is the money bug TASK-239 exists to fix. The identity is
-  // re-validated during render (see the `accountBalance` derivation below), so a
+  // re-validated during render (see the `nativeFunds` derivation below), so a
   // mismatched or not-yet-loaded record is never used, regardless of when any
   // async load commits.
-  const [accountBalanceRecord, setAccountBalanceRecord] = useState<{
+  const [nativeFundsRecord, setNativeFundsRecord] = useState<{
     address: string;
     networkId: NetworkId;
-    /** null when the balance could not be read. */
-    balance: AccountBalance | null;
+    /** null when the funds could not be read. */
+    funds: AccountFunds | null;
   } | null>(null);
   const [balanceAttempt, setBalanceAttempt] = useState(0);
 
@@ -618,24 +607,25 @@ function SendForm() {
   // Groups are part of messaging, which is behind an experimental flag.
   const messagingEnabled = useIsMessagingEnabled();
 
-  // Identity-validated view of the loaded balance: non-null ONLY when the stored
+  // Identity-validated view of the loaded funds: non-null ONLY when the stored
   // record was loaded for the CURRENT (address, effective network). Any
   // mismatch — a fetch still in flight after the selection changed, or nothing
   // loaded yet — yields null, and the native spendable path then treats it as
   // UNSAFE (0n) rather than as `minBalance = 0`. This check runs during render,
   // so no stale reserve can survive even a single render after the identity
   // changes (correctness does not depend on effect ordering).
-  const currentBalanceRecord =
-    accountBalanceRecord &&
-    accountBalanceRecord.address === activeAccount?.address &&
-    accountBalanceRecord.networkId === effectiveNetworkId
-      ? accountBalanceRecord
+  const currentFundsRecord =
+    nativeFundsRecord &&
+    nativeFundsRecord.address === activeAccount?.address &&
+    nativeFundsRecord.networkId === effectiveNetworkId
+      ? nativeFundsRecord
       : null;
-  const accountBalance = currentBalanceRecord?.balance ?? null;
+  const nativeFunds = currentFundsRecord?.funds ?? null;
 
-  // Load the single-network AccountBalance for the effective transaction network
-  // so the native spendable/Max math can subtract this network's minimum-balance
-  // reserve (the same single-network `minBalance` SwapScreen and the
+  // Load the native funds on the effective transaction network, from one
+  // account read that waits for no token details or prices, so the native
+  // spendable/Max math can subtract this network's minimum-balance reserve
+  // (the same single-network `minBalance` SwapScreen and the
   // transactions service backstop use — NOT the cross-network aggregate from
   // useMultiNetworkBalance). Keyed on the EFFECTIVE network, not
   // selectedNetworkId, because selecting an asset on the other network changes
@@ -659,21 +649,19 @@ function SendForm() {
 
     (async () => {
       try {
-        const balance =
-          await NetworkService.getInstance(networkId).getAccountBalance(
-            address
-          );
+        const funds =
+          await NetworkService.getInstance(networkId).getAccountFunds(address);
         // Re-check identity after the await (do not trust the dep array): a newer
         // account/network selection may have superseded this run.
         if (balanceIdentityRef.current !== identity) return;
-        setAccountBalanceRecord({ address, networkId, balance });
+        setNativeFundsRecord({ address, networkId, funds });
       } catch (error) {
         if (balanceIdentityRef.current !== identity) return;
         console.error(
           '[SendScreen] Failed to load account balance for spendable math:',
           redactError(error)
         );
-        setAccountBalanceRecord({ address, networkId, balance: null });
+        setNativeFundsRecord({ address, networkId, funds: null });
       }
     })();
   }, [activeAccount?.address, effectiveNetworkId, balanceAttempt]);
@@ -681,27 +669,11 @@ function SendForm() {
   const retryAccountBalance = () => {
     // The options come from the store's balance, whose read may have failed too.
     if (activeAccountId) void loadAccountBalance(activeAccountId, true);
-    setAccountBalanceRecord(null);
+    setNativeFundsRecord(null);
     setBalanceAttempt((attempt) => attempt + 1);
   };
 
   // Balance is already in assetOptions - no need to fetch separately
-
-  // Handle Android back button for local modals
-  useEffect(() => {
-    const backHandler = BackHandler.addEventListener(
-      'hardwareBackPress',
-      () => {
-        if (showAssetSelector) {
-          setShowAssetSelector(false);
-          return true;
-        }
-        return false; // Let default back behavior happen
-      }
-    );
-
-    return () => backHandler.remove();
-  }, [showAssetSelector]);
 
   // Determine how the active WATCH account would sign on the send network.
   // TASK-425: this asks the same route resolution the signer runs, so the
@@ -776,26 +748,14 @@ function SendForm() {
     getCurrentAssetOption() ?? undefined
   );
 
-  const getCurrentAsset = () => {
-    if (effectiveAssetId === 0 || !effectiveAssetId) {
-      return null; // Native token doesn't have enhanced asset data
-    }
-    return accountBalance?.assets?.find(
-      (a: AssetBalance) =>
-        a.assetId === effectiveAssetId ||
-        (a.assetType === 'arc200' && a.contractId === effectiveAssetId)
-    );
-  };
-
   // Without the balance and its reserve, no native amount can be judged or sent.
   const sendsNativeToken =
     !contextNftToken &&
     (getCurrentAssetOption()?.assetId ?? effectiveAssetId ?? 0) === 0;
-  const nativeBalanceUnknown = sendsNativeToken && !accountBalance;
-  const nativeBalanceUnread = nativeBalanceUnknown && !!currentBalanceRecord;
+  const nativeBalanceUnknown = sendsNativeToken && !nativeFunds;
+  const nativeBalanceUnread = nativeBalanceUnknown && !!currentFundsRecord;
 
-  const assetDetailsMissing =
-    !!effectiveAssetId && !getCurrentAssetOption() && !getCurrentAsset();
+  const assetDetailsMissing = !!effectiveAssetId && !getCurrentAssetOption();
   // The balance omits held assets whose details have not loaded, and counts
   // them; it is marked when the tokens could not be read. Until it is complete,
   // an asset missing from it may still be held: its decimals and balance are
@@ -803,30 +763,6 @@ function SendForm() {
   const assetStillLoading =
     assetDetailsMissing &&
     (!storeBalance || isAssetListIncomplete(storeBalance));
-
-  const getAssetBalance = () => {
-    // Use selectedAsset if available (for multi-network assets)
-    const option = getCurrentAssetOption();
-    if (option) {
-      return formatAssetBalance(option.balance, option.decimals);
-    }
-
-    // Fallback to legacy logic
-    if (effectiveAssetId === 0 || !effectiveAssetId) {
-      return accountBalance
-        ? formatNativeBalance(
-            accountBalance.amount,
-            selectedNetworkConfig.nativeToken
-          )
-        : '0.000000';
-    }
-
-    const asset = getCurrentAsset();
-    if (asset) {
-      return formatAssetBalance(asset.amount, asset.decimals);
-    }
-    return '0';
-  };
 
   const getAssetSymbol = () => {
     // Use selectedAsset if available
@@ -840,14 +776,7 @@ function SendForm() {
       return selectedNetworkConfig.nativeToken;
     }
 
-    const asset = getCurrentAsset();
-    return (
-      asset?.symbol ||
-      asset?.unitName ||
-      asset?.name ||
-      (!userPick && contextAssetName) ||
-      `Asset ${effectiveAssetId}`
-    );
+    return (!userPick && contextAssetName) || `Asset ${effectiveAssetId}`;
   };
 
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the rule reports THIS definition (it attributes an unstable useCallback dep at :1370 to getAssetDecimals itself), so the directive must sit here, not on the hook call. getAssetDecimals is deliberately left un-memoized so the file can hand-mirror its inputs at each call site (see the amountError memo at :1018 and the useFocusEffect at :1370 that lists it) rather than wrapping it in useCallback. It feeds the money path (parseAmountToBaseUnits at :981/:1025, the amount placeholder, and the review payload at :1598); restructuring it is owned by the SendScreen PRs (TASK-239/245), so this pass documents the omission without a logic change (TASK-246).
@@ -863,8 +792,7 @@ function SendForm() {
       return 6; // Native tokens have 6 decimals
     }
 
-    const asset = getCurrentAsset();
-    return asset?.decimals || 0;
+    return 0;
   };
 
   const convertAmountToBaseUnits = (amount: string): bigint => {
@@ -883,22 +811,21 @@ function SendForm() {
     try {
       if (isNative) {
         // Native spendable = balance - fee - minBalance. BOTH balance and reserve
-        // come from the SAME identity-validated record: `accountBalance` is null
+        // come from the SAME identity-validated record: `nativeFunds` is null
         // unless its stored (address, network) matches the current effective
         // identity. When it is null (unloaded, or superseded by an in-flight
         // fetch after the selection changed) native spendable is UNSAFE — return
         // 0n (Max disappears; the validator rejects positive amounts) rather than
         // silently treating the reserve as 0. Do NOT fall back to the older
         // assetOptions snapshot (`option?.balance`) for the balance term here.
-        if (!accountBalance) return 0n;
-        const bal = BigInt(accountBalance.amount ?? 0);
-        const minBal = BigInt(accountBalance.minBalance ?? 0);
+        if (!nativeFunds) return 0n;
+        const bal = BigInt(nativeFunds.amount ?? 0);
+        const minBal = BigInt(nativeFunds.minBalance ?? 0);
         const fee = BigInt(Math.trunc(estimatedFee || 0));
         const spendable = bal - fee - minBal;
         return spendable > 0n ? spendable : 0n;
       }
-      const bal = option?.balance ?? getCurrentAsset()?.amount ?? 0;
-      return BigInt(bal);
+      return option?.balance ?? 0n;
     } catch {
       return 0n;
     }
@@ -925,10 +852,10 @@ function SendForm() {
     } catch {
       return 'Enter a valid amount';
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- deps hand-mirror the inputs of the helpers this memo calls (getCurrentAssetOption / getAssetDecimals / getSpendableBase): amount, accountBalance, estimatedFee, effectiveAssetId, selectedAsset, assetOptions; the memo reads assetStillLoading, pickMissing and nativeBalanceUnknown itself. `accountBalance` here is the identity-validated DERIVED value (it already folds in accountBalanceRecord, activeAccount.address and effectiveNetworkId), so listing it also covers the effective-network keying. Those helpers are read at the current commit; mirror any new read they gain here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- deps hand-mirror the inputs of the helpers this memo calls (getCurrentAssetOption / getAssetDecimals / getSpendableBase): amount, nativeFunds, estimatedFee, effectiveAssetId, selectedAsset, assetOptions; the memo reads assetStillLoading, pickMissing and nativeBalanceUnknown itself. `nativeFunds` here is the identity-validated DERIVED value (it already folds in nativeFundsRecord, activeAccount.address and effectiveNetworkId), so listing it also covers the effective-network keying. Those helpers are read at the current commit; mirror any new read they gain here.
   }, [
     amount,
-    accountBalance,
+    nativeFunds,
     estimatedFee,
     effectiveAssetId,
     selectedAsset,
@@ -942,9 +869,9 @@ function SendForm() {
 
   // TASK-245 item 3 — DECISION: the fee is NOT re-estimated on a bare
   // selectedAsset / selectedNetworkId change; it is keyed on `amount` only.
-  // Rationale (recorded, not a silent omission): every user path that changes
-  // the asset or the effective network — NetworkAssetSelector.onSelect and
-  // handleAssetSelect — CLEARS `amount` to '' and resets `estimatedFee` to 0.
+  // Rationale (recorded, not a silent omission): the user path that changes
+  // the asset or the effective network — NetworkAssetSelector.onSelect —
+  // CLEARS `amount` to '' and resets `estimatedFee` to 0.
   // So a network/asset switch never leaves a stale fee sitting next to a live
   // amount: the fee shows 0 until the user re-enters an amount, and THAT entry
   // re-runs this effect, at which point `updateFeeEstimate` reads the current
@@ -1523,47 +1450,6 @@ function SendForm() {
   const handleAddAccount = () => {
     setIsAccountModalVisible(false);
     setIsAddAccountModalVisible(true);
-  };
-
-  const handleAssetSelect = (assetId: number) => {
-    setSelectedAssetId(assetId);
-    setShowAssetSelector(false);
-    // Clear amount when asset changes to avoid confusion
-    setNativeMaxAmount(null);
-    setAmount('');
-    clearFeeEstimate();
-  };
-
-  const getAvailableAssets = () => {
-    if (!accountBalance?.assets)
-      return [
-        {
-          id: 0,
-          name: selectedNetworkConfig.nativeToken,
-          symbol: selectedNetworkConfig.nativeToken,
-          balance: getAssetBalance(),
-        },
-      ];
-
-    const nativeAsset = {
-      id: 0,
-      name: selectedNetworkConfig.nativeToken,
-      symbol: selectedNetworkConfig.nativeToken,
-      balance: formatNativeBalance(
-        accountBalance.amount,
-        selectedNetworkConfig.nativeToken
-      ),
-    };
-    const otherAssets = accountBalance.assets.map((asset: AssetBalance) => ({
-      id: asset.assetType === 'arc200' ? asset.contractId : asset.assetId,
-      name: asset.name || asset.symbol || `Asset ${asset.assetId}`,
-      symbol: asset.symbol || asset.unitName || 'TOKEN',
-      balance: formatAssetBalance(asset.amount, asset.decimals),
-      decimals: asset.decimals,
-      assetType: asset.assetType,
-    }));
-
-    return [nativeAsset, ...otherAssets];
   };
 
   const { theme } = useTheme();
@@ -2187,76 +2073,6 @@ function SendForm() {
           onClose={() => setIsAccountRecipientModalVisible(false)}
           onAccountSelect={handleAccountRecipientSelect}
         />
-
-        {/* Asset Selector Modal */}
-        <AppModal
-          visible={showAssetSelector}
-          transparent={true}
-          animationType="slide"
-          onRequestClose={() => setShowAssetSelector(false)}
-          onLink={() => setShowAssetSelector(false)}
-        >
-          <View style={styles.modalOverlay}>
-            <GlassSurface level={3} style={styles.assetSelectorModal}>
-              <View style={styles.modalHeader}>
-                <Text style={styles.modalTitle}>Select Asset</Text>
-                <TouchableOpacity
-                  onPress={() => setShowAssetSelector(false)}
-                  style={styles.modalCloseButton}
-                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                  accessibilityRole="button"
-                  accessibilityLabel="Close asset selector"
-                >
-                  <Ionicons
-                    name="close"
-                    size={24}
-                    color={themeColors.textSecondary}
-                  />
-                </TouchableOpacity>
-              </View>
-
-              <ScrollView style={styles.assetList}>
-                {getAvailableAssets().map((asset) => (
-                  <TouchableOpacity
-                    key={String(asset.id)}
-                    style={[
-                      styles.assetOption,
-                      effectiveAssetId === asset.id &&
-                        styles.assetOptionSelected,
-                    ]}
-                    onPress={() => handleAssetSelect(Number(asset.id))}
-                    accessible
-                    accessibilityRole="radio"
-                    accessibilityLabel={`${asset.name}, ${asset.symbol}`}
-                    // A radio reports its chosen state through `checked`;
-                    // `selected` is for tabs/list selection and is not
-                    // announced for this role.
-                    accessibilityState={{
-                      checked: effectiveAssetId === asset.id,
-                    }}
-                  >
-                    <View style={styles.assetOptionContent}>
-                      <Text style={styles.assetOptionName}>{asset.name}</Text>
-                      <Text style={styles.assetOptionSymbol}>
-                        {asset.symbol}
-                      </Text>
-                    </View>
-                    <Text style={styles.assetOptionBalance}>
-                      {asset.balance}
-                    </Text>
-                    {effectiveAssetId === asset.id && (
-                      <Ionicons
-                        name="checkmark"
-                        size={20}
-                        color={themeColors.primary}
-                      />
-                    )}
-                  </TouchableOpacity>
-                ))}
-              </ScrollView>
-            </GlassSurface>
-          </View>
-        </AppModal>
       </SafeAreaView>
     </NFTBackground>
   );
@@ -2588,76 +2404,6 @@ const createStyles = (theme: Theme) =>
       fontSize: 14,
       color: theme.colors.textSecondary,
       marginRight: theme.spacing.xs,
-    },
-    modalOverlay: {
-      flex: 1,
-      backgroundColor: theme.colors.overlay,
-      justifyContent: 'flex-end',
-    },
-    assetSelectorModal: {
-      ...columnStyle,
-      borderTopLeftRadius: theme.borderRadius.xxl,
-      borderTopRightRadius: theme.borderRadius.xxl,
-      paddingBottom: theme.spacing.lg,
-      maxHeight: '70%',
-    },
-    modalHeader: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'center',
-      padding: theme.spacing.lg,
-      borderBottomWidth: StyleSheet.hairlineWidth,
-      borderBottomColor: theme.colors.border,
-    },
-    modalTitle: {
-      fontSize: 18,
-      fontWeight: '600',
-      color: theme.colors.text,
-    },
-    modalCloseButton: {
-      minHeight: 44,
-      minWidth: 44,
-      alignItems: 'center',
-      justifyContent: 'center',
-      backgroundColor: theme.glassLevels[1].fill,
-      borderRadius: theme.borderRadius.pill,
-      padding: theme.spacing.xs,
-    },
-    assetList: {
-      paddingHorizontal: theme.spacing.lg,
-    },
-    assetOption: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'center',
-      paddingVertical: theme.spacing.md,
-      paddingHorizontal: theme.spacing.md,
-      marginVertical: theme.spacing.xs,
-      borderRadius: theme.borderRadius.md,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: theme.colors.border,
-    },
-    assetOptionSelected: {
-      backgroundColor: theme.colors.primaryLight,
-    },
-    assetOptionContent: {
-      flex: 1,
-    },
-    assetOptionName: {
-      fontSize: 16,
-      fontWeight: '600',
-      color: theme.colors.text,
-    },
-    assetOptionSymbol: {
-      fontSize: 14,
-      color: theme.colors.textSecondary,
-      marginTop: 2,
-    },
-    assetOptionBalance: {
-      fontSize: 14,
-      color: theme.colors.textSecondary,
-      marginRight: theme.spacing.xs,
-      textAlign: 'right',
     },
     // Network Indicator Styles
     networkIndicatorBanner: {
