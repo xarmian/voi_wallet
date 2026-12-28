@@ -24,9 +24,9 @@ import 'crypto-js/pad-nopadding';
 import 'crypto-js/enc-hex';
 import 'crypto-js/enc-base64';
 import 'crypto-js/pbkdf2';
-import { scryptAsync } from '@noble/hashes/scrypt';
 import { Buffer } from 'buffer';
 import { crypto as platformCrypto } from '@/platform';
+import { scryptForBackup } from '@/services/secure/scryptKdf';
 import {
   EncryptedBackupFile,
   EncryptedBackupFileV1,
@@ -46,13 +46,12 @@ const KEY_LENGTH = 32; // 256 bits for AES-256
 const PBKDF2_ITERATIONS = 100000;
 
 // --- v2 (scrypt) writer parameters ----------------------------------------
-// Chosen conservatively for pure-JS Hermes on low-end Android. Memory footprint
-// is ~128 * N * r bytes = 32 MiB here. Benchmark (Node v24 / V8, scryptAsync):
-//   N=2^14 -> ~31ms/16MiB, N=2^15 -> ~63ms/32MiB, N=2^16 -> ~125ms/64MiB,
-//   N=2^17 -> ~250ms/128MiB. Backup is an occasional operation, so a memory-hard
-//   KDF taking ~1s (Hermes is materially slower than V8) is an acceptable
-//   trade-off. 32 MiB stays comfortably clear of OOM on low-end devices.
-//   NOTE: real Hermes / low-end-Android timing is a follow-up device check.
+// Memory footprint is ~128 * N * r bytes = 32 MiB here, comfortably clear of OOM
+// on low-end devices. The key is derived natively where native passed its check
+// at these settings; the JavaScript fallback takes many seconds on Android
+// Hermes, acceptable for an occasional operation.
+// Keep these equal to BACKUP_SCRYPT_KAT's params (scryptKdf.ts): native is only
+// used at the settings that vector checks.
 const SCRYPT_N = 2 ** 15; // 32768
 const SCRYPT_R = 8;
 const SCRYPT_P = 1;
@@ -102,8 +101,8 @@ function wipeWordArray(wa: CryptoJS.lib.WordArray | null | undefined): void {
  * WordArrays (which can be scrubbed) derived directly from the scrypt output,
  * avoiding an unnecessary hex-string copy of the key material.
  *
- * Uses the ASYNC variant which yields to the event loop during the multi-second
- * derivation so it doesn't freeze the RN UI thread.
+ * Does not freeze the RN UI thread: native derives on its own thread, and the
+ * JavaScript fallback yields to the event loop during its multi-second run.
  *
  * The caller MUST wipe both returned WordArrays in a `finally` (see
  * wipeWordArray for the defense-in-depth caveat).
@@ -117,7 +116,7 @@ async function deriveV2KeyMaterial(
   hmacKeyWordArray: CryptoJS.lib.WordArray;
 }> {
   const saltBytes = Uint8Array.from(Buffer.from(saltHex, 'hex'));
-  const derived = await scryptAsync(password, saltBytes, {
+  const derived = await scryptForBackup(password, saltBytes, {
     N: params.N,
     r: params.r,
     p: params.p,

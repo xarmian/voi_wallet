@@ -1,5 +1,12 @@
 /**
- * At-rest scrypt KDF backend — native-first with a self-validating @noble fallback.
+ * Scrypt KDF backend — native-first with a self-validating @noble fallback.
+ *
+ * TWO USERS, one check each:
+ *  - the wallet's own keys at rest (`scryptRaw`): SCRYPT_PARITY_KAT, small and
+ *    cheap, once per session.
+ *  - backup files (`scryptForBackup`): that check, then BACKUP_SCRYPT_KAT at the
+ *    backup's own cost settings, on the first backup call of a session. It never
+ *    runs for `scryptRaw`, and failing it does not change the `scryptRaw` backend.
  *
  * WHY: pure-JS @noble/hashes scrypt at the at-rest params (N=2^14 / 16 MiB) takes
  * ~13-19 SECONDS per derivation on Android Hermes (measured on-device, HT-138),
@@ -61,6 +68,18 @@ export const SCRYPT_PARITY_KAT = {
     '5679f6ba7791ebc92b0c092b6cf7e632de318fa3a0250dd8753a275bdc6cc6af',
 } as const;
 
+/**
+ * Known-answer vector at the cost settings every backup is written with. The
+ * password is non-ASCII, so a match also covers its UTF-8 encoding.
+ */
+export const BACKUP_SCRYPT_KAT = {
+  pw: 'voi-backup-scrypt-vector/v1 größe été',
+  salt: 'voi-backup-salt-0123456789abcdef',
+  params: { N: 2 ** 15, r: 8, p: 1, dkLen: 32 } as ScryptParams,
+  expectedHex:
+    'e2e6ccd7e3895e9158424c6aa8cb048d592dbeeac79da8bcb029e4b62534fae4',
+} as const;
+
 /** Node-compatible native scrypt signature (react-native-quick-crypto). */
 type NativeScrypt = (
   password: Uint8Array,
@@ -75,6 +94,7 @@ type Backend = 'native' | 'js';
 let resolvedBackend: Backend | undefined;
 let backendResolution: Promise<Backend> | undefined;
 let nativeFn: NativeScrypt | null = null;
+let backupCheck: Promise<boolean> | undefined;
 
 /**
  * Static-literal require so Metro bundles the native module on device; throws in
@@ -208,6 +228,26 @@ async function resolveBackend(): Promise<Backend> {
   return backendResolution;
 }
 
+/** Derive with a native that passed its check; @noble if this call fails. */
+async function nativeOrNoble(
+  native: NativeScrypt,
+  pw: Uint8Array,
+  salt: Uint8Array,
+  params: ScryptParams
+): Promise<Uint8Array> {
+  try {
+    return await callNative(native, pw, salt, params);
+  } catch (e) {
+    // Passed parity but failed at runtime — degrade to @noble for THIS call
+    // (correctness over speed). Never surface an unwrapped native error.
+    console.warn(
+      '[scryptKdf] backend=native: native call failed; @noble for this call',
+      errorClass(e)
+    );
+    return nobleScrypt(pw, salt, params);
+  }
+}
+
 /**
  * Derive raw scrypt output for the at-rest KDF. Byte-identical across backends.
  * `secret` is UTF-8 encoded (matching @noble's string handling) so output equals
@@ -221,21 +261,70 @@ export async function scryptRaw(
   const pw = utf8ToBytes(secret);
   const backend = await resolveBackend();
   if (backend === 'native' && nativeFn) {
-    try {
-      return await callNative(nativeFn, pw, saltBytes, params);
-    } catch (e) {
-      // Passed parity but failed at runtime — degrade to @noble for THIS call
-      // (correctness over speed). Never surface an unwrapped native error.
-      console.warn(
-        '[scryptKdf] backend=native: native call failed; @noble for this call',
-        errorClass(e)
-      );
-    }
+    return nativeOrNoble(nativeFn, pw, saltBytes, params);
   }
   return nobleScrypt(pw, saltBytes, params);
 }
 
-/** Which backend is active ('unresolved' before the first scryptRaw). For dev logs/tests. */
+function hasBackupKatParams(params: ScryptParams): boolean {
+  const kat = BACKUP_SCRYPT_KAT.params;
+  return (
+    params.N === kat.N &&
+    params.r === kat.r &&
+    params.p === kat.p &&
+    params.dkLen === kat.dkLen
+  );
+}
+
+/** Whether native reproduces BACKUP_SCRYPT_KAT. Runs once per session. */
+function passesBackupCheck(native: NativeScrypt): Promise<boolean> {
+  backupCheck ??= (async () => {
+    try {
+      const out = await callNative(
+        native,
+        utf8ToBytes(BACKUP_SCRYPT_KAT.pw),
+        utf8ToBytes(BACKUP_SCRYPT_KAT.salt),
+        BACKUP_SCRYPT_KAT.params
+      );
+      if (bytesToHex(out) === BACKUP_SCRYPT_KAT.expectedHex) return true;
+      console.warn(
+        '[scryptKdf] backend=native: native scrypt failed byte-parity at the backup settings; using @noble for backups'
+      );
+    } catch (e) {
+      console.warn(
+        '[scryptKdf] backend=native: native scrypt threw during the check at the backup settings; using @noble for backups',
+        errorClass(e)
+      );
+    }
+    return false;
+  })();
+  return backupCheck;
+}
+
+/**
+ * Derive raw scrypt output for a backup file. Byte-identical across backends,
+ * so a file opens whichever one wrote it. `secret` is UTF-8 encoded.
+ */
+export async function scryptForBackup(
+  secret: string,
+  saltBytes: Uint8Array,
+  params: ScryptParams
+): Promise<Uint8Array> {
+  const pw = utf8ToBytes(secret);
+  // The check proves native only at the vector's own settings; a file with
+  // other (valid) settings is read in JavaScript.
+  if (
+    hasBackupKatParams(params) &&
+    (await resolveBackend()) === 'native' &&
+    nativeFn &&
+    (await passesBackupCheck(nativeFn))
+  ) {
+    return nativeOrNoble(nativeFn, pw, saltBytes, params);
+  }
+  return nobleScrypt(pw, saltBytes, params);
+}
+
+/** Which backend is active ('unresolved' before the first derivation). For dev logs/tests. */
 export function getScryptBackend(): Backend | 'unresolved' {
   return resolvedBackend ?? 'unresolved';
 }
@@ -245,4 +334,5 @@ export function __resetScryptBackendForTests(): void {
   resolvedBackend = undefined;
   backendResolution = undefined;
   nativeFn = null;
+  backupCheck = undefined;
 }
