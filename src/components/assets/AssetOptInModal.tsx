@@ -25,7 +25,7 @@ import {
 } from '../../services/transactions/asa';
 import { NetworkService, AssetSearchResult } from '../../services/network';
 import UnifiedAuthModal from '../UnifiedAuthModal';
-import { useWalletStore, useActiveAccount } from '../../store';
+import { useActiveAccount } from '../../store';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import KeyboardAwareScrollView from '@/components/common/KeyboardAwareScrollView';
@@ -40,6 +40,10 @@ import { formatBaseUnitsToAmount } from '@/utils/bigint';
 interface AssetOptInModalProps {
   visible: boolean;
   onClose: () => void;
+  /**
+   * The opt-in is confirmed. The caller refreshes the balance of the account
+   * that sent it; the sheet neither does so nor waits for it.
+   */
   onSuccess: () => void;
 }
 
@@ -99,9 +103,6 @@ export default function AssetOptInModal({
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(false);
   const [nextToken, setNextToken] = useState<string | undefined>(undefined);
-  const refreshAllBalances = useWalletStore(
-    (state) => state.refreshAllBalances
-  );
 
   // A check of a selected asset can settle long after the person moved on, so
   // only the newest selection may write its result.
@@ -271,7 +272,6 @@ export default function AssetOptInModal({
         const networkService = NetworkService.getInstance(selectedNetworkId);
         await networkService.waitForConfirmation(txId, 4);
       }
-      await refreshAllBalances({ force: true });
 
       // Close before the alert here and below. On Android a lock and unlock
       // puts the sheet back above an alert raised before it, with Opt In
