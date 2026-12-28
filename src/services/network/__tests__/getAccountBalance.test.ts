@@ -19,6 +19,12 @@ const ADDRESS = algosdk.encodeAddress(new Uint8Array(32));
 const AUTH_ADDR = algosdk.encodeAddress(new Uint8Array(32).fill(7));
 const AUTH_PUBLIC_KEY = algosdk.decodeAddress(AUTH_ADDR).publicKey;
 
+/** An account request that answers the same with or without `exclude`. */
+const accountRequest = (read: () => Promise<unknown>) => ({
+  do: read,
+  exclude: () => ({ do: read }),
+});
+
 interface AlgodProbe {
   algodClient: any;
   accountInfoCalls: () => number;
@@ -38,12 +44,11 @@ function makeAlgodProbe(accountResponse: any, assetDelayMs = 5): AlgodProbe {
   let maxInFlight = 0;
 
   const algodClient = {
-    accountInformation: (_addr: string) => ({
-      do: async () => {
+    accountInformation: (_addr: string) =>
+      accountRequest(async () => {
         accountInfoCalls += 1;
         return accountResponse;
-      },
-    }),
+      }),
     getAssetByID: (id: number) => ({
       do: async () => {
         getAssetByIDIds.push(id);
@@ -276,15 +281,14 @@ describe('NetworkService.getAccountBalance (batch + dedupe, TASK-46)', () => {
   it('flags the rekey fallback unavailable when the rekey lookup fails', async () => {
     let callCount = 0;
     (service as any).algodClient = {
-      accountInformation: () => ({
-        do: async () => {
+      accountInformation: () =>
+        accountRequest(async () => {
           callCount += 1;
           if (callCount === 1) {
             return { amount: 1n, minBalance: 100_000n, assets: [] };
           }
           throw new Error('algod 503');
-        },
-      }),
+        }),
     };
     jest.spyOn(console, 'warn').mockImplementation(() => {});
     jest.spyOn(console, 'error').mockImplementation(() => {});
@@ -313,13 +317,12 @@ describe('NetworkService.getAccountBalance (batch + dedupe, TASK-46)', () => {
     };
     let callCount = 0;
     (service as any).algodClient = {
-      accountInformation: () => ({
-        do: async () => {
+      accountInformation: () =>
+        accountRequest(async () => {
           callCount += 1;
           // Call 1 = balance (shared into pricing); call 2 = rekey's own fetch.
           return callCount === 1 ? balanceSnapshot : rekeySnapshot;
-        },
-      }),
+        }),
     };
     (service as any).indexerClient = {
       lookupAccountTransactions: () => ({
@@ -336,7 +339,7 @@ describe('NetworkService.getAccountBalance (batch + dedupe, TASK-46)', () => {
     const result = await service.getAccountBalance(ADDRESS);
 
     // rekeyInfo reflects rekey's OWN (rekeyed) snapshot, not the plain balance
-    // snapshot — byte-identical to pre-refactor independent-fetch behavior.
+    // snapshot.
     expect(result.rekeyInfo).toEqual({
       isRekeyed: true,
       authAddress: AUTH_ADDR,
@@ -348,6 +351,40 @@ describe('NetworkService.getAccountBalance (batch + dedupe, TASK-46)', () => {
     expect(callCount).toBe(2);
     // Pricing ran off the shared balance snapshot (no assets → just ALGO).
     expect(AlgorandPriceService.getAssetPrices).toHaveBeenCalledWith([0]);
+  });
+
+  it('asks for the full record for the balance and for no holdings for the authority', async () => {
+    const requests: string[] = [];
+    const { algodClient } = makeAlgodProbe({});
+    algodClient.accountInformation = () => ({
+      do: async () => {
+        requests.push('full');
+        return { amount: 1n, minBalance: 1n, assets: makeAssets(1) };
+      },
+      exclude: (left: string) => ({
+        do: async () => {
+          requests.push(`exclude ${left}`);
+          return { amount: 1n, authAddr: { publicKey: AUTH_PUBLIC_KEY } };
+        },
+      }),
+    });
+    (service as any).algodClient = algodClient;
+    (service as any).indexerClient = {
+      lookupAccountTransactions: () => ({
+        txType: () => ({
+          limit: () => ({ do: async () => ({ transactions: [] }) }),
+        }),
+      }),
+    };
+
+    const result = await service.getAccountBalance(ADDRESS);
+
+    expect(requests).toEqual(['full', 'exclude all']);
+    expect(result.assets.map((a) => a.assetId)).toEqual([1000]);
+    expect(result.rekeyInfo).toEqual({
+      isRekeyed: true,
+      authAddress: AUTH_ADDR,
+    });
   });
 
   it('resolves ASA metadata in a concurrency-capped batch (not serial, not unbounded)', async () => {
@@ -416,16 +453,15 @@ describe('NetworkService.getAccountBalance (batch + dedupe, TASK-46)', () => {
     const undefinedDecId = 1000; // fulfilled but params.decimals is missing
     const zeroDecId = 1001; // legitimate 0-decimals ASA (defined 0)
     (service as any).algodClient = {
-      accountInformation: () => ({
-        do: async () => ({
+      accountInformation: () =>
+        accountRequest(async () => ({
           amount: 1n,
           minBalance: 1n,
           assets: [
             { assetId: BigInt(undefinedDecId), amount: 5n },
             { assetId: BigInt(zeroDecId), amount: 7n },
           ],
-        }),
-      }),
+        })),
       getAssetByID: (id: number) => ({
         do: async () =>
           id === undefinedDecId
@@ -576,12 +612,11 @@ describe('NetworkService.getAccountRekeyInfo (independent fetch, DR-1)', () => {
     const plainAccount = { amount: 1n, minBalance: 1n, assets: [] };
     let accountInfoCalls = 0;
     (service as any).algodClient = {
-      accountInformation: () => ({
-        do: async () => {
+      accountInformation: () =>
+        accountRequest(async () => {
           accountInfoCalls += 1;
           return plainAccount;
-        },
-      }),
+        }),
     };
 
     const result = await service.getAccountRekeyInfo(ADDRESS);
@@ -599,12 +634,11 @@ describe('NetworkService.getAccountRekeyInfo (independent fetch, DR-1)', () => {
     };
     let accountInfoCalls = 0;
     (service as any).algodClient = {
-      accountInformation: () => ({
-        do: async () => {
+      accountInformation: () =>
+        accountRequest(async () => {
           accountInfoCalls += 1;
           return rekeyedAccount;
-        },
-      }),
+        }),
     };
 
     const result = await service.getAccountRekeyInfo(ADDRESS);
@@ -621,7 +655,7 @@ describe('NetworkService.getAccountRekeyInfo (independent fetch, DR-1)', () => {
   it('skips the rekeyedAt indexer lookup when skipTimestamp is true (signing path), unchanged', async () => {
     const rekeyedAccount = { authAddr: { publicKey: AUTH_PUBLIC_KEY } };
     (service as any).algodClient = {
-      accountInformation: () => ({ do: async () => rekeyedAccount }),
+      accountInformation: () => accountRequest(async () => rekeyedAccount),
     };
     let indexerCalls = 0;
     (service as any).indexerClient = {
@@ -646,7 +680,7 @@ describe('NetworkService.getAccountRekeyInfo (independent fetch, DR-1)', () => {
         })
     );
     (service as any).algodClient = {
-      accountInformation: () => ({ do: fetch }),
+      accountInformation: () => accountRequest(fetch),
     };
     const pending = service.getAccountRekeyInfo(ADDRESS, true);
     invalidateRekeyStatus();
@@ -670,7 +704,7 @@ describe('NetworkService.getAccountRekeyInfo (independent fetch, DR-1)', () => {
   it('stamps each read at issue; a cache hit returns the same stamp', async () => {
     const { getRekeyObservation } = await import('../rekeyObservation');
     (service as any).algodClient = {
-      accountInformation: () => ({ do: async () => ({}) }),
+      accountInformation: () => accountRequest(async () => ({})),
     };
     const first = await service.getAccountRekeyInfo(ADDRESS, true);
     const cached = await service.getAccountRekeyInfo(ADDRESS, true);
@@ -684,9 +718,10 @@ describe('NetworkService.getAccountRekeyInfo (independent fetch, DR-1)', () => {
   it('an older read landing late never replaces a newer cached answer', async () => {
     const finishers: ((info: object) => void)[] = [];
     (service as any).algodClient = {
-      accountInformation: () => ({
-        do: () => new Promise<object>((resolve) => finishers.push(resolve)),
-      }),
+      accountInformation: () =>
+        accountRequest(
+          () => new Promise<object>((resolve) => finishers.push(resolve))
+        ),
     };
     const older = service.getAccountRekeyInfo(ADDRESS, true, true);
     const newer = service.getAccountRekeyInfo(ADDRESS, true, true);
@@ -715,7 +750,9 @@ describe('NetworkService.getAccountRekeyInfo (independent fetch, DR-1)', () => {
     const voiFetch = jest
       .fn()
       .mockResolvedValue({ authAddr: { publicKey: AUTH_PUBLIC_KEY } });
-    (voi as any).algodClient = { accountInformation: () => ({ do: voiFetch }) };
+    (voi as any).algodClient = {
+      accountInformation: () => accountRequest(voiFetch),
+    };
     expect((await voi.getAccountRekeyInfo(ADDRESS, true)).isRekeyed).toBe(true);
     let finish!: (info: object) => void;
     voiFetch.mockImplementationOnce(
@@ -727,7 +764,7 @@ describe('NetworkService.getAccountRekeyInfo (independent fetch, DR-1)', () => {
     const pending = voi.getAccountRekeyInfo(ADDRESS, true, true);
     const algoFetch = jest.fn().mockResolvedValue({});
     (service as any).algodClient = {
-      accountInformation: () => ({ do: algoFetch }),
+      accountInformation: () => accountRequest(algoFetch),
     };
     expect(await service.getAccountRekeyInfo(ADDRESS, true)).toEqual({
       isRekeyed: false,
@@ -750,7 +787,7 @@ describe('NetworkService.getAccountRekeyInfo (independent fetch, DR-1)', () => {
       .fn()
       .mockResolvedValue({ authAddr: { publicKey: AUTH_PUBLIC_KEY } });
     (service as any).algodClient = {
-      accountInformation: () => ({ do: fetch }),
+      accountInformation: () => accountRequest(fetch),
     };
     try {
       await service.getAccountRekeyInfo(ADDRESS, true);
@@ -782,12 +819,11 @@ describe('NetworkService.getAccountRekeyInfo (independent fetch, DR-1)', () => {
     );
     let accountInfoCalls = 0;
     (service as any).algodClient = {
-      accountInformation: () => ({
-        do: async () => {
+      accountInformation: () =>
+        accountRequest(async () => {
           accountInfoCalls += 1;
           return { authAddr: { publicKey: AUTH_PUBLIC_KEY } };
-        },
-      }),
+        }),
     };
 
     const result = await service.getAccountRekeyInfo(ADDRESS);
@@ -825,7 +861,7 @@ describe('NetworkService rekey lookups are bounded (TASK-440 #7)', () => {
 
   it('a stalled rekey accountInformation rejects at the deadline and caches nothing', async () => {
     (service as any).algodClient = {
-      accountInformation: () => ({ do: never }),
+      accountInformation: () => accountRequest(never),
     };
 
     const pending = service.getAccountRekeyInfo(ADDRESS, true);
@@ -843,9 +879,10 @@ describe('NetworkService rekey lookups are bounded (TASK-440 #7)', () => {
 
   it('a stalled rekey timestamp lookup degrades to rekeyedAt undefined', async () => {
     (service as any).algodClient = {
-      accountInformation: () => ({
-        do: async () => ({ authAddr: { publicKey: AUTH_PUBLIC_KEY } }),
-      }),
+      accountInformation: () =>
+        accountRequest(async () => ({
+          authAddr: { publicKey: AUTH_PUBLIC_KEY },
+        })),
     };
     (service as any).indexerClient = {
       lookupAccountTransactions: () => ({
@@ -866,15 +903,16 @@ describe('NetworkService rekey lookups are bounded (TASK-440 #7)', () => {
   it('getAccountBalance publishes with rekey unavailable when only the rekey fetch stalls', async () => {
     let calls = 0;
     (service as any).algodClient = {
-      accountInformation: () => ({
-        // Call 1 = the balance snapshot; call 2 = rekey's own fetch (DR-1).
-        do: () => {
-          calls += 1;
-          return calls === 1
-            ? Promise.resolve({ amount: 5n, minBalance: 1n, assets: [] })
-            : never();
-        },
-      }),
+      accountInformation: () =>
+        accountRequest(
+          // Call 1 = the balance snapshot; call 2 = rekey's own fetch (DR-1).
+          () => {
+            calls += 1;
+            return calls === 1
+              ? Promise.resolve({ amount: 5n, minBalance: 1n, assets: [] })
+              : never();
+          }
+        ),
     };
 
     const pending = service.getAccountBalance(ADDRESS);

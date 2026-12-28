@@ -233,12 +233,14 @@ function pickUp(phone: 'wallet' | 'signer') {
 const sent: Uint8Array[][] = [];
 const answer = <T,>(value: T) => ({ do: async () => value });
 const node = {
-  accountInformation: (address: string) =>
-    answer(
+  accountInformation: (address: string) => {
+    const account = answer(
       address === sender.addr
         ? { authAddr: algosdk.decodeAddress(airgap.addr) }
         : {}
-    ),
+    );
+    return { ...account, exclude: () => account };
+  },
   getTransactionParams: () => answer(suggestedParams),
   simulateTransactions: () =>
     answer({ txnGroups: [{ txnResults: [{ txnResult: {} }] }] }),

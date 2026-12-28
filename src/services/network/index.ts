@@ -472,8 +472,7 @@ export class NetworkService {
       // Algorand. getAccountRekeyInfo deliberately keeps its OWN independent
       // request (not deduped against this snapshot): its authAddr read feeds
       // canSign/authAddress persisted to wallet metadata and consumed by signing
-      // (DR-1), so it must observe the account's authority on its own fetch,
-      // byte-identical to pre-refactor behavior.
+      // (DR-1), so it must observe the account's authority on its own fetch.
       const accountInfoPromise = this.withTimeout(
         this.algodClient.accountInformation(address).do(),
         'account info'
@@ -1944,10 +1943,11 @@ export class NetworkService {
       // than reusing a snapshot fetched elsewhere (e.g. getAccountBalance's).
       // The authAddr read below feeds canSign / authAddress that get persisted
       // to wallet metadata (DR-1) and consumed by signing, so this must observe
-      // the account's authority on its own request — byte-identical to prior
-      // behavior. Reusing a shared snapshot would change which round-consistent
-      // view the rekey state is read from (e.g. across a rekey confirmation),
-      // so the rekey fetch is intentionally NOT deduped against the balance load.
+      // the account's authority on its own request.
+      // Only the auth address is needed, so the request leaves out the holdings.
+      // Reusing a shared snapshot would change which round-consistent view the
+      // rekey state is read from (e.g. across a rekey confirmation), so the
+      // rekey fetch is intentionally NOT deduped against the balance load.
       // TASK-440 #7: bounded like every other algod read. getAccountBalance
       // awaits this lookup, and a timeout rejects into its `unavailable` rekey
       // state (never "not rekeyed"); nothing is cached on that path.
@@ -1961,7 +1961,7 @@ export class NetworkService {
           this.rekeyInfoCache.set(cacheKey, { info, timestamp: Date.now() });
       };
       const accountInfo = await this.withTimeout(
-        this.algodClient.accountInformation(address).do(),
+        this.algodClient.accountInformation(address).exclude('all').do(),
         'rekey account info'
       );
 

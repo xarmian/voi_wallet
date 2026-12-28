@@ -82,9 +82,11 @@ beforeEach(() => {
   mockWalletAccounts.length = 0;
   mockWalletAccounts.push({ address: SENDER, type: AccountType.STANDARD });
   const { genesisId, genesisHash } = getNetworkConfig(NetworkId.VOI_MAINNET);
+  const readAccount = async () => ({ amount: funds, minBalance, assets: [] });
   (network as any).algodClient = {
     accountInformation: () => ({
-      do: async () => ({ amount: funds, minBalance, assets: [] }),
+      do: readAccount,
+      exclude: () => ({ do: readAccount }),
     }),
     getTransactionParams: () => ({
       do: async () => ({

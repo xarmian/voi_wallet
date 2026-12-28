@@ -40,6 +40,12 @@ interface Probe {
   aborted: () => number;
 }
 
+/** An account request that answers the same with or without `exclude`. */
+const accountRequest = (read: () => Promise<unknown>) => ({
+  do: read,
+  exclude: () => ({ do: read }),
+});
+
 /**
  * Fake algod. `hangs(id)` decides whether getAssetByID(id) never answers (it
  * then only ends when the caller aborts the signal it was handed).
@@ -54,9 +60,12 @@ function makeProbe(
   let maxLive = 0;
   let aborted = 0;
   const algodClient = {
-    accountInformation: () => ({
-      do: async () => ({ amount: 5_000_000n, minBalance: 100_000n, assets }),
-    }),
+    accountInformation: () =>
+      accountRequest(async () => ({
+        amount: 5_000_000n,
+        minBalance: 100_000n,
+        assets,
+      })),
     getAssetByID: (id: number) => ({
       do: (_headers?: unknown, options?: { signal?: AbortSignal }) => {
         started.push(id);
@@ -225,9 +234,12 @@ describe('NetworkService.getAccountBalance: bounded ASA metadata pass (TASK-489)
   type Answer = (id: number, signal?: AbortSignal) => Promise<unknown>;
   const useAlgod = (assets: unknown[], answer: Answer) => {
     (service as any).algodClient = {
-      accountInformation: () => ({
-        do: async () => ({ amount: 5_000_000n, minBalance: 100_000n, assets }),
-      }),
+      accountInformation: () =>
+        accountRequest(async () => ({
+          amount: 5_000_000n,
+          minBalance: 100_000n,
+          assets,
+        })),
       getAssetByID: (id: number) => ({
         do: (_headers?: unknown, options?: { signal?: AbortSignal }) =>
           answer(id, options?.signal),
