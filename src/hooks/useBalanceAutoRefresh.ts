@@ -1,8 +1,7 @@
-import { useEffect, useLayoutEffect, useState } from 'react';
-import { AppState } from 'react-native';
-import { useIsFocused } from '@react-navigation/native';
+import { useLayoutEffect } from 'react';
 import { shouldSkipForOffline } from '@/services/network/offline';
 import { useWalletStore } from '@/store/walletStore';
+import { useScreenActive } from './useScreenActive';
 
 export const BALANCE_POLL_MS = 30_000;
 
@@ -10,19 +9,10 @@ export function useBalanceAutoRefresh(
   accountId: string | undefined,
   enabled: boolean
 ): void {
-  const focused = useIsFocused();
-  const [appState, setAppState] = useState(AppState.currentState);
-
-  useEffect(() => {
-    const subscription = AppState.addEventListener('change', setAppState);
-    return () => subscription.remove();
-  }, []);
+  const active = useScreenActive();
 
   useLayoutEffect(() => {
-    // Only a known background or inactive state pauses polling: the launch
-    // state can read as unknown until the first change event arrives.
-    const paused = appState === 'background' || appState === 'inactive';
-    if (!enabled || !accountId || !focused || paused) return;
+    if (!enabled || !accountId || !active) return;
 
     if (!shouldSkipForOffline('home-refresh')) {
       void useWalletStore.getState().loadAccountBalance(accountId);
@@ -34,5 +24,5 @@ export function useBalanceAutoRefresh(
     }, BALANCE_POLL_MS);
 
     return () => clearInterval(interval);
-  }, [accountId, enabled, focused, appState]);
+  }, [accountId, enabled, active]);
 }

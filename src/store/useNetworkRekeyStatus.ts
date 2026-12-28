@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useStore } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
+import { useScreenActive } from '@/hooks/useScreenActive';
 import {
   currentEntries,
   networkRekeyStatus,
@@ -15,11 +16,14 @@ useNetworkStore.subscribe((state) => {
 });
 
 /**
- * Only the requested address is fetched, after its initial frame. An answer
- * that expires stays until its re-read settles, so what it shows does not go
- * away and come back. An invalidation or another address drops it at once.
+ * Only the requested address is fetched, after its initial frame and only
+ * while its screen is in view: what expired meanwhile is read on return. An
+ * answer that expires stays until its re-read settles, so what it shows does
+ * not go away and come back. An invalidation or another address drops it at
+ * once.
  */
 export function useNetworkRekeyStatus(address: string) {
+  const active = useScreenActive();
   const networks = useStore(
     networkRekeyStatus.store,
     (state) => state.networks
@@ -43,6 +47,7 @@ export function useNetworkRekeyStatus(address: string) {
     setState(current);
   }
   useEffect(() => {
+    if (!active) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const frame = requestAnimationFrame(() => {
       timer = setTimeout(() => {
@@ -53,6 +58,6 @@ export function useNetworkRekeyStatus(address: string) {
       cancelAnimationFrame(frame);
       clearTimeout(timer);
     };
-  }, [address, networks, entries]);
+  }, [active, address, networks, entries]);
   return current.result;
 }

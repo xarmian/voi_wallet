@@ -676,6 +676,31 @@ it('brings the claims banner back after a switch away and back', async () => {
   expect(view.getByText('claims-banner')).toBeTruthy();
 });
 
+it('asks for claims only on a network with claims', async () => {
+  const pullToRefresh = async (view: Awaited<ReturnType<typeof render>>) => {
+    const [scrollHost] = view.container.queryAll(
+      (node) =>
+        typeof node.props.refreshControl?.props?.onRefresh === 'function'
+    );
+    await act(async () => {
+      await scrollHost.props.refreshControl.props.onRefresh();
+    });
+  };
+  useNetworkStore.setState({ currentNetwork: ALGO as NetworkId });
+  const onAlgorand = await render(<HomeScreen />);
+  await flush();
+  await pullToRefresh(onAlgorand);
+  expect(mockGetApprovals).not.toHaveBeenCalled();
+  await onAlgorand.unmount();
+
+  useNetworkStore.setState({ currentNetwork: VOI as NetworkId });
+  const onVoi = await render(<HomeScreen />);
+  await flush();
+  mockGetApprovals.mockClear();
+  await pullToRefresh(onVoi);
+  expect(mockGetApprovals).toHaveBeenCalledWith(account.address);
+});
+
 describe('the total across networks', () => {
   it('tracks the first Algorand price from the wallet while waiting for empty Voi', async () => {
     const realHook = jest.requireActual<
