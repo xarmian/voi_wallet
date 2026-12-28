@@ -63,7 +63,7 @@ let service: NetworkService;
 let getAssetByID: jest.SpyInstance;
 
 beforeEach(() => {
-  mockRefreshAllBalances.mockClear();
+  mockRefreshAllBalances.mockReset();
   service = NetworkService.getInstance(networkId);
   // Keep real searchAssets/getAssetInfo so both response shapes cross the
   // service boundary, while all node and indexer requests stay mocked.
@@ -97,9 +97,12 @@ function mockSdkAsset(decimals: number) {
   });
 }
 
-async function search(query: string) {
+async function search(
+  query: string,
+  { onClose = jest.fn(), onSuccess = jest.fn() } = {}
+) {
   const view = await render(
-    <AssetOptInModal visible onClose={jest.fn()} onSuccess={jest.fn()} />
+    <AssetOptInModal visible onClose={onClose} onSuccess={onSuccess} />
   );
   await fireEvent.changeText(
     view.getByPlaceholderText('Enter Asset ID or name'),
@@ -221,7 +224,6 @@ it('has no network picker: it searches and opts in on the active network', async
     undefined
   );
   expect(service.waitForConfirmation).toHaveBeenCalledWith('TXID', 4);
-  expect(mockRefreshAllBalances).toHaveBeenCalledWith({ force: true });
 });
 
 it('an opt-in confirmed on submission is not waited for again', async () => {
@@ -231,7 +233,25 @@ it('an opt-in confirmed on submission is not waited for again', async () => {
   await fireEvent.press(view.getByRole('button', { name: 'Opt In' }));
   await fireEvent.press(view.getByText('Authenticate'));
   expect(service.waitForConfirmation).not.toHaveBeenCalled();
-  expect(mockRefreshAllBalances).toHaveBeenCalledWith({ force: true });
+  expect(Alert.alert).toHaveBeenCalledWith(
+    'Success',
+    'Successfully opted into USD Coin'
+  );
+});
+
+it('says Success without waiting for a balance refresh', async () => {
+  mockRefreshAllBalances.mockReturnValue(new Promise(() => {}));
+  mockSdkAsset(0);
+  const onClose = jest.fn();
+  const onSuccess = jest.fn();
+  const view = await search('31566704', { onClose, onSuccess });
+  await fireEvent.press(view.getByText('USD Coin'));
+  await fireEvent.press(view.getByRole('button', { name: 'Opt In' }));
+  // Not awaited: fireEvent.press waits for the handler's promise, which would
+  // never settle if the handler waited for the refresh.
+  await act(async () => void fireEvent.press(view.getByText('Authenticate')));
+  expect(onSuccess).toHaveBeenCalledTimes(1);
+  expect(onClose).toHaveBeenCalledTimes(1);
   expect(Alert.alert).toHaveBeenCalledWith(
     'Success',
     'Successfully opted into USD Coin'
