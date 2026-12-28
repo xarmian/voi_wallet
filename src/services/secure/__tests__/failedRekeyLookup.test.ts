@@ -75,7 +75,12 @@ function setup(type: AccountType): string {
   };
   network.rekeyInfoCache.clear();
   readAccount = jest.fn();
-  network.algodClient = { accountInformation: () => ({ do: readAccount }) };
+  network.algodClient = {
+    accountInformation: () => ({
+      do: readAccount,
+      exclude: () => ({ do: readAccount }),
+    }),
+  };
   return addr;
 }
 

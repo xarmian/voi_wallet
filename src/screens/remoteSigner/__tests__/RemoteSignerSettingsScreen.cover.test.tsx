@@ -40,17 +40,22 @@ jest.mock('@/store/remoteSignerStore', () => ({
   usePairedSignersArray: () => [],
 }));
 const mockAccounts: never[] = [];
+let mockWalletAccounts: { id: string }[] = mockAccounts;
+let mockHookAccounts: unknown;
 const mockWalletState = {
   refresh: jest.fn(),
   wallet: { accounts: [] as { type: AccountType }[] },
 };
 jest.mock('@/store/walletStore', () => ({
-  useAccounts: () => mockAccounts,
+  useAccounts: () => mockWalletAccounts,
   useWalletStore: (selector: (state: typeof mockWalletState) => unknown) =>
     selector(mockWalletState),
 }));
 jest.mock('@/hooks/useOwnKeyAccounts', () => ({
-  useOwnKeyAccounts: () => mockAccounts,
+  useOwnKeyAccounts: (accounts: unknown) => {
+    mockHookAccounts = accounts;
+    return mockAccounts;
+  },
 }));
 jest.mock('@/services/wallet/ownKeyCustody', () => ({
   filterTransferableAccounts: jest.fn(),
@@ -79,6 +84,8 @@ beforeEach(() => {
   mockModalVisible = undefined;
   mockAppMode = 'wallet';
   mockSignerConfig = null;
+  mockWalletAccounts = mockAccounts;
+  mockHookAccounts = undefined;
   mockWalletState.wallet.accounts = [];
   mockInitializeSignerConfig.mockResolvedValue(undefined);
   mockSetAppMode.mockResolvedValue(undefined);
@@ -166,6 +173,17 @@ it('REGRESSION: pending setup survives cover transitions and finishes exactly on
   expect(view.queryByText('Set Up Signer Mode')).toBeNull();
   expect(mockInitializeSignerConfig).toHaveBeenCalledTimes(1);
   expect(mockSetAppMode).toHaveBeenCalledTimes(1);
+});
+
+it('checks which accounts can be transferred in wallet mode only', async () => {
+  mockWalletAccounts = [{ id: 'held' }];
+  mockAppMode = 'signer';
+  await render(<RemoteSignerSettingsScreen />);
+  expect(mockHookAccounts).toEqual([]);
+  await cleanup();
+  mockAppMode = 'wallet';
+  await render(<RemoteSignerSettingsScreen />);
+  expect(mockHookAccounts).toBe(mockWalletAccounts);
 });
 
 describe('post-quantum mode-switch notice', () => {

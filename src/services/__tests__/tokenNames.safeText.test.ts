@@ -59,13 +59,15 @@ describe('ASA names and unit names from algod are safe text', () => {
     jest
       .spyOn(AlgorandPriceService, 'getAssetPrices')
       .mockResolvedValue(new Map<number, number>());
+    const readAccount = async () => ({
+      amount: 1_000_000n,
+      minBalance: 100_000n,
+      assets: [{ assetId: 77n, amount: 5n }],
+    });
     (service as any).algodClient = {
       accountInformation: () => ({
-        do: async () => ({
-          amount: 1_000_000n,
-          minBalance: 100_000n,
-          assets: [{ assetId: 77n, amount: 5n }],
-        }),
+        do: readAccount,
+        exclude: () => ({ do: readAccount }),
       }),
       getAssetByID: () => ({
         do: async () => ({ params: { decimals: 0, ...params } }),
