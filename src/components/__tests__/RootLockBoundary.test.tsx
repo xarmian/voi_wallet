@@ -6,6 +6,7 @@ import React, {
 import {
   AppState,
   BackHandler,
+  Platform,
   StyleSheet,
   Text as MockText,
   Text,
@@ -209,6 +210,22 @@ it('DEFECT children retain their instance and all four hiding props apply only w
     );
   }
   expect(mockMounts).toBe(2);
+});
+it('keeps keyboard focus off the covered content on Android', async () => {
+  const os = jest.replaceProperty(Platform, 'OS', 'android');
+  const nav = navigation();
+  const view = await render(tree(nav));
+  const display = () => StyleSheet.flatten(content(view).props.style)?.display;
+  for (const locked of [true, false, true]) {
+    auth = { ...unlocked, isLocked: locked, isAuthenticated: !locked };
+    await view.rerender(tree(nav));
+    expect(display()).toBe(locked ? 'none' : undefined);
+    expect(mockChildMounts).toBe(1);
+  }
+  os.replaceValue('ios');
+  await view.rerender(tree(nav));
+  expect(view.queryAllByTestId('lock')).toHaveLength(1);
+  expect(display()).not.toBe('none');
 });
 it('DEFECT S2 waits uncovered, then a move away from SecuritySetup is sent back to it with no lock screen', async () => {
   auth = {

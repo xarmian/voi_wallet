@@ -7,6 +7,7 @@ import React, {
 } from 'react';
 import {
   BackHandler,
+  Platform,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -165,7 +166,14 @@ export default function RootLockBoundary({
   return (
     <View style={styles.container}>
       <View
-        style={[styles.content, covered && styles.hidden]}
+        // A view with display none is INVISIBLE on Android: it loses keyboard
+        // focus, and Tab and the arrow keys pass it by. React Native leaves its
+        // children's layout alone meanwhile, so scroll positions stay.
+        style={[
+          styles.content,
+          covered && styles.hidden,
+          covered && Platform.OS === 'android' && styles.unfocusable,
+        ]}
         pointerEvents={covered ? 'none' : undefined}
         accessibilityElementsHidden={covered}
         importantForAccessibility={covered ? 'no-hide-descendants' : undefined}
@@ -190,6 +198,7 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   content: { flex: 1 },
   hidden: { opacity: 0 },
+  unfocusable: { display: 'none' },
   lockOverlay: { ...StyleSheet.absoluteFill, zIndex: 1000 },
   finishSetup: {
     ...StyleSheet.absoluteFill,
