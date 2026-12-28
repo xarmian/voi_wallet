@@ -127,17 +127,25 @@ type AlgodAccountInfo = Awaited<
   ReturnType<ReturnType<algosdk.Algodv2['accountInformation']>['do']>
 >;
 
-// Max concurrent algod getAssetByID lookups when resolving ASA metadata for a
-// balance load. Bounded (not unbounded Promise.all) so an account holding many
-// ASAs can't fan out and rate-limit the node.
+// Max concurrent algod getAssetByID lookups when resolving the ASA metadata that
+// pages did not give a balance load. Bounded (not unbounded Promise.all) so an
+// account holding many ASAs can't fan out and rate-limit the node.
 const ASSET_METADATA_CONCURRENCY = 8;
 
+// Holdings per page of details: the most a node gives in one request.
+const ASSET_METADATA_PAGE_SIZE = 1_000;
+
+// For all pages of one load together. Half the budget, so that a node that is
+// slow with pages, or never ends them, leaves time for lookups on every load.
+const ASSET_METADATA_PAGES_BUDGET_MS = 10_000;
+
 // Total wall-clock budget for the ASA metadata pass of ONE balance load
-// (TASK-489). Past it the in-flight lookups are aborted, nothing more is
-// dispatched, and the balance publishes with every still-unresolved asset
-// omitted and counted, exactly as a failed lookup already is. Whatever did
-// resolve is cached, so each refresh gets further. Longer than one request
-// timeout (REQUEST_TIMEOUT_MS) so a single slow lookup is not cut short by it.
+// (TASK-489), pages and lookups together. Past it the in-flight requests are
+// aborted, nothing more is dispatched, and the balance publishes with every
+// still-unresolved asset omitted and counted, exactly as a failed lookup already
+// is. Whatever did resolve is cached, so each refresh gets further. Longer than
+// one request timeout (REQUEST_TIMEOUT_MS) so a single slow lookup is not cut
+// short by it.
 const ASSET_METADATA_BUDGET_MS = 20_000;
 
 // The wait before a load's second partial balance, and before its first one while
@@ -585,19 +593,116 @@ export class NetworkService {
         }, partialWait);
       };
 
-      // Resolve a holding whose params are not cached: fetch them and populate
-      // this network's cache, or leave it null to omit it.
-      //
-      // Lookups are bounded in time and in LIVE requests (TASK-489): each one
-      // carries an AbortController (a timed-out lookup is aborted, not left
-      // running), and one budget timer, started by the first cache miss, aborts
-      // whatever is still in flight and stops further dispatch.
+      // Pages and lookups are bounded in time and in LIVE requests (TASK-489):
+      // each one carries an AbortController (a timed-out request is aborted, not
+      // left running), and one budget timer, started by the first request,
+      // aborts whatever is still in flight and stops further dispatch.
       const liveLookups = new Set<AbortController>();
       let metadataBudgetSpent = false;
       let metadataBudgetTimer: ReturnType<typeof setTimeout> | undefined;
       let omittedForBudget = 0;
       let learned = false;
+      const startMetadataBudget = () => {
+        metadataBudgetTimer ??= setTimeout(() => {
+          metadataBudgetSpent = true;
+          for (const lookup of liveLookups) lookup.abort();
+        }, ASSET_METADATA_BUDGET_MS);
+      };
 
+      // Only trust a genuine finite non-negative integer decimals. A real
+      // 0-decimals ASA returns a DEFINED 0 (preserved), but a fulfilled-yet-
+      // malformed response with undefined/invalid decimals must be treated
+      // as unresolved — do NOT cache a fabricated 0, which would inflate the
+      // displayed balance by 10^N (same financial-correctness class as
+      // TASK-52).
+      const learnHolding = (
+        asset: (typeof accountAssets)[number],
+        details:
+          { decimals?: unknown; name?: string; unitName?: string } | undefined
+      ): AssetBalance | null => {
+        const decimals = this.normalizeDecimals(details?.decimals);
+        if (decimals === null) return null;
+        const params = {
+          decimals,
+          name: safeAssetText(details?.name),
+          unitName: safeAssetText(details?.unitName),
+        };
+        if (!wipedSince(epoch)) {
+          this.assetParamsCache.set(String(asset.assetId), params);
+          learned = true;
+        }
+        return {
+          assetId: Number(asset.assetId),
+          amount: asset.amount,
+          decimals: params.decimals,
+          name: params.name,
+          unitName: params.unitName,
+          assetType: 'asa',
+        };
+      };
+
+      const missingIndexes = () =>
+        [...resolvedHoldings.keys()].filter(
+          (index) => resolvedHoldings[index] === null
+        );
+
+      // Only the details come from a page: what is held, and how much, stays as
+      // the account read gave it. Whatever the pages leave out is looked up.
+      const readDetailsInPages = async (): Promise<void> => {
+        const missingById = new Map(
+          missingIndexes().map((index) => [
+            String(accountAssets[index].assetId),
+            index,
+          ])
+        );
+        startMetadataBudget();
+        const pagesEnd = Date.now() + ASSET_METADATA_PAGES_BUDGET_MS;
+        let nextToken: string | undefined;
+        do {
+          const pageRead = new AbortController();
+          liveLookups.add(pageRead);
+          try {
+            const request = this.algodClient
+              .accountAssetsInformation(address)
+              .limit(ASSET_METADATA_PAGE_SIZE);
+            const page = await this.withTimeout(
+              (nextToken ? request.next(nextToken) : request).do(undefined, {
+                signal: pageRead.signal,
+              }),
+              'asset details page',
+              pagesEnd - Date.now()
+            );
+            const holdings = page.assetHoldings ?? [];
+            const missingBefore = missingById.size;
+            for (const { assetHolding, assetParams } of holdings) {
+              const id = String(assetHolding.assetId);
+              const index = missingById.get(id);
+              if (index === undefined) continue;
+              const holding = learnHolding(accountAssets[index], assetParams);
+              if (!holding) continue;
+              resolvedHoldings[index] = holding;
+              missingById.delete(id);
+            }
+            if (missingById.size < missingBefore) schedulePartial();
+            nextToken =
+              holdings.length > 0 && page.nextToken !== nextToken
+                ? page.nextToken
+                : undefined;
+          } catch (error) {
+            console.warn(
+              'Failed to read asset details in pages:',
+              redactError(error)
+            );
+            return;
+          } finally {
+            pageRead.abort();
+            liveLookups.delete(pageRead);
+          }
+        } while (nextToken && missingById.size > 0 && Date.now() < pagesEnd);
+      };
+
+      // Resolve a holding whose params are not cached: fetch them and populate
+      // this network's cache, or leave it null to omit it.
       const resolveAssetBalance = async (
         asset: (typeof accountAssets)[number]
       ): Promise<ResolvedHolding> => {
@@ -611,10 +716,7 @@ export class NetworkService {
           omittedForBudget += 1;
           return null;
         }
-        metadataBudgetTimer ??= setTimeout(() => {
-          metadataBudgetSpent = true;
-          for (const lookup of liveLookups) lookup.abort();
-        }, ASSET_METADATA_BUDGET_MS);
+        startMetadataBudget();
 
         const lookup = new AbortController();
         liveLookups.add(lookup);
@@ -625,38 +727,14 @@ export class NetworkService {
               .do(undefined, { signal: lookup.signal }),
             `asset ${assetId}`
           );
-          // Only trust a genuine finite non-negative integer decimals. A real
-          // 0-decimals ASA returns a DEFINED 0 (preserved), but a fulfilled-yet-
-          // malformed response with undefined/invalid decimals must be treated
-          // as unresolved — omit the asset and do NOT cache a fabricated 0,
-          // which would inflate the displayed balance by 10^N (same
-          // financial-correctness class as TASK-52). This mirrors the rejection
-          // branch below: an unusable response resolves to null.
-          const decimals = this.normalizeDecimals(assetInfo.params?.decimals);
-          if (decimals === null) {
+          const holding = learnHolding(asset, assetInfo.params);
+          if (!holding) {
             console.warn(
               `Omitting asset ${asset.assetId}: algod returned no usable decimals`,
               assetInfo.params?.decimals
             );
-            return null;
           }
-          const params = {
-            decimals,
-            name: safeAssetText(assetInfo.params?.name),
-            unitName: safeAssetText(assetInfo.params?.unitName),
-          };
-          if (!wipedSince(epoch)) {
-            this.assetParamsCache.set(String(asset.assetId), params);
-            learned = true;
-          }
-          return {
-            assetId,
-            amount: asset.amount,
-            decimals: params.decimals,
-            name: params.name,
-            unitName: params.unitName,
-            assetType: 'asa',
-          };
+          return holding;
         } catch (assetError) {
           console.warn(
             `Failed to fetch asset info for ${asset.assetId}:`,
@@ -675,16 +753,15 @@ export class NetworkService {
         }
       };
 
-      // Resolve the rest with a pool of ASSET_METADATA_CONCURRENCY workers so
+      // Resolve what is missing: in pages first when that takes fewer requests
+      // in a row, then with a pool of ASSET_METADATA_CONCURRENCY workers so
       // lookups run in parallel without fanning out to all N at once
       // (which could rate-limit the node). Each holding is isolated — a
       // rejected lookup resolves to null and only omits that one asset — and
       // output order matches the holdings order. Because every lookup is
       // aborted when it times out or the budget runs out, the cap holds for
       // LIVE requests, not just dispatches.
-      const missing = [...resolvedHoldings.keys()].filter(
-        (index) => resolvedHoldings[index] === null
-      );
+      let missing = missingIndexes();
       let nextMissing = 0;
       const worker = async (): Promise<void> => {
         while (nextMissing < missing.length) {
@@ -712,6 +789,13 @@ export class NetworkService {
       }
       try {
         try {
+          if (
+            Math.ceil(accountAssets.length / ASSET_METADATA_PAGE_SIZE) <
+            Math.ceil(missing.length / ASSET_METADATA_CONCURRENCY)
+          ) {
+            await readDetailsInPages();
+            missing = missingIndexes();
+          }
           await Promise.all(
             Array.from(
               { length: Math.min(ASSET_METADATA_CONCURRENCY, missing.length) },

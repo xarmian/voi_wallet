@@ -73,6 +73,30 @@ function makeAssets(count: number, startId = 1000) {
   }));
 }
 
+/** Add a paged holdings read to a mock algod client; returns the requests. */
+function addPages(algodClient: any, answer: (token?: string) => Promise<any>) {
+  const requests: { limit?: number; token?: string }[] = [];
+  algodClient.accountAssetsInformation = () => {
+    const request: { limit?: number; token?: string } = {};
+    const builder = {
+      limit: (limit: number) => {
+        request.limit = limit;
+        return builder;
+      },
+      next: (token: string) => {
+        request.token = token;
+        return builder;
+      },
+      do: () => {
+        requests.push(request);
+        return answer(request.token);
+      },
+    };
+    return builder;
+  };
+  return requests;
+}
+
 describe('NetworkService.getAccountBalance (batch + dedupe, TASK-46)', () => {
   let service: NetworkService;
 
@@ -431,6 +455,95 @@ describe('NetworkService.getAccountBalance (batch + dedupe, TASK-46)', () => {
     expect(
       (service as any).assetParamsCache.get(String(zeroDecId))?.decimals
     ).toBe(0);
+  });
+
+  it('reads the details of many unknown assets in pages, not one by one', async () => {
+    const assets = makeAssets(20);
+    const probe = makeAlgodProbe({ amount: 1n, minBalance: 1n, assets });
+    // Another order and other amounts than the account read.
+    const holdings = [...assets].reverse().map(({ assetId }) => ({
+      assetHolding: { assetId, amount: 9n, isFrozen: false },
+      assetParams: { decimals: 2, name: `Paged ${assetId}`, unitName: 'PG' },
+    }));
+    const requests = addPages(probe.algodClient, async (token) =>
+      token === undefined
+        ? { assetHoldings: holdings.slice(0, 12), nextToken: 'second' }
+        : { assetHoldings: holdings.slice(12) }
+    );
+    (service as any).algodClient = probe.algodClient;
+
+    const result = await service.getAccountBalance(ADDRESS);
+
+    expect(requests).toEqual([
+      { limit: 1000 },
+      { limit: 1000, token: 'second' },
+    ]);
+    expect(probe.getAssetByIDIds()).toEqual([]);
+    expect(
+      result.assets.map(({ assetId, amount, decimals, name, unitName }) => ({
+        assetId,
+        amount,
+        decimals,
+        name,
+        unitName,
+      }))
+    ).toEqual(
+      assets.map(({ assetId, amount }) => ({
+        assetId: Number(assetId),
+        amount,
+        decimals: 2,
+        name: `Paged ${assetId}`,
+        unitName: 'PG',
+      }))
+    );
+
+    const again = await service.getAccountBalance(ADDRESS);
+    expect(again.assets).toHaveLength(20);
+    expect(requests).toHaveLength(2);
+    expect(probe.getAssetByIDIds()).toEqual([]);
+  });
+
+  it('looks up one by one what the pages do not give', async () => {
+    const assets = makeAssets(20);
+    const probe = makeAlgodProbe({ amount: 1n, minBalance: 1n, assets });
+    const withoutParams = 1003;
+    const unusableDecimals = 1005;
+    const paramsOf = (id: number) => {
+      if (id === withoutParams) return undefined;
+      if (id === unusableDecimals) return { decimals: -1, name: 'Unusable' };
+      return { decimals: 2, name: `Paged ${id}` };
+    };
+    const requests = addPages(probe.algodClient, async (token) => {
+      if (token !== undefined) throw new Error('page 503');
+      return {
+        assetHoldings: assets.slice(0, 10).map(({ assetId, amount }) => ({
+          assetHolding: { assetId, amount, isFrozen: false },
+          assetParams: paramsOf(Number(assetId)),
+        })),
+        nextToken: 'second',
+      };
+    });
+    (service as any).algodClient = probe.algodClient;
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const result = await service.getAccountBalance(ADDRESS);
+
+    const lookedUp = [
+      withoutParams,
+      unusableDecimals,
+      ...assets.slice(10).map(({ assetId }) => Number(assetId)),
+    ];
+    expect(requests).toHaveLength(2);
+    expect(probe.getAssetByIDIds()).toEqual(lookedUp);
+    // The pages say 2 decimals, the lookups 6.
+    expect(
+      result.assets.map(({ assetId, decimals }) => [assetId, decimals])
+    ).toEqual(
+      assets.map(({ assetId }) => [
+        Number(assetId),
+        lookedUp.includes(Number(assetId)) ? 6 : 2,
+      ])
+    );
   });
 });
 
