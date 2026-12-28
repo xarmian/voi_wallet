@@ -610,7 +610,7 @@ export function TransferToAirgapFlow({
               <Text
                 style={[styles.instructionStep, { color: theme.colors.text }]}
               >
-                2. Tap &quot;Import from Online Wallet&quot;
+                2. Tap &quot;Import from Wallet&quot;
               </Text>
               <Text
                 style={[styles.instructionStep, { color: theme.colors.text }]}

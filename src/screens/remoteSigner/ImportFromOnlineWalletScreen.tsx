@@ -475,7 +475,7 @@ export default function ImportFromOnlineWalletScreen() {
                 />
               </View>
 
-              <Text style={styles.title}>Import from Online Wallet</Text>
+              <Text style={styles.title}>Import from Wallet</Text>
 
               <NoticeSurface tone="warning" style={styles.warningBox}>
                 <Ionicons
