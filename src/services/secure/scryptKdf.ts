@@ -130,8 +130,14 @@ function callNative(
           maxmem: params.maxmem ?? DEFAULT_MAXMEM,
         },
         (err, derivedKey) => {
-          if (err) reject(err);
-          else resolve(Uint8Array.from(derivedKey));
+          if (err) {
+            reject(err);
+            return;
+          }
+          const copy = Uint8Array.from(derivedKey);
+          // The caller can wipe only its copy; this buffer holds the key too.
+          derivedKey.fill(0);
+          resolve(copy);
         }
       );
     } catch (syncErr) {
