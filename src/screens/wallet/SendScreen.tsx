@@ -1858,8 +1858,9 @@ function SendForm() {
                       styles.amountInput,
                       {
                         ...amountFit,
-                        letterSpacing:
-                          (-1.5 * amountFit.fontSize) / displaySize,
+                        // Not tightened: iOS reuses the native field and would
+                        // carry the spacing over to fields opened later.
+                        letterSpacing: 0,
                       },
                       amountError && styles.textInputError,
                     ]}

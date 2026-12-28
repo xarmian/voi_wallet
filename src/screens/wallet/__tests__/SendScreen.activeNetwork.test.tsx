@@ -2006,13 +2006,13 @@ describe('options from the active account balance', () => {
         const { fontSize, letterSpacing } = StyleSheet.flatten(
           input.props.style
         );
-        return { size: fontSize, spacing: letterSpacing / fontSize };
+        return { size: fontSize, spacing: letterSpacing };
       };
       const layout = (width: number) => ({
         nativeEvent: { layout: { x: 0, y: 0, width, height: 80 } },
       });
       const display = drawn();
-      expect(display).toEqual({ size: 48, spacing: -1.5 / 48 });
+      expect(display).toEqual({ size: 48, spacing: 0 });
 
       await fireEvent(row, 'layout', layout(337));
       expect(drawn()).toEqual(display);
@@ -2020,7 +2020,7 @@ describe('options from the active account balance', () => {
       // Empty, the field shows its placeholder.
       const placeholder = drawn();
       expect(placeholder.size).toBeLessThan(48);
-      expect(placeholder.spacing).toBeCloseTo(display.spacing, 5);
+      expect(placeholder.spacing).toBe(0);
 
       await fireEvent.changeText(input, '1');
       expect(drawn()).toEqual(display);

@@ -682,6 +682,9 @@ const createStyles = (theme: Theme) =>
     },
     amountInput: {
       ...theme.typography.heading1,
+      // Not the heading's: iOS reuses the native field and would carry the
+      // spacing over to fields opened later.
+      letterSpacing: 0,
       color: theme.colors.text,
       flex: 1,
       minHeight: 56,
