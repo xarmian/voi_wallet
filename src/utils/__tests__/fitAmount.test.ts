@@ -4,10 +4,9 @@ const DISPLAY = 48;
 // A 337 pt row, its 8 pt gap and a 118 pt unit.
 const ROOM = 337 - 8 - 118;
 
-// The widths of the bold iOS system font at its widest, with letter spacing.
+// The widths of the bold iOS system font at its widest.
 const drawnWidth = (text: string, size: number) =>
-  size *
-  [...text].reduce((sum, c) => sum + (c === '.' ? 0.348 : 0.694) - 1.5 / 48, 0);
+  size * [...text].reduce((sum, c) => sum + (c === '.' ? 0.348 : 0.694), 0);
 
 describe('fitAmount', () => {
   it.each([1, 1.5, 2])(

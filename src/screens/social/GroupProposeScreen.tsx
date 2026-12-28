@@ -428,7 +428,7 @@ function Propose({ group, address, ready }: GroupProps) {
                 )}
                 <Text style={styles.name}>Amount</Text>
                 <TextInput
-                  style={[styles.input, styles.amount]}
+                  style={[styles.input, styles.amount, styles.amountInput]}
                   accessibilityLabel="Amount"
                   keyboardType="decimal-pad"
                   value={amount}
@@ -473,6 +473,9 @@ function Propose({ group, address, ready }: GroupProps) {
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
     ...groupStyles(theme),
+    // Not the heading's: iOS reuses the native field and would carry the
+    // spacing over to fields opened later.
+    amountInput: { letterSpacing: 0 },
     footer: {
       borderTopWidth: StyleSheet.hairlineWidth,
       borderTopColor: theme.colors.border,

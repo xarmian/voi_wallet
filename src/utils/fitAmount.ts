@@ -2,7 +2,7 @@
  * The widest digit and the point of the bold iOS system font as fractions of
  * the font size, rounded up.
  */
-const DIGIT_WIDTH = 0.68;
+const DIGIT_WIDTH = 0.7;
 const POINT_WIDTH = 0.35;
 
 /** Room for the field's border, its default padding and the cursor. */
