@@ -892,7 +892,18 @@ export default function LockScreen({
 
         {!isPassphrase && renderPinDots()}
 
-        {authState.biometricEnabled && !isLocked && (
+        {isLocked && (
+          <View style={styles.lockoutContainer}>
+            <Text style={styles.lockoutText}>
+              Too many wrong tries, so {secretNoun} entry is paused.
+            </Text>
+            <Text style={styles.lockoutCountdown}>
+              Try again in {formatCountdown(lockRemainingMs)}
+            </Text>
+          </View>
+        )}
+
+        {authState.biometricEnabled && (
           <TouchableOpacity
             style={styles.biometricButton}
             onPress={() => promptBiometric(true)}
@@ -908,26 +919,16 @@ export default function LockScreen({
 
         {isPassphrase ? renderPassphraseInput() : renderKeypad()}
 
-        {isLocked ? (
-          <View style={styles.lockoutContainer}>
-            <Text style={styles.lockoutText}>
-              {SECURITY_MESSAGES.PIN_ATTEMPTS_EXCEEDED}
-            </Text>
-            <Text style={styles.lockoutCountdown}>
-              Try again in {formatCountdown(lockRemainingMs)}
-            </Text>
-          </View>
-        ) : (
+        {!isLocked &&
           throttle.attemptsRemaining < SECURITY_CONFIG.PIN_ATTEMPT_LIMIT &&
           throttle.attemptsRemaining > 0 && (
-            <View style={styles.lockoutContainer}>
+            <View style={styles.attemptsContainer}>
               <Text style={styles.lockoutText}>
                 {throttle.attemptsRemaining} attempt
                 {throttle.attemptsRemaining === 1 ? '' : 's'} remaining
               </Text>
             </View>
-          )
-        )}
+          )}
 
         {showReset && (
           <View style={styles.resetContainer}>
@@ -1059,6 +1060,10 @@ const createStyles = (theme: Theme) =>
       flexShrink: 1,
     },
     lockoutContainer: {
+      marginVertical: theme.spacing.sm,
+      paddingHorizontal: theme.spacing.sm,
+    },
+    attemptsContainer: {
       marginTop: theme.spacing.sm,
       paddingHorizontal: theme.spacing.sm,
     },
