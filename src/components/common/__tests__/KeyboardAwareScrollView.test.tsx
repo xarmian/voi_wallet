@@ -469,7 +469,7 @@ it('bounds the Android tab scroll viewport at the keyboard even for the last fie
     });
   });
   try {
-    expect(frame).toHaveStyle({ height: 380, flex: 0 });
+    expect(frame).toHaveStyle({ flex: 1, paddingBottom: 320 });
     expect(view.getByTestId('form').props.enableOnAndroid).toBe(false);
     expect(view.getByPlaceholderText('Notes')).toBeTruthy();
   } finally {
@@ -477,7 +477,7 @@ it('bounds the Android tab scroll viewport at the keyboard even for the last fie
       DeviceEventEmitter.emit('keyboardDidHide', {});
     });
   }
-  expect(frame).toHaveStyle({ flex: 1 });
+  expect(frame).toHaveStyle({ flex: 1, paddingBottom: 0 });
 });
 
 it.each([
@@ -549,11 +549,10 @@ describe.each(['ios', 'android'] as const)('footer on %s', (os) => {
     });
     try {
       const scroll = view.getByTestId('form');
+      expect(frame).toHaveStyle({ flex: 1, paddingBottom: 320 });
       if (ios) {
-        expect(frame).toHaveStyle({ paddingBottom: 320 });
         expect(scroll.props.contentInset).toEqual({ bottom: 0 });
       } else {
-        expect(frame).toHaveStyle({ height: 380, flex: 0 });
         expect(scroll.props.enableOnAndroid).toBe(false);
       }
       expect(frame).toContainElement(view.getByTestId('f'));
