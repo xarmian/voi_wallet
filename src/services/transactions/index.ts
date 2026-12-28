@@ -1100,9 +1100,15 @@ export class TransactionService {
     }
   }
 
+  /**
+   * `cost` is the cost of a contract token or NFT transfer when the caller is
+   * already reading it. It must be for this same transfer and read fresh for
+   * this send. Without it the cost is read here.
+   */
   static async validateTransaction(
     params: TransactionParams,
-    account: Pick<WalletAccount, 'address' | 'type'>
+    account: Pick<WalletAccount, 'address' | 'type'>,
+    cost?: Promise<{ total: number | bigint }>
   ): Promise<string[]> {
     const errors: string[] = [];
 
@@ -1202,14 +1208,14 @@ export class TransactionService {
 
         // Check if account has enough VOI for fees (and potentially MBR)
         try {
-          const costEstimate =
-            await Arc200TransactionService.estimateArc200TransferCost({
+          const costEstimate = await (cost ??
+            Arc200TransactionService.estimateArc200TransferCost({
               from: params.from,
               to: params.to,
               amount: params.amount,
               contractId: params.contractId || 0,
               networkId: params.networkId,
-            });
+            }));
 
           TransactionService.appendNativeCostErrors(
             errors,
@@ -1244,14 +1250,14 @@ export class TransactionService {
         // Check if account has enough VOI for fees (and potentially MBR)
         try {
           if (params.contractId && params.tokenId) {
-            const costEstimate =
-              await Arc72TransactionService.estimateArc72TransferCost({
+            const costEstimate = await (cost ??
+              Arc72TransactionService.estimateArc72TransferCost({
                 from: params.from,
                 to: params.to,
                 tokenId: params.tokenId,
                 contractId: params.contractId,
                 networkId: params.networkId,
-              });
+              }));
 
             TransactionService.appendNativeCostErrors(
               errors,

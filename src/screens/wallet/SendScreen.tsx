@@ -167,6 +167,8 @@ function nftAsset(nft: NFTToken) {
       };
 }
 
+const TOKEN_PREVIEW_DELAY_MS = 300;
+
 /**
  * Validates `transfer` and prices the fee its confirmation shows, which the
  * form's estimate can't be: it may still be running, or be for an earlier state
@@ -180,16 +182,18 @@ async function validateAndPrice(
 ): Promise<{ errors: string[]; fee?: number }> {
   // Runs alongside validation. Its failure is kept as a value, so it is handled
   // even when validation ends first.
-  const pricing = TransactionService.estimateTransactionCost(transfer).then(
-    (cost) => {
-      onPriced?.(cost.fee);
-      return { fee: cost.fee };
+  const cost = TransactionService.estimateTransactionCost(transfer);
+  const pricing = cost.then(
+    ({ fee }) => {
+      onPriced?.(fee);
+      return { fee };
     },
     (error: unknown) => ({ error })
   );
   const errors = await TransactionService.validateTransaction(
     transfer,
-    account
+    account,
+    cost
   );
   if (errors.length > 0) return { errors };
   const priced = await pricing;
@@ -868,7 +872,8 @@ function SendForm() {
   // Removed problematic useEffect that was causing infinite balance reloading
 
   // TASK-245 item 3 — DECISION: the fee is NOT re-estimated on a bare
-  // selectedAsset / selectedNetworkId change; it is keyed on `amount` only.
+  // selectedAsset / selectedNetworkId change; it is keyed on `amount`, and for
+  // an ARC-200 token on the recipient too (see the end of this note).
   // Rationale (recorded, not a silent omission): the user path that changes
   // the asset or the effective network — NetworkAssetSelector.onSelect —
   // CLEARS `amount` to '' and resets `estimatedFee` to 0.
@@ -895,7 +900,18 @@ function SendForm() {
   // send has its own estimate below.
   // Another account can have another fee, so switching prices again and discards
   // the estimate still running for the previous one.
+  // Pricing an ARC-200 token builds its whole transfer, so it needs a valid
+  // recipient and starts once the inputs have settled. Its fee depends on the
+  // recipient (a first-time one costs a storage payment): another recipient
+  // clears it.
   const hasAssetOption = !!getCurrentAssetOption();
+  const isArc200 =
+    !!effectiveAssetId && getCurrentAssetOption()?.assetType === 'arc200';
+  const arc200Recipient = isArc200 ? recipientAddress : null;
+  const pricedRecipient = useRef('');
+  const previewTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined
+  );
   const feeRefill = useRef<string | null>(null);
   useEffect(() => {
     if (contextNftToken) return;
@@ -905,6 +921,16 @@ function SendForm() {
     const refilled = feeRefill.current === amount && amount === nativeMaxAmount;
     feeRefill.current = null;
     if (refilled) return;
+    if (arc200Recipient !== null) {
+      // With none before, there is no fee of another recipient to clear.
+      if (
+        pricedRecipient.current &&
+        pricedRecipient.current !== arc200Recipient
+      )
+        clearFeeEstimate();
+      pricedRecipient.current = arc200Recipient;
+      if (!canonicalAddress(arc200Recipient)) return;
+    }
     if (
       amount &&
       parseFloat(amount) > 0 &&
@@ -912,11 +938,19 @@ function SendForm() {
       !pickMissing
     ) {
       // eslint-disable-next-line react-hooks/immutability -- updateFeeEstimate is declared later (see note above); the effect runs post-commit when the binding exists.
-      updateFeeEstimate();
+      const estimate = () => void updateFeeEstimate();
+      if (arc200Recipient === null) {
+        estimate();
+        return;
+      }
+      const timer = setTimeout(estimate, TOKEN_PREVIEW_DELAY_MS);
+      previewTimer.current = timer;
+      return () => clearTimeout(timer);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: keyed on `amount`, the account, the request and the asset joining the options (see the notes above); updateFeeEstimate omitted on purpose.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: keyed on `amount`, an ARC-200 token's recipient, the account, the request and the asset joining the options (see the notes above); updateFeeEstimate omitted on purpose.
   }, [
     amount,
+    arc200Recipient,
     activeAccountId,
     feeRequestNonce,
     assetStillLoading,
@@ -1381,6 +1415,8 @@ function SendForm() {
         feeEstimateSeq.current += 1;
         setEstimatedFee(currentFee);
       };
+      // This send reads the fee itself: a preview that waits isn't needed.
+      clearTimeout(previewTimer.current);
       const { errors: validationErrors, fee } = await validateAndPrice(
         {
           from: activeAccount.address,
