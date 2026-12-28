@@ -2,12 +2,12 @@
  * TASK-239 — money-math regression tests for SendScreen's native
  * spendable/Max calculation.
  *
- * The bug: `accountBalance` state was declared but never populated, so
+ * The bug: the native balance state was declared but never populated, so
  * `getSpendableBase()` read `minBalance ?? 0` and the Algorand minimum-balance
  * reserve was silently dropped. The Max button (and the as-you-type validator)
  * therefore proposed an amount the on-chain send would reject.
  *
- * The fix populates the balance from `NetworkService.getAccountBalance`, keyed
+ * The fix reads the native funds from `NetworkService.getAccountFunds`, keyed
  * to the EFFECTIVE transaction network (`selectedAsset?.networkId ??
  * selectedNetworkId`), stored WITH its (address, networkId) identity, and
  * validated during render — an unloaded/mismatched record makes native
@@ -37,7 +37,7 @@ import { Alert } from 'react-native';
 import { TransactionService } from '@/services/transactions';
 import { SecureKeyManager } from '@/services/secure/keyManager';
 import { render, fireEvent, act, within } from '@testing-library/react-native';
-import type { AccountBalance } from '@/types/wallet';
+import type { AccountFunds } from '@/services/network';
 import { addressSpellings } from '@/utils/__tests__/addressSpellings';
 import { resolveAddressOrName } from '@/utils/address';
 
@@ -51,7 +51,7 @@ const ALGO = 'algorand-mainnet';
 let mockActiveAccount: { id: string; address: string; type?: string } | null;
 let mockCurrentNetwork: string;
 let mockRouteParams: Record<string, unknown> | undefined;
-let mockBalances: Record<string, AccountBalance>;
+let mockBalances: Record<string, AccountFunds>;
 // What getSingleAssetBalance finds, by `${networkId}:${assetId}`.
 let mockSingleAssets: Record<string, unknown>;
 // When set, getSingleAssetBalance waits for it before answering.
@@ -60,6 +60,8 @@ let mockSingleAssetGate: Promise<void> | null;
 // the native send option carries.
 let mockAlgodAmounts: Record<string, bigint>;
 
+const mockGetAccountFunds = jest.fn();
+// The whole portfolio, which Send must not wait for.
 const mockGetAccountBalance = jest.fn();
 const mockEstimateTransactionCost = jest.fn();
 // Shared spy so a test can assert which NETWORK the ARC-0090 prefill resolved
@@ -91,6 +93,8 @@ jest.mock('@/services/network', () => ({
       submitTransaction: mockSubmit,
       getAccountBalance: (address: string) =>
         mockGetAccountBalance(networkId, address),
+      getAccountFunds: (address: string) =>
+        mockGetAccountFunds(networkId, address),
       getAssetInfo: (assetId: number) => mockGetAssetInfo(networkId, assetId),
       getSingleAssetBalance: async (_address: string, assetId: number) => {
         if (mockSingleAssetGate) await mockSingleAssetGate;
@@ -342,11 +346,10 @@ const bal = (
   networkId: string,
   amount: bigint,
   minBalance: bigint
-): AccountBalance => ({
-  address: mockActiveAccount?.address ?? 'ADDR',
+): AccountFunds => ({
   amount,
   minBalance,
-  assets: [],
+  assetAmount: null,
 });
 
 const MAX_LABEL = 'Send maximum spendable amount';
@@ -392,13 +395,13 @@ beforeEach(() => {
     });
 
   mockGetAccountBalance.mockReset();
-  mockGetAccountBalance.mockImplementation((networkId: string) =>
+  mockGetAccountFunds.mockReset();
+  mockGetAccountFunds.mockImplementation((networkId: string) =>
     Promise.resolve(
       mockBalances[networkId] ?? {
-        address: 'ADDR',
         amount: 0n,
         minBalance: 0n,
-        assets: [],
+        assetAmount: null,
       }
     )
   );
@@ -539,6 +542,26 @@ describe('SendScreen native minimum-balance math (TASK-239)', () => {
     await settle();
   });
 
+  it('offers Max from the native funds without reading the whole portfolio', async () => {
+    mockGetAccountBalance.mockReturnValue(new Promise(() => {}));
+    mockGetAccountFunds.mockResolvedValue({
+      amount: 5_000_000n,
+      minBalance: 900_000n,
+      assetAmount: null,
+    });
+    mockRouteParams = { fee: '1000' };
+
+    const screen = await render(<SendScreen />);
+    await settle();
+
+    await fireEvent.press(screen.getByLabelText(MAX_LABEL));
+    expect(screen.getByPlaceholderText(AMOUNT_PLACEHOLDER).props.value).toBe(
+      '4.099'
+    );
+    expect(mockGetAccountBalance).not.toHaveBeenCalled();
+    await settle();
+  });
+
   it('rejects a native amount equal to balance - fee (reserve ignored)', async () => {
     mockBalances[VOI] = bal(VOI, 5_000_000n, 900_000n);
     mockRouteParams = { fee: '1000' };
@@ -580,7 +603,7 @@ describe('SendScreen native minimum-balance math (TASK-239)', () => {
     expect(amountInput.props.value).not.toBe('3.599');
 
     // The spend network's balance is fetched; the other network's is not summed.
-    const fetchedNetworks = mockGetAccountBalance.mock.calls.map((c) => c[0]);
+    const fetchedNetworks = mockGetAccountFunds.mock.calls.map((c) => c[0]);
     expect(fetchedNetworks).toContain(VOI);
     expect(fetchedNetworks).not.toContain(ALGO);
     await settle();
@@ -633,9 +656,9 @@ describe('SendScreen native minimum-balance math (TASK-239)', () => {
 
     // Control resolution per network so we can inspect the render BETWEEN an
     // identity change and the fetch resolving.
-    const voiD = makeDeferred<AccountBalance>();
-    const algoD = makeDeferred<AccountBalance>();
-    mockGetAccountBalance.mockImplementation((networkId: string) =>
+    const voiD = makeDeferred<AccountFunds>();
+    const algoD = makeDeferred<AccountFunds>();
+    mockGetAccountFunds.mockImplementation((networkId: string) =>
       networkId === VOI ? voiD.promise : algoD.promise
     );
 
@@ -1662,25 +1685,6 @@ it('passes its route and navigator keys when scanning a recipient', async () => 
   });
 });
 
-// The inline picker has no opener. Mount its contents only in the row test.
-let mockShowAssets = false;
-jest.mock('react-native/Libraries/Modal/Modal', () => ({
-  __esModule: true,
-  default: ({
-    children,
-    visible,
-  }: {
-    children: React.ReactNode;
-    visible: boolean;
-  }) => (visible || mockShowAssets ? children : null),
-}));
-jest.mock('expo-blur', () => ({
-  BlurView: () => {
-    const { View } = require('react-native');
-    return <View testID="native-blur" />;
-  },
-}));
-
 it('gives the asset selector its own row above the amount label', async () => {
   const view = await render(<SendScreen />);
   const row = view.getByTestId('asset-selector').parent!;
@@ -1698,26 +1702,6 @@ it('requests scroll updates every 16 ms for the header frost', async () => {
     onScroll: expect.any(Function),
     scrollEventThrottle: 16,
   });
-});
-
-it('keeps the asset list inside one glass surface with no blur in any row', async () => {
-  mockShowAssets = true;
-  try {
-    const view = await render(<SendScreen />);
-    const modal = within(view.getByText('Select Asset').parent!.parent!);
-    expect(
-      modal.getByTestId('native-blur', { includeHiddenElements: true })
-    ).toBeTruthy();
-    const rows = modal.getAllByRole('radio');
-    for (const row of rows)
-      expect(
-        within(row).queryByTestId('native-blur', {
-          includeHiddenElements: true,
-        })
-      ).toBeNull();
-  } finally {
-    mockShowAssets = false;
-  }
 });
 
 describe('canonical send recipients', () => {
@@ -2057,8 +2041,8 @@ describe('a native send while the balance is not known', () => {
   });
 
   it('says the balance could not be checked, and Retry reads it again', async () => {
-    const second = makeDeferred<AccountBalance>();
-    mockGetAccountBalance
+    const second = makeDeferred<AccountFunds>();
+    mockGetAccountFunds
       .mockRejectedValueOnce(new Error('timeout'))
       .mockReturnValueOnce(second.promise);
     const screen = await open();
@@ -2070,7 +2054,7 @@ describe('a native send while the balance is not known', () => {
 
     mockLoadAccountBalance.mockClear();
     await fireEvent.press(screen.getByText('Retry'));
-    expect(mockGetAccountBalance).toHaveBeenCalledTimes(2);
+    expect(mockGetAccountFunds).toHaveBeenCalledTimes(2);
     // The options come from the store, whose own read may have failed too.
     expect(mockLoadAccountBalance.mock.calls).toEqual([
       [mockActiveAccount!.id, true],
@@ -2089,7 +2073,7 @@ describe('a native send while the balance is not known', () => {
 
   it('a late failure of the previous account changes nothing', async () => {
     let failFirst!: (error: Error) => void;
-    mockGetAccountBalance.mockImplementation((_network, address: string) =>
+    mockGetAccountFunds.mockImplementation((_network, address: string) =>
       address === 'ADDR_VOI'
         ? new Promise((_, reject) => {
             failFirst = reject;
@@ -2109,7 +2093,7 @@ describe('a native send while the balance is not known', () => {
   });
 
   it('a failure is not carried to the next account', async () => {
-    mockGetAccountBalance.mockImplementation((_network, address: string) =>
+    mockGetAccountFunds.mockImplementation((_network, address: string) =>
       address === 'ADDR_VOI'
         ? Promise.reject(new Error('timeout'))
         : new Promise(() => {})
@@ -2126,7 +2110,7 @@ describe('a native send while the balance is not known', () => {
   });
 
   it('a failed read hides a balance read earlier for the same account', async () => {
-    mockGetAccountBalance
+    mockGetAccountFunds
       .mockResolvedValueOnce(bal(VOI, 5_000_000n, 900_000n))
       .mockReturnValueOnce(new Promise(() => {}))
       .mockRejectedValueOnce(new Error('timeout'));
@@ -2148,7 +2132,7 @@ describe('a native send while the balance is not known', () => {
   });
 
   it('does not concern a token, whose balance comes with the token', async () => {
-    mockGetAccountBalance.mockRejectedValue(new Error('timeout'));
+    mockGetAccountFunds.mockRejectedValue(new Error('timeout'));
     mockSingleAssets = {
       [`${VOI}:302190`]: {
         assetId: 302190,

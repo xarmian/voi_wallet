@@ -85,7 +85,6 @@ function mockActiveBalanceView() {
   return mockBalanceView.value;
 }
 
-const mockGetAccountBalance = jest.fn();
 const mockEstimateTransactionCost = jest.fn();
 // Shared spy so a test can assert which NETWORK the ARC-0090 prefill resolved
 // the asset's decimals against (getInstance(networkId).getAssetInfo(assetId)).
@@ -146,8 +145,6 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 jest.mock('@/services/network', () => ({
   NetworkService: {
     getInstance: (networkId: string) => ({
-      getAccountBalance: (address: string) =>
-        mockGetAccountBalance(networkId, address),
       getAccountFunds: (address: string, assetId?: number) =>
         mockGetAccountFunds(networkId, address, assetId),
       getAssetInfo: (assetId: number) => mockGetAssetInfo(networkId, assetId),
@@ -412,19 +409,12 @@ beforeEach(() => {
   mockStoreError = null;
   mockReloadBalance.mockClear();
   mockLoadAccountBalance.mockClear();
-  mockGetAccountBalance.mockReset();
-  mockGetAccountBalance.mockImplementation(async (networkId: string) => ({
-    address: 'ADDR',
+  mockGetAccountFunds.mockReset();
+  mockGetAccountFunds.mockImplementation(async (networkId: string) => ({
     amount: networkId === VOI ? 5_000_000n : 3_000_000n,
     minBalance: 0n,
-    assets: [],
-  }));
-  mockGetAccountFunds.mockReset();
-  mockGetAccountFunds.mockResolvedValue({
-    amount: 5_000_000n,
-    minBalance: 0n,
     assetAmount: 100n,
-  });
+  }));
   mockEstimateTransactionCost.mockReset();
   mockEstimateTransactionCost.mockResolvedValue({ fee: 1000 });
   mockGetAssetInfo.mockReset();
@@ -463,7 +453,7 @@ describe('a route network that is not active', () => {
     expect(screen.queryByPlaceholderText(AMOUNT_PLACEHOLDER)).toBeNull();
     // Nothing is loaded for the other network while the prompt is up.
     expect(
-      mockGetAccountBalance.mock.calls.map(([networkId]) => networkId)
+      mockGetAccountFunds.mock.calls.map(([networkId]) => networkId)
     ).not.toContain(ALGO);
   });
 
@@ -584,7 +574,7 @@ describe('the form on the active network', () => {
     expect(screen.getByTestId(`asset-option-${ALGO}-0`)).toBeTruthy();
     expect(screen.queryByTestId(`asset-option-${VOI}-0`)).toBeNull();
     expect(screen.queryByText(PROMPT)).toBeNull();
-    const fetched = mockGetAccountBalance.mock.calls.map(([id]) => id);
+    const fetched = mockGetAccountFunds.mock.calls.map(([id]) => id);
     expect(fetched).toContain(ALGO);
     expect(fetched).not.toContain(VOI);
   });
@@ -1189,6 +1179,7 @@ describe('options from the active account balance', () => {
       ).toBeEnabled();
 
       mockLoadAccountBalance.mockClear();
+      mockGetAccountFunds.mockClear();
       await pressSend();
       expect(jest.mocked(Alert.alert).mock.calls).toEqual([
         [
@@ -1239,11 +1230,14 @@ describe('options from the active account balance', () => {
       async (_answer, assetAmount) => {
         let answer = () => {};
         mockGetAccountFunds.mockImplementation(
-          () =>
-            new Promise((resolve) => {
-              answer = () =>
-                resolve({ amount: 5_000_000n, minBalance: 0n, assetAmount });
-            })
+          (_network, _address, assetId?: number) => {
+            const funds = { amount: 5_000_000n, minBalance: 0n, assetAmount };
+            // Only the question about the asset waits.
+            if (assetId === undefined) return Promise.resolve(funds);
+            return new Promise((resolve) => {
+              answer = () => resolve(funds);
+            });
+          }
         );
         const screen = await render(<SendScreen />);
         await settle();
@@ -1921,12 +1915,12 @@ describe('options from the active account balance', () => {
     ['unit name', undefined, 'GLD'],
     ['symbol', 'GOLD', 'GOLD'],
   ])(
-    'labels the amount with the %s of an asset not yet among the options',
+    'labels the amount with the %s of a held asset',
     async (_what, symbol, label) => {
       mockCurrentNetwork = ALGO;
-      mockGetAccountBalance.mockResolvedValue(
-        storeBalance([{ ...holding(7), symbol, unitName: 'GLD' }])
-      );
+      mockStoreBalance = storeBalance([
+        { ...holding(7), symbol, unitName: 'GLD' },
+      ]);
       mockRouteParams = {
         assetId: 7,
         networkId: ALGO,
@@ -1943,11 +1937,11 @@ describe('options from the active account balance', () => {
     ['name over the route name', 'Gold Token', 'Route Token', 'Gold Token'],
     ['asset ID when nothing names it', undefined, undefined, 'Asset 7'],
   ])(
-    'labels an asset without a symbol or unit name, not yet among the options, with its %s',
+    'labels a held asset without a symbol or unit name with its %s',
     async (_what, name, assetName, label) => {
-      mockGetAccountBalance.mockResolvedValue(
-        storeBalance([{ ...holding(7), symbol: undefined, name }])
-      );
+      mockStoreBalance = storeBalance([
+        { ...holding(7), symbol: undefined, name },
+      ]);
       mockRouteParams = { assetId: 7, networkId: VOI, assetName };
       const screen = await render(<SendScreen />);
       await settle();
