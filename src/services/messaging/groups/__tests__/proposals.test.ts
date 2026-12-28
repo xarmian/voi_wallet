@@ -1,4 +1,5 @@
 import {
+  markOldKeys,
   proposalStates,
   withProposalFacts,
   withWithdrawalCheck,
@@ -26,9 +27,8 @@ it('credits the listed signer of a relayed approval, including before the propos
     { ...approve, signatures: signatures([pay()], outsider) },
     b
   );
-  const state = await fold([relayed, bogus, await event(propose, a, 25)], 30, {
-    auth: new Map([[c.addr, outsider.addr]]),
-  });
+  const state = await fold([relayed, bogus, await event(propose, a, 25)]);
+  markOldKeys([state], list, new Map([[c.addr, outsider.addr]]));
   expect([...state.approvals.keys()]).toEqual([a.addr, c.addr]);
   expect(state.approvals.get(c.addr)?.oldKey).toBe(true);
 });

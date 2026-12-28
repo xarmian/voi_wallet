@@ -9,6 +9,7 @@ import {
   disk,
   lookupTransaction,
   lastRound,
+  readSigner,
   health,
   message,
   text,
@@ -20,6 +21,8 @@ import { GroupService } from '..';
 import {
   a,
   b,
+  c,
+  outsider,
   ring,
   list,
   creation,
@@ -207,6 +210,23 @@ it.each(['params', 'round'])(
     );
   }
 );
+it('reads the signers of credited members only', async () => {
+  const { sync } = await setup(1, false);
+  await sync();
+  readSigner.mockClear();
+  readSigner.mockImplementation(async (address) =>
+    address === a.addr
+      ? { isRekeyed: true, authAddress: outsider.addr }
+      : { isRekeyed: false }
+  );
+  const [state] = (await sync()).proposals;
+  const read = readSigner.mock.calls.map(([address]) => address);
+  expect(read).toContain(a.addr);
+  expect(read).not.toContain(b.addr);
+  expect(read).not.toContain(c.addr);
+  expect([...state.approvals.keys()]).toEqual([a.addr]);
+  expect(state.approvals.get(a.addr)?.oldKey).toBe(true);
+});
 it('finishes the thread and another group while a payment submit never resolves', async () => {
   const { sync, submitTransaction } = await setup();
   const other = creation({ ...list, threshold: 3 });

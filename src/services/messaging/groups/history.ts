@@ -169,6 +169,12 @@ export function listProofs(live: OpenGroup) {
   return { changes: live.lists.changes, listNotes: keyNotes(live, 11) };
 }
 
+function cachedList(lists: GroupHistory, change: AcceptedChange, i: number) {
+  return lists.changes[i]?.txId === change.txId
+    ? lists.lists[i + 1]
+    : undefined;
+}
+
 export async function refreshHistory(
   session: ReturnType<typeof groupSession>,
   live: OpenGroup,
@@ -247,7 +253,9 @@ export async function refreshHistory(
     try {
       const query = { address: group, role: 'receiver' as const, minRound };
       const [proposals, members] = await Promise.all([
-        reads.findNotes({ ...query, type: 10 }),
+        changes.some((c, i) => !cachedList(live.lists, c, i))
+          ? reads.findNotes({ ...query, type: 10 })
+          : [],
         reads.findNotes({ ...query, type: 11 }),
       ]);
       indexed = members;
@@ -268,8 +276,7 @@ export async function refreshHistory(
   for (const [i, c] of changes.entries()) {
     const before = lists.current;
     const after = changes[i + 1];
-    const cached =
-      previous.changes[i]?.txId === c.txId ? previous.lists[i + 1] : undefined;
+    const cached = cachedList(previous, c, i);
     let binding: Binding | undefined = cached;
     let source: GroupNote | undefined = cached
       ? previous.changes[i].proposal

@@ -25,7 +25,6 @@ export type Submission =
 export interface ProposalFacts {
   confirmed?: ReadonlySet<string>;
   submitted?: ReadonlyMap<string, Submission>;
-  auth?: ReadonlyMap<string, string>;
 }
 export type AnyState = GroupProposalState<ProposalView | ChangeView>;
 export type ProposalState = GroupProposalState<ProposalView> & {
@@ -127,9 +126,29 @@ function status(
   );
 }
 
+type Lists = GroupList | GroupHistory;
+const listAt = (lists: Lists, { round, intra }: GroupNote) =>
+  'listAt' in lists ? lists.listAt(round, intra)?.list : lists;
+
+export function markOldKeys(
+  states: readonly AnyState[],
+  lists: Lists,
+  signers: ReadonlyMap<string, string>
+) {
+  for (const state of states) {
+    const members = listAt(lists, state.note)?.members;
+    for (const [account, approval] of state.approvals) {
+      const current = signers.get(account);
+      approval.oldKey =
+        current !== undefined &&
+        current !== members?.find((m) => m.account === account)?.signer;
+    }
+  }
+}
+
 export function proposalStates(
   notes: readonly ProposalEvent[],
-  lists: GroupList | GroupHistory,
+  lists: Lists,
   now: number,
   facts: ProposalFacts = {}
 ): AnyState[] {
@@ -137,21 +156,13 @@ export function proposalStates(
     .slice()
     .sort((a, b) => a.note.round - b.note.round || a.note.intra - b.note.intra);
   const states = new Map<string, AnyState>();
-  const at = (n: GroupNote) =>
-    'listAt' in lists ? lists.listAt(n.round, n.intra)?.list : lists;
+  const at = (n: GroupNote) => listAt(lists, n);
   function credit(
     state: AnyState,
     account: string,
     signatures: readonly Uint8Array[]
   ) {
-    const current = facts.auth?.get(account);
-    state.approvals.set(account, {
-      signatures,
-      oldKey:
-        current !== undefined &&
-        current !==
-          at(state.note)?.members.find((m) => m.account === account)?.signer,
-    });
+    state.approvals.set(account, { signatures, oldKey: false });
   }
   // Index the first accepted proposal at each ID before resolving earlier replies.
   for (const event of ordered) {

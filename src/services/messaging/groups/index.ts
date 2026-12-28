@@ -6,6 +6,7 @@ import {
   type AnyState,
   type ProposalState,
   type GroupProposalState,
+  markOldKeys,
   proposalStates,
   withProposalFacts,
   withWithdrawalCheck,
@@ -807,35 +808,38 @@ class Reader {
     while (live.earlyApprovals.size > 1000)
       live.earlyApprovals.delete(live.earlyApprovals.keys().next().value!);
     if (!proposed.size) return [];
-    const current = new Map<string, string>();
-    await Promise.all(
-      list.members.map(async (m) => {
-        const address = await signer(m.account).catch(() => undefined);
-        if (address) current.set(m.account, address);
-      })
-    );
-    check(live);
     const now = Number(
       await withMessagingDeadline(network.getLastRound(), 'group round')
     );
     check(live);
-    const states = proposalStates(events, live.lists, now, { auth: current });
+    const states = proposalStates(events, live.lists, now);
     const time = Date.now();
-    const results = await Promise.allSettled(
-      states.map((state) =>
-        this.limited(() => {
-          check(live);
-          if (
-            state.view.kind === 'change' &&
-            (state.status === 'changed' || state.status === 'membersChanged')
-          )
-            return Promise.resolve(undefined);
-          const original = live.lists.at(state.note)!.list;
-          return submissionStatus(state, now, original.threshold);
-        })
-      )
-    );
+    const credited = new Set(states.flatMap((s) => [...s.approvals.keys()]));
+    const current = new Map<string, string>();
+    const [results] = await Promise.all([
+      Promise.allSettled(
+        states.map((state) =>
+          this.limited(() => {
+            check(live);
+            if (
+              state.view.kind === 'change' &&
+              (state.status === 'changed' || state.status === 'membersChanged')
+            )
+              return Promise.resolve(undefined);
+            const original = live.lists.at(state.note)!.list;
+            return submissionStatus(state, now, original.threshold);
+          })
+        )
+      ),
+      ...list.members
+        .filter((m) => credited.has(m.account))
+        .map(async (m) => {
+          const address = await signer(m.account).catch(() => undefined);
+          if (address) current.set(m.account, address);
+        }),
+    ]);
     check(live);
+    markOldKeys(states, live.lists, current);
     const previous = new Map(
       [...live.proposals, ...live.changeProposals].map((p) => [p.view.id, p])
     );
