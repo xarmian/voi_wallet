@@ -289,7 +289,9 @@ const KeyboardAwareScrollView = forwardRef<
   return (
     <KeyboardAvoidingView
       style={styles.fill}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      // Not height, which counts from the height at the first layout: in a window
+      // that has grown since, the view flips between two heights.
+      behavior="padding"
       keyboardVerticalOffset={keyboardVerticalOffset}
     >
       {scrollView}
