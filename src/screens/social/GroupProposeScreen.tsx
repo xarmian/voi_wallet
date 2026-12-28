@@ -474,8 +474,8 @@ const createStyles = (theme: Theme) =>
   StyleSheet.create({
     ...groupStyles(theme),
     // Not the heading's: iOS reuses the native field and would carry the
-    // spacing over to fields opened later.
-    amountInput: { letterSpacing: 0 },
+    // spacing and the line height over to fields opened later.
+    amountInput: { letterSpacing: 0, lineHeight: undefined },
     footer: {
       borderTopWidth: StyleSheet.hairlineWidth,
       borderTopColor: theme.colors.border,
