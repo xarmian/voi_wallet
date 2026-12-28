@@ -135,9 +135,9 @@ const ASSET_METADATA_CONCURRENCY = 8;
 // Holdings per page of details: the most a node gives in one request.
 const ASSET_METADATA_PAGE_SIZE = 1_000;
 
-// Half the budget, so that a node that does not answer pages leaves time for
-// lookups.
-const ASSET_METADATA_PAGE_TIMEOUT_MS = 10_000;
+// For all pages of one load together. Half the budget, so that a node that is
+// slow with pages, or never ends them, leaves time for lookups on every load.
+const ASSET_METADATA_PAGES_BUDGET_MS = 10_000;
 
 // Total wall-clock budget for the ASA metadata pass of ONE balance load
 // (TASK-489), pages and lookups together. Past it the in-flight requests are
@@ -655,9 +655,10 @@ export class NetworkService {
             index,
           ])
         );
+        startMetadataBudget();
+        const pagesEnd = Date.now() + ASSET_METADATA_PAGES_BUDGET_MS;
         let nextToken: string | undefined;
         do {
-          startMetadataBudget();
           const pageRead = new AbortController();
           liveLookups.add(pageRead);
           try {
@@ -669,7 +670,7 @@ export class NetworkService {
                 signal: pageRead.signal,
               }),
               'asset details page',
-              ASSET_METADATA_PAGE_TIMEOUT_MS
+              pagesEnd - Date.now()
             );
             const holdings = page.assetHoldings ?? [];
             const missingBefore = missingById.size;
@@ -683,7 +684,10 @@ export class NetworkService {
               missingById.delete(id);
             }
             if (missingById.size < missingBefore) schedulePartial();
-            nextToken = holdings.length > 0 ? page.nextToken : undefined;
+            nextToken =
+              holdings.length > 0 && page.nextToken !== nextToken
+                ? page.nextToken
+                : undefined;
           } catch (error) {
             console.warn(
               'Failed to read asset details in pages:',
@@ -694,7 +698,7 @@ export class NetworkService {
             pageRead.abort();
             liveLookups.delete(pageRead);
           }
-        } while (nextToken && missingById.size > 0 && !metadataBudgetSpent);
+        } while (nextToken && missingById.size > 0 && Date.now() < pagesEnd);
       };
 
       // Resolve a holding whose params are not cached: fetch them and populate
