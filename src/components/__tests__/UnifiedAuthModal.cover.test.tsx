@@ -25,7 +25,8 @@ jest.mock('react-native', () => {
     value: (props: React.ComponentProps<typeof native.Modal>) => {
       mockModalVisible = props.visible;
       mockRequestClose = props.onRequestClose;
-      return require('react').createElement(native.Modal, props);
+      const { ShownModal } = require('@/__tests__/fixtures/ShownModal');
+      return <ShownModal {...props} native={native.Modal} />;
     },
   };
   return Object.defineProperties({}, descriptors);

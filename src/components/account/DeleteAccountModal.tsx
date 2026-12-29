@@ -1,13 +1,7 @@
 import { useCoverPaused } from '@/hooks/useCoverPaused';
 import React, { useState, useEffect } from 'react';
-import {
-  Modal,
-  View,
-  Text,
-  TextInput,
-  Pressable,
-  StyleSheet,
-} from 'react-native';
+import { View, Text, TextInput, Pressable, StyleSheet } from 'react-native';
+import { NativeModal } from '@/components/common/NativeModal';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import KeyboardAwareScrollView from '@/components/common/KeyboardAwareScrollView';
@@ -30,7 +24,7 @@ export default function DeleteAccountModal({
   }, [covered]);
   const enabled = text.trim() === 'DELETE';
   return (
-    <Modal
+    <NativeModal
       testID="delete-account-modal"
       visible={!covered}
       transparent
@@ -85,7 +79,7 @@ export default function DeleteAccountModal({
           </View>
         </View>
       </KeyboardAwareScrollView>
-    </Modal>
+    </NativeModal>
   );
 }
 

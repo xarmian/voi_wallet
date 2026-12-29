@@ -18,7 +18,6 @@ import React, {
   useState,
 } from 'react';
 import {
-  Modal,
   ScrollView,
   View,
   Text,
@@ -28,6 +27,7 @@ import {
   ActivityIndicator,
   Platform,
 } from 'react-native';
+import { NativeModal } from '@/components/common/NativeModal';
 import { Ionicons } from '@/components/common/Ionicons';
 import WholeWordText from '@/components/common/WholeWordText';
 import * as LocalAuthentication from 'expo-local-authentication';
@@ -403,7 +403,7 @@ export default function SignerAuthModal({
   );
 
   return (
-    <Modal
+    <NativeModal
       visible={visible && !covered}
       animationType="slide"
       transparent={true}
@@ -471,7 +471,7 @@ export default function SignerAuthModal({
           </ScrollView>
         </View>
       </View>
-    </Modal>
+    </NativeModal>
   );
 }
 

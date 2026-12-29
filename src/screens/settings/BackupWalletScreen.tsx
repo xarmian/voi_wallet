@@ -42,7 +42,7 @@ import {
 
 /**
  * How long the result screen shows before the keys-not-in-backup modal opens.
- * The progress modal is torn down in the same commit that sets the result; on iOS
+ * The progress modal is closed in the same commit that sets the result; on iOS
  * a Modal presented while another is still dismissing can be dropped silently,
  * which would leave the user with disabled Save and Share and nothing to press
  * (hunter r4). Save and Share stay disabled throughout.
@@ -318,6 +318,18 @@ export default function BackupWalletScreen() {
     }
   }, [backupSaved, backupShared, backupResult, navigation]);
 
+  // The same element in both layouts below, by key and under the same parent, so
+  // that switching to the result does not unmount it: a window that is still
+  // opening can only be closed while it is mounted (see NativeModal).
+  const progressModal = (
+    <BackupProgressModal
+      key="progress"
+      visible={showProgressModal}
+      progress={progress}
+      mode="backup"
+    />
+  );
+
   // Backup is ready to save. An incomplete one is never a success state.
   if (backupResult) {
     const report = buildBackupReport(backupResult);
@@ -490,6 +502,7 @@ export default function BackupWalletScreen() {
           report={report}
           onAcknowledge={() => setAcknowledged(true)}
         />
+        {progressModal}
       </CoastSafeArea>
     );
   }
@@ -671,12 +684,7 @@ export default function BackupWalletScreen() {
         error={error}
       />
 
-      {/* Progress Modal */}
-      <BackupProgressModal
-        visible={showProgressModal}
-        progress={progress}
-        mode="backup"
-      />
+      {progressModal}
     </CoastSafeArea>
   );
 }

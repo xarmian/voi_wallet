@@ -393,6 +393,8 @@ it.each(['code', 'scanner'])(
   'a cover hides the proof with the %s open',
   async (open) => {
     const view = await render(element());
+    const [modal] = view.container.queryAll((node) => node.type === 'Modal');
+    await act(async () => modal.props.onShow());
     await confirmTransfer(view);
     if (open === 'scanner') {
       await fireEvent.press(view.getByText('Scan Signed Response'));

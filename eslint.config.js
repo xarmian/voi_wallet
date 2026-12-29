@@ -20,11 +20,18 @@ const IMAGE_IMPORTS = {
   message:
     "Use expo-image. React Native's Image caches through Fresco on Android, which the Delete Everything wipe does not clear; expo-image's caches are cleared.",
 };
+const MODAL_MESSAGE =
+  "Use AppModal from '@/components/common/AppModal'. React Native's Modal draws in its own native window above the lock cover, so one left open stays readable and usable over the lock screen; AppModal hides it.";
 const MODAL_IMPORT = {
   name: 'react-native',
   importNames: ['Modal'],
-  message:
-    "Use AppModal from '@/components/common/AppModal'. React Native's Modal draws in its own native window above the lock cover, so one left open stays readable and usable over the lock screen; AppModal hides it.",
+  message: MODAL_MESSAGE,
+};
+// React Native's Modal behind a thin wrapper, which the lock cover does not
+// hide either.
+const NATIVE_MODAL_IMPORT = {
+  group: ['**/NativeModal'],
+  message: MODAL_MESSAGE,
 };
 // Icons go through the wrapper so the glyph stays hidden from screen readers.
 const ICON_MESSAGE =
@@ -51,7 +58,7 @@ module.exports = [
         'error',
         {
           paths: [IMAGE_IMPORTS, MODAL_IMPORT, ICON_IMPORTS],
-          patterns: [ICON_DEEP_IMPORTS],
+          patterns: [ICON_DEEP_IMPORTS, NATIVE_MODAL_IMPORT],
         },
       ],
 
@@ -279,13 +286,16 @@ module.exports = [
     rules: {
       'no-restricted-imports': [
         'error',
-        { paths: [IMAGE_IMPORTS, MODAL_IMPORT] },
+        {
+          paths: [IMAGE_IMPORTS, MODAL_IMPORT],
+          patterns: [NATIVE_MODAL_IMPORT],
+        },
       ],
     },
   },
   {
-    // The files allowed to import React Native's Modal: AppModal, the ones that
-    // hide their own while the lock cover is up, and tests.
+    // The files allowed to import NativeModal: AppModal and the ones that hide
+    // their own while the lock cover is up.
     files: [
       'src/components/common/AppModal.tsx',
       'src/components/UnifiedAuthModal.tsx',
@@ -298,8 +308,20 @@ module.exports = [
       'src/components/remoteSigner/SignerAuthModal.tsx',
       'src/components/remoteSigner/TransferToAirgapFlow.tsx',
       'src/screens/remoteSigner/RemoteSignerSettingsScreen.tsx',
-      '**/__tests__/**',
     ],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [IMAGE_IMPORTS, MODAL_IMPORT, ICON_IMPORTS],
+          patterns: [ICON_DEEP_IMPORTS],
+        },
+      ],
+    },
+  },
+  {
+    // The files allowed to import React Native's Modal: NativeModal and tests.
+    files: ['src/components/common/NativeModal.tsx', '**/__tests__/**'],
     rules: {
       'no-restricted-imports': [
         'error',

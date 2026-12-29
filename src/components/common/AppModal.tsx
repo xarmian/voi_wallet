@@ -1,7 +1,8 @@
 import React, { useEffectEvent, useLayoutEffect } from 'react';
-import { Modal, type ModalProps } from 'react-native';
+import type { ModalProps } from 'react-native';
 import { useCoverPaused } from '@/hooks/useCoverPaused';
 import { addOpenSheet } from '@/utils/openSheets';
+import { NativeModal } from './NativeModal';
 
 type AppModalProps = ModalProps & {
   /**
@@ -30,5 +31,5 @@ export function AppModal({ onLink, visible = true, ...props }: AppModalProps) {
     () => (closes ? addOpenSheet(() => closeForLink()) : undefined),
     [closes]
   );
-  return <Modal {...props} visible={visible && !covered} />;
+  return <NativeModal {...props} visible={visible && !covered} />;
 }

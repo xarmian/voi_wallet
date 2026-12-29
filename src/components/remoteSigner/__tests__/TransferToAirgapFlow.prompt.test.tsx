@@ -121,6 +121,7 @@ const flowModal = (view: View) => {
 async function openPrompt() {
   const view = await render(app(false));
   await view.rerender(app(true));
+  await act(async () => flowModal(view).props.onShow());
   // fireEvent.press would wait for the handler, which waits for the prompt.
   const button = view.getByText(CONTINUE).parent!;
   await act(async () => button.props.onClick({ stopPropagation() {} }));

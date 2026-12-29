@@ -11,7 +11,6 @@ import React, {
 } from 'react';
 import {
   Alert,
-  Modal,
   View,
   Text,
   StyleSheet,
@@ -21,6 +20,7 @@ import {
   Platform,
   ScrollView,
 } from 'react-native';
+import { NativeModal } from '@/components/common/NativeModal';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -718,7 +718,7 @@ export default function UnifiedAuthModal({
   }
 
   return (
-    <Modal
+    <NativeModal
       visible={visible && !covered}
       transparent
       animationType="fade"
@@ -730,7 +730,7 @@ export default function UnifiedAuthModal({
       }}
     >
       {content}
-    </Modal>
+    </NativeModal>
   );
 }
 
