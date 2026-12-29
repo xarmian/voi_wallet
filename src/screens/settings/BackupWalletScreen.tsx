@@ -42,10 +42,10 @@ import {
 
 /**
  * How long the result screen shows before the keys-not-in-backup modal opens.
- * The progress modal is closed in the same commit that sets the result; on iOS
- * a Modal presented while another is still dismissing can be dropped silently,
- * which would leave the user with disabled Save and Share and nothing to press
- * (hunter r4). Save and Share stay disabled throughout.
+ * Save and Share stay disabled throughout. On iOS this counts from when the
+ * progress modal has gone: a Modal presented while another is still opening or
+ * closing can be dropped silently, which would leave the user with disabled
+ * Save and Share and nothing to press.
  */
 const MODAL_PRESENT_DELAY_MS = 500;
 
@@ -71,20 +71,25 @@ export default function BackupWalletScreen() {
 
   const [acknowledged, setAcknowledged] = useState(false);
   const [modalReady, setModalReady] = useState(false);
+  // Only iOS says when a window has gone, and only there is it needed.
+  const [progressGone, setProgressGone] = useState(true);
+  if (Platform.OS === 'ios' && showProgressModal && progressGone) {
+    setProgressGone(false);
+  }
   const scrollRef = useRef<React.ElementRef<typeof ScrollView>>(null);
   const needsAcknowledgement =
     !!backupResult &&
     buildBackupReport(backupResult).incomplete &&
     !acknowledged;
   useEffect(() => {
-    if (!needsAcknowledgement) return;
+    if (!needsAcknowledgement || !progressGone) return;
     const timer = setTimeout(() => setModalReady(true), MODAL_PRESENT_DELAY_MS);
     return () => {
       clearTimeout(timer);
       // Not ready again until the next result has waited its own delay.
       setModalReady(false);
     };
-  }, [needsAcknowledgement]);
+  }, [needsAcknowledgement, progressGone]);
 
   // Account counts
   const standardAccounts = accounts.filter(
@@ -327,6 +332,7 @@ export default function BackupWalletScreen() {
       visible={showProgressModal}
       progress={progress}
       mode="backup"
+      onDismiss={() => setProgressGone(true)}
     />
   );
 

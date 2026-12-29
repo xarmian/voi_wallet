@@ -64,8 +64,17 @@ jest.mock('@/components/backup/BackupProgressModal', () => {
   const Actual = jest.requireActual(
     '@/components/backup/BackupProgressModal'
   ).default;
+  const { useEffect, useEffectEvent } = jest.requireActual('react');
+  // Not shown, it still says when it has closed, as iOS does.
+  function Hidden({ visible, onDismiss }: React.ComponentProps<typeof Actual>) {
+    const dismiss = useEffectEvent(() => onDismiss?.());
+    useEffect(() => {
+      if (visible) return () => dismiss();
+    }, [visible]);
+    return null;
+  }
   return function Progress(props: React.ComponentProps<typeof Actual>) {
-    return mockShowsProgress ? <Actual {...props} /> : null;
+    return mockShowsProgress ? <Actual {...props} /> : <Hidden {...props} />;
   };
 });
 jest.mock('@/components/backup/PasswordInputModal', () => {
@@ -523,6 +532,51 @@ it('the modal opens after exactly the pinned delay, not before and not never', a
     expect(ack()).not.toBeNull();
   } finally {
     jest.useRealTimers();
+  }
+});
+
+it('on iOS the keys-not-in-backup window waits until the progress window has gone', async () => {
+  mockShowsProgress = true;
+  jest.useFakeTimers();
+  try {
+    const result = {
+      filename: 'backup.voibackup',
+      size: 100,
+      accountCount: 1,
+      incomplete: {
+        leftOut: [
+          { address: 'A'.repeat(58), reason: 'key-unreadable' as const },
+        ],
+      },
+    } as BackupResult;
+    let finish!: (value: BackupResult) => void;
+    jest.mocked(BackupService.createBackup).mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+    );
+    const view = await render(<BackupWalletScreen />);
+    const ack = () =>
+      view.queryByRole('button', {
+        name: buildBackupReport(result).acknowledgeText,
+      });
+    await fireEvent.press(view.getByText('Create Backup'));
+    await fireEvent.press(view.getByText(/confirm password/i));
+    const { onShow, onDismiss } = view.container.queryAll(
+      (node) => node.type === 'Modal'
+    )[0].props;
+    await act(async () => finish(result));
+    // Still opening: iOS would drop a second window for good.
+    await act(async () => jest.advanceTimersByTime(1000));
+    expect(ack()).toBeNull();
+
+    await act(async () => onShow());
+    await act(async () => onDismiss());
+    await act(async () => jest.advanceTimersByTime(500));
+    expect(ack()).not.toBeNull();
+  } finally {
+    jest.useRealTimers();
+    mockShowsProgress = false;
   }
 });
 

@@ -11,12 +11,15 @@ interface BackupProgressModalProps {
   visible: boolean;
   progress: BackupProgress | RestoreProgress | null;
   mode: 'backup' | 'restore';
+  /** iOS only: the window has closed. */
+  onDismiss?: () => void;
 }
 
 export default function BackupProgressModal({
   visible,
   progress,
   mode,
+  onDismiss,
 }: BackupProgressModalProps) {
   const styles = useThemedStyles(createStyles);
   const colors = useThemeColors();
@@ -43,7 +46,12 @@ export default function BackupProgressModal({
   const currentStepIndex = progress ? steps.indexOf(progress.step) : -1;
 
   return (
-    <AppModal visible={visible} transparent animationType="fade">
+    <AppModal
+      visible={visible}
+      transparent
+      animationType="fade"
+      onDismiss={onDismiss}
+    >
       <View style={styles.overlay}>
         <GlassSurface level={3} style={styles.modal}>
           <Text style={styles.title}>
