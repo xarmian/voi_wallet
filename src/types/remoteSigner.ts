@@ -311,6 +311,8 @@ export interface DecodedTransactionInfo {
   /** Application ID (for app calls; 0n on app creation) */
   appId?: bigint;
   appAction?: string;
+  /** Asset freeze: the account whose holding changes, and whether it ends up frozen */
+  freeze?: { account: string; frozen: boolean };
   /** Note field (decoded as UTF-8 if possible) */
   note?: string;
   /** First valid round */

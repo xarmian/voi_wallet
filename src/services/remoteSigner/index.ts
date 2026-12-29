@@ -406,11 +406,10 @@ class RemoteSignerServiceClass {
     const pay = txn.payment;
     const axfer = txn.assetTransfer;
     const app = txn.applicationCall;
+    const freeze = txn.assetFreeze;
     const dangers = detectTransactionDangers(txn);
     const assetIndex: bigint | undefined =
-      axfer?.assetIndex ??
-      txn.assetConfig?.assetIndex ??
-      txn.assetFreeze?.assetIndex;
+      axfer?.assetIndex ?? txn.assetConfig?.assetIndex ?? freeze?.assetIndex;
 
     return {
       type,
@@ -421,6 +420,10 @@ class RemoteSignerServiceClass {
       assetId: assetIndex,
       appId: app?.appIndex,
       appAction: app ? appCallAction(app.onComplete, app.appIndex) : undefined,
+      freeze: freeze && {
+        account: freeze.freezeAccount.toString(),
+        frozen: freeze.frozen,
+      },
       note,
       firstValid: txn.firstValid,
       lastValid: txn.lastValid,

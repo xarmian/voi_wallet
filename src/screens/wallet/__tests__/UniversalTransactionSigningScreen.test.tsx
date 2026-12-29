@@ -987,6 +987,41 @@ describe('UniversalTransactionSigningScreen — approve button', () => {
     }
   );
 
+  it.each([
+    [true, 'Freeze'],
+    [false, 'Unfreeze'],
+  ])(
+    'shows who and what an asset freeze (frozen: %s) affects',
+    async (frozen, action) => {
+      const sender = makeAccount('freeze-authority').addr;
+      const target = makeAccount('freeze-target').addr;
+      mockAccounts = [walletAccount('Main', sender)];
+      mockRoutes[sender] = { kind: 'software', signingAddress: sender };
+      const txn = algosdk.makeAssetFreezeTxnWithSuggestedParamsFromObject({
+        sender,
+        assetIndex: 4242n,
+        freezeTarget: target,
+        frozen,
+        suggestedParams: paramsFor(VOI),
+      });
+      const screen = await renderScreen({
+        networkId: VOI,
+        entries: [{ txn: b64(txn) }],
+        approved: [sender],
+        reviewedAccount: { address: sender, label: 'Main' },
+      });
+
+      expect(screen.getByText('Action:')).toBeVisible();
+      expect(screen.getByText(action)).toBeVisible();
+      expect(screen.getByText('Account:')).toBeVisible();
+      expect(screen.getByText(target)).toBeVisible();
+      expect(screen.getByText('Asset ID:')).toBeVisible();
+      expect(screen.getByText('4242')).toBeVisible();
+      expect(screen.queryByText('To:')).toBeNull();
+      await waitFor(() => expect(approveButton(screen)).toBeEnabled());
+    }
+  );
+
   it('is disabled and dimmed while nothing in the request can be signed', async () => {
     const theirs = makeAccount('approve-dimmed').addr;
     mockAccounts = [];
