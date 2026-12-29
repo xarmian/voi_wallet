@@ -37,6 +37,7 @@ import {
   useAccountState,
   useAccountBalance,
   useAccounts,
+  useActiveAccount,
 } from '@/store/walletStore';
 import { formatNativeBalance, formatAssetBalance } from '@/utils/bigint';
 import { fiatValueOfAsset, fiatValueOfNative } from '@/utils/fiatValue';
@@ -102,27 +103,35 @@ interface AssetDetailRouteParams {
 const NO_PRICE = '--';
 
 /**
- * An asset on the active network. Opened for another network (from a link, or
- * left open behind a switch made in another flow), it offers the switch in
- * place of the asset; the content is keyed on the network, so it starts again
- * on a switch.
+ * An asset of the active account on the active network. Opened for another
+ * network (from a link, or left open behind a switch made in another flow), it
+ * offers the switch in place of the asset. The content is keyed on the network
+ * and the account, so it starts again when either is switched.
  */
 export default function AssetDetailScreen() {
   const route = useRoute();
-  const { assetName, networkId } = route.params as AssetDetailRouteParams;
+  const {
+    assetName,
+    networkId,
+    accountId: routeAccountId,
+  } = route.params as AssetDetailRouteParams;
   const currentNetwork = useCurrentNetwork();
+  const accountId = useActiveAccount()?.id ?? routeAccountId;
   return (
     <RouteNetworkGate
       networkId={networkId as NetworkId | undefined}
       title={assetName}
       cancelLabel="Cancel"
     >
-      <AssetDetailContent key={currentNetwork} />
+      <AssetDetailContent
+        key={`${currentNetwork}|${accountId}`}
+        accountId={accountId}
+      />
     </RouteNetworkGate>
   );
 }
 
-function AssetDetailContent() {
+function AssetDetailContent({ accountId }: { accountId: string }) {
   const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
   const { scrollY } = useHeaderFrost();
@@ -138,8 +147,7 @@ function AssetDetailContent() {
   const route = useRoute();
   const navigation = useNavigation<NativeStackNavigationProp<any>>();
   const isSwapEnabled = useIsSwapEnabled();
-  const { assetName, assetId, accountId } =
-    route.params as AssetDetailRouteParams;
+  const { assetName, assetId } = route.params as AssetDetailRouteParams;
   const currentNetworkConfig = useCurrentNetworkConfig();
   const currentNetwork = useCurrentNetwork();
 
@@ -229,7 +237,7 @@ function AssetDetailContent() {
   const heldAmount = assetId === 0 ? effectiveBalance?.amount : asset?.amount;
 
   // Identity of what this screen is currently showing (the content is keyed
-  // on the network).
+  // on the network and the account).
   const loadKey = `${accountId}|${assetId}`;
   const hasAttemptedLoad = attemptedLoadKey === loadKey;
 
