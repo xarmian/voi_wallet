@@ -580,6 +580,49 @@ it('on iOS the keys-not-in-backup window waits until the progress window has gon
   }
 });
 
+it('on iOS the keys-not-in-backup window still opens after a lock closed the progress window early', async () => {
+  mockShowsProgress = true;
+  jest.useFakeTimers();
+  try {
+    const result = {
+      filename: 'backup.voibackup',
+      size: 100,
+      accountCount: 1,
+      incomplete: {
+        leftOut: [
+          { address: 'A'.repeat(58), reason: 'key-unreadable' as const },
+        ],
+      },
+    } as BackupResult;
+    let finish!: (value: BackupResult) => void;
+    jest.mocked(BackupService.createBackup).mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+    );
+    const view = await render(<BackupWalletScreen />);
+    const ack = () =>
+      view.queryByRole('button', {
+        name: buildBackupReport(result).acknowledgeText,
+      });
+    await fireEvent.press(view.getByText('Create Backup'));
+    await fireEvent.press(view.getByText(/confirm password/i));
+    const { onShow, onDismiss } = view.container.queryAll(
+      (node) => node.type === 'Modal'
+    )[0].props;
+    await act(async () => onShow());
+    // The lock cover closes the window while the backup runs, and iOS says so
+    // only this once.
+    await act(async () => onDismiss());
+    await act(async () => finish(result));
+    await act(async () => jest.advanceTimersByTime(6000));
+    expect(ack()).not.toBeNull();
+  } finally {
+    jest.useRealTimers();
+    mockShowsProgress = false;
+  }
+});
+
 it('a backup done before the progress window has shown leaves the window mounted until it can close', async () => {
   mockShowsProgress = true;
   try {

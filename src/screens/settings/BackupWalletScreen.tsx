@@ -48,6 +48,12 @@ import {
  * Save and Share and nothing to press.
  */
 const MODAL_PRESENT_DELAY_MS = 500;
+/**
+ * The same when iOS has not said that the progress modal has gone. After a lock
+ * closed it early, it never says so again. Longer than NativeModal waits for a
+ * window that never opens.
+ */
+const MODAL_PRESENT_FALLBACK_MS = 6000;
 
 export default function BackupWalletScreen() {
   const tabBar = useTabBarLayout();
@@ -82,8 +88,11 @@ export default function BackupWalletScreen() {
     buildBackupReport(backupResult).incomplete &&
     !acknowledged;
   useEffect(() => {
-    if (!needsAcknowledgement || !progressGone) return;
-    const timer = setTimeout(() => setModalReady(true), MODAL_PRESENT_DELAY_MS);
+    if (!needsAcknowledgement) return;
+    const timer = setTimeout(
+      () => setModalReady(true),
+      progressGone ? MODAL_PRESENT_DELAY_MS : MODAL_PRESENT_FALLBACK_MS
+    );
     return () => {
       clearTimeout(timer);
       // Not ready again until the next result has waited its own delay.
