@@ -10,7 +10,6 @@ import {
   lookupTransaction,
   lastRound,
   readSigner,
-  health,
   idReply,
   searchById,
   message,
@@ -173,8 +172,6 @@ it('expires fifty proposals below the threshold without transaction lookups', as
 it('waits for a payment confirmed in its last round while the indexer is behind', async () => {
   const { sync } = await setup();
   lastRound.mockResolvedValue(1021n);
-  health.mockResolvedValue({ round: 1021n });
-  lookupTransaction.mockRejectedValue({ response: { status: 404 } });
   searchById.mockResolvedValue(idReply(1019));
   expect((await sync()).proposals[0].status).toBe('sending');
   jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 30000);
@@ -186,7 +183,6 @@ it('waits for a payment confirmed in its last round while the indexer is behind'
 it('keeps a payment pending when its first lookup after the last round fails', async () => {
   const { sync } = await setup();
   lastRound.mockResolvedValue(1021n);
-  lookupTransaction.mockRejectedValue(Error('offline'));
   searchById.mockRejectedValue(Error('offline'));
   expect((await sync()).proposals[0].status).toBe('sending');
 });
