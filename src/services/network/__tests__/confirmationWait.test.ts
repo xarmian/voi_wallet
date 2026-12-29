@@ -239,6 +239,41 @@ describe('NetworkService confirmation waits (TASK-440 #8)', () => {
       wait.expectPending(await settle(wait.run()));
     });
 
+    it('a payment that confirms between the look and the round check reads as confirmed', async () => {
+      let statusCalls = 0;
+      let landed = false;
+      install(
+        fakeAlgod(
+          async () => (landed ? CONFIRMED : { confirmedRound: 0n }),
+          async () => {
+            if (++statusCalls === 1) return { lastRound: BEFORE_LAST_VALID };
+            landed = true;
+            return { lastRound: PAST_LAST_VALID };
+          }
+        )
+      );
+      expect(await settle(wait.run())).toEqual(wait.confirmed);
+    });
+
+    it('past lastValid, a second look that cannot be read stays pending', async () => {
+      let statusCalls = 0;
+      let gone = false;
+      install(
+        fakeAlgod(
+          async () => {
+            if (gone) throw httpError(404, 'txn not found');
+            return { confirmedRound: 0n };
+          },
+          async () => {
+            if (++statusCalls === 1) return { lastRound: BEFORE_LAST_VALID };
+            gone = true;
+            return { lastRound: PAST_LAST_VALID };
+          }
+        )
+      );
+      wait.expectPending(await settle(wait.run()));
+    });
+
     it('round exhaustion with a still-pending look reads as pending', async () => {
       install(fakeAlgod(async () => ({ confirmedRound: 0n })));
       wait.expectPending(await settle(wait.run()));

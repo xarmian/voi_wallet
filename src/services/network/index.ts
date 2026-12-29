@@ -1567,10 +1567,12 @@ export class NetworkService {
    * last valid round (director 10-29, matching the voirewards double-pay fix).
    * So the wait records it and keeps polling, and it never reads as
    * "rejected, try again". The only failure is expiry: given `lastValid`,
-   * when the node's own round is past it and a readable look still shows the
-   * transaction unconfirmed, this throws TransactionExpiredError. A 404 or an
-   * unreadable node stays pending, because a long-confirmed transaction also
-   * reads 404 there.
+   * when the node's own round is past it and a readable look taken after that
+   * round was read still shows the transaction unconfirmed, this throws
+   * TransactionExpiredError. An earlier look proves nothing, because the
+   * transaction can confirm in its last valid round between the two reads. A
+   * 404 or an unreadable node stays pending, because a long-confirmed
+   * transaction also reads 404 there.
    */
   private async confirmOrClassify(
     txId: string,
@@ -1626,27 +1628,29 @@ export class NetworkService {
       stopped = true;
     }
 
+    const takeLook = async () => {
+      try {
+        return await this.withTimeout(
+          this.algodClient.pendingTransactionInformation(txId).do(),
+          `pending transaction ${txId}`
+        );
+      } catch (lookError) {
+        console.warn(
+          'Could not inspect pending transaction after confirmation wait:',
+          redactError(lookError)
+        );
+        return undefined;
+      }
+    };
+    // A confirmed round is a ledger fact and outranks any pool error.
+    const confirmedBy = (info?: algosdk.modelsv2.PendingTransactionResponse) =>
+      info?.confirmedRound && info.confirmedRound > 0n ? info : seen.info;
+
     // Not confirmed in time, out of rounds, or the node was unreachable:
     // one bounded look before calling it pending.
-    let look: algosdk.modelsv2.PendingTransactionResponse | undefined;
-    try {
-      look = await this.withTimeout(
-        this.algodClient.pendingTransactionInformation(txId).do(),
-        `pending transaction ${txId}`
-      );
-    } catch (lookError) {
-      console.warn(
-        'Could not inspect pending transaction after confirmation wait:',
-        redactError(lookError)
-      );
-    }
-    // A confirmed round is a ledger fact and outranks any pool error.
-    if (look?.confirmedRound && look.confirmedRound > 0n) {
-      return look;
-    }
-    if (seen.info) {
-      return seen.info;
-    }
+    const look = await takeLook();
+    const confirmed = confirmedBy(look);
+    if (confirmed) return confirmed;
     if (look && lastValid !== undefined) {
       // The node still holds it, unconfirmed: is it past its last valid
       // round, by the node's own count?
@@ -1665,7 +1669,11 @@ export class NetworkService {
         );
       }
       if (lastRound !== undefined && lastRound > lastValid) {
-        throw new TransactionExpiredError(txId, lastValid);
+        // It may have confirmed since the first look, in its last valid round.
+        const lastLook = await takeLook();
+        const confirmedLate = confirmedBy(lastLook);
+        if (confirmedLate) return confirmedLate;
+        if (lastLook) throw new TransactionExpiredError(txId, lastValid);
       }
     }
     console.warn(

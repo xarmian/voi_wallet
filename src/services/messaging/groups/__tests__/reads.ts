@@ -64,6 +64,16 @@ const mockAuth = jest.fn();
 export const readSigner = mockAuth;
 const mockLookup = jest.fn();
 export const lookupTransaction = mockLookup;
+/** What the indexer's REST API answers, at `round`, to a search by ID. */
+export const idReply = (
+  round: number,
+  found: { id: string; round: number }[] = []
+) => ({
+  'current-round': round,
+  transactions: found.map((t) => ({ id: t.id, 'confirmed-round': t.round })),
+});
+const mockSearchById = jest.fn<Promise<ReturnType<typeof idReply>>, [string]>();
+export const searchById = mockSearchById;
 jest.mock('@/services/network', () => ({
   NetworkService: {
     getInstance: () => ({
@@ -74,7 +84,12 @@ jest.mock('@/services/network', () => ({
         lookupTransactionByID: (id: string) => ({ do: () => mockLookup(id) }),
         searchForTransactions() {
           const q = { prefix: '' } as Query;
+          let txId = '';
           return {
+            txid(x: string) {
+              txId = x;
+              return this;
+            },
             address(x: string) {
               q.address = x;
               return this;
@@ -108,6 +123,10 @@ jest.mock('@/services/network', () => ({
               return this;
             },
             do: () => mockSearch(q),
+            doRaw: async () =>
+              new TextEncoder().encode(
+                JSON.stringify(await mockSearchById(txId))
+              ),
           };
         },
       }),
@@ -154,6 +173,14 @@ beforeEach(() => {
     transaction: chain.find((t) => t.id === id),
     currentRound: 1000n,
   }));
+  mockSearchById.mockReset().mockImplementation(async (id) =>
+    idReply(
+      1000,
+      chain
+        .filter((t) => t.id === id)
+        .map((t) => ({ id, round: Number(t.confirmedRound) }))
+    )
+  );
   mockHealth.mockReset().mockResolvedValue({ round: 1000n });
   mockLastRound.mockReset().mockResolvedValue(1000n);
   disk.clear();

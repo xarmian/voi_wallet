@@ -11,6 +11,8 @@ import {
   lastRound,
   readSigner,
   health,
+  idReply,
+  searchById,
   message,
   text,
 } from './reads';
@@ -138,47 +140,66 @@ it('keeps a transport failure pending until a missing transaction is checked pas
   const { sync } = await setup();
   await sync();
   lastRound.mockResolvedValue(1021n);
-  lookupTransaction.mockRejectedValue({ response: { status: 404 } });
+  searchById.mockResolvedValue(idReply(1000));
   let time = Date.now();
   jest.spyOn(Date, 'now').mockImplementation(() => time);
   expect((await sync()).proposals[0].status).toBe('sending');
-  health.mockResolvedValue({ round: 1021n });
+  searchById.mockResolvedValue(idReply(1021));
   time += 29999;
   expect((await sync()).proposals[0].status).toBe('sending');
-  expect(lookupTransaction).toHaveBeenCalledTimes(1);
+  expect(searchById).toHaveBeenCalledTimes(1);
   time++;
   expect((await sync()).proposals[0].status).toBe('expired');
   time += 31000;
   await sync();
-  expect(lookupTransaction).toHaveBeenCalledTimes(2);
+  expect(searchById).toHaveBeenCalledTimes(2);
 });
 it('skips lookups for a stored expiration even after the lookup cooldown', async () => {
   const { sync } = await setup();
   lastRound.mockResolvedValue(1021n);
-  health.mockResolvedValue({ round: 1022n });
-  lookupTransaction.mockRejectedValue({ response: { status: 404 } });
+  searchById.mockResolvedValue(idReply(1022));
   expect((await sync()).proposals[0].status).toBe('expired');
   jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 31000);
   await sync();
-  expect(lookupTransaction).toHaveBeenCalledTimes(1);
+  expect(searchById).toHaveBeenCalledTimes(1);
 });
 it('expires fifty proposals below the threshold without transaction lookups', async () => {
   const { sync } = await setup(50, false);
   lastRound.mockResolvedValue(1021n);
   const { proposals } = await sync();
   expect(proposals.map((p) => p.status)).toEqual(Array(50).fill('expired'));
-  expect(lookupTransaction).not.toHaveBeenCalled();
+  expect(searchById).not.toHaveBeenCalled();
+});
+it('waits for a payment confirmed in its last round while the indexer is behind', async () => {
+  const { sync } = await setup();
+  lastRound.mockResolvedValue(1021n);
+  health.mockResolvedValue({ round: 1021n });
+  lookupTransaction.mockRejectedValue({ response: { status: 404 } });
+  searchById.mockResolvedValue(idReply(1019));
+  expect((await sync()).proposals[0].status).toBe('sending');
+  jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 30000);
+  searchById.mockImplementation(async (id) =>
+    idReply(1021, [{ id, round: 1020 }])
+  );
+  expect((await sync()).proposals[0].status).toBe('sent');
+});
+it('keeps a payment pending when its first lookup after the last round fails', async () => {
+  const { sync } = await setup();
+  lastRound.mockResolvedValue(1021n);
+  lookupTransaction.mockRejectedValue(Error('offline'));
+  searchById.mockRejectedValue(Error('offline'));
+  expect((await sync()).proposals[0].status).toBe('sending');
 });
 it('limits simultaneous lookups and keeps remote payments pending until the indexer confirms them', async () => {
   const { sync } = await setup(9);
   lastRound.mockResolvedValue(1021n);
   let active = 0,
     peak = 0;
-  lookupTransaction.mockImplementation(async () => {
+  searchById.mockImplementation(async () => {
     peak = Math.max(peak, ++active);
     await new Promise((resolve) => setTimeout(resolve, 10));
     active--;
-    throw { response: { status: 404 } };
+    return idReply(1000);
   });
   const first = await sync();
   expect(peak).toBeLessThanOrEqual(4);
@@ -186,9 +207,9 @@ it('limits simultaneous lookups and keeps remote payments pending until the inde
     Array(9).fill('sending')
   );
   jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 31000);
-  lookupTransaction.mockImplementation(async (id) => ({
-    transaction: { id, confirmedRound: 1020n },
-  }));
+  searchById.mockImplementation(async (id) =>
+    idReply(1021, [{ id, round: 1020 }])
+  );
   expect((await sync()).proposals.map((p) => p.status)).toEqual(
     Array(9).fill('sent')
   );
