@@ -13,6 +13,7 @@ import algosdk from 'algosdk';
 import { makeAddress } from '@/__tests__/fixtures/algorand';
 import { AccountType } from '@/types/wallet';
 import { NetworkId } from '@/types/network';
+import { NetworkService } from '@/services/network';
 
 const mockPerByte = { value: 0n };
 const mockMinFee = { value: 1000n };
@@ -116,6 +117,8 @@ import { Arc72TransactionService } from '../arc72';
 import { UnifiedTransactionSigner } from '../unifiedSigner';
 import { FALCON_FEE_MULTIPLIER } from '@/services/secure/falcon/postQuantum';
 import { falconFeeWithSurcharge, falconMinimumFee } from '../pqFees';
+import { buildApplTransaction, buildKeyregTransaction } from '../keyregAppl';
+import { isNetworkFeeRaised } from '../reviewedFee';
 
 const ES = makeAddress('pq:ed25519-sender');
 const FS = makeAddress('pq:falcon-sender');
@@ -570,6 +573,73 @@ describe('a fee the request names (keyreg, appl)', () => {
       allowPostQuantum: true,
     });
   });
+});
+
+describe('the fee the person reviewed (keyreg, appl)', () => {
+  const keyregParams = {
+    address: FS,
+    goOffline: true,
+    fee: 1000,
+    networkId: NetworkId.VOI_MAINNET,
+  };
+  const applParams = {
+    senderAddress: FS,
+    appId: APP_ID,
+    fee: 1000,
+    networkId: NetworkId.VOI_MAINNET,
+  };
+  const network = NetworkService.getInstance(NetworkId.VOI_MAINNET);
+  const rows = [
+    {
+      type: 'keyreg',
+      build: () =>
+        buildKeyregTransaction(keyregParams, network, NetworkId.VOI_MAINNET),
+      request: (reviewedFee: number) => ({
+        type: 'keyreg',
+        account: { address: FS, type: AccountType.STANDARD },
+        keyregParams: { ...keyregParams, reviewedFee },
+      }),
+    },
+    {
+      type: 'appl',
+      build: () =>
+        buildApplTransaction(applParams, network, NetworkId.VOI_MAINNET),
+      request: (reviewedFee: number) => ({
+        type: 'appl',
+        account: { address: FS, type: AccountType.STANDARD },
+        applParams: { ...applParams, reviewedFee },
+      }),
+    },
+  ];
+
+  beforeEach(() => {
+    mockPerByte.value = 1n;
+  });
+
+  it.each(rows)(
+    '$type: a network fee above it stops before the key is used',
+    async ({ request }) => {
+      mockSubmit.mockClear();
+      mockSignTransaction.mockResolvedValue(new Uint8Array([1]));
+      const result = await new UnifiedTransactionSigner().signTransaction(
+        request(3000) as never
+      );
+      expect(result.success).toBe(false);
+      expect(isNetworkFeeRaised(result.error)).toBe(true);
+      expect(mockSignTransaction).not.toHaveBeenCalled();
+      expect(mockSubmit).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(rows)(
+    '$type: the fee the builder returns is the fee that is signed',
+    async ({ build, request }) => {
+      const { fee } = await build();
+      expect(fee).toBeGreaterThan(3000n);
+      const [signed] = await signedViaUnified(request(Number(fee)));
+      expect(signed.fee).toBe(fee);
+    }
+  );
 });
 
 describe('unsigned-transaction caches', () => {

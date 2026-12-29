@@ -39,14 +39,8 @@ import {
   evaluateBatchEntryEligibility,
   type WalletConnectSessionBinding,
 } from './batchEligibility';
-import {
-  applyFalconPerByteFee,
-  falconMinimumFee,
-  networkFeeQuote,
-  senderFeeParams,
-  surchargeOf,
-  type FeeQuote,
-} from './pqFees';
+import { falconMinimumFee, networkFeeQuote, type FeeQuote } from './pqFees';
+import { buildApplTransaction, buildKeyregTransaction } from './keyregAppl';
 import { planPostQuantumFees } from './pqGroupFees';
 import {
   consumeWalletBuiltGroup,
@@ -314,6 +308,8 @@ export interface UnifiedTransactionRequest {
     // unable to go online again, and this wallet never sets it (TASK-439).
     goOffline?: boolean;
     fee?: number;
+    /** The fee the person approved: a higher network fee signs nothing. */
+    reviewedFee?: number;
     note?: string;
     networkId?: NetworkId;
   };
@@ -328,6 +324,8 @@ export interface UnifiedTransactionRequest {
     accounts?: string[];
     boxes?: { appIndex: number; name: Uint8Array }[];
     fee?: number;
+    /** The fee the person approved: a higher network fee signs nothing. */
+    reviewedFee?: number;
     note?: string;
     networkId?: NetworkId;
   };
@@ -1613,63 +1611,11 @@ export class UnifiedTransactionSigner {
       const submitNetworkId = networkId ?? getActiveNetworkId();
       const { NetworkService } = await import('@/services/network');
       const networkService = NetworkService.getInstance(submitNetworkId);
-      const fee = await senderFeeParams(
+      const txn = await buildKeyregTransaction(
+        request.keyregParams,
         networkService,
-        request.keyregParams.address,
         networkId
       );
-      // A requested fee is flat; a post-quantum signer adds its surcharge.
-      const suggestedParams: algosdk.SuggestedParams = request.keyregParams.fee
-        ? {
-            ...fee.params,
-            flatFee: true,
-            fee: BigInt(request.keyregParams.fee) + surchargeOf(fee),
-          }
-        : fee.params;
-
-      // Build keyreg transaction
-      let txn: algosdk.Transaction;
-
-      if (request.keyregParams.goOffline) {
-        // Go offline: a keyreg with no participation fields at all. Never
-        // nonParticipation: true, which is irreversible (TASK-439). Any keys
-        // on the request are dropped, not forwarded.
-        txn = algosdk.makeKeyRegistrationTxnWithSuggestedParamsFromObject({
-          sender: request.keyregParams.address,
-          suggestedParams,
-          note: request.keyregParams.note
-            ? new Uint8Array(Buffer.from(request.keyregParams.note))
-            : undefined,
-        });
-      } else {
-        // Go online with participation keys. Without them algosdk would
-        // build an offline keyreg, so a request that didn't say goOffline
-        // must not reach the chain as one.
-        if (
-          !request.keyregParams.voteKey ||
-          !request.keyregParams.selectionKey ||
-          !request.keyregParams.stateProofKey
-        ) {
-          throw new Error(
-            'Online key registration requires vote, selection and state proof keys'
-          );
-        }
-        txn = algosdk.makeKeyRegistrationTxnWithSuggestedParamsFromObject({
-          sender: request.keyregParams.address,
-          voteKey: request.keyregParams.voteKey,
-          selectionKey: request.keyregParams.selectionKey,
-          stateProofKey: request.keyregParams.stateProofKey,
-          voteFirst: request.keyregParams.voteFirst,
-          voteLast: request.keyregParams.voteLast,
-          voteKeyDilution: request.keyregParams.voteKeyDilution,
-          suggestedParams,
-          note: request.keyregParams.note
-            ? new Uint8Array(Buffer.from(request.keyregParams.note))
-            : undefined,
-        });
-      }
-
-      applyFalconPerByteFee(txn, fee);
 
       callbacks?.onLedgerPrompt?.({ index: 1, total: 1 });
 
@@ -1731,36 +1677,11 @@ export class UnifiedTransactionSigner {
       const submitNetworkId = networkId ?? getActiveNetworkId();
       const { NetworkService } = await import('@/services/network');
       const networkService = NetworkService.getInstance(submitNetworkId);
-      const fee = await senderFeeParams(
+      const txn = await buildApplTransaction(
+        request.applParams,
         networkService,
-        request.applParams.senderAddress,
         networkId
       );
-      // A requested fee is flat; a post-quantum signer adds its surcharge.
-      const suggestedParams: algosdk.SuggestedParams = request.applParams.fee
-        ? {
-            ...fee.params,
-            flatFee: true,
-            fee: BigInt(request.applParams.fee) + surchargeOf(fee),
-          }
-        : fee.params;
-
-      // Build application call transaction
-      const txn = algosdk.makeApplicationNoOpTxnFromObject({
-        sender: request.applParams.senderAddress,
-        appIndex: request.applParams.appId,
-        appArgs: request.applParams.appArgs,
-        foreignApps: request.applParams.foreignApps,
-        foreignAssets: request.applParams.foreignAssets,
-        accounts: request.applParams.accounts,
-        boxes: request.applParams.boxes,
-        suggestedParams,
-        note: request.applParams.note
-          ? new Uint8Array(Buffer.from(request.applParams.note))
-          : undefined,
-      });
-
-      applyFalconPerByteFee(txn, fee);
 
       callbacks?.onLedgerPrompt?.({ index: 1, total: 1 });
 

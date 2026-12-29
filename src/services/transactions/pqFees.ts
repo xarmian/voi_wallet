@@ -148,18 +148,6 @@ export function surchargeOf(fee: SenderFeeParams): bigint {
 }
 
 /**
- * The Falcon surcharge for a builder that already sets a flat fee:
- * (MULTIPLIER - 1) x minFee for a falcon signer, 0n otherwise.
- */
-export async function falconSurcharge(
-  networkService: Pick<NetworkService, 'getSuggestedParams'>,
-  sender: string,
-  networkId?: NetworkId
-): Promise<bigint> {
-  return surchargeOf(await senderFeeParams(networkService, sender, networkId));
-}
-
-/**
  * Raises a Falcon-signed transaction's fee to the per-byte base plus the
  * surcharge when the per-byte fee is above 0. Never lowers a fee; a no-op for
  * an ed25519 signer or a flat-fee network. Call it before the group id.

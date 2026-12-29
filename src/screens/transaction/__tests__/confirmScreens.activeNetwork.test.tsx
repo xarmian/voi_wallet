@@ -55,8 +55,8 @@ jest.mock('@/services/network', () => ({
     },
   },
 }));
-jest.mock('@/hooks/useTransactionFeeEstimate', () => ({
-  useTransactionFeeEstimate: () => undefined,
+jest.mock('@/hooks/useRequestFee', () => ({
+  useRequestFee: () => ({ fee: 1000, error: undefined, reload: () => {} }),
 }));
 jest.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({ authState: { biometricEnabled: false } }),

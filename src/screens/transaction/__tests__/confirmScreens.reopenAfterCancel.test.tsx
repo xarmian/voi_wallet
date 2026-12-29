@@ -52,8 +52,8 @@ jest.mock('@/services/network', () => ({
     getInstance: () => ({ getCurrentNetworkId: () => 'voi-mainnet' }),
   },
 }));
-jest.mock('@/hooks/useTransactionFeeEstimate', () => ({
-  useTransactionFeeEstimate: () => undefined,
+jest.mock('@/hooks/useRequestFee', () => ({
+  useRequestFee: () => ({ fee: 1000, error: undefined, reload: () => {} }),
 }));
 
 // What the controller reads to decide which authentication to ask for.
