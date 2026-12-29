@@ -203,6 +203,31 @@ it('shows the delete action on the app card and in full details', async () => {
   expect(view.getAllByText('Delete app')).toHaveLength(2);
 });
 
+it.each([
+  [true, 'Freeze'],
+  [false, 'Unfreeze'],
+])(
+  'shows who and what an asset freeze (frozen: %s) affects on the card and in full details',
+  async (frozen, action) => {
+    const txn = algosdk.makeAssetFreezeTxnWithSuggestedParamsFromObject({
+      sender: manager,
+      assetIndex: 4242n,
+      freezeTarget: attacker,
+      frozen,
+      suggestedParams: PARAMS,
+    });
+    mockRequest = { txns: [{ b: b64(txn) }] };
+    const view = await render(<TransactionReviewScreen />);
+
+    expect(view.getByText(`Asset ${action}`)).toBeVisible();
+    expect(view.getByText(action)).toBeVisible();
+    expect(view.getByText(attacker)).toBeVisible();
+    expect(view.getByText('4242')).toBeVisible();
+    await fireEvent.press(view.getByText('Show Full Details'));
+    expect(view.getAllByText(attacker)).toHaveLength(2);
+  }
+);
+
 it('marks authority changes unverified when the signer is offline', async () => {
   mockGetAssetInfo.mockRejectedValue(new Error('offline'));
   mockRequest = reconfigRequest();

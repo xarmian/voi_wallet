@@ -126,6 +126,7 @@ import {
 import { Theme } from '@/constants/themes';
 import TransactionDangerBanner from '@/components/transaction/TransactionDangerBanner';
 import { appCallAction } from '@/utils/appCallAction';
+import { freezeAction } from '@/utils/freezeAction';
 import {
   describeTransactionDangers,
   DangerItem,
@@ -173,6 +174,7 @@ interface ParsedTransaction {
   assetId?: bigint;
   type: string;
   appAction?: string;
+  freeze?: { account: string; frozen: boolean };
   /** Every dangerous operation in this entry; undefined if undecodable. */
   dangers?: DangerItem[];
   /** False for a pre-signed or undecodable entry: this review doesn't sign it. */
@@ -370,6 +372,7 @@ function parseBatch(transactionBytes: string[]): {
       let amount: bigint | undefined;
       let assetId: bigint | undefined;
       let appAction: string | undefined;
+      let freeze: ParsedTransaction['freeze'];
 
       if (txn.payment) {
         if (txn.payment.receiver?.publicKey) {
@@ -394,9 +397,8 @@ function parseBatch(transactionBytes: string[]): {
           assetId === 0n ? 'Asset Creation' : `Asset #${assetId.toString()}`;
       } else if (txn.assetFreeze) {
         assetId = txn.assetFreeze.assetIndex;
-        toAddress = txn.assetFreeze.freezeAccount?.publicKey
-          ? algosdk.encodeAddress(txn.assetFreeze.freezeAccount.publicKey)
-          : 'N/A';
+        toAddress = txn.assetFreeze.freezeAccount.toString();
+        freeze = { account: toAddress, frozen: txn.assetFreeze.frozen };
       } else if (txn.applicationCall) {
         const { appIndex, onComplete } = txn.applicationCall;
         appAction = appCallAction(onComplete, appIndex);
@@ -412,6 +414,7 @@ function parseBatch(transactionBytes: string[]): {
         note: decodeNoteForDisplay(txn.note),
         assetId,
         appAction,
+        freeze,
         type: isAlreadySigned ? `${txnType} (pre-signed)` : txnType,
         // Pre-signed entries are not listed, but whether they may touch an
         // asset decides whether its authority changes can be narrowed.
@@ -1818,20 +1821,43 @@ export function TransactionReview({
               <Text style={styles.detailValue}>{txn.appAction}</Text>
             </View>
           )}
+          {txn.freeze && (
+            <View style={styles.detailRow}>
+              <Text style={styles.detailLabel}>Action:</Text>
+              <Text style={styles.detailValue}>
+                {freezeAction(txn.freeze.frozen)}
+              </Text>
+            </View>
+          )}
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>From:</Text>
             <Text style={styles.detailValue}>
               {txn.from ? truncateAddress(txn.from) : 'Unknown'}
             </Text>
           </View>
-          <View style={styles.detailRow}>
-            <Text style={styles.detailLabel}>To:</Text>
-            <Text style={styles.detailValue}>
-              {algosdk.isValidAddress(txn.to)
-                ? truncateAddress(txn.to)
-                : txn.to}
-            </Text>
-          </View>
+          {txn.freeze ? (
+            <>
+              <View style={styles.detailRow}>
+                <Text style={styles.detailLabel}>Account:</Text>
+                <Text style={styles.detailValue}>{txn.freeze.account}</Text>
+              </View>
+              <View style={styles.detailRow}>
+                <Text style={styles.detailLabel}>Asset ID:</Text>
+                <Text style={styles.detailValue}>
+                  {txn.assetId?.toString()}
+                </Text>
+              </View>
+            </>
+          ) : (
+            <View style={styles.detailRow}>
+              <Text style={styles.detailLabel}>To:</Text>
+              <Text style={styles.detailValue}>
+                {algosdk.isValidAddress(txn.to)
+                  ? truncateAddress(txn.to)
+                  : txn.to}
+              </Text>
+            </View>
+          )}
           {txn.amount !== undefined && (
             <View style={styles.detailRow}>
               <Text style={styles.detailLabel}>Amount:</Text>

@@ -55,6 +55,7 @@ import {
 } from '@/types/remoteSigner';
 import { formatAddress } from '@/utils/address';
 import { formatBaseUnitsToAmount } from '@/utils/bigint';
+import { freezeAction } from '@/utils/freezeAction';
 import { NetworkService } from '@/services/network';
 import {
   AVAILABLE_NETWORKS,
@@ -421,7 +422,9 @@ function TransactionReview({ request }: { request: RemoteSignerRequest }) {
     txn: DecodedTransactionInfo,
     index: number
   ) => {
-    const typeLabel = TRANSACTION_TYPE_LABELS[txn.type];
+    const typeLabel = txn.freeze
+      ? `Asset ${freezeAction(txn.freeze.frozen)}`
+      : TRANSACTION_TYPE_LABELS[txn.type];
     const typeIcon = TRANSACTION_TYPE_ICONS[txn.type];
 
     return (
@@ -495,6 +498,27 @@ function TransactionReview({ request }: { request: RemoteSignerRequest }) {
                 {formatAddress(txn.receiver)}
               </Text>
             </View>
+          )}
+
+          {txn.freeze && (
+            <>
+              <View style={styles.detailRow}>
+                <Text style={styles.detailLabel}>Action</Text>
+                <Text style={styles.detailValue}>
+                  {freezeAction(txn.freeze.frozen)}
+                </Text>
+              </View>
+              <View style={styles.detailRow}>
+                <Text style={styles.detailLabel}>Account</Text>
+                <Text style={styles.detailValue}>{txn.freeze.account}</Text>
+              </View>
+              <View style={styles.detailRow}>
+                <Text style={styles.detailLabel}>Asset ID</Text>
+                <Text style={styles.detailValue}>
+                  {txn.assetId?.toString()}
+                </Text>
+              </View>
+            </>
           )}
 
           <View style={styles.detailRow}>
@@ -579,6 +603,21 @@ function TransactionReview({ request }: { request: RemoteSignerRequest }) {
           <Text style={styles.fullDetailLabel}>Asset ID</Text>
           <Text style={styles.fullDetailValue}>{txn.assetId.toString()}</Text>
         </View>
+      )}
+
+      {txn.freeze && (
+        <>
+          <View style={styles.fullDetailRow}>
+            <Text style={styles.fullDetailLabel}>Action</Text>
+            <Text style={styles.fullDetailValue}>
+              {freezeAction(txn.freeze.frozen)}
+            </Text>
+          </View>
+          <View style={styles.fullDetailRow}>
+            <Text style={styles.fullDetailLabel}>Account</Text>
+            <Text style={styles.fullDetailValueMono}>{txn.freeze.account}</Text>
+          </View>
+        </>
       )}
 
       {txn.appAction && (
