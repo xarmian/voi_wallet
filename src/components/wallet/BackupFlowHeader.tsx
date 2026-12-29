@@ -2,7 +2,7 @@ import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useTheme } from '@/contexts/ThemeContext';
-import { useContentWidth } from '@/hooks/useContentWidth';
+import { useContentWidth, useFullWidthBar } from '@/hooks/useContentWidth';
 import { useEnlargedText, wordFitMultiplier } from '@/hooks/useEnlargedText';
 
 interface BackupFlowHeaderProps {
@@ -26,6 +26,7 @@ export default function BackupFlowHeader({
   const { theme } = useTheme();
   const fit = useEnlargedText() && fitTitle;
   const width = useContentWidth();
+  const fullWidthBar = useFullWidthBar(styles.header.paddingHorizontal);
   const titleWidth =
     width -
     2 * styles.header.paddingHorizontal -
@@ -39,6 +40,7 @@ export default function BackupFlowHeader({
           backgroundColor: theme.glassLevels[2].fill,
           borderBottomColor: theme.colors.border,
         },
+        fullWidthBar,
       ]}
     >
       {onBack && (

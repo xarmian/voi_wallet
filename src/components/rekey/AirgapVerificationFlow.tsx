@@ -9,6 +9,7 @@
  */
 
 import { useCoverPaused } from '@/hooks/useCoverPaused';
+import { useFullWidthBar } from '@/hooks/useContentWidth';
 import React from 'react';
 import { ChromeGlass } from '@/components/common/ChromeGlass';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
@@ -64,6 +65,7 @@ export function AirgapVerificationFlow({
   onCancel,
 }: AirgapVerificationFlowProps) {
   const { theme } = useTheme();
+  const fullWidthBar = useFullWidthBar(styles.header.paddingHorizontal);
   const covered = useCoverPaused();
 
   // Held outside the Modal: a cover hides the Modal, which unmounts what is in
@@ -94,7 +96,7 @@ export function AirgapVerificationFlow({
           level={3}
           solidWithoutBlur
           bottomBorderOnly
-          style={styles.header}
+          style={[styles.header, fullWidthBar]}
         >
           <TouchableOpacity
             style={[

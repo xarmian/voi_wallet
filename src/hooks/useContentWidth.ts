@@ -14,3 +14,11 @@ export function useSideSpace(): number {
   const { width } = useWindowDimensions();
   return (width - contentWidthFor(width)) / 2;
 }
+
+/** Style that runs a bar in the column to the window edges and keeps its content in place; undefined on a phone. */
+export function useFullWidthBar(paddingHorizontal: number) {
+  const side = useSideSpace();
+  return side > 0
+    ? { marginHorizontal: -side, paddingHorizontal: paddingHorizontal + side }
+    : undefined;
+}

@@ -18,6 +18,7 @@
 import { NoticeSurface } from '@/components/common/NoticeSurface';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { useCoverPaused } from '@/hooks/useCoverPaused';
+import { useFullWidthBar } from '@/hooks/useContentWidth';
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import {
   View,
@@ -100,6 +101,7 @@ export function TransferToAirgapFlow({
   onCancel,
 }: TransferToAirgapFlowProps) {
   const { theme } = useTheme();
+  const fullWidthBar = useFullWidthBar(styles.header.paddingHorizontal);
   const covered = useCoverPaused();
   const networkId = useCurrentNetwork();
 
@@ -926,6 +928,7 @@ export function TransferToAirgapFlow({
               borderColor: theme.glassLevels[3].border,
               backgroundColor: theme.glassLevels[3].fill,
             },
+            fullWidthBar,
           ]}
         >
           <TouchableOpacity

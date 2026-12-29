@@ -1,5 +1,5 @@
 import { useAddressNames } from '@/hooks/useAddressNames';
-import { useContentWidth } from '@/hooks/useContentWidth';
+import { useContentWidth, useFullWidthBar } from '@/hooks/useContentWidth';
 import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
@@ -54,6 +54,7 @@ export default function TransactionHistoryScreen() {
   const { theme } = useTheme();
   const enlarged = useEnlargedText();
   const columnWidth = useContentWidth();
+  const fullWidthBar = useFullWidthBar(theme.spacing.lg);
   // The title's width: the column less the header's padding (spacing.lg on
   // both sides), the back button (24 and spacing.xs on both sides), the
   // title's margin (32) and the spacer (32).
@@ -369,7 +370,7 @@ export default function TransactionHistoryScreen() {
   return (
     <NFTBackground>
       <SafeAreaView style={styles.container} edges={['top']}>
-        <GlassSurface level={3} style={styles.header}>
+        <GlassSurface level={3} style={[styles.header, fullWidthBar]}>
           <TouchableOpacity
             style={styles.backButton}
             onPress={() => navigation.goBack()}

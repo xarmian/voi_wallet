@@ -16,6 +16,8 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { useNavigation } from '@react-navigation/native';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
+import { useFullWidthBar } from '@/hooks/useContentWidth';
+import { useTheme } from '@/contexts/ThemeContext';
 import { useWallpaperLabelStyle } from '@/hooks/useWallpaperLabelStyle';
 import { Theme } from '@/constants/themes';
 import { GlassCard } from '@/components/common/GlassCard';
@@ -59,6 +61,8 @@ export default function BackupWalletScreen() {
   const tabBar = useTabBarLayout();
   const navigation = useNavigation();
   const styles = useThemedStyles(createStyles);
+  const { theme } = useTheme();
+  const fullWidthBar = useFullWidthBar(theme.spacing.lg);
   const labelStyle = useWallpaperLabelStyle();
   const colors = useThemeColors();
   const accounts = useAccounts();
@@ -350,7 +354,7 @@ export default function BackupWalletScreen() {
     const report = buildBackupReport(backupResult);
     return (
       <CoastSafeArea style={styles.container} edges={['top']}>
-        <View style={styles.header}>
+        <View style={[styles.header, fullWidthBar]}>
           <View style={styles.placeholder} />
           <Text style={styles.headerTitle}>
             {report.incomplete ? report.title : 'Backup Ready'}
@@ -525,7 +529,7 @@ export default function BackupWalletScreen() {
   return (
     <CoastSafeArea style={styles.container} edges={['top']}>
       {/* Header */}
-      <View style={styles.header}>
+      <View style={[styles.header, fullWidthBar]}>
         <TouchableOpacity
           style={styles.backButton}
           onPress={() => navigation.goBack()}

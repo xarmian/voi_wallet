@@ -31,6 +31,7 @@ import {
 } from '@/services/ledger/transport';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
+import { useFullWidthBar } from '@/hooks/useContentWidth';
 import { Theme } from '@/constants/themes';
 import {
   AccountType,
@@ -170,6 +171,7 @@ const LedgerAccountImportScreen: React.FC<Props> = ({ navigation, route }) => {
   const { theme } = useTheme();
   const colors = useThemeColors();
   const styles = useThemedStyles(createStyles);
+  const fullWidthBar = useFullWidthBar(theme.spacing.md);
   const refreshWallet = useWalletStore((state) => state.refresh);
   const isOnboarding = route.params?.isOnboarding ?? false;
 
@@ -625,7 +627,7 @@ const LedgerAccountImportScreen: React.FC<Props> = ({ navigation, route }) => {
   return (
     <NFTBackground>
       <TabBarForm>
-        <GlassSurface level={3} style={styles.headerRow}>
+        <GlassSurface level={3} style={[styles.headerRow, fullWidthBar]}>
           <TouchableOpacity
             onPress={() => {
               if (showAuthDiscovery) {

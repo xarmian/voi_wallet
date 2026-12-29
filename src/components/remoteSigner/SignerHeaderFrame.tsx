@@ -5,6 +5,7 @@ import Animated, {
   useAnimatedStyle,
 } from 'react-native-reanimated';
 import { ChromeGlass } from '@/components/common/ChromeGlass';
+import { useFullWidthBar } from '@/hooks/useContentWidth';
 import { frostOpacity } from '@/hooks/useHeaderFrost';
 
 // Keep the centered title and the screen's own back, reject, or done control.
@@ -15,11 +16,12 @@ export function SignerHeaderFrame({
   children: React.ReactNode;
   scrollY?: SharedValue<number>;
 }) {
+  const fullWidthBar = useFullWidthBar(styles.row.paddingHorizontal);
   const frost = useAnimatedStyle(() => ({
     opacity: scrollY ? frostOpacity(scrollY.value) : 1,
   }));
   return (
-    <View style={styles.row}>
+    <View style={[styles.row, fullWidthBar]}>
       <Animated.View
         style={[StyleSheet.absoluteFill, frost]}
         pointerEvents="none"

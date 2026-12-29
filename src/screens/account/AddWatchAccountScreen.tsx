@@ -28,6 +28,7 @@ import { AccountType } from '@/types/wallet';
 import { onboardingNeedsSecuritySetup } from '@/services/secure/orphanPin';
 import { RootStackParamList } from '@/navigation/AppNavigator';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
+import { useFullWidthBar } from '@/hooks/useContentWidth';
 import { useTheme } from '@/contexts/ThemeContext';
 import { Theme } from '@/constants/themes';
 import KeyboardAwareScrollView from '@/components/common/KeyboardAwareScrollView';
@@ -47,6 +48,7 @@ export default function AddWatchAccountScreen() {
   const tabBar = useTabBarLayout();
   const { theme } = useTheme();
   const styles = useThemedStyles(createStyles);
+  const fullWidthBar = useFullWidthBar(theme.spacing.lg);
   const navigation = useNavigation<AddWatchAccountScreenNavigationProp>();
   const route = useRoute<AddWatchAccountScreenRouteProp>();
   const addWatchAccount = useWalletStore((state) => state.addWatchAccount);
@@ -206,7 +208,7 @@ export default function AddWatchAccountScreen() {
   return (
     <CoastSafeArea style={styles.container} edges={tabBar.safeEdges}>
       {/* Header */}
-      <View style={styles.header}>
+      <View style={[styles.header, fullWidthBar]}>
         <TouchableOpacity
           style={styles.backButton}
           onPress={() => navigation.goBack()}
