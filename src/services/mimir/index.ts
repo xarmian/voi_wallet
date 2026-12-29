@@ -165,6 +165,13 @@ function isServiceDegraded(error: unknown): boolean {
   );
 }
 
+/**
+ * The most rows the server returns at once. Pages are ranked by balance, so a
+ * balance that changes between two requests can move an asset onto a page that
+ * was already read, and it goes missing from the list.
+ */
+const ACCOUNT_ASSETS_PAGE_SIZE = 1000;
+
 export class MimirApiService {
   private static instances = new Map<NetworkId, MimirApiService>();
   private config: MimirApiConfig;
@@ -197,6 +204,7 @@ export class MimirApiService {
     try {
       const url = new URL(`${this.config.baseUrl}/account/assets`);
       url.searchParams.append('accountId', address);
+      url.searchParams.append('limit', String(ACCOUNT_ASSETS_PAGE_SIZE));
 
       if (nextToken) {
         url.searchParams.append('next-token', nextToken);
