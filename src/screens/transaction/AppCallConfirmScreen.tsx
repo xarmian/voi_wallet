@@ -499,7 +499,7 @@ function AppCallConfirmContent() {
 
           {/* Warning */}
           <NoticeSurface tone="warning" style={styles.warningCard}>
-            <Ionicons name="alert-triangle" size={24} color={colors.warning} />
+            <Ionicons name="warning" size={24} color={colors.warning} />
             <Text style={styles.warningCardText}>
               Application calls can execute smart contract code. Only proceed if
               you trust the source of this request.
