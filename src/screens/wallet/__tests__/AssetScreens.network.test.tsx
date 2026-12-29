@@ -16,7 +16,11 @@ const mockGetAccountBalance = jest.fn(async () => mockBalance);
 const mockGetAssetTransactionHistory = jest.fn(async () => ({
   transactions: [],
 }));
-const mockAccounts = [{ id: 'account', address: 'ADDR' }];
+const mockAccounts = [
+  { id: 'account', address: 'ADDR' },
+  { id: 'second', address: 'ADDR2' },
+];
+let mockActiveAccount = mockAccounts[0];
 let mockParams: Record<string, unknown>;
 let mockCurrentNetwork: NetworkId = NetworkId.ALGORAND_MAINNET;
 const mockBalance = {
@@ -26,6 +30,7 @@ const mockBalance = {
   assets: [],
 };
 let mockBalanceView: Record<string, unknown>;
+let mockSecondBalanceView: Record<string, unknown>;
 let mockState: Record<string, unknown>;
 const mockGetAccount = jest.fn(async () => mockAccounts[0]);
 
@@ -49,9 +54,10 @@ jest.mock('@/store/walletStore', () => ({
       loadAccountBalance: mockLoadAccountBalance,
     }),
   useAccountState: () => mockState,
-  useAccountBalance: () => mockBalanceView,
+  useAccountBalance: (accountId: string) =>
+    accountId === 'second' ? mockSecondBalanceView : mockBalanceView,
   useAccounts: () => mockAccounts,
-  useActiveAccount: () => mockAccounts[0],
+  useActiveAccount: () => mockActiveAccount,
 }));
 jest.mock('@/store/networkStore', () => ({
   useCurrentNetwork: () => mockCurrentNetwork,
@@ -161,7 +167,11 @@ beforeEach(() => {
   mockCurrentNetwork = NetworkId.ALGORAND_MAINNET;
   mockSwapEnabled = false;
   mockIsSwapAvailable.mockReturnValue(false);
+  mockActiveAccount = mockAccounts[0];
   mockBalanceView = { balance: mockBalance };
+  mockSecondBalanceView = {
+    balance: { ...mockBalance, address: 'ADDR2', amount: 2000000n },
+  };
   mockState = { transactionLists: {} };
   mockGetAccount.mockResolvedValue(mockAccounts[0]);
 });
@@ -226,6 +236,21 @@ it('shows the active network badge in the header', async () => {
   const screen = await render(<AssetDetailScreen />);
   await act(async () => {});
   expect(screen.getByLabelText('Network: Algorand')).toBeTruthy();
+});
+
+it('shows the balance of the account that is active now, after a switch while it is open', async () => {
+  mockParams.assetId = 0;
+  const first = `${formatNativeBalance(1_000_000n)} Asset`;
+  const second = `${formatNativeBalance(2_000_000n)} Asset`;
+  const screen = await render(<AssetDetailScreen />);
+  await act(async () => {});
+  expect(screen.getByText(first)).toBeTruthy();
+
+  mockActiveAccount = mockAccounts[1];
+  await screen.rerender(<AssetDetailScreen />);
+  await act(async () => {});
+  expect(screen.getByText(second)).toBeTruthy();
+  expect(screen.queryByText(first)).toBeNull();
 });
 
 describe('the balance lines', () => {
