@@ -9,9 +9,10 @@
 // by then, so nothing is left to close it. NativeModal.tsx prevents this while
 // it is mounted; this also covers a window whose screen is gone.
 //
-// So a window told to close while it is not on screen is marked, and is closed
-// as soon as it has appeared. Every opening clears the mark: a window that went
-// away with the one below it is marked too, and must stay open the next time.
+// So a window told to close while it is not on screen, or still closing from the
+// time before, is marked, and is closed as soon as it has appeared. Every opening
+// clears the mark: a window that went away with the one below it is marked too,
+// and must stay open the next time.
 
 typedef void (*WindowMethod)(id, SEL, UIViewController *, BOOL, id);
 typedef void (*AppearMethod)(id, SEL, BOOL);
@@ -66,7 +67,7 @@ static void setClosesOnAppear(UIViewController *window, BOOL closes) {
       hostClass,
       dismissName,
       imp_implementationWithBlock(^(id host, UIViewController *window, BOOL animated, id completion) {
-        if (!window.presentingViewController) {
+        if (!window.presentingViewController || window.isBeingDismissed) {
           setClosesOnAppear(window, YES);
         }
         originalDismiss(host, dismissName, window, animated, completion);
