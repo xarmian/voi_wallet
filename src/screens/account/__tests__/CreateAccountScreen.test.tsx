@@ -76,7 +76,9 @@ jest.mock('@/components/wallet/MnemonicDisplay', () => {
   };
 });
 
-import { Alert } from 'react-native';
+import { Alert, StyleSheet } from 'react-native';
+import { TabBarInsets } from '@/components/navigation/TabBarInsets';
+import { tabBarHeight } from '@/components/navigation/tabBarGeometry';
 import CreateAccountScreen from '../CreateAccountScreen';
 import { completeQuiz } from '@/__tests__/fixtures/mnemonicQuiz';
 import * as accountQRParser from '@/utils/accountQRParser';
@@ -129,6 +131,33 @@ describe('CreateAccountScreen — quiz enabled (DR-2)', () => {
     // The quiz is on screen and nothing has been imported yet.
     expect(screen.getByTestId('backup-verification-root')).toBeTruthy();
     expect(mockImportAccount).not.toHaveBeenCalled();
+  });
+});
+
+describe('CreateAccountScreen — inside the tabs', () => {
+  it('scrolls the phrase and the quiz clear of the tab bar', async () => {
+    const screen = await render(
+      <TabBarInsets bottom={34}>
+        <CreateAccountScreen />
+      </TabBarInsets>
+    );
+    const expectClearOfBar = () => {
+      const [scroller] = screen.container.queryAll(
+        (node) => node.type === ('RCTScrollView' as never)
+      );
+      const { paddingBottom } = StyleSheet.flatten(
+        scroller.props.contentContainerStyle
+      );
+      expect(paddingBottom).toBeGreaterThan(tabBarHeight(34));
+    };
+
+    await fireEvent.press(screen.getByText('Create Account'));
+    expect(screen.getByTestId('mnemonic-display')).toBeTruthy();
+    expectClearOfBar();
+
+    await fireEvent.press(screen.getByTestId('backup-continue'));
+    expect(screen.getByTestId('backup-verification-root')).toBeTruthy();
+    expectClearOfBar();
   });
 });
 

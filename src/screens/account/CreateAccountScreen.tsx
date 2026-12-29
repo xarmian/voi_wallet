@@ -321,6 +321,7 @@ export default function CreateAccountScreen() {
           requireVerification={true}
           allowSkipVerification={false}
           onBack={handleBack}
+          bottomInset={tabBar.inset}
         />
       </View>
     );
