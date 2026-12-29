@@ -3,7 +3,6 @@ import { GlassSurface } from '@/components/common/GlassSurface';
 import { useCoverPaused } from '@/hooks/useCoverPaused';
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import {
-  Modal,
   View,
   Text,
   TextInput,
@@ -11,6 +10,7 @@ import {
   StyleSheet,
   ActivityIndicator,
 } from 'react-native';
+import { NativeModal } from '@/components/common/NativeModal';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
@@ -117,7 +117,7 @@ export default function PasswordInputModal({
   const validationMessage = getValidationMessage();
 
   return (
-    <Modal
+    <NativeModal
       visible={visible && !covered}
       transparent
       animationType="fade"
@@ -302,7 +302,7 @@ export default function PasswordInputModal({
           </GlassSurface>
         </KeyboardAwareScrollView>
       </View>
-    </Modal>
+    </NativeModal>
   );
 }
 

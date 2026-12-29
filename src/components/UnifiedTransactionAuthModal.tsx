@@ -10,7 +10,6 @@ import {
   type ComponentRef,
 } from 'react';
 import {
-  Modal,
   View,
   Text,
   StyleSheet,
@@ -24,6 +23,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
+import { NativeModal } from '@/components/common/NativeModal';
 import { Ionicons } from '@/components/common/Ionicons';
 import WholeWordText from '@/components/common/WholeWordText';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
@@ -1286,7 +1286,7 @@ export default function UnifiedTransactionAuthModal({
   };
 
   return (
-    <Modal
+    <NativeModal
       visible={visible && !covered}
       transparent
       animationType={useBottomSheet ? 'slide' : 'fade'}
@@ -1412,7 +1412,7 @@ export default function UnifiedTransactionAuthModal({
           )}
         </View>
       </KeyboardAvoidingView>
-    </Modal>
+    </NativeModal>
   );
 }
 

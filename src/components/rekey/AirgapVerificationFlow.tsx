@@ -11,7 +11,8 @@
 import { useCoverPaused } from '@/hooks/useCoverPaused';
 import React from 'react';
 import { ChromeGlass } from '@/components/common/ChromeGlass';
-import { View, Text, StyleSheet, TouchableOpacity, Modal } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import { NativeModal } from '@/components/common/NativeModal';
 import { ColumnSafeArea } from '@/components/common/ContentColumn';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -75,7 +76,7 @@ export function AirgapVerificationFlow({
     proof.state === 'verifying' || proof.state === 'success';
 
   return (
-    <Modal
+    <NativeModal
       visible={!covered}
       animationType="slide"
       presentationStyle="pageSheet"
@@ -140,7 +141,7 @@ export function AirgapVerificationFlow({
           />
         </View>
       </ColumnSafeArea>
-    </Modal>
+    </NativeModal>
   );
 }
 

@@ -25,10 +25,10 @@ import {
   StyleSheet,
   TouchableOpacity,
   ActivityIndicator,
-  Modal,
   ScrollView,
   AppState,
 } from 'react-native';
+import { NativeModal } from '@/components/common/NativeModal';
 import { ColumnSafeArea } from '@/components/common/ContentColumn';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -901,7 +901,7 @@ export function TransferToAirgapFlow({
   ].includes(state);
 
   return (
-    <Modal
+    <NativeModal
       visible={!covered}
       animationType="slide"
       presentationStyle="pageSheet"
@@ -962,7 +962,7 @@ export function TransferToAirgapFlow({
       </ColumnSafeArea>
 
       <UnifiedAuthModal inline {...prompt.props} />
-    </Modal>
+    </NativeModal>
   );
 }
 

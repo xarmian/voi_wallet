@@ -27,9 +27,9 @@ import {
   Platform,
   TextInput,
   ActivityIndicator,
-  Modal,
   KeyboardAvoidingView,
 } from 'react-native';
+import { NativeModal } from '@/components/common/NativeModal';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { Ionicons } from '@/components/common/Ionicons';
@@ -650,7 +650,7 @@ export default function RemoteSignerSettingsScreen() {
         </Animated.ScrollView>
 
         {/* Setup Signer Mode Modal */}
-        <Modal
+        <NativeModal
           visible={showSetupModal && !covered}
           transparent
           animationType="fade"
@@ -721,7 +721,7 @@ export default function RemoteSignerSettingsScreen() {
               </View>
             </ChromeGlass>
           </KeyboardAvoidingView>
-        </Modal>
+        </NativeModal>
 
         {/* Account Selector for Transfer */}
         <AccountListModal

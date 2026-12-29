@@ -4,12 +4,12 @@ import React from 'react';
 import { GlassButton } from '@/components/common/GlassButton';
 import {
   ActivityIndicator,
-  Modal,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import { NativeModal } from '@/components/common/NativeModal';
 
 import { LedgerDeviceInfo } from '@/services/ledger/transport';
 import { Theme } from '@/constants/themes';
@@ -135,14 +135,14 @@ const SigningPrompt: React.FC<SigningPromptProps> = ({
   }
 
   return (
-    <Modal
+    <NativeModal
       visible={visible && !covered}
       transparent
       animationType="fade"
       onRequestClose={onCancel ?? (() => {})}
     >
       {content}
-    </Modal>
+    </NativeModal>
   );
 };
 

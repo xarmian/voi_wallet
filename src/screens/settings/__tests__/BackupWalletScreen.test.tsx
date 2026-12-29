@@ -59,7 +59,24 @@ jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
 jest.mock('@/components/common/GlassCard', () => ({
   GlassCard: ({ children }: { children: React.ReactNode }) => children,
 }));
-jest.mock('@/components/backup/BackupProgressModal', () => () => null);
+let mockShowsProgress = false;
+jest.mock('@/components/backup/BackupProgressModal', () => {
+  const Actual = jest.requireActual(
+    '@/components/backup/BackupProgressModal'
+  ).default;
+  const { useEffect, useEffectEvent } = jest.requireActual('react');
+  // Not shown, it still says when it has closed, as iOS does.
+  function Hidden({ visible, onDismiss }: React.ComponentProps<typeof Actual>) {
+    const dismiss = useEffectEvent(() => onDismiss?.());
+    useEffect(() => {
+      if (visible) return () => dismiss();
+    }, [visible]);
+    return null;
+  }
+  return function Progress(props: React.ComponentProps<typeof Actual>) {
+    return mockShowsProgress ? <Actual {...props} /> : <Hidden {...props} />;
+  };
+});
 jest.mock('@/components/backup/PasswordInputModal', () => {
   const { Button } = require('react-native');
   return function Password({
@@ -72,7 +89,12 @@ jest.mock('@/components/backup/PasswordInputModal', () => {
     return visible ? (
       <Button
         title="Confirm password"
-        onPress={() => onConfirm('test password')}
+        onPress={() => {
+          const backup = onConfirm('test password');
+          // fireEvent waits for a returned promise. With the progress window
+          // shown, the press must end while the backup still runs.
+          return mockShowsProgress ? undefined : backup;
+        }}
       />
     ) : null;
   };
@@ -510,6 +532,125 @@ it('the modal opens after exactly the pinned delay, not before and not never', a
     expect(ack()).not.toBeNull();
   } finally {
     jest.useRealTimers();
+  }
+});
+
+it('on iOS the keys-not-in-backup window waits until the progress window has gone', async () => {
+  mockShowsProgress = true;
+  jest.useFakeTimers();
+  try {
+    const result = {
+      filename: 'backup.voibackup',
+      size: 100,
+      accountCount: 1,
+      incomplete: {
+        leftOut: [
+          { address: 'A'.repeat(58), reason: 'key-unreadable' as const },
+        ],
+      },
+    } as BackupResult;
+    let finish!: (value: BackupResult) => void;
+    jest.mocked(BackupService.createBackup).mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+    );
+    const view = await render(<BackupWalletScreen />);
+    const ack = () =>
+      view.queryByRole('button', {
+        name: buildBackupReport(result).acknowledgeText,
+      });
+    await fireEvent.press(view.getByText('Create Backup'));
+    await fireEvent.press(view.getByText(/confirm password/i));
+    const { onShow, onDismiss } = view.container.queryAll(
+      (node) => node.type === 'Modal'
+    )[0].props;
+    await act(async () => finish(result));
+    // Still opening: iOS would drop a second window for good.
+    await act(async () => jest.advanceTimersByTime(1000));
+    expect(ack()).toBeNull();
+
+    await act(async () => onShow());
+    await act(async () => onDismiss());
+    await act(async () => jest.advanceTimersByTime(500));
+    expect(ack()).not.toBeNull();
+  } finally {
+    jest.useRealTimers();
+    mockShowsProgress = false;
+  }
+});
+
+it('on iOS the keys-not-in-backup window still opens after a lock closed the progress window early', async () => {
+  mockShowsProgress = true;
+  jest.useFakeTimers();
+  try {
+    const result = {
+      filename: 'backup.voibackup',
+      size: 100,
+      accountCount: 1,
+      incomplete: {
+        leftOut: [
+          { address: 'A'.repeat(58), reason: 'key-unreadable' as const },
+        ],
+      },
+    } as BackupResult;
+    let finish!: (value: BackupResult) => void;
+    jest.mocked(BackupService.createBackup).mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+    );
+    const view = await render(<BackupWalletScreen />);
+    const ack = () =>
+      view.queryByRole('button', {
+        name: buildBackupReport(result).acknowledgeText,
+      });
+    await fireEvent.press(view.getByText('Create Backup'));
+    await fireEvent.press(view.getByText(/confirm password/i));
+    const { onShow, onDismiss } = view.container.queryAll(
+      (node) => node.type === 'Modal'
+    )[0].props;
+    await act(async () => onShow());
+    // The lock cover closes the window while the backup runs, and iOS says so
+    // only this once.
+    await act(async () => onDismiss());
+    await act(async () => finish(result));
+    await act(async () => jest.advanceTimersByTime(6000));
+    expect(ack()).not.toBeNull();
+  } finally {
+    jest.useRealTimers();
+    mockShowsProgress = false;
+  }
+});
+
+it('a backup done before the progress window has shown leaves the window mounted until it can close', async () => {
+  mockShowsProgress = true;
+  try {
+    let finish!: (result: BackupResult) => void;
+    jest.mocked(BackupService.createBackup).mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+    );
+    const view = await render(<BackupWalletScreen />);
+    const progressWindow = () =>
+      view.container.queryAll((node) => node.type === 'Modal')[0];
+    await fireEvent.press(view.getByText('Create Backup'));
+    await fireEvent.press(view.getByText(/confirm password/i));
+    expect(view.getByText('Creating Backup')).toBeTruthy();
+
+    await act(async () =>
+      finish({ filename: 'backup', size: 100, accountCount: 1 } as BackupResult)
+    );
+    expect(view.getByText('Backup Ready')).toBeTruthy();
+    expect(progressWindow()?.props.visible).toBe(true);
+
+    await act(async () => progressWindow().props.onShow());
+    // The mocked Modal renders nothing once it gets visible=false.
+    expect(progressWindow()).toBeUndefined();
+    expect(view.getByText('Backup Ready')).toBeTruthy();
+  } finally {
+    mockShowsProgress = false;
   }
 });
 

@@ -3,13 +3,13 @@ import React from 'react';
 import { useCoverPaused } from '@/hooks/useCoverPaused';
 import { restoreConfirmationKeysLine } from '@/services/backup/backupReport';
 import {
-  Modal,
   View,
   Text,
   StyleSheet,
   TouchableOpacity,
   ScrollView,
 } from 'react-native';
+import { NativeModal } from '@/components/common/NativeModal';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
@@ -56,7 +56,7 @@ export default function RestoreConfirmationModal({
   const hasLedgerAccounts = backupInfo.accountTypes.ledger > 0;
 
   return (
-    <Modal visible={visible && !covered} transparent animationType="fade">
+    <NativeModal visible={visible && !covered} transparent animationType="fade">
       <View style={styles.overlay}>
         <GlassSurface level={3} style={styles.modal}>
           <ScrollView showsVerticalScrollIndicator={false}>
@@ -203,7 +203,7 @@ export default function RestoreConfirmationModal({
           </View>
         </GlassSurface>
       </View>
-    </Modal>
+    </NativeModal>
   );
 }
 
