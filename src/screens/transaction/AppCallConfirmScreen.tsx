@@ -9,20 +9,27 @@ import { useRoute, RouteProp } from '@react-navigation/native';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
+import { ErrorStateView } from '@/components/common/ErrorStateView';
 import { GlassCard } from '@/components/common/GlassCard';
 import { HoldToApproveButton } from '@/components/common/HoldToApproveButton';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import UnifiedTransactionAuthModal from '@/components/UnifiedTransactionAuthModal';
 import { useTransactionAuthController } from '@/services/auth/transactionAuthController';
 import { useAuth } from '@/contexts/AuthContext';
+import type { ApplParams } from '@/services/transactions/keyregAppl';
+import {
+  isNetworkFeeRaised,
+  NETWORK_FEE_RAISED,
+} from '@/services/transactions/reviewedFee';
 import { UnifiedTransactionRequest } from '@/services/transactions/unifiedSigner';
 import { formatAddress } from '@/utils/address';
 import { useWalletStore, useActiveAccount } from '@/store/walletStore';
+import { NetworkId } from '@/types/network';
 import { WalletAccount } from '@/types/wallet';
 import { getNetworkConfig } from '@/services/network/config';
 import { useCurrentNetwork } from '@/store/networkStore';
 import { RouteNetworkGate } from '@/components/network/NetworkSwitchPrompt';
-import { useTransactionFeeEstimate } from '@/hooks/useTransactionFeeEstimate';
+import { useRequestFee } from '@/hooks/useRequestFee';
 import { readAppCallMethod } from '@/utils/appCallMethod';
 import {
   decodeBase64Url,
@@ -45,6 +52,70 @@ type AppCallConfirmScreenRouteProp = RouteProp<
   RootStackParamList,
   'AppCallConfirm'
 >;
+
+/**
+ * The transaction the link asks for, or the alert that says what can't be
+ * decoded. Neither without a sender or with a method that can't be read.
+ */
+function readApplParams(
+  params: RootStackParamList['AppCallConfirm'],
+  senderAddress: string | undefined,
+  methodCall: ReturnType<typeof readAppCallMethod> | undefined,
+  networkId: NetworkId
+): { applParams?: ApplParams; decodeAlert?: [string, string] } {
+  if (!senderAddress || methodCall === null) return {};
+
+  // Without a method, build app args from string params
+  let appArgs = methodCall?.appArgs;
+  if (!methodCall && params.args && params.args.length > 0) {
+    try {
+      appArgs = params.args.map((arg) => {
+        try {
+          return decodeBase64Url(arg);
+        } catch {
+          return new Uint8Array(Buffer.from(arg));
+        }
+      });
+    } catch {
+      return {
+        decodeAlert: ['Invalid Arguments', 'Failed to decode app arguments.'],
+      };
+    }
+  }
+
+  // Build box references
+  let boxes: ApplParams['boxes'];
+  if (params.boxes && params.boxes.length > 0) {
+    try {
+      boxes = params.boxes.map((box) => ({
+        appIndex: params.appId,
+        name: decodeBase64Url(box),
+      }));
+    } catch {
+      return {
+        decodeAlert: [
+          'Invalid Box References',
+          'Failed to decode box references.',
+        ],
+      };
+    }
+  }
+
+  return {
+    applParams: {
+      senderAddress,
+      appId: params.appId,
+      appArgs,
+      foreignApps: params.foreignApps,
+      foreignAssets: params.foreignAssets,
+      accounts: params.foreignAccounts,
+      boxes,
+      fee: params.fee,
+      note: params.note,
+      networkId,
+    },
+  };
+}
 
 /**
  * Opened for a network that isn't active, the screen offers switch-or-reject
@@ -93,12 +164,6 @@ function AppCallConfirmContent() {
   // The active network: a route network that isn't active never gets here.
   const networkId = useCurrentNetwork();
   const networkConfig = getNetworkConfig(networkId);
-  // The requested fee plus a post-quantum signer's surcharge, when it has one.
-  const signerFee = useTransactionFeeEstimate(
-    params.fee ? account?.address : undefined,
-    networkId,
-    params.fee
-  );
 
   useEffect(() => {
     return () => {
@@ -115,6 +180,25 @@ function AppCallConfirmContent() {
     [params.method, params.args]
   );
 
+  // Not built from the account object: the wallet store replaces it on every
+  // refresh, which must not price again or interrupt a hold.
+  const { applParams, decodeAlert } = useMemo(
+    () => readApplParams(params, senderAddress, methodCall, networkId),
+    [params, senderAddress, methodCall, networkId]
+  );
+  const {
+    fee,
+    error: feeError,
+    reload: reloadFee,
+  } = useRequestFee(
+    { applParams: account ? applParams : undefined },
+    networkId
+  );
+  // Without the account there is no signer to price for.
+  const shownFee = account ? fee : params.fee || undefined;
+  // A link that can't be decoded leaves the button on, to say so.
+  const disabled = !account || (fee === undefined && !decodeAlert);
+
   const handleConfirm = useCallback(() => {
     if (methodCall === null) return;
     if (!account) {
@@ -127,62 +211,32 @@ function AppCallConfirmContent() {
       return;
     }
 
-    // Without a method, build app args from string params
-    let appArgs = methodCall?.appArgs;
-    if (!methodCall && params.args && params.args.length > 0) {
-      try {
-        appArgs = params.args.map((arg) => {
-          try {
-            return decodeBase64Url(arg);
-          } catch {
-            return new Uint8Array(Buffer.from(arg));
-          }
-        });
-      } catch {
-        Alert.alert('Invalid Arguments', 'Failed to decode app arguments.');
-        return;
-      }
+    if (decodeAlert) {
+      Alert.alert(...decodeAlert);
+      return;
     }
-
-    // Build box references
-    let boxes: { appIndex: number; name: Uint8Array }[] | undefined;
-    if (params.boxes && params.boxes.length > 0) {
-      try {
-        boxes = params.boxes.map((box) => ({
-          appIndex: params.appId,
-          name: decodeBase64Url(box),
-        }));
-      } catch {
-        Alert.alert(
-          'Invalid Box References',
-          'Failed to decode box references.'
-        );
-        return;
-      }
-    }
+    if (!applParams || fee === undefined) return;
 
     // Create unified transaction request
     const request: UnifiedTransactionRequest = {
       type: 'appl',
       account: account as unknown as WalletAccount,
-      applParams: {
-        senderAddress: senderAddress!,
-        appId: params.appId,
-        appArgs,
-        foreignApps: params.foreignApps,
-        foreignAssets: params.foreignAssets,
-        accounts: params.foreignAccounts,
-        boxes,
-        fee: params.fee,
-        note: params.note,
-        networkId,
-      },
+      applParams: { ...applParams, reviewedFee: fee },
       networkId,
     };
 
+    setError(null);
     setCurrentRequest(request);
     setShowAuthModal(true);
-  }, [account, senderAddress, params, networkId, methodCall]);
+  }, [
+    account,
+    senderAddress,
+    applParams,
+    decodeAlert,
+    fee,
+    networkId,
+    methodCall,
+  ]);
 
   const leave = useLeaveRoute();
   const handleCancel = useCallback(() => {
@@ -192,6 +246,15 @@ function AppCallConfirmContent() {
   const handleAuthComplete = useCallback(
     (success: boolean, result?: any) => {
       setShowAuthModal(false);
+
+      if (!success && isNetworkFeeRaised(result?.error)) {
+        Alert.alert(
+          'Network Fee Went Up',
+          `${NETWORK_FEE_RAISED} Check the new fee, then approve again.`
+        );
+        reloadFee();
+        return;
+      }
 
       // Submitted but not confirmed is not a failure, nor yet a success
       // (TASK-447): a remote-signer result says confirmed=false, a local one
@@ -231,7 +294,7 @@ function AppCallConfirmContent() {
         Alert.alert('Transaction Failed', message);
       }
     },
-    [leave]
+    [leave, reloadFee]
   );
 
   // The modal has already cancelled and reset the controller. cleanup() is for
@@ -258,6 +321,15 @@ function AppCallConfirmContent() {
           style={styles.scrollView}
           contentContainerStyle={styles.scrollContent}
         >
+          {!!feeError && (
+            <ErrorStateView
+              error={feeError}
+              onRetry={reloadFee}
+              variant="inline"
+              fallbackMessage="Unable to prepare transaction. Please retry."
+              style={styles.card}
+            />
+          )}
           {/* App Info */}
           <GlassCard style={styles.card}>
             <Text style={styles.cardTitle}>Application</Text>
@@ -409,15 +481,14 @@ function AppCallConfirmContent() {
           {/* Transaction Details */}
           <GlassCard style={styles.card}>
             <Text style={styles.cardTitle}>Transaction Details</Text>
-            {params.fee && (
-              <View style={styles.infoRow}>
-                <Text style={styles.infoLabel}>Fee</Text>
-                <Text style={styles.infoValue}>
-                  {((signerFee ?? params.fee) / 1_000_000).toFixed(6)}{' '}
-                  {networkConfig.nativeToken}
-                </Text>
-              </View>
-            )}
+            <View style={styles.infoRow}>
+              <Text style={styles.infoLabel}>Fee</Text>
+              <Text style={styles.infoValue}>
+                {shownFee === undefined
+                  ? '—'
+                  : `${(shownFee / 1_000_000).toFixed(6)} ${networkConfig.nativeToken}`}
+              </Text>
+            </View>
             {params.note && (
               <View style={styles.infoRow}>
                 <Text style={styles.infoLabel}>Note</Text>
@@ -452,10 +523,10 @@ function AppCallConfirmContent() {
           {methodCall !== null && (
             <HoldToApproveButton
               accessibilityLabel="Execute"
-              style={[styles.confirmButton, !account && styles.disabledButton]}
+              style={[styles.confirmButton, disabled && styles.disabledButton]}
               onConfirm={handleConfirm}
               holdKey={params}
-              disabled={!account}
+              disabled={disabled}
             >
               <Text style={styles.confirmButtonText}>Execute</Text>
             </HoldToApproveButton>

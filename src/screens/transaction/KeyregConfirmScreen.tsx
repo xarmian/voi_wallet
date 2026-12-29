@@ -2,27 +2,34 @@ import { NFTBackground } from '@/components/common/NFTBackground';
 import { NoticeSurface } from '@/components/common/NoticeSurface';
 import Animated from 'react-native-reanimated';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRoute, RouteProp } from '@react-navigation/native';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
+import { ErrorStateView } from '@/components/common/ErrorStateView';
 import { GlassCard } from '@/components/common/GlassCard';
 import { HoldToApproveButton } from '@/components/common/HoldToApproveButton';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import UnifiedTransactionAuthModal from '@/components/UnifiedTransactionAuthModal';
 import { useTransactionAuthController } from '@/services/auth/transactionAuthController';
 import { useAuth } from '@/contexts/AuthContext';
+import type { KeyregParams } from '@/services/transactions/keyregAppl';
+import {
+  isNetworkFeeRaised,
+  NETWORK_FEE_RAISED,
+} from '@/services/transactions/reviewedFee';
 import { UnifiedTransactionRequest } from '@/services/transactions/unifiedSigner';
 import { formatAddress } from '@/utils/address';
 import { useWalletStore } from '@/store/walletStore';
+import { NetworkId } from '@/types/network';
 import { WalletAccount } from '@/types/wallet';
 import { getNetworkConfig } from '@/services/network/config';
 import { useCurrentNetwork } from '@/store/networkStore';
 import { RouteNetworkGate } from '@/components/network/NetworkSwitchPrompt';
-import { useTransactionFeeEstimate } from '@/hooks/useTransactionFeeEstimate';
+import { useRequestFee } from '@/hooks/useRequestFee';
 import { decodeBase64Url } from '@/utils/arc0090Uri';
 import {
   getUserFacingMessage,
@@ -37,6 +44,31 @@ type KeyregConfirmScreenRouteProp = RouteProp<
   RootStackParamList,
   'KeyregConfirm'
 >;
+
+/** The transaction the link asks for; undefined when a key can't be decoded. */
+function readKeyregParams(
+  params: RootStackParamList['KeyregConfirm'],
+  networkId: NetworkId
+): KeyregParams | undefined {
+  const decode = (key?: string) => (key ? decodeBase64Url(key) : undefined);
+  try {
+    return {
+      address: params.address,
+      voteKey: decode(params.votekey),
+      selectionKey: decode(params.selkey),
+      stateProofKey: decode(params.sprfkey),
+      voteFirst: params.votefst,
+      voteLast: params.votelst,
+      voteKeyDilution: params.votekd,
+      goOffline: !params.isOnline,
+      fee: params.fee,
+      note: params.note,
+      networkId,
+    };
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * Opened for a network that isn't active, the screen offers switch-or-reject
@@ -81,12 +113,24 @@ function KeyregConfirmContent() {
   // The active network: a route network that isn't active never gets here.
   const networkId = useCurrentNetwork();
   const networkConfig = getNetworkConfig(networkId);
-  // The fee this account's signer pays (a post-quantum signer pays more).
-  const signerFee = useTransactionFeeEstimate(
-    account?.address,
-    networkId,
-    params.fee
+  // Not built from the account object: the wallet store replaces it on every
+  // refresh, which must not price again or interrupt a hold.
+  const keyregParams = useMemo(
+    () => readKeyregParams(params, networkId),
+    [params, networkId]
   );
+  const {
+    fee,
+    error: feeError,
+    reload: reloadFee,
+  } = useRequestFee(
+    { keyregParams: account ? keyregParams : undefined },
+    networkId
+  );
+  // Without the account there is no signer to price for.
+  const shownFee = account ? fee : params.fee || undefined;
+  // Keys that can't be decoded leave the button on, to say so.
+  const disabled = !account || (fee === undefined && !!keyregParams);
 
   useEffect(() => {
     return () => {
@@ -103,49 +147,24 @@ function KeyregConfirmContent() {
       return;
     }
 
-    // Decode participation keys if provided
-    let voteKey: Uint8Array | undefined;
-    let selectionKey: Uint8Array | undefined;
-    let stateProofKey: Uint8Array | undefined;
-
-    try {
-      if (params.votekey) {
-        voteKey = decodeBase64Url(params.votekey);
-      }
-      if (params.selkey) {
-        selectionKey = decodeBase64Url(params.selkey);
-      }
-      if (params.sprfkey) {
-        stateProofKey = decodeBase64Url(params.sprfkey);
-      }
-    } catch {
+    if (!keyregParams) {
       Alert.alert('Invalid Keys', 'Failed to decode participation keys.');
       return;
     }
+    if (fee === undefined) return;
 
     // Create unified transaction request
     const request: UnifiedTransactionRequest = {
       type: 'keyreg',
       account: account as unknown as WalletAccount,
-      keyregParams: {
-        address: params.address,
-        voteKey,
-        selectionKey,
-        stateProofKey,
-        voteFirst: params.votefst,
-        voteLast: params.votelst,
-        voteKeyDilution: params.votekd,
-        goOffline: !params.isOnline,
-        fee: params.fee,
-        note: params.note,
-        networkId,
-      },
+      keyregParams: { ...keyregParams, reviewedFee: fee },
       networkId,
     };
 
+    setError(null);
     setCurrentRequest(request);
     setShowAuthModal(true);
-  }, [account, params, networkId]);
+  }, [account, params.address, keyregParams, fee, networkId]);
 
   const leave = useLeaveRoute();
   const handleCancel = useCallback(() => {
@@ -155,6 +174,15 @@ function KeyregConfirmContent() {
   const handleAuthComplete = useCallback(
     (success: boolean, result?: any) => {
       setShowAuthModal(false);
+
+      if (!success && isNetworkFeeRaised(result?.error)) {
+        Alert.alert(
+          'Network Fee Went Up',
+          `${NETWORK_FEE_RAISED} Check the new fee, then approve again.`
+        );
+        reloadFee();
+        return;
+      }
 
       // Submitted but not confirmed is not a failure, nor yet a success
       // (TASK-447): a remote-signer result says confirmed=false, a local one
@@ -196,7 +224,7 @@ function KeyregConfirmContent() {
         Alert.alert('Transaction Failed', message);
       }
     },
-    [params.isOnline, leave]
+    [params.isOnline, leave, reloadFee]
   );
 
   // The modal has already cancelled and reset the controller. cleanup() is for
@@ -238,6 +266,15 @@ function KeyregConfirmContent() {
           style={styles.scrollView}
           contentContainerStyle={styles.scrollContent}
         >
+          {!!feeError && (
+            <ErrorStateView
+              error={feeError}
+              onRetry={reloadFee}
+              variant="inline"
+              fallbackMessage="Unable to prepare transaction. Please retry."
+              style={styles.card}
+            />
+          )}
           {/* Status Badge */}
           <View style={styles.statusContainer}>
             <View
@@ -343,9 +380,9 @@ function KeyregConfirmContent() {
             <View style={styles.infoRow}>
               <Text style={styles.infoLabel}>Fee</Text>
               <Text style={styles.infoValue}>
-                {params.fee
-                  ? `${((signerFee ?? params.fee) / 1_000_000).toFixed(6)} ${networkConfig.nativeToken}`
-                  : `~${(signerFee ?? 1000) / 1_000_000} ${networkConfig.nativeToken} (minimum)`}
+                {shownFee === undefined
+                  ? '—'
+                  : `${(shownFee / 1_000_000).toFixed(6)} ${networkConfig.nativeToken}`}
               </Text>
             </View>
             {params.note && (
@@ -372,10 +409,10 @@ function KeyregConfirmContent() {
 
           <HoldToApproveButton
             accessibilityLabel={confirmLabel}
-            style={[styles.confirmButton, !account && styles.disabledButton]}
+            style={[styles.confirmButton, disabled && styles.disabledButton]}
             onConfirm={handleConfirm}
             holdKey={params}
-            disabled={!account}
+            disabled={disabled}
           >
             <Text style={styles.confirmButtonText}>{confirmLabel}</Text>
           </HoldToApproveButton>

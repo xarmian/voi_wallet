@@ -36,6 +36,9 @@ jest.mock('@/store/walletStore', () => ({
   useWalletStore: (selector: (state: unknown) => unknown) =>
     selector(mockWalletState),
 }));
+jest.mock('@/hooks/useRequestFee', () => ({
+  useRequestFee: () => ({ fee: 1000, error: undefined, reload: () => {} }),
+}));
 jest.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({ authState: { biometricEnabled: false } }),
 }));
