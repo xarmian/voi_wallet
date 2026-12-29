@@ -196,6 +196,38 @@ function AssetDetailContent() {
   // The account's balance on the active network
   const effectiveBalance = accountBalance.balance;
 
+  const getAsset = (): AssetBalance | null => {
+    if (assetId === 0) {
+      return null; // VOI doesn't have enhanced asset data
+    }
+
+    const assets = effectiveBalance?.assets;
+    if (!assets) {
+      return null;
+    }
+
+    return (
+      assets.find((asset) => {
+        const resolvedId = Number(asset.assetId);
+        if (Number.isFinite(resolvedId) && resolvedId === assetId) {
+          return true;
+        }
+
+        if (
+          asset.assetType === 'arc200' &&
+          typeof asset.contractId === 'number'
+        ) {
+          return asset.contractId === assetId;
+        }
+
+        return false;
+      }) ?? null
+    );
+  };
+  const asset = getAsset();
+  const isArc200 = asset?.assetType === 'arc200';
+  const heldAmount = assetId === 0 ? effectiveBalance?.amount : asset?.amount;
+
   // Identity of what this screen is currently showing (the content is keyed
   // on the network).
   const loadKey = `${accountId}|${assetId}`;
@@ -203,14 +235,6 @@ function AssetDetailContent() {
 
   const loadTransactions = React.useCallback(async () => {
     try {
-      // Determine if this is an ARC-200 token
-      const asset = effectiveBalance?.assets?.find(
-        (a) =>
-          a.assetId === assetId ||
-          (a.assetType === 'arc200' && a.contractId === assetId)
-      );
-      const isArc200 = asset?.assetType === 'arc200';
-
       // The wallet store loads them on the active network (and records its
       // own error)
       await loadAssetTransactions(accountId, assetId, isArc200);
@@ -220,27 +244,27 @@ function AssetDetailContent() {
       // Always set, even on failure, so a spinner can never wedge.
       setAttemptedLoadKey(loadKey);
     }
-  }, [accountId, assetId, effectiveBalance, loadAssetTransactions, loadKey]);
+  }, [accountId, assetId, isArc200, loadAssetTransactions, loadKey]);
 
+  // A balance refresh gives a new balance object even when nothing changed, so
+  // the history follows the amount held: reloading it returns the list to its
+  // first page.
   useEffect(() => {
-    loadTransactions();
+    void loadTransactions();
+  }, [loadTransactions, heldAmount, currentAccount?.address]);
+
+  // Opening an asset is activity; an automatic balance refresh, here or from a
+  // screen above this one, is not.
+  useEffect(() => {
     updateActivity();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- deps hand-mirror loadTransactions' inputs (accountId, assetId, effectiveBalance) plus currentAccount; loadTransactions & updateActivity are read at the current commit, so listing them would only re-run on their identity. Mirror any new read added to loadTransactions here.
-  }, [accountId, assetId, effectiveBalance, currentAccount]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- updateActivity changes identity on auth renders, which are not activity.
+  }, [accountId, assetId]);
 
   const onRefresh = async () => {
     setRefreshing(true);
     const refreshPromises: Promise<any>[] = [];
 
     refreshPromises.push(loadAccountBalance(accountId, true));
-
-    // Determine if this is an ARC-200 token
-    const asset = effectiveBalance?.assets?.find(
-      (a) =>
-        a.assetId === assetId ||
-        (a.assetType === 'arc200' && a.contractId === assetId)
-    );
-    const isArc200 = asset?.assetType === 'arc200';
 
     // Use loadAssetTransactions for all assets (including native VOI)
     refreshPromises.push(loadAssetTransactions(accountId, assetId, isArc200));
@@ -340,35 +364,6 @@ function AssetDetailContent() {
 
   const formatBalance = (amount: number | bigint) => {
     return formatNativeBalance(amount, currentNetworkConfig.nativeToken);
-  };
-
-  const getAsset = (): AssetBalance | null => {
-    if (assetId === 0) {
-      return null; // VOI doesn't have enhanced asset data
-    }
-
-    const assets = effectiveBalance?.assets;
-    if (!assets) {
-      return null;
-    }
-
-    return (
-      assets.find((asset) => {
-        const resolvedId = Number(asset.assetId);
-        if (Number.isFinite(resolvedId) && resolvedId === assetId) {
-          return true;
-        }
-
-        if (
-          asset.assetType === 'arc200' &&
-          typeof asset.contractId === 'number'
-        ) {
-          return asset.contractId === assetId;
-        }
-
-        return false;
-      }) ?? null
-    );
   };
 
   // The asset may be one of those that are not loaded: its amount is then
@@ -542,8 +537,6 @@ function AssetDetailContent() {
     return false;
   };
 
-  const asset = getAsset();
-  const isArc200 = asset?.assetType === 'arc200';
   const showPera =
     assetId > 0 &&
     !isArc200 &&

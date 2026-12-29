@@ -23,6 +23,11 @@ const mockTransfer = {
   timestamp: 1700000000,
 };
 const mockAsync = jest.fn(async () => {});
+const mockUpdateActivity = jest.fn();
+const mockGetAssetHistory = jest.fn(async () => ({
+  transactions: [mockTransfer],
+  hasMore: false,
+}));
 const mockGetAccountBalance = jest.fn(async () => ({
   address: mockAccount.address,
   amount: 1_000_000n,
@@ -42,7 +47,7 @@ jest.mock('@/store/networkStore', () => ({
     require('@/services/network/config').getNetworkConfig('voi-mainnet'),
 }));
 jest.mock('@/contexts/AuthContext', () => ({
-  useAuth: () => ({ updateActivity: mockAsync }),
+  useAuth: () => ({ updateActivity: mockUpdateActivity }),
 }));
 jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
@@ -65,10 +70,7 @@ jest.mock('@/services/network', () => ({
     getInstance: () => ({
       getCurrentNetworkId: () => 'voi-mainnet',
       getAccountBalance: mockGetAccountBalance,
-      getAssetTransactionHistory: async () => ({
-        transactions: [mockTransfer],
-        hasMore: false,
-      }),
+      getAssetTransactionHistory: () => mockGetAssetHistory(),
       getAllTransactionHistory: async () => ({
         transactions: [{ ...mockTransfer, id: 'payment', type: 'payment' }],
       }),
@@ -133,6 +135,7 @@ jest.mock('@/components/common/UniversalHeader', () => ({
 }));
 
 beforeEach(async () => {
+  mockUpdateActivity.mockClear();
   setActiveNetworkResolver(() => NetworkId.VOI_MAINNET);
   const accountId = mockAccount.id;
   useWalletStore.setState({
@@ -165,4 +168,31 @@ it('keeps the asset transfer on screen when account history loads afterward', as
 
   expect(screen.queryByText('No transactions yet')).toBeNull();
   expect(screen.getByText('Asset Transfer')).toBeTruthy();
+});
+
+it('counts only opening the asset as activity, and reloads its history only when its balance changes', async () => {
+  const refresh = () =>
+    act(async () => {
+      await useWalletStore.getState().loadAccountBalance(mockAccount.id, true);
+    });
+  const screen = await render(<AssetDetailScreen />);
+  expect(await screen.findByText('Asset Transfer')).toBeTruthy();
+  expect(mockUpdateActivity).toHaveBeenCalledTimes(1);
+  mockGetAssetHistory.mockClear();
+
+  // An automatic refresh that finds the same balance.
+  await refresh();
+  expect(mockUpdateActivity).toHaveBeenCalledTimes(1);
+  expect(mockGetAssetHistory).not.toHaveBeenCalled();
+
+  // One that finds a new transfer.
+  mockGetAccountBalance.mockResolvedValueOnce({
+    address: mockAccount.address,
+    amount: 1_000_000n,
+    minBalance: 0n,
+    assets: [{ assetId: 302189, assetType: 'asa', amount: 20n, decimals: 0 }],
+  });
+  await refresh();
+  expect(mockUpdateActivity).toHaveBeenCalledTimes(1);
+  expect(mockGetAssetHistory).toHaveBeenCalledTimes(1);
 });
