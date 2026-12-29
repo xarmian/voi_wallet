@@ -39,6 +39,7 @@ import { AccountSecureStorage } from '@/services/secure';
 import { onboardingNeedsSecuritySetup } from '@/services/secure/orphanPin';
 import AccountImportItem from '@/components/account/AccountImportItem';
 import { useTheme } from '@/contexts/ThemeContext';
+import { useFullWidthBar } from '@/hooks/useContentWidth';
 import { redactAddress, redactError } from '@/utils/logRedaction';
 
 type AccountImportPreviewScreenNavigationProp = NativeStackNavigationProp<
@@ -69,6 +70,7 @@ export default function AccountImportPreviewScreen({
   const tabBar = useTabBarLayout();
   const { accounts: initialAccounts, isOnboarding } = route.params;
   const { theme } = useTheme();
+  const fullWidthBar = useFullWidthBar(styles.header.paddingHorizontal);
 
   const [accounts, setAccounts] = useState<ScannedAccount[]>(initialAccounts);
   const [selectedAccountIds, setSelectedAccountIds] = useState<Set<string>>(
@@ -420,6 +422,7 @@ export default function AccountImportPreviewScreen({
               backgroundColor: theme.glassLevels[2].fill,
               borderBottomColor: theme.colors.border,
             },
+            fullWidthBar,
           ]}
         >
           <TouchableOpacity

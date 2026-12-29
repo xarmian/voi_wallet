@@ -46,6 +46,7 @@ import { MultiAccountWalletService } from '@/services/wallet';
 import KeyboardAwareScrollView from '@/components/common/KeyboardAwareScrollView';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useCoverPaused } from '@/hooks/useCoverPaused';
+import { useFullWidthBar } from '@/hooks/useContentWidth';
 import { useThemeColors } from '@/hooks/useThemedStyles';
 import { useSecureScreen } from '@/hooks/useSecureScreen';
 import { computeRevealOffset } from '@/utils/scrollReveal';
@@ -181,6 +182,7 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
     SUGGESTION_BAR_FALLBACK_HEIGHT
   );
   const { theme } = useTheme();
+  const fullWidthBar = useFullWidthBar(styles.header.paddingHorizontal);
 
   // Block OS screenshots / screen recordings: each entered recovery-phrase word
   // is rendered in clear text here. No-op on web/extension.
@@ -1014,6 +1016,7 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
                 backgroundColor: theme.glassLevels[2].fill,
                 borderBottomColor: theme.colors.border,
               },
+              fullWidthBar,
             ]}
           >
             <TouchableOpacity
@@ -1074,6 +1077,7 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
                 backgroundColor: theme.glassLevels[2].fill,
                 borderBottomColor: theme.colors.border,
               },
+              fullWidthBar,
             ]}
           >
             <Text style={[styles.subtitle, { color: theme.colors.text }]}>

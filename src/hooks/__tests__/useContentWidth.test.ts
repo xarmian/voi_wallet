@@ -1,5 +1,9 @@
 import { renderHook } from '@testing-library/react-native';
-import { contentWidthFor, useContentWidth } from '../useContentWidth';
+import {
+  contentWidthFor,
+  useContentWidth,
+  useFullWidthBar,
+} from '../useContentWidth';
 
 let mockWidth = 1032;
 jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
@@ -22,4 +26,16 @@ it('updates the content width when the window shrinks to phone size', async () =
   mockWidth = 430;
   await rerender(undefined);
   expect(result.current).toBe(430);
+});
+
+it('runs a bar to the window edges on a wide window only', async () => {
+  mockWidth = 1032;
+  const { result, rerender } = await renderHook(() => useFullWidthBar(20));
+  expect(result.current).toEqual({
+    marginHorizontal: -196,
+    paddingHorizontal: 216,
+  });
+  mockWidth = 390;
+  await rerender(undefined);
+  expect(result.current).toBeUndefined();
 });

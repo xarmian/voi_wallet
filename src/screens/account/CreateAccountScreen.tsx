@@ -28,6 +28,8 @@ import MnemonicBackupFlow, {
   type MnemonicBackupResult,
 } from '@/components/wallet/MnemonicBackupFlow';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
+import { useFullWidthBar } from '@/hooks/useContentWidth';
+import { useTheme } from '@/contexts/ThemeContext';
 import { useSecureScreen } from '@/hooks/useSecureScreen';
 import { Theme } from '@/constants/themes';
 import KeyboardAwareScrollView from '@/components/common/KeyboardAwareScrollView';
@@ -61,6 +63,8 @@ const BACKUP_SUBTITLE =
 export default function CreateAccountScreen() {
   const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
+  const { theme } = useTheme();
+  const fullWidthBar = useFullWidthBar(theme.spacing.lg);
   const themeColors = useThemeColors();
   const navigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
@@ -333,7 +337,7 @@ export default function CreateAccountScreen() {
       edges={['top']}
       onTouchStart={reportUserActivity}
     >
-      <View style={styles.header}>
+      <View style={[styles.header, fullWidthBar]}>
         <TouchableOpacity
           style={styles.backButton}
           onPress={handleBack}

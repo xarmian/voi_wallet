@@ -31,6 +31,7 @@ import {
   useRemoteSignerStore,
 } from '@/store/remoteSignerStore';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
+import { useFullWidthBar } from '@/hooks/useContentWidth';
 import { useWallpaperLabelStyle } from '@/hooks/useWallpaperLabelStyle';
 import { Theme } from '@/constants/themes';
 import { GlassCard } from '@/components/common/GlassCard';
@@ -104,9 +105,10 @@ export default function RestoreWalletScreen() {
   const deviceAccountCount = useWalletStore(
     (state) => state.wallet?.accounts.length ?? 0
   );
-  const { reloadTheme } = useTheme();
+  const { reloadTheme, theme } = useTheme();
   const falconState = useFalconReadyState();
   const styles = useThemedStyles(createStyles);
+  const fullWidthBar = useFullWidthBar(theme.spacing.lg);
   const labelStyle = useWallpaperLabelStyle();
   const colors = useThemeColors();
 
@@ -645,7 +647,7 @@ export default function RestoreWalletScreen() {
       onTouchStart={reportUserActivity}
     >
       {/* Header */}
-      <View style={styles.header}>
+      <View style={[styles.header, fullWidthBar]}>
         <TouchableOpacity
           style={styles.backButton}
           onPress={() => {
