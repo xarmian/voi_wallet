@@ -12,6 +12,7 @@ import AccountSelector, {
   ACCOUNT_SELECTOR_WIDTH,
 } from '../account/AccountSelector';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
+import { useSideSpace } from '@/hooks/useContentWidth';
 import { WRAPPED_ROW_ITEM, useEnlargedText } from '@/hooks/useEnlargedText';
 import { Theme } from '@/constants/themes';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -54,7 +55,13 @@ interface UniversalHeaderProps {
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
-function HeaderFrost({ scrollY }: { scrollY: SharedValue<number> }) {
+function HeaderFrost({
+  scrollY,
+  edges,
+}: {
+  scrollY: SharedValue<number>;
+  edges?: { left: number; right: number };
+}) {
   const { top } = useSafeAreaInsets();
   const opacity = useAnimatedStyle(() => ({
     opacity: frostOpacity(scrollY.value),
@@ -65,7 +72,7 @@ function HeaderFrost({ scrollY }: { scrollY: SharedValue<number> }) {
       pointerEvents="none"
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
-      style={[StyleSheet.absoluteFill, { top: -top }, opacity]}
+      style={[StyleSheet.absoluteFill, { top: -top, ...edges }, opacity]}
     >
       <ChromeGlass level={3} bottomBorderOnly style={StyleSheet.absoluteFill} />
     </Animated.View>
@@ -98,6 +105,12 @@ export default function UniversalHeader({
   // keep the first line, and whatever doesn't fit beside them moves below.
   const enlarged = useEnlargedText();
   const hasSelector = showAccountSelector && onAccountSelectorPress != null;
+  const sideSpace = useSideSpace();
+  // On a wide window the glass reaches past the content column to the window edges.
+  const edges =
+    sideSpace > 0 && !floating
+      ? { left: -sideSpace, right: -sideSpace }
+      : undefined;
 
   // Back button animation
   const backButtonScale = useSharedValue(1);
@@ -214,18 +227,41 @@ export default function UniversalHeader({
     </>
   );
 
-  if (scrollY) {
+  const rowStyle = [
+    styles.header,
+    floating && styles.floatingHeader,
+    enlarged && styles.rowWrapped,
+  ];
+  const border = showBorder &&
+    !floating && {
+      borderBottomColor: theme.colors.border,
+      borderBottomWidth: 1,
+    };
+
+  if (scrollY || edges) {
     return (
       <View
         testID={testID}
         style={[
-          styles.header,
-          floating && styles.floatingHeader,
-          enlarged && styles.rowWrapped,
+          rowStyle,
+          // The border is on the glass; this keeps its point of row height.
+          !scrollY && border && { paddingBottom: theme.spacing.md + 1 },
           { overflow: 'visible' },
         ]}
       >
-        <HeaderFrost scrollY={scrollY} />
+        {scrollY ? (
+          <HeaderFrost scrollY={scrollY} edges={edges} />
+        ) : (
+          <GlassSurface
+            level={3}
+            blur
+            edgeColor="transparent"
+            pointerEvents="none"
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            style={[StyleSheet.absoluteFill, edges, border]}
+          />
+        )}
         {headerContent}
       </View>
     );
@@ -236,16 +272,7 @@ export default function UniversalHeader({
       level={3}
       blur
       edgeColor={floating ? undefined : 'transparent'}
-      style={[
-        styles.header,
-        floating && styles.floatingHeader,
-        enlarged && styles.rowWrapped,
-        showBorder &&
-          !floating && {
-            borderBottomColor: theme.colors.border,
-            borderBottomWidth: 1,
-          },
-      ]}
+      style={[rowStyle, border]}
       testID={testID}
     >
       {headerContent}
