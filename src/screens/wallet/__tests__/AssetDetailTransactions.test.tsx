@@ -22,7 +22,6 @@ const mockTransfer = {
   fee: 1000,
   timestamp: 1700000000,
 };
-const mockAsync = jest.fn(async () => {});
 const mockUpdateActivity = jest.fn();
 const mockGetAssetHistory = jest.fn(async () => ({
   transactions: [mockTransfer],
@@ -170,22 +169,34 @@ it('keeps the asset transfer on screen when account history loads afterward', as
   expect(screen.getByText('Asset Transfer')).toBeTruthy();
 });
 
-it('counts only opening the asset as activity, and reloads its history only when its balance changes', async () => {
+it('counts only opening the asset as activity, and keeps older pages when a refresh finds the same balance', async () => {
   const refresh = () =>
     act(async () => {
       await useWalletStore.getState().loadAccountBalance(mockAccount.id, true);
     });
+  mockGetAssetHistory.mockResolvedValue({
+    transactions: [mockTransfer],
+    hasMore: true,
+  });
   const screen = await render(<AssetDetailScreen />);
   expect(await screen.findByText('Asset Transfer')).toBeTruthy();
-  expect(mockUpdateActivity).toHaveBeenCalledTimes(1);
   mockGetAssetHistory.mockClear();
 
-  // An automatic refresh that finds the same balance.
+  // On the first page, a refresh also picks up what the indexer lists late.
   await refresh();
-  expect(mockUpdateActivity).toHaveBeenCalledTimes(1);
-  expect(mockGetAssetHistory).not.toHaveBeenCalled();
+  expect(mockGetAssetHistory).toHaveBeenCalledTimes(1);
 
-  // One that finds a new transfer.
+  const [list] = screen.container.queryAll(
+    (node) => typeof node.props.onEndReached === 'function'
+  );
+  await act(async () => {
+    list.props.onEndReached();
+  });
+  expect(mockGetAssetHistory).toHaveBeenCalledTimes(2);
+
+  await refresh();
+  expect(mockGetAssetHistory).toHaveBeenCalledTimes(2);
+
   mockGetAccountBalance.mockResolvedValueOnce({
     address: mockAccount.address,
     amount: 1_000_000n,
@@ -193,6 +204,6 @@ it('counts only opening the asset as activity, and reloads its history only when
     assets: [{ assetId: 302189, assetType: 'asa', amount: 20n, decimals: 0 }],
   });
   await refresh();
+  expect(mockGetAssetHistory).toHaveBeenCalledTimes(3);
   expect(mockUpdateActivity).toHaveBeenCalledTimes(1);
-  expect(mockGetAssetHistory).toHaveBeenCalledTimes(1);
 });

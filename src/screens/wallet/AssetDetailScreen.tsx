@@ -233,7 +233,12 @@ function AssetDetailContent() {
   const loadKey = `${accountId}|${assetId}`;
   const hasAttemptedLoad = attemptedLoadKey === loadKey;
 
+  // Set to loadKey while the list holds more than its first page.
+  const pagedKeyRef = React.useRef<string | null>(null);
+  const historyAmountRef = React.useRef<number | bigint | undefined>(undefined);
+
   const loadTransactions = React.useCallback(async () => {
+    pagedKeyRef.current = null;
     try {
       // The wallet store loads them on the active network (and records its
       // own error)
@@ -246,12 +251,21 @@ function AssetDetailContent() {
     }
   }, [accountId, assetId, isArc200, loadAssetTransactions, loadKey]);
 
-  // A balance refresh gives a new balance object even when nothing changed, so
-  // the history follows the amount held: reloading it returns the list to its
-  // first page.
+  // Every balance refresh reloads the history, because the indexer can list a
+  // transaction later than the balance shows it. That returns the list to its
+  // first page, so once older pages are loaded only a new amount does it.
   useEffect(() => {
+    const amountChanged = historyAmountRef.current !== heldAmount;
+    historyAmountRef.current = heldAmount;
+    if (pagedKeyRef.current === loadKey && !amountChanged) return;
     void loadTransactions();
-  }, [loadTransactions, heldAmount, currentAccount?.address]);
+  }, [
+    loadTransactions,
+    loadKey,
+    effectiveBalance,
+    heldAmount,
+    currentAccount?.address,
+  ]);
 
   // Opening an asset is activity; an automatic balance refresh, here or from a
   // screen above this one, is not.
@@ -266,8 +280,7 @@ function AssetDetailContent() {
 
     refreshPromises.push(loadAccountBalance(accountId, true));
 
-    // Use loadAssetTransactions for all assets (including native VOI)
-    refreshPromises.push(loadAssetTransactions(accountId, assetId, isArc200));
+    refreshPromises.push(loadTransactions());
 
     await Promise.allSettled(refreshPromises);
     setRefreshing(false);
@@ -570,8 +583,10 @@ function AssetDetailContent() {
 
   const handleLoadMore = React.useCallback(() => {
     if (!hasMore || isLoadingMore) return;
+    pagedKeyRef.current = loadKey;
     void loadMoreAssetTransactions(accountId, assetId, isArc200);
   }, [
+    loadKey,
     assetId,
     accountId,
     hasMore,
