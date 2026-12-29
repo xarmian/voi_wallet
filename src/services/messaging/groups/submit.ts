@@ -9,6 +9,7 @@ import {
 import { readAuthAddress } from '../chatKeyRecords';
 import { listSigner } from './changeShape';
 import { messagingNetworkId } from '../messagingNetwork';
+import { readSend } from '../readSend';
 import { withMessagingDeadline } from '../requestDeadline';
 import type { GroupList } from './types';
 import {
@@ -207,28 +208,8 @@ export async function submissionStatus(
   const pending = previous ?? sending;
   if (Date.now() < (lookupAt.get(id) ?? 0)) return pending;
   lookupAt.set(id, Date.now() + 30000);
-  const indexer =
-    NetworkService.getInstance(messagingNetworkId()).getIndexerClient();
-  try {
-    const { transaction } = await withMessagingDeadline(
-      indexer.lookupTransactionByID(id).do(),
-      'group transaction'
-    );
-    if (
-      transaction?.id === id &&
-      transaction.confirmedRound &&
-      transaction.confirmedRound > 0n &&
-      transaction.confirmedRound <= lastValid
-    )
-      return settle('confirmed');
-    return pending;
-  } catch (error) {
-    if ((error as { response?: { status?: number } })?.response?.status !== 404)
-      throw error;
-  }
-  const health = await withMessagingDeadline(
-    indexer.makeHealthCheck().do(),
-    'group indexer round'
-  );
-  return health.round > lastValid ? settle('expired') : pending;
+  // One reply holds the match and the round it was read at. A round read on
+  // its own could pass the last one before the lookup shows the payment.
+  const { kind } = await readSend({ id, lastValid });
+  return kind === 'unknown' ? pending : settle(kind);
 }

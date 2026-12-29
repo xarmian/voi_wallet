@@ -2,7 +2,8 @@ import {
   chain,
   history,
   lastRound,
-  lookupTransaction,
+  idReply,
+  searchById,
   known,
   rows,
   row,
@@ -443,19 +444,16 @@ it.each([1000, 1021])(
     rows.push(row(carried(create, p), 1), row(carried(create, approval, b), 2));
     install();
     lastRound.mockResolvedValue(BigInt(round));
-    lookupTransaction.mockImplementation(async (id) => ({
-      transaction:
-        id === tx.txID()
-          ? { id, confirmedRound: 28n }
-          : chain.find((t) => t.id === id),
-    }));
+    searchById.mockImplementation(async (id) =>
+      idReply(round, id === tx.txID() ? [{ id, round: 28 }] : [])
+    );
     const start = jest.spyOn(submissions, 'startSubmission');
     const live = await sync();
     expect(live.allProposals[0]).toMatchObject({
       status: 'sent',
       submittedId: tx.txID(),
     });
-    expect(lookupTransaction).toHaveBeenCalledWith(tx.txID());
+    expect(searchById).toHaveBeenCalledWith(tx.txID());
     expect(start).not.toHaveBeenCalled();
     expect(submit).not.toHaveBeenCalled();
   }
@@ -469,12 +467,9 @@ it.each([1000, 1021])(
     rows.push(row(carried(create, p), 1));
     install();
     lastRound.mockResolvedValue(BigInt(round));
-    lookupTransaction.mockImplementation(async (id) => ({
-      transaction:
-        id === tx.txID()
-          ? { id, confirmedRound: 28n }
-          : chain.find((t) => t.id === id),
-    }));
+    searchById.mockImplementation(async (id) =>
+      idReply(round, id === tx.txID() ? [{ id, round: 28 }] : [])
+    );
     const start = jest.spyOn(submissions, 'startSubmission');
     const live = await sync();
     expect(live.allProposals[0].approvals.size).toBeLessThan(2);
@@ -510,11 +505,11 @@ it('checks a ready payment without submitting it when the original signer return
   chain.push(rekey(smaller, list, 40), firstKey(list, 41, bytes(18)));
   signer(list);
   const start = jest.spyOn(submissions, 'startSubmission');
-  lookupTransaction.mockRejectedValue({ response: { status: 404 } });
+  searchById.mockResolvedValue(idReply(1000));
   expect((await sync()).allProposals[0].status).toBe('membersChanged');
   jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 31000);
   expect((await sync()).allProposals[0].status).toBe('membersChanged');
-  expect(lookupTransaction).toHaveBeenCalledWith(tx.txID());
+  expect(searchById).toHaveBeenCalledWith(tx.txID());
   expect(start).not.toHaveBeenCalled();
   expect(submit).not.toHaveBeenCalled();
 });

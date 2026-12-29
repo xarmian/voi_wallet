@@ -64,11 +64,28 @@ function httpError(status: number, message: string) {
   );
 }
 
+/** What the indexer's REST API answers, at `round`, to a search by ID. */
+const indexerReply = (round: bigint, confirmedRound?: bigint) => ({
+  'current-round': Number(round),
+  transactions:
+    confirmedRound === undefined
+      ? []
+      : [{ id: TX_ID, 'confirmed-round': Number(confirmedRound) }],
+});
+
 describe('NetworkService confirmation waits (TASK-440 #8)', () => {
   let service: NetworkService;
 
+  const installIndexer = (reply: ReturnType<typeof indexerReply>) => {
+    const doRaw = async () => new TextEncoder().encode(JSON.stringify(reply));
+    (service as any).indexerClient = {
+      searchForTransactions: () => ({ txid: () => ({ doRaw }) }),
+    };
+  };
+
   beforeEach(() => {
     service = NetworkService.getInstance(NetworkId.VOI_MAINNET);
+    installIndexer(indexerReply(PAST_LAST_VALID));
     jest.spyOn(console, 'warn').mockImplementation(() => {});
     jest.spyOn(console, 'error').mockImplementation(() => {});
   });
@@ -238,6 +255,61 @@ describe('NetworkService confirmation waits (TASK-440 #8)', () => {
       );
       wait.expectPending(await settle(wait.run()));
     });
+
+    it('a payment that confirms between the look and the round check reads as confirmed', async () => {
+      let statusCalls = 0;
+      let landed = false;
+      install(
+        fakeAlgod(
+          async () => (landed ? CONFIRMED : { confirmedRound: 0n }),
+          async () => {
+            if (++statusCalls === 1) return { lastRound: BEFORE_LAST_VALID };
+            landed = true;
+            return { lastRound: PAST_LAST_VALID };
+          }
+        )
+      );
+      expect(await settle(wait.run())).toEqual(wait.confirmed);
+    });
+
+    it('past lastValid, a second look that cannot be read stays pending', async () => {
+      let statusCalls = 0;
+      let gone = false;
+      install(
+        fakeAlgod(
+          async () => {
+            if (gone) throw httpError(404, 'txn not found');
+            return { confirmedRound: 0n };
+          },
+          async () => {
+            if (++statusCalls === 1) return { lastRound: BEFORE_LAST_VALID };
+            gone = true;
+            return { lastRound: PAST_LAST_VALID };
+          }
+        )
+      );
+      wait.expectPending(await settle(wait.run()));
+    });
+
+    it.each([
+      [
+        'holds the payment at its last valid round',
+        indexerReply(PAST_LAST_VALID, LAST_VALID),
+      ],
+      ['is behind too', indexerReply(LAST_VALID)],
+    ])(
+      'past lastValid, a second look from a server that is behind stays pending when the indexer %s',
+      async (_name, reply) => {
+        installIndexer(reply);
+        install(
+          fakeAlgod(
+            async () => ({ confirmedRound: 0n }),
+            async () => ({ lastRound: PAST_LAST_VALID })
+          )
+        );
+        wait.expectPending(await settle(wait.run()));
+      }
+    );
 
     it('round exhaustion with a still-pending look reads as pending', async () => {
       install(fakeAlgod(async () => ({ confirmedRound: 0n })));
