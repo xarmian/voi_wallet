@@ -13,8 +13,9 @@ const SHOW_TIMEOUT_MS = 5000;
  * So on iOS a window told to close too early stays open, without its children,
  * until onShow says it is there; only then is it closed.
  *
- * It must stay mounted to do that. Screens use AppModal, which also hides the
- * window under the lock cover.
+ * It must stay mounted to do that. A window that is unmounted too early is
+ * closed by the native module modules/voi-modal-close. Screens use AppModal,
+ * which also hides the window under the lock cover.
  */
 export function NativeModal(props: ModalProps) {
   return Platform.OS === 'ios' ? <IosModal {...props} /> : <Modal {...props} />;
