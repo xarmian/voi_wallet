@@ -2,7 +2,7 @@ import { NFTBackground } from '@/components/common/NFTBackground';
 import { NoticeSurface } from '@/components/common/NoticeSurface';
 import Animated from 'react-native-reanimated';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRoute, RouteProp } from '@react-navigation/native';
@@ -23,7 +23,11 @@ import { getNetworkConfig } from '@/services/network/config';
 import { useCurrentNetwork } from '@/store/networkStore';
 import { RouteNetworkGate } from '@/components/network/NetworkSwitchPrompt';
 import { useTransactionFeeEstimate } from '@/hooks/useTransactionFeeEstimate';
-import { decodeBase64Url } from '@/utils/arc0090Uri';
+import { readAppCallMethod } from '@/utils/appCallMethod';
+import {
+  decodeBase64Url,
+  UNREADABLE_APP_CALL_MESSAGE,
+} from '@/utils/arc0090Uri';
 import {
   getUserFacingMessage,
   PENDING_TRANSACTION_ALERT,
@@ -102,19 +106,17 @@ function AppCallConfirmContent() {
     };
   }, [authController]);
 
-  const parseMethodSignature = (
-    method: string
-  ): { name: string; args: string[]; returnType: string } | null => {
-    // Parse ABI method signature like "claim(uint64,uint64)byte[]"
-    const match = method.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\(([^)]*)\)(.*)$/);
-    if (!match) return null;
-
-    const [, name, argsStr, returnType] = match;
-    const args = argsStr ? argsStr.split(',').map((a) => a.trim()) : [];
-    return { name, args, returnType };
-  };
+  // Undefined without a method, null when the method can't be read.
+  const methodCall = useMemo(
+    () =>
+      params.method === undefined
+        ? undefined
+        : readAppCallMethod(params.method, params.args ?? []),
+    [params.method, params.args]
+  );
 
   const handleConfirm = useCallback(() => {
+    if (methodCall === null) return;
     if (!account) {
       Alert.alert(
         'Account Not Found',
@@ -125,9 +127,9 @@ function AppCallConfirmContent() {
       return;
     }
 
-    // Build app args from string params
-    let appArgs: Uint8Array[] | undefined;
-    if (params.args && params.args.length > 0) {
+    // Without a method, build app args from string params
+    let appArgs = methodCall?.appArgs;
+    if (!methodCall && params.args && params.args.length > 0) {
       try {
         appArgs = params.args.map((arg) => {
           try {
@@ -180,7 +182,7 @@ function AppCallConfirmContent() {
 
     setCurrentRequest(request);
     setShowAuthModal(true);
-  }, [account, senderAddress, params, networkId]);
+  }, [account, senderAddress, params, networkId, methodCall]);
 
   const leave = useLeaveRoute();
   const handleCancel = useCallback(() => {
@@ -238,10 +240,6 @@ function AppCallConfirmContent() {
     setShowAuthModal(false);
   }, []);
 
-  const parsedMethod = params.method
-    ? parseMethodSignature(params.method)
-    : null;
-
   return (
     <NFTBackground>
       <SafeAreaView style={styles.container} edges={['top']}>
@@ -274,43 +272,60 @@ function AppCallConfirmContent() {
           </GlassCard>
 
           {/* Method Info */}
-          {params.method && (
+          {methodCall === null && (
+            <NoticeSurface tone="error" style={styles.unreadableBanner}>
+              <Ionicons name="alert-circle" size={20} color={colors.error} />
+              <Text style={styles.errorText}>
+                {UNREADABLE_APP_CALL_MESSAGE}
+              </Text>
+            </NoticeSurface>
+          )}
+          {methodCall && (
             <GlassCard style={styles.card}>
               <Text style={styles.cardTitle}>Method Call</Text>
               <View style={styles.methodContainer}>
-                <Text style={styles.methodName}>
-                  {parsedMethod?.name || params.method}
+                <Text style={styles.methodName}>{methodCall.name}</Text>
+                <Text style={styles.methodSignature}>
+                  ({methodCall.args.map(({ type }) => type).join(', ')}) →{' '}
+                  {methodCall.returnType}
                 </Text>
-                {parsedMethod && (
-                  <Text style={styles.methodSignature}>
-                    ({parsedMethod.args.join(', ')})
-                    {parsedMethod.returnType && ` → ${parsedMethod.returnType}`}
-                  </Text>
-                )}
               </View>
             </GlassCard>
           )}
 
           {/* Arguments */}
-          {params.args && params.args.length > 0 && (
+          {methodCall && methodCall.args.length > 0 && (
             <GlassCard style={styles.card}>
               <Text style={styles.cardTitle}>
-                Arguments ({params.args.length})
+                Arguments ({methodCall.args.length})
               </Text>
-              {params.args.map((arg, index) => (
+              {methodCall.args.map(({ type, value }, index) => (
                 <View key={index} style={styles.argRow}>
-                  <Text style={styles.argIndex}>
-                    {parsedMethod?.args[index] || `arg${index}`}
-                  </Text>
-                  <Text style={styles.argValue}>
-                    {arg.length > 30
-                      ? `${arg.slice(0, 15)}...${arg.slice(-15)}`
-                      : arg}
-                  </Text>
+                  <Text style={styles.argIndex}>{type}</Text>
+                  <Text style={styles.argValue}>{value}</Text>
                 </View>
               ))}
             </GlassCard>
           )}
+          {methodCall === undefined &&
+            params.args &&
+            params.args.length > 0 && (
+              <GlassCard style={styles.card}>
+                <Text style={styles.cardTitle}>
+                  Arguments ({params.args.length})
+                </Text>
+                {params.args.map((arg, index) => (
+                  <View key={index} style={styles.argRow}>
+                    <Text style={styles.argIndex}>{`arg${index}`}</Text>
+                    <Text style={styles.argValue}>
+                      {arg.length > 30
+                        ? `${arg.slice(0, 15)}...${arg.slice(-15)}`
+                        : arg}
+                    </Text>
+                  </View>
+                ))}
+              </GlassCard>
+            )}
 
           {/* Foreign References */}
           {((params.foreignApps && params.foreignApps.length > 0) ||
@@ -434,15 +449,17 @@ function AppCallConfirmContent() {
             <Text style={styles.cancelButtonText}>Cancel</Text>
           </TouchableOpacity>
 
-          <HoldToApproveButton
-            accessibilityLabel="Execute"
-            style={[styles.confirmButton, !account && styles.disabledButton]}
-            onConfirm={handleConfirm}
-            holdKey={params}
-            disabled={!account}
-          >
-            <Text style={styles.confirmButtonText}>Execute</Text>
-          </HoldToApproveButton>
+          {methodCall !== null && (
+            <HoldToApproveButton
+              accessibilityLabel="Execute"
+              style={[styles.confirmButton, !account && styles.disabledButton]}
+              onConfirm={handleConfirm}
+              holdKey={params}
+              disabled={!account}
+            >
+              <Text style={styles.confirmButtonText}>Execute</Text>
+            </HoldToApproveButton>
+          )}
         </View>
 
         {/* Auth Modal */}
@@ -611,6 +628,14 @@ const createStyles = (theme: Theme) =>
       padding: 12,
       borderRadius: theme.borderRadius.md,
       marginTop: 8,
+      gap: 8,
+    },
+    unreadableBanner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      padding: 12,
+      borderRadius: theme.borderRadius.md,
+      marginBottom: 16,
       gap: 8,
     },
     errorText: {

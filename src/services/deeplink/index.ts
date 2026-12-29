@@ -1392,7 +1392,7 @@ export class DeepLinkService {
             senderAddress: parsed.address,
             appId: parseInt(parsed.params.app[0]),
             foreignApps: parsed.params.app.slice(1).map((id) => parseInt(id)),
-            method: parsed.params.method,
+            method: parsed.params.method?.[0],
             args: parsed.params.arg,
             boxes: parsed.params.box,
             foreignAssets: parsed.params.asset?.map((id) => parseInt(id)),
