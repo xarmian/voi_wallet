@@ -217,6 +217,18 @@ describe('links over the root stack', () => {
     }
   );
 
+  it.each([
+    ['an unsupported argument type', 'method=claim(string)void&arg=x'],
+    ['an empty method', 'method='],
+    ['two methods', 'method=claim()void&method=claim()void'],
+  ])('an appl link with %s is refused', async (_case, query) => {
+    const nav = open(['Main']);
+    await expectRefused(nav, `${APPL}&${query}`, [
+      'Invalid Application Call Request',
+      "This link asks for a contract call that Voi Wallet can't read safely, so it wasn't opened.",
+    ]);
+  });
+
   describe('with a bottom sheet open', () => {
     const closeSheet = jest.fn();
     let sheetClosed: () => void;

@@ -246,14 +246,18 @@ it.each([
 );
 
 it.each([
-  { enabled: true, method: 'claim(uint64,uint64)byte[]' },
-  { enabled: false, method: undefined },
+  {
+    enabled: true,
+    method: 'claim(uint64,uint64)byte[]',
+    args: ['20000', '474567'],
+  },
+  { enabled: false, method: undefined, args: undefined },
 ])(
   'opens app call authentication after confirmation with biometrics enabled = $enabled',
-  async ({ enabled, method }) => {
+  async ({ enabled, method, args }) => {
     mockBiometricEnabled = enabled;
     const modal = jest.spyOn(AuthModal, 'default');
-    mockParams = { senderAddress: mockAddress, appId: 123, method };
+    mockParams = { senderAddress: mockAddress, appId: 123, method, args };
     const view = await render(<AppCallConfirmScreen />);
     expect(modal.mock.calls.at(-1)![0].visible).toBe(false);
     if (method) expect(view.getByText('claim')).toBeTruthy();
@@ -266,3 +270,43 @@ it.each([
     });
   }
 );
+
+it.each([
+  // The first app argument is the method's ARC-4 selector.
+  { method: 'claim()void', args: undefined, signed: ['f1577726'] },
+  {
+    method: 'claim(uint64,uint64)byte[]',
+    args: ['20000', '474567'],
+    signed: ['25df0bb3', '0000000000004e20', '0000000000073dc7'],
+  },
+])('signs the method an app call shows: $method', async (row) => {
+  const { method, args, signed } = row;
+  const modal = jest.spyOn(AuthModal, 'default');
+  mockParams = { senderAddress: mockAddress, appId: 123, method, args };
+  const view = await render(<AppCallConfirmScreen />);
+  expect(view.getByText('claim')).toBeTruthy();
+  for (const arg of args ?? []) expect(view.getByText(arg)).toBeTruthy();
+  await holdApproval(view.getByText('Execute'));
+  await settle();
+  const { applParams } = modal.mock.calls.at(-1)![0].request!;
+  expect(
+    applParams!.appArgs?.map((arg) => Buffer.from(arg).toString('hex'))
+  ).toEqual(signed);
+});
+
+it('offers no Execute for a method it cannot read', async () => {
+  mockParams = {
+    senderAddress: mockAddress,
+    appId: 123,
+    method: 'claim(string)void',
+    args: ['x'],
+  };
+  const view = await render(<AppCallConfirmScreen />);
+  expect(
+    view.getByText(
+      "This link asks for a contract call that Voi Wallet can't read safely, so it wasn't opened."
+    )
+  ).toBeTruthy();
+  expect(view.queryByText('Execute')).toBeNull();
+  expect(view.getByText('Cancel')).toBeTruthy();
+});

@@ -5,6 +5,7 @@ import {
   networkByAlias,
   networkByUriScheme,
 } from '@/services/network/config';
+import { readAppCallMethod } from '@/utils/appCallMethod';
 import { canonicalAddress } from '@/utils/canonicalAddress';
 import { NetworkId } from '@/types/network';
 import { redactAddress } from '@/utils/logRedaction';
@@ -68,8 +69,8 @@ export interface Arc0090ApplUri extends Arc0090BaseUri {
   address: string; // sender address (or zero address for template)
   params: {
     app: string[]; // app IDs (first is primary, rest are foreign)
-    method?: string; // ABI method signature
-    arg?: string[]; // method arguments (base64url for binary)
+    method?: string[]; // every method parameter as given; only one is valid
+    arg?: string[]; // plain text values with a method, base64url without one
     box?: string[]; // box references (base64url)
     asset?: string[]; // foreign asset references
     account?: string[]; // foreign account references
@@ -135,6 +136,9 @@ const NETWORK_ID_TO_GENESIS: Record<NetworkId, string> = Object.fromEntries(
 // Algorand zero address (used as template placeholder)
 const ZERO_ADDRESS =
   'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAY5HFKQ';
+
+export const UNREADABLE_APP_CALL_MESSAGE =
+  "This link asks for a contract call that Voi Wallet can't read safely, so it wasn't opened.";
 
 // Supported URI schemes
 const SUPPORTED_SCHEMES = ['algorand', 'voi', 'perawallet'];
@@ -518,7 +522,7 @@ function parseApplUri(uri: string): Arc0090ApplUri | null {
 
     // Method signature
     if (searchParams.has('method')) {
-      params.method = searchParams.get('method')!;
+      params.method = searchParams.getAll('method');
     }
 
     // Arguments (can have multiple)
@@ -869,12 +873,12 @@ export function validateApplUri(uri: Arc0090ApplUri): ValidationResult {
     }
   }
 
-  // If method is provided, validate format
-  if (uri.params.method) {
-    // Basic ABI method signature validation: name(types)returntype
-    if (!/^[a-zA-Z_][a-zA-Z0-9_]*\([^)]*\)/.test(uri.params.method)) {
-      errors.push('Invalid method signature format');
-    }
+  const { method, arg } = uri.params;
+  if (
+    method !== undefined &&
+    (method.length !== 1 || !readAppCallMethod(method[0], arg ?? []))
+  ) {
+    errors.push(UNREADABLE_APP_CALL_MESSAGE);
   }
 
   return {
