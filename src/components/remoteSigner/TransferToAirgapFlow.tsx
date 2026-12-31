@@ -35,6 +35,7 @@ import { Ionicons } from '@/components/common/Ionicons';
 import { useTheme } from '@/contexts/ThemeContext';
 import { RemoteSignerAccountMetadata } from '@/types/wallet';
 import { OwnKeyAccount } from '@/services/wallet/ownKeyCustody';
+import { assertNoKeyCopy } from '@/services/wallet/accountCopies';
 import { keyBelongsToAddress } from '@/utils/keyIdentity';
 import { RemoteSignerService } from '@/services/remoteSigner';
 import { RemoteSignerResponse } from '@/types/remoteSigner';
@@ -194,6 +195,21 @@ export function TransferToAirgapFlow({
     exportAbortRef.current?.abort();
     const abort = new AbortController();
     exportAbortRef.current = abort;
+
+    // The conversion removes only this entry's key, so another copy would stay
+    // on this device. Asked before the prompt, and outside the try below: its
+    // catch rewrites some messages.
+    try {
+      await assertNoKeyCopy(account);
+    } catch (err) {
+      if (abort.signal.aborted) return;
+      setError(
+        err instanceof Error ? err.message : 'Failed to prepare transfer'
+      );
+      setState('error');
+      return;
+    }
+    if (abort.signal.aborted) return;
 
     // Hoisted so the finally block can zero the raw secret key on EVERY path
     // (success, error, early throw), not just success.

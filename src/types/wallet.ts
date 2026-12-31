@@ -708,6 +708,25 @@ export interface AccountDeletionExpectation {
   type: AccountType;
   /** True when the caller confirmed the deletion as an account with no key. */
   keyless: boolean;
+  /**
+   * The id of the other entry with this address that the person was told
+   * stays, with its key. When set, the delete runs only if that entry still
+   * holds the key, and never falls back to the plain delete.
+   */
+  keptCopyId?: string;
+}
+
+/**
+ * Another entry with this address may still hold its key, so an action that
+ * must leave no key on this phone was refused before anything was deleted.
+ */
+export class AccountCopyExistsError extends AccountError {
+  constructor(
+    message: string = "This account is in your wallet twice. Remove one copy in Settings first, so its key doesn't stay on this phone."
+  ) {
+    super(message, 'ACCOUNT_COPY_EXISTS');
+    this.name = 'AccountCopyExistsError';
+  }
 }
 
 export class AccountRetrievalError extends AccountError {
