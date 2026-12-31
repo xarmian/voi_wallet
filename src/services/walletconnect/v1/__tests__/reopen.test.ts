@@ -29,7 +29,7 @@ import { HandledStore } from '../../handledStore';
 import { RequestCoordinator } from '../../requestCoordinator';
 import { requestRefFor } from '../../requestRefs';
 import { FakeBridge, FakeWebSocket, installFakeBridge } from './fakeBridge';
-import { report, resetStorage } from './fakeStorage';
+import { report, resetStorage, rows } from './fakeStorage';
 import {
   appState,
   APPROVAL,
@@ -37,8 +37,10 @@ import {
   keyOf,
   linkTo,
   ONLINE_UPDATE,
+  rowKey,
   signRequest,
   store,
+  storedRow,
   Wallet,
 } from './harness';
 
@@ -139,6 +141,24 @@ describe('a v1 connection that is reopened', () => {
     await pass(2_000);
     expect(wallet.openSockets()).toHaveLength(1);
     expect(await dapp.received()).toEqual([ONLINE_UPDATE]);
+  });
+
+  it('tells its dApp each address once when an older version stored one twice', async () => {
+    store({ [A]: keyOf(1) });
+    rows.set(
+      rowKey(A),
+      JSON.stringify(storedRow(A, { accounts: ['ADDR', 'ADDR', 'OTHER'] }))
+    );
+    const dapp = await wallet.dapp(`dapp-${A}`, keyOf(1));
+    wallet.connections.start();
+    report('wifi');
+    await flush();
+    expect(await dapp.received()).toEqual([
+      expect.objectContaining({
+        method: 'wc_sessionUpdate',
+        params: [expect.objectContaining({ accounts: ['ADDR', 'OTHER'] })],
+      }),
+    ]);
   });
 
   it('replaces an open socket after a long background, and still reads the old one', async () => {

@@ -442,6 +442,29 @@ it('approves only covered Voi using the real SDK namespace builder', async () =>
   ).toEqual([`${VOI}:RK`]);
 });
 
+// The SDK's builder drops repeats itself only when the dApp names optional
+// namespaces.
+it('shares an address once when the wallet holds two entries for it', async () => {
+  jest.mocked(Keys.getSigningInfo).mockResolvedValue({
+    canSign: true,
+    signingAddress: 'AAAA',
+    isRekeyed: false,
+    scheme: 'ed25519' as const,
+  });
+  const { buildApprovedNamespaces } = require('@walletconnect/utils');
+  buildApprovedNamespaces.mockImplementationOnce(
+    jest.requireActual('@walletconnect/utils').buildApprovedNamespaces
+  );
+  await WalletConnectService.getInstance().approveSession(proposalWith([VOI]), [
+    { ...account('AAAA'), id: 'first' },
+    { ...account('AAAA'), id: 'second' },
+    account('BBBB'),
+  ]);
+  expect(
+    (mockApprove.mock.calls as any)[0][0].namespaces.algorand.accounts
+  ).toEqual([`${VOI}:AAAA`, `${VOI}:BBBB`]);
+});
+
 // A proposal may key a required namespace by CAIP-2 chain (no `chains` array);
 // the SDK builder normalizes that key into namespace `algorand` with
 // `chains: [key]`. The chain policy, the probes and the required-chain check

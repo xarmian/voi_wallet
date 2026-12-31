@@ -87,3 +87,46 @@ it.each(['eligible', 'ineligible', 'error', 'unsupported'])(
       );
   }
 );
+
+it('v1 shares an address once when the wallet holds two entries for it', async () => {
+  const entry = (id: string, address: string) =>
+    ({ id, address, type: AccountType.STANDARD }) as AccountMetadata;
+  jest
+    .mocked(MultiAccountWalletService.getAllAccounts)
+    .mockResolvedValue([
+      entry('first', 'AAAA'),
+      entry('second', 'AAAA'),
+      entry('other', 'BBBB'),
+    ]);
+  jest
+    .mocked(Keys.getSigningInfo)
+    .mockReset()
+    .mockResolvedValue({
+      signingAddress: 'AAAA',
+      isRekeyed: false,
+      scheme: 'ed25519' as const,
+      canSign: true,
+    });
+  const client = new WalletConnectV1Client();
+  Object.assign(client, {
+    config: { key: 'placeholder' },
+    socket: {
+      onTopicMessage: jest.fn(),
+      subscribeToTopic: jest.fn(),
+      publishToTopic: jest.fn(),
+      ready: async () => {},
+    },
+    clientId: 'client',
+    sessionData: { chainId: 416001, peerId: 'peer', handshakeId: 0 },
+    storeSession: jest.fn(),
+  });
+  await client.approveSession(['AAAA', 'BBBB'], undefined, 0);
+  expect(createSessionApprovalResponse).toHaveBeenCalledWith(
+    0,
+    true,
+    416001,
+    ['AAAA', 'BBBB'],
+    expect.anything(),
+    'client'
+  );
+});
