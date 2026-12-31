@@ -4152,15 +4152,7 @@ export class AccountSecureStorage {
           throw new FoundAccountOnlyCopyError();
         }
       }
-      const primaryKey = this.secretKey(accountId);
-      const legacyKey = `${this.LEGACY_STORAGE_KEY_PREFIX}${accountId}`;
-      const unknownWrites = await this.readUnknownWritesStrict();
-      if (
-        unknownWrites[primaryKey] !== undefined ||
-        unknownWrites[legacyKey] !== undefined ||
-        hasPendingRecord(secureStorage, primaryKey) ||
-        hasPendingRecord(secureStorage, legacyKey)
-      ) {
+      if (await this.hasUnresolvedSecretWriteLocked(accountId)) {
         throw new AccountStorageError(
           'A storage write for this key is unresolved; restart the app'
         );
@@ -4934,6 +4926,24 @@ export class AccountSecureStorage {
   }
 
   /**
+   * Whether a write or delete of this id's stored key timed out and may still
+   * land, so what its slot reads now may not last. A journal that can't be
+   * read throws. The caller holds the key-mutation mutex.
+   */
+  private static async hasUnresolvedSecretWriteLocked(
+    accountId: string
+  ): Promise<boolean> {
+    const unknownWrites = await this.readUnknownWritesStrict();
+    return [
+      this.secretKey(accountId),
+      `${this.LEGACY_STORAGE_KEY_PREFIX}${accountId}`,
+    ].some(
+      (key) =>
+        unknownWrites[key] !== undefined || hasPendingRecord(secureStorage, key)
+    );
+  }
+
+  /**
    * Refuses unless the entry `keepCopy.id` is another own-key entry with this
    * address and its slot reads the key back now. Any failure refuses: a copy
    * that can't be checked may be no copy. The caller holds the key-mutation
@@ -4969,6 +4979,8 @@ export class AccountSecureStorage {
             timeoutMs: this.KEYCHAIN_READ_TIMEOUT_MS,
           })
         ).includes(id) &&
+        // An earlier delete of the other copy that timed out can still land.
+        !(await this.hasUnresolvedSecretWriteLocked(id)) &&
         (await this.inspectSlotUnderOneVaultState(id, address, 'ed25519'))
           .state === 'key-matches';
     } catch {
@@ -5001,7 +5013,9 @@ export class AccountSecureStorage {
           address,
           keyKindOf(entry.type)
         );
-        empty = slot.state === 'empty';
+        empty =
+          slot.state === 'empty' &&
+          !(await this.hasUnresolvedSecretWriteLocked(entry.id));
       } catch {
         // Not proven empty: refused below.
       }

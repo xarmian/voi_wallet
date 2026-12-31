@@ -35,6 +35,7 @@ import {
 import { keyBelongsToAddress } from '@/utils/keyIdentity';
 import { AccountSecureStorage } from '../AccountSecureStorage';
 import { SessionKeyVault } from '../SessionKeyVault';
+import { UNKNOWN_WRITES_STORAGE_KEY } from '../boundedWrites';
 import {
   CANARY_ADDRESS as ADDRESS,
   CANARY_MNEMONIC,
@@ -69,6 +70,24 @@ function whileReadingOther(onRead: () => void) {
     if (key === SECRET('other')) onRead();
     return read(key);
   });
+}
+
+/** An earlier delete of the other copy's key timed out and may still land. */
+function leaveOtherDeleteUnresolved() {
+  const key = SECRET('other');
+  mockPlatform.__kv.set(
+    UNKNOWN_WRITES_STORAGE_KEY,
+    JSON.stringify({
+      [key]: {
+        key,
+        op: 'delete',
+        verifier: 'presence',
+        attempt: 'earlier',
+        sessionId: 'session',
+        at: 1,
+      },
+    })
+  );
 }
 
 /** The delete is refused with `error`, and storage was not touched at all. */
@@ -135,6 +154,10 @@ describe('deleteAccount keepCopy', () => {
         void (readWalletAccounts = async () => {
           throw new Error('wallet unreadable');
         }),
+    ],
+    [
+      'an earlier delete of the other key may still land',
+      leaveOtherDeleteUnresolved,
     ],
     [
       'the vault changes during the read',
