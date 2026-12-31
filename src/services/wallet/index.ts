@@ -1813,9 +1813,14 @@ export class MultiAccountWalletService {
       );
     }
 
-    // Delete the private key from secure storage
+    // Delete the private key from secure storage. Refused while another entry
+    // with this address may hold a key, which would stay on this device.
     await AccountSecureStorage.deleteAccount(accountId, {
       walletAccount: true,
+      noOtherCopy: {
+        address: existingAccount.address,
+        readWalletAccounts: () => this.readAccountsForKeyDelete(),
+      },
     });
 
     // Create the new RemoteSignerAccountMetadata
@@ -2514,6 +2519,13 @@ export class MultiAccountWalletService {
       ) {
         throw new AccountDeletionPreconditionError();
       }
+      const { keptCopyId } = expected;
+      if (
+        keptCopyId !== undefined &&
+        (expected.keyless || !isOwnKeyType(stored))
+      ) {
+        throw new AccountDeletionPreconditionError();
+      }
 
       if (stored.type === AccountType.FALCON) {
         // Re-read under the lock: a marker written by an upgrade that
@@ -2549,6 +2561,13 @@ export class MultiAccountWalletService {
       await AccountSecureStorage.deleteAccount(accountId, {
         requireNoSecret: expected.keyless,
         walletAccount: true,
+        ...(keptCopyId !== undefined && {
+          keepCopy: {
+            id: keptCopyId,
+            address: stored.address,
+            readWalletAccounts: () => this.readAccountsForKeyDelete(),
+          },
+        }),
       });
 
       await this.storeWallet((current) => {
@@ -2560,7 +2579,8 @@ export class MultiAccountWalletService {
           current.activeAccountId === accountId &&
           current.accounts.length > 0
         ) {
-          current.activeAccountId = current.accounts[0].id;
+          const kept = current.accounts.find((acc) => acc.id === keptCopyId);
+          current.activeAccountId = (kept ?? current.accounts[0]).id;
         }
         return current;
       }, readEpoch);
@@ -2965,6 +2985,16 @@ export class MultiAccountWalletService {
       throw new Error('Corrupt wallet blob: accounts is not an array');
     }
     return wallet;
+  }
+
+  /**
+   * The wallet reader AccountSecureStorage.deleteAccount calls inside the key
+   * mutex. No wallet throws: an empty list would read as "no other copy".
+   */
+  private static async readAccountsForKeyDelete(): Promise<AccountMetadata[]> {
+    const wallet = await this.readWalletStrict();
+    if (!wallet) throw new Error('No wallet found');
+    return wallet.accounts;
   }
 
   private static async getAccountCount(): Promise<number> {

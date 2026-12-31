@@ -32,7 +32,7 @@ import AddAccountModal from '@/components/account/AddAccountModal';
 import RenameAccountModal from '@/components/account/RenameAccountModal';
 import DeleteAccountModal from '@/components/account/DeleteAccountModal';
 import { isListDeletionProtected } from '@/services/wallet/listDeletionProtection';
-import { probeOwnKey } from '@/services/wallet/ownKeyCustody';
+import { isOwnKeyType, probeOwnKey } from '@/services/wallet/ownKeyCustody';
 import { formatAddress } from '@/utils/address';
 import { useFoundAccountsSummary } from '@/hooks/useFoundAccountsSummary';
 import { actionableCount } from '@/services/secure/foundAccountsCount';
@@ -473,7 +473,9 @@ export default function SettingsScreen() {
 
   const confirmDeletion = async (
     target: AccountMetadata,
-    keyHolding: boolean
+    keyHolding: boolean,
+    // Set when the person was told this other copy stays, with its key.
+    keptCopyId?: string
   ) => {
     if (deletionConfirming.current) return;
     deletionConfirming.current = true;
@@ -503,13 +505,22 @@ export default function SettingsScreen() {
     // Computed outside the try: the React Compiler can't lower these
     // expressions inside a try block.
     const accountName = target.label?.trim() || formatAddress(target.address);
+    const expected = {
+      address: target.address,
+      type: target.type,
+      keyless: !keyHolding,
+      ...(keptCopyId !== undefined && { keptCopyId }),
+    };
+    const [doneTitle, doneBody] =
+      keptCopyId === undefined
+        ? ['Account Deleted', `${accountName} has been removed.`]
+        : [
+            'Copy Removed',
+            `${accountName} has been removed. The other copy is still in your wallet.`,
+          ];
     try {
-      await deleteAccount(target.id, {
-        address: target.address,
-        type: target.type,
-        keyless: !keyHolding,
-      });
-      Alert.alert('Account Deleted', `${accountName} has been removed.`);
+      await deleteAccount(target.id, expected);
+      Alert.alert(doneTitle, doneBody);
     } catch (error) {
       Alert.alert('Delete Failed', deletionErrorMessage(error));
     }
@@ -525,8 +536,12 @@ export default function SettingsScreen() {
     Alert.alert('Delete Failed', 'Something went wrong. Please try again.');
   };
 
-  const runDeletion = (target: AccountMetadata, keyHolding: boolean) => {
-    void confirmDeletion(target, keyHolding).catch(failDeletion);
+  const runDeletion = (
+    target: AccountMetadata,
+    keyHolding: boolean,
+    keptCopyId?: string
+  ) => {
+    void confirmDeletion(target, keyHolding, keptCopyId).catch(failDeletion);
   };
 
   const handleDeleteActiveAccount = async () => {
@@ -555,6 +570,32 @@ export default function SettingsScreen() {
     }
     const keyHolding = await isListDeletionProtected(target);
     setDeletionChecking(null);
+    // The phrase warning is not true while another copy holds the key. Loaded
+    // on demand, as the guard above: it pulls in the wallet service.
+    if (
+      keyHolding &&
+      isOwnKeyType(target) &&
+      accounts.some((a) => a.id !== target.id && a.address === target.address)
+    ) {
+      const { findKeyCopy } = await import('@/services/wallet/accountCopies');
+      const keptCopyId = await findKeyCopy(target);
+      if (keptCopyId !== null) {
+        Alert.alert(
+          `Remove "${accountName}"?`,
+          'This account is in your wallet twice. Removing this copy keeps the other one and its key.',
+          [
+            { text: 'Cancel', style: 'cancel', onPress: cancelDeletion },
+            {
+              text: 'Remove Copy',
+              style: 'destructive',
+              onPress: () => runDeletion(target, true, keptCopyId),
+            },
+          ],
+          { cancelable: true, onDismiss: cancelDeletion }
+        );
+        return;
+      }
+    }
     if (keyHolding) {
       // A post-quantum account's phrase restores it here too, so it gets the
       // same warning, plus what other wallets make of its phrase.

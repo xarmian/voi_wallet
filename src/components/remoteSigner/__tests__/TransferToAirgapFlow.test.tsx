@@ -73,6 +73,10 @@ jest.mock('@/services/remoteSigner', () => ({
   },
 }));
 jest.mock('@/services/wallet', () => ({ MultiAccountWalletService: {} }));
+const mockAssertNoKeyCopy = jest.fn();
+jest.mock('@/services/wallet/accountCopies', () => ({
+  assertNoKeyCopy: (...args: unknown[]) => mockAssertNoKeyCopy(...args),
+}));
 jest.mock('@/services/transactions', () => ({
   TransactionService: { buildVerificationTransaction: async () => ({}) },
 }));
@@ -99,6 +103,7 @@ jest.mock('react-native-safe-area-context', () => ({
 }));
 
 import { TransferToAirgapFlow } from '../TransferToAirgapFlow';
+import { AccountCopyExistsError } from '@/types/wallet';
 
 const account = {
   id: 'acc-1',
@@ -113,6 +118,7 @@ beforeEach(() => {
   mockAuthFailure = null;
   mockAuthSignals.length = 0;
   mockReveal.mockClear();
+  mockAssertNoKeyCopy.mockReset().mockResolvedValue(undefined);
   listeners.length = 0;
   jest
     .spyOn(AppState, 'addEventListener')
@@ -150,6 +156,24 @@ describe('TransferToAirgapFlow key export gate', () => {
       expect(view.getByText('QR:arc0300://fixture-qr-payload')).toBeTruthy()
     );
     expect(mockReveal).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops with the message on a second copy: no prompt, no key read', async () => {
+    mockAssertNoKeyCopy.mockRejectedValue(new AccountCopyExistsError());
+    const view = await renderFlow();
+    await fireEvent.press(view.getByText('I Understand, Continue'));
+    await waitFor(() =>
+      expect(
+        view.getByText(
+          "This account is in your wallet twice. Remove one copy in Settings first, so its key doesn't stay on this phone."
+        )
+      ).toBeTruthy()
+    );
+    expect(mockAssertNoKeyCopy).toHaveBeenCalledWith(account);
+    // Every withFreshAuth call records its signal.
+    expect(mockAuthSignals).toHaveLength(0);
+    expect(mockReveal).not.toHaveBeenCalled();
+    expect(view.queryByText(/QR:/)).toBeNull();
   });
 
   it('a refused prompt reads no key and shows no QR', async () => {

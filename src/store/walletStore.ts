@@ -714,6 +714,21 @@ export const removePersistedBalanceCaches = (
   return enqueueBalanceCacheOp(() => AsyncStorage.multiRemove(keys));
 };
 
+/**
+ * Remove one account's rows, for every network, from the persisted balance
+ * cache. Nothing is written when it has none, so a failed read, which loads as
+ * empty, can't drop the other accounts' rows.
+ */
+const removePersistedAccountBalances = (accountId: string): Promise<void> =>
+  enqueueBalanceCacheOp(async () => {
+    const entries = Object.entries(await loadPersistedBalanceCache());
+    const kept = entries.filter(
+      ([key]) => !key.startsWith(`${accountId}_single_`)
+    );
+    if (kept.length === entries.length) return;
+    await persistBalanceCache(Object.fromEntries(kept));
+  });
+
 const persistBalanceToStorage = (
   accountId: string,
   balance: AccountBalance,
@@ -1363,6 +1378,14 @@ export const useWalletStore = create<WalletState>()(
           delete nextAccountStates[accountId];
           return { wallet, accountStates: nextAccountStates };
         });
+        try {
+          await removePersistedAccountBalances(accountId);
+        } catch (error) {
+          console.warn(
+            'Failed to clear cached balances for deleted account',
+            redactError(error)
+          );
+        }
 
         const stillHeld = wallet?.accounts.some(
           (a) => a.address === expected.address
@@ -2471,16 +2494,7 @@ export const useWalletStore = create<WalletState>()(
 
         if (accountId) {
           // Clear cache for specific account across all networks
-          await enqueueBalanceCacheOp(async () => {
-            const cache = await loadPersistedBalanceCache();
-            const filteredCache: Record<string, PersistedBalanceData> = {};
-            Object.entries(cache).forEach(([key, value]) => {
-              if (!key.startsWith(`${accountId}_single_`)) {
-                filteredCache[key] = value;
-              }
-            });
-            await persistBalanceCache(filteredCache);
-          });
+          await removePersistedAccountBalances(accountId);
 
           // Also clear from state
           const { accountStates } = get();

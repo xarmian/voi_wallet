@@ -480,6 +480,40 @@ describe('deleteAccount vs in-flight balance fetches (TASK-59)', () => {
   });
 });
 
+describe('deleteAccount and the stored balance cache', () => {
+  it("removes the account's rows and keeps those of the other accounts", async () => {
+    const KEY = '@voi_wallet_balance_cache_v2';
+    const row = (networkId: string) => ({
+      balance: { address: 'ADDR', amount: { __bigint: '7' }, assets: [] },
+      lastUpdated: 1,
+      networkId,
+    });
+    const kept = {
+      'acc-1_single_voi-mainnet': row('voi-mainnet'),
+      // An id that starts with the removed one is another account.
+      'acc-22_single_voi-mainnet': row('voi-mainnet'),
+    };
+    mockStorage[KEY] = JSON.stringify({
+      ...kept,
+      'acc-2_single_voi-mainnet': row('voi-mainnet'),
+      'acc-2_single_algorand-mainnet': row('algorand-mainnet'),
+    });
+    mockDeleteAccount.mockResolvedValueOnce(undefined);
+    mockGetCurrentWallet.mockResolvedValueOnce({
+      ...wallet,
+      accounts: [wallet.accounts[0]],
+    });
+
+    await useWalletStore.getState().deleteAccount('acc-2', {
+      address: 'ADDR-acc-2',
+      type: wallet.accounts[1].type,
+      keyless: true,
+    });
+
+    expect(JSON.parse(mockStorage[KEY])).toEqual(kept);
+  });
+});
+
 describe('refreshAllBalances (TASK-59)', () => {
   it('keeps updates made to accountStates while its fetches were in flight', async () => {
     const pending = deferFetches();

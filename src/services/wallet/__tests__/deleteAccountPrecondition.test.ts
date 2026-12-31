@@ -47,6 +47,7 @@ jest.mock('../../secure/AccountSecureStorage', () => ({
 import algosdk from 'algosdk';
 import { Buffer } from 'buffer';
 
+import { storage } from '@/platform';
 import { MultiAccountWalletService } from '../index';
 import { AccountDeletionPreconditionError, AccountType } from '@/types/wallet';
 
@@ -158,5 +159,43 @@ describe('MultiAccountWalletService.deleteAccount — caller expectation (TASK-4
       })
     ).rejects.toBeInstanceOf(AccountDeletionPreconditionError);
     expect(storedIds()).toEqual(['acc-1']);
+  });
+
+  it('makes the kept copy active, not the first account, in one wallet write', async () => {
+    seedWallet(AccountType.STANDARD);
+    const seeded = JSON.parse(mockStore[WALLET_KEY]);
+    const [removed] = seeded.accounts;
+    seeded.accounts = [
+      { ...removed, id: 'acc-first', address: otherAddress },
+      removed,
+      { ...removed, id: 'acc-copy' },
+    ];
+    mockStore[WALLET_KEY] = JSON.stringify(seeded);
+    // The first read heals the seeded blob: only the delete's write counts.
+    await MultiAccountWalletService.getCurrentWallet();
+    const setItem = jest.mocked(storage.setItem);
+    setItem.mockClear();
+
+    await MultiAccountWalletService.deleteAccount('acc-1', {
+      address,
+      type: AccountType.STANDARD,
+      keyless: false,
+      keptCopyId: 'acc-copy',
+    });
+
+    expect(mockSecureDeleteAccount).toHaveBeenCalledWith('acc-1', {
+      requireNoSecret: false,
+      walletAccount: true,
+      keepCopy: {
+        id: 'acc-copy',
+        address,
+        readWalletAccounts: expect.any(Function),
+      },
+    });
+    expect(storedIds()).toEqual(['acc-first', 'acc-copy']);
+    expect(JSON.parse(mockStore[WALLET_KEY]).activeAccountId).toBe('acc-copy');
+    expect(
+      setItem.mock.calls.filter(([key]) => key === WALLET_KEY)
+    ).toHaveLength(1);
   });
 });

@@ -65,7 +65,7 @@ import algosdk from 'algosdk';
 import { Buffer } from 'buffer';
 
 import { MultiAccountWalletService } from '../index';
-import { AccountType } from '@/types/wallet';
+import { AccountCopyExistsError, AccountType } from '@/types/wallet';
 
 const WALLET_KEY = 'voi_wallet_metadata';
 
@@ -113,6 +113,10 @@ describe('MultiAccountWalletService.convertStandardToRemoteSigner — own-key cu
       expect(converted.type).toBe(AccountType.REMOTE_SIGNER);
       expect(mockSecureDeleteAccount).toHaveBeenCalledWith('acc-1', {
         walletAccount: true,
+        noOtherCopy: {
+          address: JSON.parse(mockStore[WALLET_KEY]).accounts[0].address,
+          readWalletAccounts: expect.any(Function),
+        },
       });
       expect(storedType()).toBe(AccountType.REMOTE_SIGNER);
     }
@@ -159,6 +163,45 @@ describe('MultiAccountWalletService.convertStandardToRemoteSigner — own-key cu
       )
     ).rejects.toThrow(/Only an account whose key is on this device/);
     expect(mockSecureDeleteAccount).not.toHaveBeenCalled();
+  });
+
+  it('stops on a second copy, deleting nothing and keeping the type', async () => {
+    seedWallet(AccountType.STANDARD);
+    const seeded = JSON.parse(mockStore[WALLET_KEY]);
+    seeded.accounts.push({ ...seeded.accounts[0], id: 'acc-2' });
+    mockStore[WALLET_KEY] = JSON.stringify(seeded);
+    // The secure store refuses from what it is given, as the real one does.
+    const deleted: string[] = [];
+    mockSecureDeleteAccount.mockImplementation(async (id, options) => {
+      const { noOtherCopy } = options as {
+        noOtherCopy?: {
+          address: string;
+          readWalletAccounts: () => Promise<{ id: string; address: string }[]>;
+        };
+      };
+      const others = (await noOtherCopy?.readWalletAccounts())?.filter(
+        (entry) => entry.id !== id && entry.address === noOtherCopy?.address
+      );
+      if (others?.length) throw new AccountCopyExistsError();
+      deleted.push(id);
+    });
+
+    await expect(
+      MultiAccountWalletService.convertStandardToRemoteSigner(
+        'acc-1',
+        'device-1'
+      )
+    ).rejects.toBeInstanceOf(AccountCopyExistsError);
+
+    expect(deleted).toEqual([]);
+    expect(
+      JSON.parse(mockStore[WALLET_KEY]).accounts.map(
+        (entry: { id: string; type: string }) => [entry.id, entry.type]
+      )
+    ).toEqual([
+      ['acc-1', AccountType.STANDARD],
+      ['acc-2', AccountType.STANDARD],
+    ]);
   });
 
   it('refuses when the custody probe errors', async () => {

@@ -60,6 +60,9 @@ jest.mock('@/components/remoteSigner/AnimatedQRScanner', () => ({
 }));
 jest.mock('@/services/remoteSigner', () => ({ RemoteSignerService: {} }));
 jest.mock('@/services/wallet', () => ({ MultiAccountWalletService: {} }));
+jest.mock('@/services/wallet/accountCopies', () => ({
+  assertNoKeyCopy: async () => {},
+}));
 jest.mock('@/services/transactions', () => ({ TransactionService: {} }));
 jest.mock('@/utils/signatureVerification', () => ({}));
 jest.mock('@/services/network/config', () => ({

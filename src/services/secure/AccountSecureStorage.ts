@@ -47,6 +47,7 @@ import {
   WipeIncompleteError,
   AccountRetrievalError,
   AccountNotFoundError,
+  AccountCopyExistsError,
   AccountDeletionPreconditionError,
   AuthenticationRequiredError,
   ResetRacedError,
@@ -225,8 +226,11 @@ export interface QuarantineIndexRow {
 }
 
 /**
- * Reads the wallet's accounts for a found-key decision. The found-key methods
- * call it inside the key mutex, so the decision uses the wallet as it is then.
+ * Reads the wallet's accounts for a decision about a stored key: a found key,
+ * or a delete that depends on the other entries with its address. It is called
+ * inside the key mutex, so the decision uses the wallet as it is then. It must
+ * never enqueue on the wallet write chain: a write there can wait for that
+ * mutex.
  */
 export type FoundKeyWalletReader = () => Promise<
   readonly { id: string; address: string; type: AccountType | string }[]
@@ -3935,7 +3939,8 @@ export class AccountSecureStorage {
   }
 
   /**
-   * The wallet's accounts for a found-key decision, read inside the key mutex
+   * The wallet's accounts for a found-key decision or for deleteAccount's
+   * checks of the other entries with an address, read inside the key mutex
    * through the caller's reader and bounded like every read here. A read that
    * rejects, times out or returns a non-array throws AccountStorageError.
    */
@@ -4147,15 +4152,7 @@ export class AccountSecureStorage {
           throw new FoundAccountOnlyCopyError();
         }
       }
-      const primaryKey = this.secretKey(accountId);
-      const legacyKey = `${this.LEGACY_STORAGE_KEY_PREFIX}${accountId}`;
-      const unknownWrites = await this.readUnknownWritesStrict();
-      if (
-        unknownWrites[primaryKey] !== undefined ||
-        unknownWrites[legacyKey] !== undefined ||
-        hasPendingRecord(secureStorage, primaryKey) ||
-        hasPendingRecord(secureStorage, legacyKey)
-      ) {
+      if (await this.hasUnresolvedSecretWriteLocked(accountId)) {
         throw new AccountStorageError(
           'A storage write for this key is unresolved; restart the app'
         );
@@ -4874,10 +4871,27 @@ export class AccountSecureStorage {
    * strictly first (clearVerdictsNamingLocked). Other callers, such as the
    * boot reconcile's orphan deletes, delete ids no live verdict can name and
    * are never blocked by a found-accounts record.
+   *
+   * `keepCopy`: delete only while that other entry with this address holds the
+   * key. `noOtherCopy`: delete only while no other entry with this address may
+   * hold a key. Both read the wallet through `readWalletAccounts`, which must
+   * reject, not return an empty list, when there is no wallet.
    */
   static async deleteAccount(
     accountId: string,
-    options: { requireNoSecret?: boolean; walletAccount?: boolean } = {}
+    options: {
+      requireNoSecret?: boolean;
+      walletAccount?: boolean;
+      keepCopy?: {
+        id: string;
+        address: string;
+        readWalletAccounts: FoundKeyWalletReader;
+      };
+      noOtherCopy?: {
+        address: string;
+        readWalletAccounts: FoundKeyWalletReader;
+      };
+    } = {}
   ): Promise<void> {
     // Secret writer → acquire the GLOBAL key-mutation mutex (P1-1a) so a delete
     // can never interleave with a rewrap enumeration+commit.
@@ -4894,6 +4908,11 @@ export class AccountSecureStorage {
           'This account now holds its own key, so it wasn’t deleted.'
         );
       }
+      // Before the first write below, so a refusal leaves everything as it was.
+      if (options.keepCopy)
+        await this.assertKeptCopyHoldsKeyLocked(accountId, options.keepCopy);
+      if (options.noOtherCopy)
+        await this.assertNoOtherCopyLocked(accountId, options.noOtherCopy);
       // TASK-478: a found key's verdict that names this account must be gone
       // before its slot is, or the key would read as a duplicate of a key that
       // no longer exists. For a wallet account, if that can't be done, nothing
@@ -4904,6 +4923,105 @@ export class AccountSecureStorage {
       await this.deleteAccountLocked(accountId);
       await this.dropQuarantineRecordsLocked(accountId);
     });
+  }
+
+  /**
+   * Whether a write or delete of this id's stored key timed out and may still
+   * land, so what its slot reads now may not last. A journal that can't be
+   * read throws. The caller holds the key-mutation mutex.
+   */
+  private static async hasUnresolvedSecretWriteLocked(
+    accountId: string
+  ): Promise<boolean> {
+    const unknownWrites = await this.readUnknownWritesStrict();
+    return [
+      this.secretKey(accountId),
+      `${this.LEGACY_STORAGE_KEY_PREFIX}${accountId}`,
+    ].some(
+      (key) =>
+        unknownWrites[key] !== undefined || hasPendingRecord(secureStorage, key)
+    );
+  }
+
+  /**
+   * Refuses unless the entry `keepCopy.id` is another own-key entry with this
+   * address and its slot reads the key back now. Any failure refuses: a copy
+   * that can't be checked may be no copy. The caller holds the key-mutation
+   * mutex.
+   */
+  private static async assertKeptCopyHoldsKeyLocked(
+    accountId: string,
+    keepCopy: {
+      id: string;
+      address: string;
+      readWalletAccounts: FoundKeyWalletReader;
+    }
+  ): Promise<void> {
+    const { id, address, readWalletAccounts } = keepCopy;
+    let holdsKey = false;
+    try {
+      const accounts =
+        await this.readWalletAccountsForFoundKeyLocked(readWalletAccounts);
+      const isOwnKeyEntry = (entryId: string) =>
+        accounts.some(
+          (entry) =>
+            entry.id === entryId &&
+            entry.address === address &&
+            (entry.type === AccountType.STANDARD ||
+              entry.type === AccountType.REKEYED)
+        );
+      holdsKey =
+        id !== accountId &&
+        isOwnKeyEntry(accountId) &&
+        isOwnKeyEntry(id) &&
+        !(
+          await this.readQuarantinedIdsStrict({
+            timeoutMs: this.KEYCHAIN_READ_TIMEOUT_MS,
+          })
+        ).includes(id) &&
+        // An earlier delete of the other copy that timed out can still land.
+        !(await this.hasUnresolvedSecretWriteLocked(id)) &&
+        (await this.inspectSlotUnderOneVaultState(id, address, 'ed25519'))
+          .state === 'key-matches';
+    } catch {
+      // holdsKey is still false: refused below.
+    }
+    if (!holdsKey)
+      throw new AccountDeletionPreconditionError(
+        "The other copy of this account couldn't be checked, so nothing was deleted. Please start again."
+      );
+  }
+
+  /**
+   * Refuses unless the slot of every other wallet entry with this address, of
+   * any type, is proven empty, so no key for it stays on the device. A failed
+   * read is not proof. The caller holds the key-mutation mutex.
+   */
+  private static async assertNoOtherCopyLocked(
+    accountId: string,
+    noOtherCopy: { address: string; readWalletAccounts: FoundKeyWalletReader }
+  ): Promise<void> {
+    const { address, readWalletAccounts } = noOtherCopy;
+    const accounts =
+      await this.readWalletAccountsForFoundKeyLocked(readWalletAccounts);
+    for (const entry of accounts) {
+      if (entry.id === accountId || entry.address !== address) continue;
+      let empty = false;
+      try {
+        // Asked before the slot is read: a write that lands after this is
+        // still seen, as unresolved here or as a key in the slot.
+        const unresolved = await this.hasUnresolvedSecretWriteLocked(entry.id);
+        const slot = await this.inspectSecretSlot(
+          entry.id,
+          address,
+          keyKindOf(entry.type)
+        );
+        empty = !unresolved && slot.state === 'empty';
+      } catch {
+        // Not proven empty: refused below.
+      }
+      if (!empty) throw new AccountCopyExistsError();
+    }
   }
 
   /**

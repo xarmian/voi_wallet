@@ -56,6 +56,10 @@ const mockGuard = jest.fn();
 jest.mock('@/services/wallet/falconDeletionGuard', () => ({
   falconDeletionRefusal: (...args: unknown[]) => mockGuard(...args),
 }));
+const mockFindKeyCopy = jest.fn();
+jest.mock('@/services/wallet/accountCopies', () => ({
+  findKeyCopy: (...args: unknown[]) => mockFindKeyCopy(...args),
+}));
 const probe = jest.mocked(AccountSecureStorage.probeSecretPresenceStrict);
 const account = (overrides: object = {}): AccountMetadata =>
   ({
@@ -74,6 +78,7 @@ beforeEach(() => {
   probe.mockReset();
   probe.mockResolvedValue(false);
   mockGuard.mockReset().mockResolvedValue(null);
+  mockFindKeyCopy.mockReset().mockResolvedValue(null);
 });
 afterEach(() => jest.restoreAllMocks());
 
@@ -353,6 +358,8 @@ it('an unexpected throw during confirmation leaves Delete usable and is reported
   mockAccounts = undefined as unknown as AccountMetadata[];
   await fireEvent.press(view.getByLabelText('Delete account'));
   mockAccounts = accounts;
+  // The screen rendered while the list was broken: render the restored one.
+  await view.rerender(<SettingsScreen />);
   expect(mockDelete).not.toHaveBeenCalled();
   expect(alert).toHaveBeenLastCalledWith('Delete Failed', expect.any(String));
   await fireEvent.press(view.getByText(/^Delete "/));
@@ -466,6 +473,91 @@ it('the delete warning of a standard account is unchanged', async () => {
     'Show recovery phrase',
     'I have my phrase',
   ]);
+});
+
+describe('an account saved twice', () => {
+  beforeEach(() => {
+    mockAccounts = [mockActive, account({ id: 'copy', type: mockActive.type })];
+  });
+
+  it('gets one plain alert, and the delete names the copy that stays', async () => {
+    mockFindKeyCopy.mockResolvedValue('copy');
+    const { view, alert } = await open();
+    await act(async () => {});
+    expect(mockFindKeyCopy).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'original' })
+    );
+    expect(alert).toHaveBeenCalledTimes(1);
+    const [title, body, buttons, options] = alert.mock.calls[0];
+    expect(title).toBe('Remove "Alice"?');
+    expect(body).toBe(
+      'This account is in your wallet twice. Removing this copy keeps the other one and its key.'
+    );
+    expect(buttons?.map((b) => [b.text, b.style])).toEqual([
+      ['Cancel', 'cancel'],
+      ['Remove Copy', 'destructive'],
+    ]);
+    expect(options).toEqual({
+      cancelable: true,
+      onDismiss: expect.any(Function),
+    });
+
+    // Dismissing leaves Delete usable.
+    await act(async () => options?.onDismiss?.());
+    await fireEvent.press(view.getByText(/^Delete "/));
+    await act(async () => {});
+    expect(mockDelete).not.toHaveBeenCalled();
+
+    await pressAlert(alert, 'Remove Copy');
+    expect(view.queryByTestId('delete-account-modal')).toBeNull();
+    expect(mockDelete).toHaveBeenCalledTimes(1);
+    expect(mockDelete).toHaveBeenCalledWith('original', {
+      address: 'ORIGINAL_ADDRESS',
+      type: AccountType.STANDARD,
+      keyless: false,
+      keptCopyId: 'copy',
+    });
+    expect(alert).toHaveBeenLastCalledWith(
+      'Copy Removed',
+      'Alice has been removed. The other copy is still in your wallet.'
+    );
+  });
+
+  it('shows a refusal and never retries as a plain delete', async () => {
+    mockFindKeyCopy.mockResolvedValue('copy');
+    mockDelete.mockRejectedValue(new Error('nothing was deleted'));
+    const { alert } = await open();
+    await act(async () => {});
+    await pressAlert(alert, 'Remove Copy');
+    await act(async () => {});
+    expect(mockDelete).toHaveBeenCalledTimes(1);
+    expect(mockDelete.mock.calls[0][1]).toHaveProperty('keptCopyId', 'copy');
+    expect(alert).toHaveBeenLastCalledWith(
+      'Delete Failed',
+      'nothing was deleted'
+    );
+  });
+
+  it('shows the full warning when no copy is known to hold the key', async () => {
+    const { view, alert } = await open();
+    await act(async () => {});
+    expect(mockFindKeyCopy).toHaveBeenCalledTimes(1);
+    expect(alert).toHaveBeenCalledTimes(1);
+    const [title, body, buttons] = alert.mock.calls[0];
+    expect(title).toBe('Back up your recovery phrase first');
+    expect(body).toBe(
+      "Deleting Alice removes its private key from this device. Without its 25-word recovery phrase, you'll permanently lose access to this account. You haven't confirmed a backup of this phrase yet."
+    );
+    expect(buttons?.map((b) => b.text)).toEqual([
+      'Cancel',
+      'Show recovery phrase',
+      'I have my phrase',
+    ]);
+    await pressAlert(alert, 'I have my phrase');
+    await typeDelete(view);
+    await fireEvent.press(view.getByLabelText('Delete account'));
+    expect(mockDelete.mock.calls[0][1]).not.toHaveProperty('keptCopyId');
+  });
 });
 
 // A post-quantum key that may still control an account is not deleted: the

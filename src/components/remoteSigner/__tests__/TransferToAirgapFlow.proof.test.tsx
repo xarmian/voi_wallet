@@ -39,6 +39,9 @@ jest.mock('@/services/wallet', () => ({
     convertStandardToRemoteSigner: (...args: unknown[]) => mockConvert(...args),
   },
 }));
+jest.mock('@/services/wallet/accountCopies', () => ({
+  assertNoKeyCopy: async () => {},
+}));
 jest.mock('@/services/ledger/transport', () => ({
   ledgerTransportService: {
     on: () => () => {},
