@@ -519,7 +519,8 @@ export class WalletConnectV1Client extends EventEmitter {
         createSessionUpdateMessage({
           approved: true,
           chainId: sessionData.chainId,
-          accounts: sessionData.accounts,
+          // An older version could store an address twice.
+          accounts: [...new Set(sessionData.accounts)],
           ...walletIdentity(sessionData),
         }),
         config.key
