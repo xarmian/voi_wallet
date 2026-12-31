@@ -5008,14 +5008,15 @@ export class AccountSecureStorage {
       if (entry.id === accountId || entry.address !== address) continue;
       let empty = false;
       try {
+        // Asked before the slot is read: a write that lands after this is
+        // still seen, as unresolved here or as a key in the slot.
+        const unresolved = await this.hasUnresolvedSecretWriteLocked(entry.id);
         const slot = await this.inspectSecretSlot(
           entry.id,
           address,
           keyKindOf(entry.type)
         );
-        empty =
-          slot.state === 'empty' &&
-          !(await this.hasUnresolvedSecretWriteLocked(entry.id));
+        empty = !unresolved && slot.state === 'empty';
       } catch {
         // Not proven empty: refused below.
       }
