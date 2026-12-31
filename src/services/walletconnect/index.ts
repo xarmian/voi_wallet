@@ -719,12 +719,16 @@ export class WalletConnectService extends EventEmitter {
           );
         }
       }
-      const formattedAccounts = eligibility.flatMap(
-        ({ account, eligibleChains }) =>
-          eligibleChains.map((chain) =>
-            formatAccountAddress(chain, account.address)
+      // An older wallet can hold two entries for one address: share it once.
+      const formattedAccounts = [
+        ...new Set(
+          eligibility.flatMap(({ account, eligibleChains }) =>
+            eligibleChains.map((chain) =>
+              formatAccountAddress(chain, account.address)
+            )
           )
-      );
+        ),
+      ];
       const errors = eligibility.filter((result) => result.errorChains.length);
       if (errors.length)
         console.error(

@@ -401,9 +401,14 @@ export class WalletConnectV1Client extends EventEmitter {
       this.assertOpen();
       if (eligibility.some((result) => result.errorChains.length))
         console.error('Signing authority probe failed for v1 proposal');
-      accounts = eligibility
-        .filter((result) => result.eligibleChains.length)
-        .map(({ account }) => account.address);
+      // An older wallet can hold two entries for one address: share it once.
+      accounts = [
+        ...new Set(
+          eligibility
+            .filter((result) => result.eligibleChains.length)
+            .map(({ account }) => account.address)
+        ),
+      ];
       if (!accounts.length) throw new Error('No signable accounts available');
       // The answer and the stored session carry the same chain id: the one the
       // dApp requested, unless the person picked another network for it.
